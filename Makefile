@@ -5,7 +5,7 @@ SWAGGER_UI_DIR     := internal/delivery/http/docs/swaggerui
 SWAGGER_UI_FILES   := swagger-ui.css swagger-ui-bundle.js swagger-ui-standalone-preset.js oauth2-redirect.html oauth2-redirect.js favicon-32x32.png favicon-16x16.png LICENSE
 IMAGE         ?= universal-go-api:dev
 
-.PHONY: all build run test cover lint vuln fmt tidy swagger-ui docker clean
+.PHONY: all build run test cover lint vuln fmt tidy hooks precommit swagger-ui docker clean
 
 all: lint test build
 
@@ -29,10 +29,19 @@ vuln:
 	go run golang.org/x/vuln/cmd/govulncheck@latest $(PKG)
 
 fmt:
-	gofmt -s -w .
+	golangci-lint fmt
 
 tidy:
 	go mod tidy
+
+# Enables the versioned git hooks in .githooks/ for this clone.
+hooks:
+	git config core.hooksPath .githooks
+	@echo "git hooks enabled (.githooks)"
+
+# Runs the pre-commit checks against the currently staged files.
+precommit:
+	./.githooks/pre-commit
 
 # Downloads the pinned swagger-ui-dist release into $(SWAGGER_UI_DIR).
 # The files are committed so the build needs no network access.

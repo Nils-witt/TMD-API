@@ -56,7 +56,20 @@ make lint              # golangci-lint v2
 make vuln              # govulncheck
 make docker            # build container image
 make swagger-ui        # re-vendor the pinned swagger-ui-dist release
+make hooks             # enable the git pre-commit hook (once per clone)
 ```
+
+### Pre-commit hook
+
+`make hooks` points git at the versioned hooks in [`.githooks/`](.githooks/pre-commit). On every commit the hook checks the staged files:
+
+| Check | What it does |
+|---|---|
+| Hygiene | trailing whitespace and conflict markers, missing final newline, files over 1 MiB (the vendored Swagger UI is exempt), YAML syntax (`tools/yamlcheck`) |
+| Secrets | rejects `.env*` (except `.env.example`) and key files. Uses [gitleaks](https://github.com/gitleaks/gitleaks) if installed, otherwise built-in patterns (private keys, AWS/GitHub/Slack tokens, JWTs) |
+| Go (only when Go files changed) | `go mod tidy -diff`, `golangci-lint fmt --diff`, `golangci-lint run`, `go test -short ./...` |
+
+Run the checks without committing via `make precommit`, and skip them once with `git commit --no-verify`. The Go checks run against the working tree, so unstaged edits in partially staged files are included.
 
 ## Layout
 
