@@ -13,3 +13,9 @@ coverage.*
 
 # OS
 .DS_Store
+/universalGoApi.iml
+/.idea/.gitignore
+/.idea/go.imports.xml
+/.idea/misc.xml
+/.idea/modules.xml
+/.idea/vcs.xml
