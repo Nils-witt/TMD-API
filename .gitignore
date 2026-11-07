@@ -1,0 +1,15 @@
+# Binaries
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+coverage.*
+
+# Local config (contains environment-specific values)
+.env
+.env.*
+!.env.example
+
+# OS
+.DS_Store

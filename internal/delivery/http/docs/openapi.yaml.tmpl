@@ -1,0 +1,137 @@
+openapi: 3.1.0
+info:
+  title: Universal Go API
+  version: 0.1.0
+  description: |
+    API endpoints live under `/api`, auth helpers under `/auth`.
+    Protected endpoints require an OAuth 2.0 access token issued by the
+    configured OpenID provider, sent as `Authorization: Bearer <token>`.
+servers:
+  - url: /
+tags:
+  - name: api
+  - name: auth
+paths:
+  /api/health:
+    get:
+      tags: [api]
+      operationId: getHealth
+      summary: Liveness check
+      security: []
+      responses:
+        "200":
+          description: Service is up.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+  /api/v1/whoami:
+    get:
+      tags: [api]
+      operationId: getWhoAmI
+      summary: The authenticated caller
+      responses:
+        "200":
+          description: The caller derived from the access token.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Principal" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /auth/config:
+    get:
+      tags: [auth]
+      operationId: getAuthConfig
+      summary: Public OIDC client configuration for the SPA
+      security: []
+      responses:
+        "200":
+          description: Settings for running authorization code + PKCE.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuthConfig" }
+  /auth/me:
+    get:
+      tags: [auth]
+      operationId: getAuthMe
+      summary: Validated claims of the caller's access token
+      responses:
+        "200":
+          description: Token claims.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+security:
+  - oauth2: []
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      description: Authorization code flow with PKCE (public SPA client).
+      flows:
+        authorizationCode:
+          authorizationUrl: {{ json .AuthorizationURL }}
+          tokenUrl: {{ json .TokenURL }}
+          scopes:
+{{- range .Scopes }}
+            {{ json . }}: ""
+{{- end }}
+  responses:
+    Unauthorized:
+      description: Missing, invalid or expired access token.
+      headers:
+        WWW-Authenticate:
+          schema: { type: string }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+  schemas:
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, example: ok }
+    Principal:
+      type: object
+      required: [sub, groups, expires_at]
+      properties:
+        sub: { type: string }
+        username: { type: string }
+        email: { type: string, format: email }
+        name: { type: string }
+        groups:
+          type: array
+          items: { type: string }
+        expires_at: { type: string, format: date-time }
+    AuthConfig:
+      type: object
+      required: [issuer, client_id, audience, scopes, authorization_endpoint, token_endpoint]
+      properties:
+        issuer: { type: string, format: uri }
+        client_id: { type: string }
+        audience: { type: string }
+        scopes:
+          type: array
+          items: { type: string }
+        authorization_endpoint: { type: string, format: uri }
+        token_endpoint: { type: string, format: uri }
+        userinfo_endpoint: { type: string, format: uri }
+        end_session_endpoint: { type: string, format: uri }
+    Me:
+      type: object
+      required: [sub, expires_at, claims]
+      properties:
+        sub: { type: string }
+        expires_at: { type: string, format: date-time }
+        claims:
+          type: object
+          additionalProperties: true
+    Problem:
+      type: object
+      description: RFC 9457 problem details.
+      required: [type, title, status]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }

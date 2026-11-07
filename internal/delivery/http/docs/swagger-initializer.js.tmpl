@@ -1,0 +1,18 @@
+window.onload = function () {
+  const cfg = {{ json . }};
+  window.ui = SwaggerUIBundle({
+    url: "openapi.yaml",
+    dom_id: "#swagger-ui",
+    deepLinking: true,
+    persistAuthorization: false,
+    oauth2RedirectUrl: new URL("oauth2-redirect.html", window.location.href).toString(),
+    presets: [SwaggerUIBundle.presets.apis, SwaggerUIStandalonePreset],
+    plugins: [SwaggerUIBundle.plugins.DownloadUrl],
+    layout: "StandaloneLayout",
+  });
+  window.ui.initOAuth({
+    clientId: cfg.clientId,
+    scopes: cfg.scopes,
+    usePkceWithAuthorizationCodeGrant: true,
+  });
+};

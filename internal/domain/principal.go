@@ -1,0 +1,29 @@
+// Package domain holds the core types of the application. It has no
+// dependencies on frameworks or infrastructure.
+package domain
+
+import (
+	"errors"
+	"slices"
+	"time"
+)
+
+// ErrUnauthenticated is returned when a caller could not be authenticated.
+var ErrUnauthenticated = errors.New("unauthenticated")
+
+// Principal is the authenticated caller, derived from a validated access token.
+type Principal struct {
+	Subject   string    `json:"sub"`
+	Username  string    `json:"username,omitempty"`
+	Email     string    `json:"email,omitempty"`
+	Name      string    `json:"name,omitempty"`
+	Groups    []string  `json:"groups"`
+	ExpiresAt time.Time `json:"expires_at"`
+	// Claims holds all raw claims of the validated token.
+	Claims map[string]any `json:"-"`
+}
+
+// InGroup reports whether the principal is a member of group.
+func (p Principal) InGroup(group string) bool {
+	return slices.Contains(p.Groups, group)
+}
