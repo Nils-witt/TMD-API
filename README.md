@@ -50,7 +50,7 @@ location / {
 Users live in the PostgreSQL table `users`. Migrations run automatically at startup. The table is filled **only from LDAP**, never from token claims:
 
 1. **First login.** If the username (Bearer: `preferred_username`; proxy: certificate CN) is not in the DB yet, the API searches LDAP for `(&LDAP_USER_FILTER(LDAP_USERNAME_ATTR=<name>))` below `LDAP_BASE_DN`. A match is stored. No match → 401.
-2. **Every `LDAP_SYNC_INTERVAL`.** Each stored user is looked up again by `LDAP_ID_ATTR` (default `entryUUID`), and its username, `mail`, `displayName` and groups are updated. A user that no longer exists in LDAP is marked **disabled** and gets 401 until it shows up in LDAP again.
+2. **Right after startup, then every `LDAP_SYNC_INTERVAL`.** Each stored user is looked up again by `LDAP_ID_ATTR` (default `entryUUID`), and its username, `mail`, `displayName` and groups are updated. A user that no longer exists in LDAP is marked **disabled** and gets 401 until it shows up in LDAP again.
 
 Usernames are always stored and compared **lowercase**: the certificate CN, `preferred_username` and the LDAP value are all lowercased first, and a DB constraint enforces this. Groups are stored as their own entity (`groups` table, linked through `user_groups`): each `memberOf` DN becomes a group whose ID is the canonical lowercase DN and whose name is its `CN`. A user's memberships are replaced on every login import and sync. Group names (not IDs) are what appears in `Principal.Groups` and what `RequireGroup` matches. A user's primary key is the LDAP ID, so renames are picked up by the sync. If a username moves to a different LDAP entry, the newer entry takes it over.
 

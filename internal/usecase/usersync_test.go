@@ -1,6 +1,7 @@
 package usecase_test
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"testing"
@@ -9,6 +10,37 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/domain"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
+
+func TestUserSyncRunSyncsImmediately(t *testing.T) {
+	t.Parallel()
+	repo := newFakeRepo(alice)
+	renamed := domain.User{ID: alice.ID, Username: "alice2"}
+	// The interval is far longer than the test, so only the startup sync can
+	// apply the rename.
+	s := usecase.NewUserSync(repo, &fakeDir{users: []domain.User{renamed}}, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.Run(ctx)
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for repo.get(alice.ID).Username != "alice2" {
+		if time.Now().After(deadline) {
+			t.Fatal("Run did not sync on startup")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after cancel")
+	}
+}
 
 func TestUserSyncOnce(t *testing.T) {
 	t.Parallel()

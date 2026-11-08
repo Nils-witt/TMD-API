@@ -25,8 +25,10 @@ func NewUserSync(users UserRepository, dir UserDirectory, interval time.Duration
 	return &UserSync{users: users, dir: dir, interval: interval, log: log}
 }
 
-// Run refreshes users every interval until ctx is cancelled.
+// Run refreshes users once right away and then every interval until ctx is
+// cancelled.
 func (s *UserSync) Run(ctx context.Context) {
+	s.syncAndLog(ctx)
 	t := time.NewTicker(s.interval)
 	defer t.Stop()
 	for {
@@ -34,10 +36,14 @@ func (s *UserSync) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			if err := s.SyncOnce(ctx); err != nil {
-				s.log.ErrorContext(ctx, "user sync failed", "error", err)
-			}
+			s.syncAndLog(ctx)
 		}
+	}
+}
+
+func (s *UserSync) syncAndLog(ctx context.Context) {
+	if err := s.SyncOnce(ctx); err != nil {
+		s.log.ErrorContext(ctx, "user sync failed", "error", err)
 	}
 }
 
