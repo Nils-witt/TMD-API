@@ -34,14 +34,17 @@ type Database struct {
 // LDAP configures the user directory (e.g. the Authentik LDAP outpost).
 type LDAP struct {
 	// URL is ldap://host:389 or ldaps://host:636.
-	URL          string `env:"LDAP_URL,required,notEmpty"`
-	StartTLS     bool   `env:"LDAP_STARTTLS"`
-	BindDN       string `env:"LDAP_BIND_DN,required,notEmpty"`
-	BindPassword string `env:"LDAP_BIND_PASSWORD,required,notEmpty"`
-	BaseDN       string `env:"LDAP_BASE_DN,required,notEmpty"`
-	UserFilter   string `env:"LDAP_USER_FILTER" envDefault:"(objectClass=user)"`
-	IDAttr       string `env:"LDAP_ID_ATTR" envDefault:"entryUUID"`
-	UsernameAttr string `env:"LDAP_USERNAME_ATTR" envDefault:"cn"`
+	URL      string `env:"LDAP_URL,required,notEmpty"`
+	StartTLS bool   `env:"LDAP_STARTTLS"`
+	// TLSInsecureSkipVerify disables verification of the server certificate
+	// (ldaps:// and StartTLS). Only for self-signed/untrusted test setups.
+	TLSInsecureSkipVerify bool   `env:"LDAP_TLS_INSECURE_SKIP_VERIFY"`
+	BindDN                string `env:"LDAP_BIND_DN,required,notEmpty"`
+	BindPassword          string `env:"LDAP_BIND_PASSWORD,required,notEmpty"`
+	BaseDN                string `env:"LDAP_BASE_DN,required,notEmpty"`
+	UserFilter            string `env:"LDAP_USER_FILTER" envDefault:"(objectClass=user)"`
+	IDAttr                string `env:"LDAP_ID_ATTR" envDefault:"entryUUID"`
+	UsernameAttr          string `env:"LDAP_USERNAME_ATTR" envDefault:"cn"`
 	// SyncInterval is how often known users are refreshed from LDAP.
 	SyncInterval time.Duration `env:"LDAP_SYNC_INTERVAL" envDefault:"15m"`
 }

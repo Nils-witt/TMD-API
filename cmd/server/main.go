@@ -68,15 +68,19 @@ func run() error {
 	}
 	users := postgres.NewUserRepository(pool)
 
+	if cfg.LDAP.TLSInsecureSkipVerify {
+		log.Warn("LDAP TLS certificate verification is disabled (LDAP_TLS_INSECURE_SKIP_VERIFY=true)")
+	}
 	directory, err := ldap.New(ldap.Options{
-		URL:          cfg.LDAP.URL,
-		StartTLS:     cfg.LDAP.StartTLS,
-		BindDN:       cfg.LDAP.BindDN,
-		BindPassword: cfg.LDAP.BindPassword,
-		BaseDN:       cfg.LDAP.BaseDN,
-		UserFilter:   cfg.LDAP.UserFilter,
-		IDAttr:       cfg.LDAP.IDAttr,
-		UsernameAttr: cfg.LDAP.UsernameAttr,
+		URL:                cfg.LDAP.URL,
+		StartTLS:           cfg.LDAP.StartTLS,
+		InsecureSkipVerify: cfg.LDAP.TLSInsecureSkipVerify,
+		BindDN:             cfg.LDAP.BindDN,
+		BindPassword:       cfg.LDAP.BindPassword,
+		BaseDN:             cfg.LDAP.BaseDN,
+		UserFilter:         cfg.LDAP.UserFilter,
+		IDAttr:             cfg.LDAP.IDAttr,
+		UsernameAttr:       cfg.LDAP.UsernameAttr,
 	})
 	if err != nil {
 		return err

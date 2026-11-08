@@ -2,8 +2,6 @@
 
 # The build stage runs natively on the builder's platform and cross-compiles
 # for the target, so multi-platform builds never compile under emulation.
-LABEL org.opencontainers.image.source = "https://github.com/Nils-witt/TDM-Backend"
-
 FROM --platform=$BUILDPLATFORM golang:1.27 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -14,6 +12,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/server ./cmd/server
 
 FROM gcr.io/distroless/static-debian12:nonroot
+LABEL org.opencontainers.image.source="https://github.com/Nils-witt/TDM-Backend"
 COPY --from=build /out/server /server
 EXPOSE 8080
 USER nonroot:nonroot

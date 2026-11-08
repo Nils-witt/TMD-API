@@ -84,6 +84,7 @@ Values come from environment variables. A `.env` file in the working directory i
 | `PROXY_AUTH_HEADER` | empty (off) | Header carrying the client certificate subject DN from the reverse proxy |
 | `LDAP_URL` | — (required) | `ldap://host:389` or `ldaps://host:636` |
 | `LDAP_STARTTLS` | `false` | Upgrade an `ldap://` connection with StartTLS |
+| `LDAP_TLS_INSECURE_SKIP_VERIFY` | `false` | Accept untrusted/self-signed LDAP server certificates (`ldaps://` and StartTLS). Insecure; test setups only |
 | `LDAP_BIND_DN` | — (required) | Service account DN |
 | `LDAP_BIND_PASSWORD` | — (required) | Service account password |
 | `LDAP_BASE_DN` | — (required) | Search base |
@@ -102,6 +103,7 @@ make test              # tests with -race (PostgreSQL tests need Docker, skipped
 make lint              # golangci-lint v2
 make vuln              # govulncheck
 make docker            # build container image
+docker compose up --build  # API + PostgreSQL (reads OIDC_*/LDAP_* from .env)
 make swagger-ui        # re-vendor the pinned swagger-ui-dist release
 make hooks             # enable the git pre-commit hook (once per clone)
 ```

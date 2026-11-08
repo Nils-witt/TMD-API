@@ -20,11 +20,14 @@ import (
 
 // Options configures a Directory.
 type Options struct {
-	URL          string
-	StartTLS     bool
-	BindDN       string
-	BindPassword string
-	BaseDN       string
+	URL      string
+	StartTLS bool
+	// InsecureSkipVerify accepts any server certificate. Insecure: only for
+	// self-signed or otherwise untrusted test directories.
+	InsecureSkipVerify bool
+	BindDN             string
+	BindPassword       string
+	BaseDN             string
 	// UserFilter restricts searches to user entries, e.g. "(objectClass=user)".
 	UserFilter    string
 	IDAttr        string
@@ -110,7 +113,11 @@ func (d *Directory) findOne(ctx context.Context, attr, value string) (domain.Use
 }
 
 func (d *Directory) connect() (*goldap.Conn, error) {
-	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: d.opts.TLSServerName}
+	tlsCfg := &tls.Config{
+		MinVersion:         tls.VersionTLS12,
+		ServerName:         d.opts.TLSServerName,
+		InsecureSkipVerify: d.opts.InsecureSkipVerify, //nolint:gosec // opt-in via LDAP_TLS_INSECURE_SKIP_VERIFY
+	}
 	conn, err := goldap.DialURL(d.opts.URL,
 		goldap.DialWithTLSConfig(tlsCfg),
 		goldap.DialWithDialer(&net.Dialer{Timeout: d.opts.Timeout}),
