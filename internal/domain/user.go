@@ -17,7 +17,8 @@ type User struct {
 	Username string
 	Email    string
 	Name     string
-	Groups   []string
+	// Groups the user is a member of.
+	Groups []Group
 	// Disabled is set when the user vanished from the directory.
 	Disabled bool
 }
@@ -26,4 +27,13 @@ type User struct {
 // Usernames are matched case-insensitively by always comparing this form.
 func NormalizeUsername(username string) string {
 	return strings.ToLower(username)
+}
+
+// GroupNames returns the names of the user's groups, never nil.
+func (u User) GroupNames() []string {
+	names := make([]string, 0, len(u.Groups))
+	for _, g := range u.Groups {
+		names = append(names, g.Name)
+	}
+	return names
 }

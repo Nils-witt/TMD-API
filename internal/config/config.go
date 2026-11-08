@@ -22,6 +22,15 @@ type Config struct {
 	Database  Database
 	LDAP      LDAP
 	ProxyAuth ProxyAuth
+	Authz     Authz
+}
+
+// Authz configures authorization.
+type Authz struct {
+	// AdminGroup is the group name (as in Principal.Groups) whose members may
+	// use the directory endpoints (/api/v1/users, /api/v1/groups). Empty
+	// denies them to everyone.
+	AdminGroup string `env:"ADMIN_GROUP"`
 }
 
 // Database configures the PostgreSQL connection.

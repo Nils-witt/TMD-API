@@ -7,6 +7,10 @@ info:
     Protected endpoints require an OAuth 2.0 access token issued by the
     configured OpenID provider, sent as `Authorization: Bearer <token>`.
     The token's `preferred_username` must exist in the LDAP directory.
+
+    The directory endpoints (`/api/v1/users`, `/api/v1/groups`) additionally
+    require membership in the configured admin group (`ADMIN_GROUP`); if none
+    is configured they reject every request with 403.
 {{- if .ProxyAuthHeader }}
 
     Alternatively a trusted reverse proxy performing mTLS forwards the client
@@ -18,6 +22,8 @@ servers:
   - url: /
 tags:
   - name: api
+  - name: directory
+    description: Stored users and groups. Requires the admin group.
   - name: auth
 paths:
   /api/health:
@@ -44,6 +50,97 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Principal" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/users:
+    get:
+      tags: [directory]
+      operationId: listUsers
+      summary: Stored users
+      description: All stored users (enabled and disabled) with their groups, ordered by username.
+      responses:
+        "200":
+          description: The users.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/users/{id}:
+    get:
+      tags: [directory]
+      operationId: getUser
+      summary: A stored user
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The user's LDAP ID (`LDAP_ID_ATTR`, default `entryUUID`).
+          schema: { type: string }
+      responses:
+        "200":
+          description: The user and its groups.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: No stored user with this ID.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/groups:
+    get:
+      tags: [directory]
+      operationId: listGroups
+      summary: Directory groups
+      description: All stored LDAP groups that have at least one member, ordered by name.
+      responses:
+        "200":
+          description: The groups.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GroupList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/groups/{id}/members:
+    get:
+      tags: [directory]
+      operationId: listGroupMembers
+      summary: Members of a group
+      description: |
+        The group and all its stored members (enabled and disabled), ordered
+        by username. Memberships reflect the last login or LDAP sync of each
+        user.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: |
+            The group ID, i.e. its LDAP DN, URL-encoded. Case and RFC 4514
+            formatting do not matter.
+          schema: { type: string }
+          example: cn=admins,ou=groups,dc=ldap,dc=goauthentik,dc=io
+      responses:
+        "200":
+          description: The group and its members.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GroupMembers" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404":
+          description: No group with this ID (or the ID is not a valid DN).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /auth/config:
     get:
@@ -111,6 +208,16 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+    Forbidden:
+      description: The caller is not in the admin group, or no admin group is configured.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    InternalError:
+      description: Unexpected server error.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
   schemas:
     Health:
       type: object
@@ -132,6 +239,69 @@ components:
           type: string
           format: date-time
           description: Token expiry; absent for proxy-authenticated callers.
+    Group:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          description: Canonical (lowercase RFC 4514) LDAP DN of the group.
+          example: cn=admins,ou=groups,dc=ldap,dc=goauthentik,dc=io
+        name:
+          type: string
+          description: The group's CN.
+          example: admins
+    GroupList:
+      type: object
+      required: [groups]
+      properties:
+        groups:
+          type: array
+          items: { $ref: "#/components/schemas/Group" }
+    User:
+      type: object
+      required: [id, disabled, groups]
+      properties:
+        id: { type: string, description: LDAP ID (entryUUID) of the user. }
+        username:
+          type: string
+          description: Absent if the username was taken over by another LDAP entry.
+        email: { type: string, format: email }
+        name: { type: string }
+        disabled:
+          type: boolean
+          description: True if the user no longer exists in LDAP.
+        groups:
+          type: array
+          items: { $ref: "#/components/schemas/Group" }
+    UserList:
+      type: object
+      required: [users]
+      properties:
+        users:
+          type: array
+          items: { $ref: "#/components/schemas/User" }
+    Member:
+      type: object
+      required: [id, disabled]
+      properties:
+        id: { type: string, description: LDAP ID (entryUUID) of the user. }
+        username:
+          type: string
+          description: Absent if the username was taken over by another LDAP entry.
+        email: { type: string, format: email }
+        name: { type: string }
+        disabled:
+          type: boolean
+          description: True if the user no longer exists in LDAP.
+    GroupMembers:
+      type: object
+      required: [group, members]
+      properties:
+        group: { $ref: "#/components/schemas/Group" }
+        members:
+          type: array
+          items: { $ref: "#/components/schemas/Member" }
     AuthConfig:
       type: object
       required: [issuer, client_id, audience, scopes, authorization_endpoint, token_endpoint]

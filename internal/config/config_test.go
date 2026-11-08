@@ -20,7 +20,7 @@ func clearEnv(t *testing.T) {
 		"OIDC_SCOPES", "OIDC_GROUPS_CLAIM", "CORS_ALLOWED_ORIGINS",
 		"DATABASE_URL", "PROXY_AUTH_HEADER", "LDAP_URL", "LDAP_STARTTLS", "LDAP_TLS_INSECURE_SKIP_VERIFY", "LDAP_CA_CERT_FILE", "LDAP_BIND_DN",
 		"LDAP_BIND_PASSWORD", "LDAP_BASE_DN", "LDAP_USER_FILTER", "LDAP_ID_ATTR",
-		"LDAP_USERNAME_ATTR", "LDAP_SYNC_INTERVAL",
+		"LDAP_USERNAME_ATTR", "LDAP_SYNC_INTERVAL", "ADMIN_GROUP",
 	} {
 		t.Setenv(k, "")
 		os.Unsetenv(k)
@@ -55,6 +55,9 @@ func TestLoad_Defaults(t *testing.T) {
 	}
 	if !slices.Equal(cfg.OIDC.Scopes, []string{"openid", "profile", "email"}) || cfg.OIDC.GroupsClaim != "groups" {
 		t.Errorf("oidc defaults: %+v", cfg.OIDC)
+	}
+	if cfg.Authz.AdminGroup != "" {
+		t.Errorf("admin group should default to empty, got %q", cfg.Authz.AdminGroup)
 	}
 	if len(cfg.CORS.AllowedOrigins) != 0 {
 		t.Errorf("cors: %v", cfg.CORS.AllowedOrigins)

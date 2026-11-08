@@ -181,19 +181,36 @@ func (d *Directory) toUser(e *goldap.Entry) (domain.User, error) {
 		Username: e.GetAttributeValue(d.opts.UsernameAttr),
 		Email:    e.GetAttributeValue(d.opts.EmailAttr),
 		Name:     e.GetAttributeValue(d.opts.NameAttr),
-		Groups:   []string{},
+		Groups:   []domain.Group{},
 	}
 	if u.ID == "" || u.Username == "" {
 		return domain.User{}, fmt.Errorf("ldap: entry %q lacks %s or %s", e.DN, d.opts.IDAttr, d.opts.UsernameAttr)
 	}
+	seen := map[string]bool{}
 	for _, g := range e.GetAttributeValues(d.opts.GroupsAttr) {
-		cn, err := dn.FirstCN(g)
-		if err != nil {
-			continue // not a DN with a CN; ignore
+		group, ok := toGroup(g)
+		if !ok || seen[group.ID] {
+			continue
 		}
-		u.Groups = append(u.Groups, cn)
+		seen[group.ID] = true
+		u.Groups = append(u.Groups, group)
 	}
 	return u, nil
+}
+
+// toGroup turns a group DN (a memberOf value) into a Group keyed by its
+// canonical DN and named by its CN. Values that are not a DN with a CN are
+// rejected.
+func toGroup(groupDN string) (domain.Group, bool) {
+	name, err := dn.FirstCN(groupDN)
+	if err != nil {
+		return domain.Group{}, false
+	}
+	id, err := dn.Normalize(groupDN)
+	if err != nil {
+		return domain.Group{}, false
+	}
+	return domain.Group{ID: id, Name: name}, true
 }
 
 func hostOf(rawURL string) string {

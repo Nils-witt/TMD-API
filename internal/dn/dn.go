@@ -32,3 +32,17 @@ func FirstCN(s string) (string, error) {
 	}
 	return "", ErrNoCN
 }
+
+// Normalize returns the canonical form of an RFC 4514 distinguished name:
+// re-encoded without insignificant whitespace and lowercased, so that DNs that
+// differ only in formatting or case compare equal.
+func Normalize(s string) (string, error) {
+	if strings.TrimSpace(s) == "" {
+		return "", errors.New("empty DN")
+	}
+	parsed, err := goldap.ParseDN(s)
+	if err != nil {
+		return "", fmt.Errorf("parsing DN: %w", err)
+	}
+	return strings.ToLower(parsed.String()), nil
+}

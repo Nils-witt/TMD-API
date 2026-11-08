@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
 )
@@ -51,16 +50,12 @@ func (s *AuthService) AuthenticateUsername(ctx context.Context, username string)
 	if err != nil {
 		return domain.Principal{}, err
 	}
-	groups := slices.Clone(u.Groups)
-	if groups == nil {
-		groups = []string{}
-	}
 	return domain.Principal{
 		Subject:  u.ID,
 		Username: u.Username,
 		Email:    u.Email,
 		Name:     u.Name,
-		Groups:   groups,
+		Groups:   u.GroupNames(),
 	}, nil
 }
 

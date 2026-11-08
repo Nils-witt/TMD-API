@@ -12,7 +12,7 @@ import (
 
 func TestUserSyncOnce(t *testing.T) {
 	t.Parallel()
-	renamed := domain.User{ID: "uuid-a", Username: "alice2", Groups: []string{"g"}}
+	renamed := domain.User{ID: "uuid-a", Username: "alice2", Groups: []domain.Group{{ID: "cn=g", Name: "g"}}}
 	gone := domain.User{ID: "uuid-b", Username: "bob"}
 	back := domain.User{ID: "uuid-c", Username: "carol", Disabled: true}
 	flaky := domain.User{ID: "uuid-d", Username: "dave"}

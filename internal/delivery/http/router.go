@@ -23,9 +23,14 @@ type Deps struct {
 	// set by the reverse proxy. Empty disables proxy authentication.
 	ProxyAuthHeader string
 	Identity        *usecase.IdentityService
-	AuthConfig      handler.AuthConfig
-	Docs            *docs.Handler
-	AllowedOrigins  []string
+	Groups          *usecase.GroupService
+	Users           *usecase.UserService
+	// AdminGroup is required for the directory endpoints (/api/v1/users,
+	// /api/v1/groups). Empty denies them to everyone.
+	AdminGroup     string
+	AuthConfig     handler.AuthConfig
+	Docs           *docs.Handler
+	AllowedOrigins []string
 }
 
 // NewRouter builds the gin engine with all routes:
@@ -40,6 +45,10 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 		return nil, fmt.Errorf("setting trusted proxies: %w", err)
 	}
 	r.HandleMethodNotAllowed = true
+	// Match routes on the escaped path so that path parameters may contain
+	// encoded slashes (group DNs); parameter values are still unescaped.
+	r.UseRawPath = true
+	r.UnescapePathValues = true
 
 	r.Use(middleware.RequestID(), middleware.Recovery(d.Logger), middleware.Logger(d.Logger))
 	if len(d.AllowedOrigins) > 0 {
@@ -53,6 +62,14 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1 := api.Group("/v1", authn)
 	v1.GET("/whoami", handler.NewWhoAmIHandler(d.Identity).Get)
 
+	admin := v1.Group("", requireAdmin(d.AdminGroup))
+	usersH := handler.NewUsersHandler(d.Users)
+	admin.GET("/users", usersH.List)
+	admin.GET("/users/:id", usersH.Get)
+	groupsH := handler.NewGroupsHandler(d.Groups)
+	admin.GET("/groups", groupsH.List)
+	admin.GET("/groups/:id/members", groupsH.Members)
+
 	authH := handler.NewAuthHandler(d.AuthConfig)
 	auth := r.Group("/auth")
 	auth.GET("/config", authH.Config)
@@ -65,4 +82,13 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	r.NoMethod(func(c *gin.Context) { problem.Write(c, http.StatusMethodNotAllowed, "") })
 
 	return r, nil
+}
+
+// requireAdmin restricts a route group to members of adminGroup, or denies it
+// entirely when no admin group is configured.
+func requireAdmin(adminGroup string) gin.HandlerFunc {
+	if adminGroup == "" {
+		return middleware.DenyAll("no admin group configured")
+	}
+	return middleware.RequireGroup(adminGroup)
 }

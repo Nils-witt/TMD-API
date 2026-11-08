@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
@@ -14,9 +15,9 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
 )
 
-// newRepo starts a throwaway PostgreSQL container. The test is skipped with
-// -short and when no Docker daemon is available.
-func newRepo(t *testing.T) *postgres.UserRepository {
+// newPool starts a throwaway, migrated PostgreSQL container. The test is
+// skipped with -short and when no Docker daemon is available.
+func newPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("skipping PostgreSQL container test in -short mode")
@@ -64,19 +65,24 @@ func newRepo(t *testing.T) *postgres.UserRepository {
 	if err := postgres.Migrate(ctx, pool); err != nil {
 		t.Fatal(err)
 	}
-	return postgres.NewUserRepository(pool)
+	return pool
 }
 
 func TestUserRepository(t *testing.T) {
 	t.Parallel()
-	repo := newRepo(t)
+	repo := postgres.NewUserRepository(newPool(t))
 	ctx := t.Context()
 
 	if _, err := repo.GetByUsername(ctx, "alice"); !errors.Is(err, domain.ErrUserNotFound) {
 		t.Fatalf("empty DB: %v", err)
 	}
+	if _, err := repo.GetByID(ctx, "a"); !errors.Is(err, domain.ErrUserNotFound) {
+		t.Fatalf("empty DB by ID: %v", err)
+	}
 
-	alice := domain.User{ID: "a", Username: "alice", Email: "a@x", Name: "Alice", Groups: []string{"admins"}}
+	admins := domain.Group{ID: "cn=admins,ou=groups", Name: "admins"}
+	ops := domain.Group{ID: "cn=ops,ou=groups", Name: "ops"}
+	alice := domain.User{ID: "a", Username: "alice", Email: "a@x", Name: "Alice", Groups: []domain.Group{ops, admins, ops}}
 	if err := repo.Upsert(ctx, alice); err != nil {
 		t.Fatal(err)
 	}
@@ -84,14 +90,29 @@ func TestUserRepository(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ID != "a" || got.Email != "a@x" || got.Name != "Alice" || !slices.Equal(got.Groups, []string{"admins"}) || got.Disabled {
+	if got.ID != "a" || got.Email != "a@x" || got.Name != "Alice" || !slices.Equal(got.Groups, []domain.Group{admins, ops}) || got.Disabled {
 		t.Errorf("got %+v", got)
+	}
+	if byID, err := repo.GetByID(ctx, "a"); err != nil || byID.Username != "alice" || !slices.Equal(byID.Groups, got.Groups) {
+		t.Errorf("GetByID = %+v, %v", byID, err)
 	}
 	if err := repo.Upsert(ctx, domain.User{ID: "upper", Username: "Bob"}); err == nil {
 		t.Error("DB must reject non-lowercase usernames")
 	}
 
-	// Update in place (nil groups are stored as empty).
+	// A second member of admins; a renamed group keeps its ID.
+	renamedAdmins := domain.Group{ID: admins.ID, Name: "Administrators"}
+	if err := repo.Upsert(ctx, domain.User{ID: "c", Username: "carol", Groups: []domain.Group{renamedAdmins}}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := repo.GetByUsername(ctx, "alice"); !slices.Equal(got.Groups, []domain.Group{renamedAdmins, ops}) {
+		t.Errorf("after group rename: %+v", got.Groups)
+	}
+	if err := repo.Upsert(ctx, domain.User{ID: "upper-group", Username: "dave", Groups: []domain.Group{{ID: "CN=X", Name: "X"}}}); err == nil {
+		t.Error("DB must reject non-lowercase group IDs")
+	}
+
+	// Update in place (nil groups are stored as empty) and leave groups.
 	alice.Email, alice.Groups = "new@x", nil
 	if err := repo.Upsert(ctx, alice); err != nil {
 		t.Fatal(err)
@@ -129,7 +150,9 @@ func TestUserRepository(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(users) != 2 || users[0].ID != "a" || users[0].Username != "" || users[1].ID != "b" {
+	// Ordered by username; "a" lost its username in the takeover and comes last.
+	if len(users) != 3 || users[0].ID != "b" || users[1].ID != "c" || users[2].ID != "a" || users[2].Username != "" ||
+		!slices.Equal(users[1].Groups, []domain.Group{renamedAdmins}) {
 		t.Errorf("list: %+v", users)
 	}
 }

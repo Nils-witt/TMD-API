@@ -19,9 +19,12 @@ type TokenVerifier interface {
 // Lookups of unknown users must return an error wrapping domain.ErrUserNotFound.
 type UserRepository interface {
 	GetByUsername(ctx context.Context, username string) (domain.User, error)
+	GetByID(ctx context.Context, id string) (domain.User, error)
 	// Upsert inserts or updates u by ID and clears Disabled. A username held by
 	// another user is moved to u.
 	Upsert(ctx context.Context, u domain.User) error
+	// List returns all users ordered by username (users without a username
+	// last).
 	List(ctx context.Context) ([]domain.User, error)
 	SetDisabled(ctx context.Context, id string, disabled bool) error
 }
@@ -31,4 +34,18 @@ type UserRepository interface {
 type UserDirectory interface {
 	FindByUsername(ctx context.Context, username string) (domain.User, error)
 	FindByID(ctx context.Context, id string) (domain.User, error)
+}
+
+// GroupRepository reads persisted groups and their memberships.
+// Lookups of unknown groups must return an error wrapping
+// domain.ErrGroupNotFound.
+type GroupRepository interface {
+	// List returns all groups with at least one member, ordered by name.
+	List(ctx context.Context) ([]domain.Group, error)
+	// Get returns the group with the canonical id.
+	Get(ctx context.Context, id string) (domain.Group, error)
+	// Members returns the users (enabled and disabled) in the group with the
+	// canonical id, ordered by username. Their Groups field is not populated.
+	// An unknown group yields an empty list.
+	Members(ctx context.Context, id string) ([]domain.User, error)
 }

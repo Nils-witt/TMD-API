@@ -47,6 +47,19 @@ func (r *fakeRepo) GetByUsername(_ context.Context, username string) (domain.Use
 	return domain.User{}, fmt.Errorf("%w: %s", domain.ErrUserNotFound, username)
 }
 
+func (r *fakeRepo) GetByID(_ context.Context, id string) (domain.User, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.err != nil {
+		return domain.User{}, r.err
+	}
+	u, ok := r.byID[id]
+	if !ok {
+		return domain.User{}, fmt.Errorf("%w: id %s", domain.ErrUserNotFound, id)
+	}
+	return u, nil
+}
+
 func (r *fakeRepo) Upsert(_ context.Context, u domain.User) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

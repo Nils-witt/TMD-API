@@ -88,6 +88,10 @@ func run() error {
 	}
 	go usecase.NewUserSync(users, directory, cfg.LDAP.SyncInterval, log).Run(ctx)
 
+	if cfg.Authz.AdminGroup == "" {
+		log.Warn("ADMIN_GROUP is not set: /api/v1/users and /api/v1/groups deny all requests")
+	}
+
 	docsHandler, err := docs.New(docs.Options{
 		AuthorizationURL: ep.AuthorizationEndpoint,
 		TokenURL:         ep.TokenEndpoint,
@@ -104,6 +108,9 @@ func run() error {
 		Auth:            usecase.NewAuthService(verifier, users, directory),
 		ProxyAuthHeader: cfg.ProxyAuth.Header,
 		Identity:        usecase.NewIdentityService(),
+		Groups:          usecase.NewGroupService(postgres.NewGroupRepository(pool)),
+		Users:           usecase.NewUserService(users),
+		AdminGroup:      cfg.Authz.AdminGroup,
 		AuthConfig: handler.AuthConfig{
 			Issuer:                ep.Issuer,
 			ClientID:              cfg.OIDC.ClientID,

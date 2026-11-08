@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	goldap "github.com/go-ldap/ldap/v3"
+
+	"github.com/nils-witt/universal-go-api/internal/domain"
 )
 
 func TestToUser(t *testing.T) {
@@ -21,6 +23,7 @@ func TestToUser(t *testing.T) {
 		"memberOf": {
 			"cn=admins,ou=groups,dc=ldap,dc=goauthentik,dc=io",
 			"cn=Team\\, Ops,ou=groups,dc=ldap,dc=goauthentik,dc=io",
+			"CN=Admins, OU=Groups, DC=ldap, DC=goauthentik, DC=io", // duplicate of admins
 			"not a dn",
 		},
 	})
@@ -31,8 +34,12 @@ func TestToUser(t *testing.T) {
 	if u.ID != "0b2c-uuid" || u.Username != "alice" || u.Email != "alice@example.com" || u.Name != "Alice A." {
 		t.Errorf("user: %+v", u)
 	}
-	if !slices.Equal(u.Groups, []string{"admins", "Team, Ops"}) {
-		t.Errorf("groups: %q", u.Groups)
+	wantGroups := []domain.Group{
+		{ID: "cn=admins,ou=groups,dc=ldap,dc=goauthentik,dc=io", Name: "admins"},
+		{ID: `cn=team\, ops,ou=groups,dc=ldap,dc=goauthentik,dc=io`, Name: "Team, Ops"},
+	}
+	if !slices.Equal(u.Groups, wantGroups) {
+		t.Errorf("groups: %+v", u.Groups)
 	}
 
 	if _, err := d.toUser(goldap.NewEntry("cn=x", map[string][]string{"cn": {"x"}})); err == nil {

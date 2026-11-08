@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
@@ -11,7 +12,7 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
-var alice = domain.User{ID: "uuid-a", Username: "alice", Email: "a@example.com", Name: "Alice", Groups: []string{"admins"}}
+var alice = domain.User{ID: "uuid-a", Username: "alice", Email: "a@example.com", Name: "Alice", Groups: []domain.Group{{ID: "cn=admins", Name: "admins"}}}
 
 func TestAuthenticateUsername(t *testing.T) {
 	t.Parallel()
@@ -53,7 +54,7 @@ func TestAuthenticateUsername(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if p.Subject != "uuid-a" || p.Username != "alice" || p.Email != "a@example.com" || len(p.Groups) != 1 {
+			if p.Subject != "uuid-a" || p.Username != "alice" || p.Email != "a@example.com" || !slices.Equal(p.Groups, []string{"admins"}) {
 				t.Errorf("principal %+v", p)
 			}
 			if got := tc.repo.upserts > 0; got != tc.wantInsert {
@@ -65,7 +66,7 @@ func TestAuthenticateUsername(t *testing.T) {
 
 func TestUsernamesAreLowercase(t *testing.T) {
 	t.Parallel()
-	mixed := domain.User{ID: "uuid-m", Username: "Alice.Mixed", Groups: []string{"g"}}
+	mixed := domain.User{ID: "uuid-m", Username: "Alice.Mixed", Groups: []domain.Group{{ID: "cn=g", Name: "g"}}}
 
 	t.Run("first login stores lowercase, any case matches", func(t *testing.T) {
 		t.Parallel()

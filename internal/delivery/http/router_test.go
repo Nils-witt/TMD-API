@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -29,8 +31,8 @@ const (
 
 // directoryUsers are the users known to the fake LDAP directory.
 var directoryUsers = []domain.User{
-	{ID: "uuid-jdoe", Username: "jdoe", Email: "jdoe@example.com", Groups: []string{"users"}},
-	{ID: "uuid-svc", Username: "svc-backup", Name: "Backup service", Groups: []string{"services", "backup"}},
+	{ID: "uuid-jdoe", Username: "jdoe", Email: "jdoe@example.com", Groups: []domain.Group{{ID: "cn=users,ou=groups", Name: "users"}}},
+	{ID: "uuid-svc", Username: "svc-backup", Name: "Backup service", Groups: []domain.Group{{ID: "cn=services,ou=groups", Name: "services"}, {ID: "cn=backup,ou=groups", Name: "backup"}}},
 }
 
 type memDir struct{}
@@ -78,16 +80,80 @@ func (r *memRepo) Upsert(_ context.Context, u domain.User) error {
 	return nil
 }
 
-func (r *memRepo) List(context.Context) ([]domain.User, error) { return nil, nil }
+func (r *memRepo) GetByID(_ context.Context, id string) (domain.User, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	u, ok := r.users[id]
+	if !ok {
+		return domain.User{}, domain.ErrUserNotFound
+	}
+	return u, nil
+}
+
+func (r *memRepo) List(context.Context) ([]domain.User, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	users := slices.Collect(maps.Values(r.users))
+	slices.SortFunc(users, func(a, b domain.User) int { return strings.Compare(a.Username, b.Username) })
+	return users, nil
+}
 
 func (r *memRepo) SetDisabled(context.Context, string, bool) error { return nil }
+
+// memGroups derives groups and memberships from the users stored in a memRepo.
+type memGroups struct{ users *memRepo }
+
+func (g memGroups) List(context.Context) ([]domain.Group, error) {
+	g.users.mu.Lock()
+	defer g.users.mu.Unlock()
+	byID := map[string]domain.Group{}
+	for _, u := range g.users.users {
+		for _, gr := range u.Groups {
+			byID[gr.ID] = gr
+		}
+	}
+	groups := slices.Collect(maps.Values(byID))
+	slices.SortFunc(groups, func(a, b domain.Group) int { return strings.Compare(a.Name, b.Name) })
+	return groups, nil
+}
+
+func (g memGroups) Get(ctx context.Context, id string) (domain.Group, error) {
+	groups, _ := g.List(ctx)
+	for _, gr := range groups {
+		if gr.ID == id {
+			return gr, nil
+		}
+	}
+	return domain.Group{}, domain.ErrGroupNotFound
+}
+
+func (g memGroups) Members(_ context.Context, id string) ([]domain.User, error) {
+	g.users.mu.Lock()
+	defer g.users.mu.Unlock()
+	var members []domain.User
+	for _, u := range g.users.users {
+		if slices.ContainsFunc(u.Groups, func(gr domain.Group) bool { return gr.ID == id }) {
+			members = append(members, u)
+		}
+	}
+	return members, nil
+}
 
 type testEnv struct {
 	router   *gin.Engine
 	provider *oidctest.Provider
 }
 
+// adminGroup is the ADMIN_GROUP of the test router; the default test token
+// (jdoe) is a member, svc-backup is not.
+const adminGroup = "admins"
+
 func newEnv(t *testing.T) testEnv {
+	t.Helper()
+	return newEnvWithAdminGroup(t, adminGroup)
+}
+
+func newEnvWithAdminGroup(t *testing.T, admin string) testEnv {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	p := oidctest.New(t, clientID)
@@ -104,11 +170,15 @@ func newEnv(t *testing.T) testEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	users := newMemRepo()
 	r, err := httpdelivery.NewRouter(httpdelivery.Deps{
 		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Auth:            usecase.NewAuthService(v, newMemRepo(), memDir{}),
+		Auth:            usecase.NewAuthService(v, users, memDir{}),
 		ProxyAuthHeader: proxyHeader,
 		Identity:        usecase.NewIdentityService(),
+		Groups:          usecase.NewGroupService(memGroups{users: users}),
+		Users:           usecase.NewUserService(users),
+		AdminGroup:      admin,
 		AuthConfig: handler.AuthConfig{
 			Issuer: ep.Issuer, ClientID: clientID, Audience: clientID,
 			Scopes:                []string{"openid", "profile", "email"},
@@ -242,6 +312,117 @@ func TestBearerUserMustExistInLDAP(t *testing.T) {
 	rec := env.get("/api/v1/whoami", env.provider.Token(t, claims))
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d; body %s", rec.Code, rec.Body)
+	}
+}
+
+func TestGroups(t *testing.T) {
+	t.Parallel()
+	env := newEnv(t)
+	token := env.provider.Token(t, env.provider.Claims())
+	// Import svc-backup (groups services and backup) via its certificate.
+	if rec := env.get("/api/v1/whoami", "", proxyHeader, "CN=svc-backup"); rec.Code != http.StatusOK {
+		t.Fatalf("import svc-backup: %d %s", rec.Code, rec.Body)
+	}
+
+	tests := []struct {
+		name     string
+		path     string
+		token    string
+		status   int
+		contains string
+	}{
+		{"list unauthenticated", "/api/v1/groups", "", 401, ""},
+		{
+			"list", "/api/v1/groups", token, 200,
+			`{"groups":[{"id":"cn=backup,ou=groups","name":"backup"},{"id":"cn=services,ou=groups","name":"services"},{"id":"cn=users,ou=groups","name":"users"}]}`,
+		},
+		{"members unauthenticated", "/api/v1/groups/cn=users,ou=groups/members", "", 401, ""},
+		{
+			"members", "/api/v1/groups/cn=users,ou=groups/members", token, 200,
+			`{"group":{"id":"cn=users,ou=groups","name":"users"},"members":[{"id":"uuid-jdoe","username":"jdoe","email":"jdoe@example.com","disabled":false}]}`,
+		},
+		{"members url-encoded, any case", "/api/v1/groups/CN%3DBackup%2C%20OU%3Dgroups/members", token, 200, `"username":"svc-backup"`},
+		{"members unknown group", "/api/v1/groups/cn=nope/members", token, 404, `group not found`},
+		{"members invalid DN", "/api/v1/groups/not%20a%20dn/members", token, 404, `group not found`},
+		{"members encoded slash", "/api/v1/groups/cn=a%2Fb/members", token, 404, `group not found`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rec := env.get(tc.path, tc.token)
+			if rec.Code != tc.status {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, tc.status, rec.Body)
+			}
+			if !strings.Contains(rec.Body.String(), tc.contains) {
+				t.Errorf("body does not contain %q:\n%s", tc.contains, rec.Body)
+			}
+		})
+	}
+}
+
+func TestUsers(t *testing.T) {
+	t.Parallel()
+	env := newEnv(t)
+	token := env.provider.Token(t, env.provider.Claims())
+	if rec := env.get("/api/v1/whoami", "", proxyHeader, "CN=svc-backup"); rec.Code != http.StatusOK {
+		t.Fatalf("import svc-backup: %d %s", rec.Code, rec.Body)
+	}
+
+	tests := []struct {
+		name     string
+		path     string
+		token    string
+		status   int
+		contains string
+	}{
+		{"list unauthenticated", "/api/v1/users", "", 401, ""},
+		{"list", "/api/v1/users", token, 200, `{"users":[{"id":"uuid-jdoe","username":"jdoe","email":"jdoe@example.com","disabled":false,"groups":[{"id":"cn=users,ou=groups","name":"users"}]},{"id":"uuid-svc","username":"svc-backup",`},
+		{"get", "/api/v1/users/uuid-svc", token, 200, `{"id":"uuid-svc","username":"svc-backup","name":"Backup service","disabled":false,"groups":[{"id":"cn=services,ou=groups","name":"services"},{"id":"cn=backup,ou=groups","name":"backup"}]}`},
+		{"get unknown", "/api/v1/users/nope", token, 404, `user not found`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rec := env.get(tc.path, tc.token)
+			if rec.Code != tc.status {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, tc.status, rec.Body)
+			}
+			if !strings.Contains(rec.Body.String(), tc.contains) {
+				t.Errorf("body does not contain %q:\n%s", tc.contains, rec.Body)
+			}
+		})
+	}
+}
+
+func TestDirectoryAccessControl(t *testing.T) {
+	t.Parallel()
+	paths := []string{"/api/v1/users", "/api/v1/users/uuid-jdoe", "/api/v1/groups", "/api/v1/groups/cn=users,ou=groups/members"}
+
+	env := newEnv(t)
+	for _, path := range paths {
+		// svc-backup (groups services, backup) is authenticated but no admin.
+		rec := env.get(path, "", proxyHeader, "CN=svc-backup")
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "missing required group") {
+			t.Errorf("non-admin %s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+
+	// Without ADMIN_GROUP the endpoints are closed even to admins.
+	closed := newEnvWithAdminGroup(t, "")
+	token := closed.provider.Token(t, closed.provider.Claims())
+	for _, path := range paths {
+		rec := closed.get(path, token)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "no admin group configured") {
+			t.Errorf("no admin group %s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	// Authentication still runs first.
+	if rec := closed.get("/api/v1/users", ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("unauthenticated with no admin group: %d", rec.Code)
+	}
+	// Other endpoints are unaffected.
+	if rec := closed.get("/api/v1/whoami", token); rec.Code != http.StatusOK {
+		t.Errorf("whoami with no admin group: %d", rec.Code)
 	}
 }
 

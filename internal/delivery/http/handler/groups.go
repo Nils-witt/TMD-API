@@ -1,0 +1,93 @@
+package handler
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/nils-witt/universal-go-api/internal/delivery/http/problem"
+	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/usecase"
+)
+
+// GroupResponse is the JSON representation of a group.
+type GroupResponse struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// MemberResponse is the JSON representation of a group member.
+type MemberResponse struct {
+	ID       string `json:"id"`
+	Username string `json:"username,omitempty"`
+	Email    string `json:"email,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Disabled bool   `json:"disabled"`
+}
+
+// GroupListResponse is returned by GET /api/v1/groups.
+type GroupListResponse struct {
+	Groups []GroupResponse `json:"groups"`
+}
+
+// GroupMembersResponse is returned by GET /api/v1/groups/{id}/members.
+type GroupMembersResponse struct {
+	Group   GroupResponse    `json:"group"`
+	Members []MemberResponse `json:"members"`
+}
+
+// GroupsHandler serves the /api/v1/groups routes.
+type GroupsHandler struct {
+	groups *usecase.GroupService
+}
+
+// NewGroupsHandler creates a GroupsHandler.
+func NewGroupsHandler(groups *usecase.GroupService) *GroupsHandler {
+	return &GroupsHandler{groups: groups}
+}
+
+// List returns all groups with at least one member.
+func (h *GroupsHandler) List(c *gin.Context) {
+	groups, err := h.groups.List(c.Request.Context())
+	if err != nil {
+		internalError(c, err)
+		return
+	}
+	resp := GroupListResponse{Groups: make([]GroupResponse, 0, len(groups))}
+	for _, g := range groups {
+		resp.Groups = append(resp.Groups, toGroupResponse(g))
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+// Members returns the group identified by the (URL-encoded) DN in the id path
+// parameter together with its members.
+func (h *GroupsHandler) Members(c *gin.Context) {
+	g, members, err := h.groups.Members(c.Request.Context(), c.Param("id"))
+	if errors.Is(err, domain.ErrGroupNotFound) {
+		problem.Write(c, http.StatusNotFound, "group not found")
+		return
+	}
+	if err != nil {
+		internalError(c, err)
+		return
+	}
+	resp := GroupMembersResponse{Group: toGroupResponse(g), Members: make([]MemberResponse, 0, len(members))}
+	for _, u := range members {
+		resp.Members = append(resp.Members, MemberResponse{
+			ID: u.ID, Username: u.Username, Email: u.Email, Name: u.Name, Disabled: u.Disabled,
+		})
+	}
+	c.JSON(http.StatusOK, resp)
+}
+
+func toGroupResponse(g domain.Group) GroupResponse {
+	return GroupResponse{ID: g.ID, Name: g.Name}
+}
+
+func internalError(c *gin.Context, err error) {
+	slog.ErrorContext(c.Request.Context(), "request failed", "path", c.FullPath(), "error", err)
+	problem.Write(c, http.StatusInternalServerError, "")
+}

@@ -129,3 +129,11 @@ func bearerToken(header string) (string, bool) {
 	token = strings.TrimSpace(token)
 	return token, token != ""
 }
+
+// DenyAll rejects every request with 403. It stands in for RequireGroup on
+// routes whose required group is not configured, so they fail closed.
+func DenyAll(detail string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		problem.Write(c, http.StatusForbidden, detail)
+	}
+}
