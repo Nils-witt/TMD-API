@@ -90,6 +90,8 @@ func run() error {
 
 	if cfg.Authz.AdminGroup == "" {
 		log.Warn("ADMIN_GROUP is not set: /api/v1/users and /api/v1/groups deny all requests")
+	} else {
+		log.Info("directory endpoints require admin group", "admin_group", cfg.Authz.AdminGroup)
 	}
 
 	docsHandler, err := docs.New(docs.Options{
