@@ -1,0 +1,96 @@
+package usecase
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+
+	"github.com/nils-witt/universal-go-api/internal/domain"
+)
+
+// AuthService authenticates callers and makes sure every authenticated caller
+// is a known (LDAP-backed) user. Unknown users are looked up in the directory
+// on their first login.
+type AuthService struct {
+	verifier TokenVerifier
+	users    UserRepository
+	dir      UserDirectory
+}
+
+// NewAuthService creates an AuthService.
+func NewAuthService(verifier TokenVerifier, users UserRepository, dir UserDirectory) *AuthService {
+	return &AuthService{verifier: verifier, users: users, dir: dir}
+}
+
+// AuthenticateBearer verifies an access token and requires its
+// preferred_username to be a known, enabled user. The returned principal is
+// derived from the token.
+func (s *AuthService) AuthenticateBearer(ctx context.Context, rawToken string) (domain.Principal, error) {
+	p, err := s.verifier.Verify(ctx, rawToken)
+	if err != nil {
+		return domain.Principal{}, err
+	}
+	if p.Username == "" {
+		return domain.Principal{}, fmt.Errorf("%w: token has no preferred_username", domain.ErrUnauthenticated)
+	}
+	if _, err := s.ensureUser(ctx, p.Username); err != nil {
+		return domain.Principal{}, err
+	}
+	return p, nil
+}
+
+// AuthenticateUsername authenticates a caller identified by a trusted proxy
+// (client certificate CN). The returned principal is built from the stored
+// user.
+func (s *AuthService) AuthenticateUsername(ctx context.Context, username string) (domain.Principal, error) {
+	if username == "" {
+		return domain.Principal{}, fmt.Errorf("%w: empty username", domain.ErrUnauthenticated)
+	}
+	u, err := s.ensureUser(ctx, username)
+	if err != nil {
+		return domain.Principal{}, err
+	}
+	groups := slices.Clone(u.Groups)
+	if groups == nil {
+		groups = []string{}
+	}
+	return domain.Principal{
+		Subject:  u.ID,
+		Username: u.Username,
+		Email:    u.Email,
+		Name:     u.Name,
+		Groups:   groups,
+	}, nil
+}
+
+// ensureUser returns the enabled local user with username, importing it from
+// the directory on first login. Usernames are matched case-insensitively.
+// Unknown or disabled users yield an error wrapping domain.ErrUnauthenticated;
+// infrastructure errors are returned wrapped.
+func (s *AuthService) ensureUser(ctx context.Context, username string) (domain.User, error) {
+	username = domain.NormalizeUsername(username)
+	u, err := s.users.GetByUsername(ctx, username)
+	switch {
+	case err == nil:
+		if u.Disabled {
+			return domain.User{}, fmt.Errorf("%w: user %q is disabled", domain.ErrUnauthenticated, username)
+		}
+		return u, nil
+	case !errors.Is(err, domain.ErrUserNotFound):
+		return domain.User{}, fmt.Errorf("loading user %q: %w", username, err)
+	}
+
+	u, err = s.dir.FindByUsername(ctx, username)
+	if err != nil {
+		if errors.Is(err, domain.ErrUserNotFound) {
+			return domain.User{}, fmt.Errorf("%w: user %q not in directory", domain.ErrUnauthenticated, username)
+		}
+		return domain.User{}, fmt.Errorf("directory lookup of %q: %w", username, err)
+	}
+	u.Username = domain.NormalizeUsername(u.Username)
+	if err := s.users.Upsert(ctx, u); err != nil {
+		return domain.User{}, fmt.Errorf("storing user %q: %w", username, err)
+	}
+	return u, nil
+}

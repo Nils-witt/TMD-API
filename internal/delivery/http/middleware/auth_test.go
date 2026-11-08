@@ -3,6 +3,7 @@ package middleware_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,21 +16,36 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/domain"
 )
 
+const proxyHeader = "X-SSL-Client-DN"
+
 type fakeVerifier struct {
 	principal domain.Principal
 	err       error
 	gotToken  string
+
+	userPrincipal domain.Principal
+	userErr       error
+	gotUsername   string
 }
 
-func (f *fakeVerifier) Verify(_ context.Context, raw string) (domain.Principal, error) {
+func (f *fakeVerifier) AuthenticateBearer(_ context.Context, raw string) (domain.Principal, error) {
 	f.gotToken = raw
 	return f.principal, f.err
 }
 
+func (f *fakeVerifier) AuthenticateUsername(_ context.Context, username string) (domain.Principal, error) {
+	f.gotUsername = username
+	return f.userPrincipal, f.userErr
+}
+
 func newEngine(v *fakeVerifier, extra ...gin.HandlerFunc) *gin.Engine {
+	return newEngineWithHeader(v, proxyHeader, extra...)
+}
+
+func newEngineWithHeader(v *fakeVerifier, header string, extra ...gin.HandlerFunc) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	handlers := append([]gin.HandlerFunc{middleware.Authenticate(v)}, extra...)
+	handlers := append([]gin.HandlerFunc{middleware.Authenticate(v, header)}, extra...)
 	handlers = append(handlers, func(c *gin.Context) {
 		p, _ := middleware.PrincipalFrom(c)
 		c.String(http.StatusOK, p.Subject)
@@ -39,9 +55,16 @@ func newEngine(v *fakeVerifier, extra ...gin.HandlerFunc) *gin.Engine {
 }
 
 func do(r http.Handler, authz string) *httptest.ResponseRecorder {
+	return doDN(r, authz, "")
+}
+
+func doDN(r http.Handler, authz, subjectDN string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	if authz != "" {
 		req.Header.Set("Authorization", authz)
+	}
+	if subjectDN != "" {
+		req.Header.Set(proxyHeader, subjectDN)
 	}
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -82,6 +105,62 @@ func TestAuthenticate_ValidToken(t *testing.T) {
 	if v.gotToken != "tok123" {
 		t.Errorf("verifier got token %q", v.gotToken)
 	}
+}
+
+func TestAuthenticate_BackendFailure(t *testing.T) {
+	t.Parallel()
+	v := &fakeVerifier{err: errors.New("db down")}
+	assertProblem(t, do(newEngine(v), "Bearer abc"), http.StatusServiceUnavailable)
+
+	v = &fakeVerifier{userErr: errors.New("ldap down")}
+	assertProblem(t, doDN(newEngine(v), "", "CN=alice"), http.StatusServiceUnavailable)
+}
+
+func TestAuthenticate_ProxyHeader(t *testing.T) {
+	t.Parallel()
+	v := &fakeVerifier{
+		principal:     domain.Principal{Subject: "bearer"},
+		userPrincipal: domain.Principal{Subject: "proxy"},
+	}
+	rec := doDN(newEngine(v), "Bearer tok", "CN=alice,O=Example,C=DE")
+	if rec.Code != http.StatusOK || rec.Body.String() != "proxy" {
+		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
+	}
+	if v.gotUsername != "alice" || v.gotToken != "" {
+		t.Errorf("username %q, token %q", v.gotUsername, v.gotToken)
+	}
+}
+
+func TestAuthenticate_ProxyHeaderNoFallback(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		dn      string
+		userErr error
+	}{
+		"unknown user": {"CN=mallory", fmt.Errorf("%w: unknown", domain.ErrUnauthenticated)},
+		"malformed DN": {"not a dn", nil},
+		"no CN":        {"O=Example,C=DE", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			v := &fakeVerifier{principal: domain.Principal{Subject: "bearer"}, userErr: tc.userErr}
+			assertProblem(t, doDN(newEngine(v), "Bearer valid", tc.dn), http.StatusUnauthorized)
+			if v.gotToken != "" {
+				t.Error("bearer token must not be consulted when the proxy header is present")
+			}
+		})
+	}
+}
+
+func TestAuthenticate_ProxyHeaderDisabled(t *testing.T) {
+	t.Parallel()
+	v := &fakeVerifier{principal: domain.Principal{Subject: "bearer"}}
+	rec := doDN(newEngineWithHeader(v, ""), "Bearer tok", "CN=alice")
+	if rec.Code != http.StatusOK || rec.Body.String() != "bearer" || v.gotUsername != "" {
+		t.Fatalf("got %d %q (username %q)", rec.Code, rec.Body.String(), v.gotUsername)
+	}
+	// Without a bearer token the header alone must not authenticate.
+	assertProblem(t, doDN(newEngineWithHeader(v, ""), "", "CN=alice"), http.StatusUnauthorized)
 }
 
 func TestRequireGroup(t *testing.T) {

@@ -18,7 +18,9 @@ import (
 	httpdelivery "github.com/nils-witt/universal-go-api/internal/delivery/http"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/docs"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/handler"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/ldap"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/oidc"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -56,20 +58,47 @@ func run() error {
 	}
 	ep := verifier.Endpoints()
 
+	pool, err := postgres.Open(ctx, cfg.Database.URL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if err := postgres.Migrate(ctx, pool); err != nil {
+		return err
+	}
+	users := postgres.NewUserRepository(pool)
+
+	directory, err := ldap.New(ldap.Options{
+		URL:          cfg.LDAP.URL,
+		StartTLS:     cfg.LDAP.StartTLS,
+		BindDN:       cfg.LDAP.BindDN,
+		BindPassword: cfg.LDAP.BindPassword,
+		BaseDN:       cfg.LDAP.BaseDN,
+		UserFilter:   cfg.LDAP.UserFilter,
+		IDAttr:       cfg.LDAP.IDAttr,
+		UsernameAttr: cfg.LDAP.UsernameAttr,
+	})
+	if err != nil {
+		return err
+	}
+	go usecase.NewUserSync(users, directory, cfg.LDAP.SyncInterval, log).Run(ctx)
+
 	docsHandler, err := docs.New(docs.Options{
 		AuthorizationURL: ep.AuthorizationEndpoint,
 		TokenURL:         ep.TokenEndpoint,
 		ClientID:         cfg.OIDC.ClientID,
 		Scopes:           cfg.OIDC.Scopes,
+		ProxyAuthHeader:  cfg.ProxyAuth.Header,
 	})
 	if err != nil {
 		return err
 	}
 
 	router, err := httpdelivery.NewRouter(httpdelivery.Deps{
-		Logger:   log,
-		Verifier: verifier,
-		Identity: usecase.NewIdentityService(),
+		Logger:          log,
+		Auth:            usecase.NewAuthService(verifier, users, directory),
+		ProxyAuthHeader: cfg.ProxyAuth.Header,
+		Identity:        usecase.NewIdentityService(),
 		AuthConfig: handler.AuthConfig{
 			Issuer:                ep.Issuer,
 			ClientID:              cfg.OIDC.ClientID,

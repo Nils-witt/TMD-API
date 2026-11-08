@@ -1,6 +1,6 @@
 # Universal Go API
 
-A small Go API built with gin and organized as clean architecture. It accepts OAuth 2.0 access tokens that an [Authentik](https://goauthentik.io) provider issued to a single-page app (SPA).
+A small Go API built with gin and organized as clean architecture. It accepts OAuth 2.0 access tokens that an [Authentik](https://goauthentik.io) provider issued to a single-page app (SPA). It also accepts client certificates verified by an mTLS-terminating reverse proxy. Every caller must exist in an LDAP directory (the Authentik LDAP outpost), and those users are mirrored into PostgreSQL.
 
 | Path | Purpose |
 |---|---|
@@ -19,7 +19,42 @@ The API validates each token locally and never stores tokens or sessions. On sta
 - `aud` contains `OIDC_AUDIENCE` (defaults to `OIDC_CLIENT_ID`),
 - `exp` and `nbf` are valid.
 
-Errors are returned as RFC 9457 `application/problem+json`. A 401 also sets `WWW-Authenticate: Bearer error="invalid_token"`.
+The token's `preferred_username` must also belong to a known, enabled LDAP user (see [Users and LDAP](#users-and-ldap)). Otherwise the request gets 401.
+
+Errors are returned as RFC 9457 `application/problem+json`. A 401 for a bad token also sets `WWW-Authenticate: Bearer error="invalid_token"`. If the database or LDAP cannot be reached, the API answers 503.
+
+### Client certificates via a reverse proxy
+
+When `PROXY_AUTH_HEADER` is set (e.g. `X-SSL-Client-DN`), a reverse proxy that terminates mTLS can forward the verified client certificate's subject DN in that header, in RFC 4514 form such as `CN=alice,O=Example,C=DE`.
+
+- The first `CN` of the DN is the username. It is matched case-insensitively against the LDAP username.
+- When the header is present it **takes precedence** over `Authorization`. If the DN is invalid or the user is unknown or disabled, the request gets 401, and the Bearer token is **not** tried as a fallback.
+- The principal's profile and groups come from the stored LDAP user. `expires_at` is absent, and `/auth/me` returns empty `claims`.
+
+> **Security:** the API does not check where the header came from. It must be reachable **only** through the proxy, and the proxy must **overwrite** the header on every request so that clients cannot set it themselves.
+
+nginx example:
+
+```nginx
+ssl_verify_client on;
+ssl_client_certificate /etc/nginx/client-ca.pem;
+
+location / {
+    proxy_set_header X-SSL-Client-DN $ssl_client_s_dn;  # always overwritten
+    proxy_pass http://api:8080;
+}
+```
+
+## Users and LDAP
+
+Users live in the PostgreSQL table `users`. Migrations run automatically at startup. The table is filled **only from LDAP**, never from token claims:
+
+1. **First login.** If the username (Bearer: `preferred_username`; proxy: certificate CN) is not in the DB yet, the API searches LDAP for `(&LDAP_USER_FILTER(LDAP_USERNAME_ATTR=<name>))` below `LDAP_BASE_DN`. A match is stored. No match → 401.
+2. **Every `LDAP_SYNC_INTERVAL`.** Each stored user is looked up again by `LDAP_ID_ATTR` (default `entryUUID`), and its username, `mail`, `displayName` and groups are updated. A user that no longer exists in LDAP is marked **disabled** and gets 401 until it shows up in LDAP again.
+
+Usernames are always stored and compared **lowercase**: the certificate CN, `preferred_username` and the LDAP value are all lowercased first, and a DB constraint enforces this. Groups are the `CN`s of the user's `memberOf` DNs. A user's primary key is the LDAP ID, so renames are picked up by the sync. If a username moves to a different LDAP entry, the newer entry takes it over.
+
+Authentik setup: create an **LDAP Provider** plus outpost, and a service account with permission to search the directory. Its DN looks like `cn=<svc>,ou=users,dc=ldap,dc=goauthentik,dc=io`. Then set `LDAP_BIND_DN`/`LDAP_BIND_PASSWORD` and `LDAP_BASE_DN` (e.g. `dc=ldap,dc=goauthentik,dc=io`). Check that the attribute defaults match your outpost.
 
 ## Authentik setup
 
@@ -45,13 +80,25 @@ Values come from environment variables. A `.env` file in the working directory i
 | `OIDC_SCOPES` | `openid profile email` | Space-separated scopes for Swagger UI and `/auth/config` |
 | `OIDC_GROUPS_CLAIM` | `groups` | Claim mapped to `Principal.Groups` |
 | `CORS_ALLOWED_ORIGINS` | empty (CORS off) | Comma-separated SPA origins |
+| `DATABASE_URL` | — (required) | PostgreSQL connection string |
+| `PROXY_AUTH_HEADER` | empty (off) | Header carrying the client certificate subject DN from the reverse proxy |
+| `LDAP_URL` | — (required) | `ldap://host:389` or `ldaps://host:636` |
+| `LDAP_STARTTLS` | `false` | Upgrade an `ldap://` connection with StartTLS |
+| `LDAP_BIND_DN` | — (required) | Service account DN |
+| `LDAP_BIND_PASSWORD` | — (required) | Service account password |
+| `LDAP_BASE_DN` | — (required) | Search base |
+| `LDAP_USER_FILTER` | `(objectClass=user)` | Filter that selects user entries |
+| `LDAP_ID_ATTR` | `entryUUID` | Stable unique user ID attribute |
+| `LDAP_USERNAME_ATTR` | `cn` | Username attribute (matched against `preferred_username` and the certificate CN) |
+| `LDAP_SYNC_INTERVAL` | `15m` | How often stored users are refreshed from LDAP |
 
 ## Development
 
 ```sh
-cp .env.example .env   # then fill in OIDC_ISSUER / OIDC_CLIENT_ID
+cp .env.example .env   # then fill in OIDC_*, DATABASE_URL and LDAP_*
+docker run -d --name pg -e POSTGRES_USER=app -e POSTGRES_PASSWORD=app -p 5432:5432 postgres:17-alpine
 make run               # go run ./cmd/server
-make test              # tests with -race
+make test              # tests with -race (PostgreSQL tests need Docker, skipped otherwise)
 make lint              # golangci-lint v2
 make vuln              # govulncheck
 make docker            # build container image
@@ -76,9 +123,12 @@ Run the checks without committing via `make precommit`, and skip them once with 
 ```
 cmd/server/                     entrypoint: config, manual wiring, graceful shutdown
 internal/config/                env + .env loading
-internal/domain/                Principal, domain errors (no dependencies)
-internal/usecase/               use cases + ports (TokenVerifier interface)
+internal/domain/                Principal, User, domain errors (no dependencies)
+internal/dn/                    RFC 4514 DN parsing (first CN)
+internal/usecase/               use cases (AuthService, UserSync) + ports
 internal/infrastructure/oidc/   TokenVerifier implementation (go-oidc, JWKS)
+internal/infrastructure/ldap/   UserDirectory implementation (go-ldap)
+internal/infrastructure/postgres/ UserRepository (pgx) + goose migrations
 internal/delivery/http/         gin router, middleware, handlers, problem details
 internal/delivery/http/docs/    OpenAPI template + embedded Swagger UI
 ```

@@ -1,0 +1,150 @@
+package usecase_test
+
+import (
+	"errors"
+	"io"
+	"log/slog"
+	"testing"
+	"time"
+
+	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/usecase"
+)
+
+var alice = domain.User{ID: "uuid-a", Username: "alice", Email: "a@example.com", Name: "Alice", Groups: []string{"admins"}}
+
+func TestAuthenticateUsername(t *testing.T) {
+	t.Parallel()
+	disabled := alice
+	disabled.Disabled = true
+
+	tests := []struct {
+		name       string
+		repo       *fakeRepo
+		dir        *fakeDir
+		wantUnauth bool
+		wantErr    bool
+		wantInsert bool
+	}{
+		{name: "known user", repo: newFakeRepo(alice), dir: &fakeDir{}},
+		{name: "first login imports from LDAP", repo: newFakeRepo(), dir: &fakeDir{users: []domain.User{alice}}, wantInsert: true},
+		{name: "not in DB nor LDAP", repo: newFakeRepo(), dir: &fakeDir{}, wantUnauth: true},
+		{name: "disabled", repo: newFakeRepo(disabled), dir: &fakeDir{users: []domain.User{alice}}, wantUnauth: true},
+		{name: "LDAP down", repo: newFakeRepo(), dir: &fakeDir{err: errors.New("down")}, wantErr: true},
+		{name: "DB down", repo: &fakeRepo{byID: map[string]domain.User{}, err: errors.New("down")}, dir: &fakeDir{}, wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := usecase.NewAuthService(fakeVerifier{}, tc.repo, tc.dir)
+			p, err := s.AuthenticateUsername(t.Context(), "alice")
+			switch {
+			case tc.wantUnauth:
+				if !errors.Is(err, domain.ErrUnauthenticated) {
+					t.Fatalf("want ErrUnauthenticated, got %v", err)
+				}
+				return
+			case tc.wantErr:
+				if err == nil || errors.Is(err, domain.ErrUnauthenticated) {
+					t.Fatalf("want backend error, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if p.Subject != "uuid-a" || p.Username != "alice" || p.Email != "a@example.com" || len(p.Groups) != 1 {
+				t.Errorf("principal %+v", p)
+			}
+			if got := tc.repo.upserts > 0; got != tc.wantInsert {
+				t.Errorf("inserted = %v, want %v", got, tc.wantInsert)
+			}
+		})
+	}
+}
+
+func TestUsernamesAreLowercase(t *testing.T) {
+	t.Parallel()
+	mixed := domain.User{ID: "uuid-m", Username: "Alice.Mixed", Groups: []string{"g"}}
+
+	t.Run("first login stores lowercase, any case matches", func(t *testing.T) {
+		t.Parallel()
+		repo := newFakeRepo()
+		s := usecase.NewAuthService(fakeVerifier{}, repo, &fakeDir{users: []domain.User{mixed}})
+		p, err := s.AuthenticateUsername(t.Context(), "ALICE.mixed")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Username != "alice.mixed" || repo.get("uuid-m").Username != "alice.mixed" {
+			t.Errorf("principal %q, stored %q", p.Username, repo.get("uuid-m").Username)
+		}
+		// Second login with different case hits the DB without a new import.
+		if _, err := s.AuthenticateUsername(t.Context(), "Alice.Mixed"); err != nil {
+			t.Fatal(err)
+		}
+		if repo.upserts != 1 {
+			t.Errorf("upserts = %d, want 1", repo.upserts)
+		}
+	})
+	t.Run("bearer preferred_username is matched lowercase", func(t *testing.T) {
+		t.Parallel()
+		lower := alice // stored lowercase
+		s := usecase.NewAuthService(fakeVerifier{p: domain.Principal{Subject: "x", Username: "ALICE"}}, newFakeRepo(lower), &fakeDir{})
+		if _, err := s.AuthenticateBearer(t.Context(), "tok"); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("sync stores lowercase", func(t *testing.T) {
+		t.Parallel()
+		repo := newFakeRepo(domain.User{ID: "uuid-m", Username: "alice.mixed"})
+		s := usecase.NewUserSync(repo, &fakeDir{users: []domain.User{mixed}}, time.Minute, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		if err := s.SyncOnce(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := repo.get("uuid-m").Username; got != "alice.mixed" {
+			t.Errorf("stored %q", got)
+		}
+	})
+}
+
+func TestAuthenticateBearer(t *testing.T) {
+	t.Parallel()
+	tokenP := domain.Principal{Subject: "oidc-sub", Username: "alice", Groups: []string{"from-token"}}
+
+	t.Run("imports on first login, keeps token principal", func(t *testing.T) {
+		t.Parallel()
+		repo := newFakeRepo()
+		s := usecase.NewAuthService(fakeVerifier{p: tokenP}, repo, &fakeDir{users: []domain.User{alice}})
+		p, err := s.AuthenticateBearer(t.Context(), "tok")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Subject != "oidc-sub" || p.Groups[0] != "from-token" {
+			t.Errorf("principal %+v", p)
+		}
+		if repo.get("uuid-a").Username != "alice" {
+			t.Error("user not imported")
+		}
+	})
+	t.Run("not in LDAP", func(t *testing.T) {
+		t.Parallel()
+		s := usecase.NewAuthService(fakeVerifier{p: tokenP}, newFakeRepo(), &fakeDir{})
+		if _, err := s.AuthenticateBearer(t.Context(), "tok"); !errors.Is(err, domain.ErrUnauthenticated) {
+			t.Fatalf("got %v", err)
+		}
+	})
+	t.Run("no preferred_username", func(t *testing.T) {
+		t.Parallel()
+		s := usecase.NewAuthService(fakeVerifier{p: domain.Principal{Subject: "x"}}, newFakeRepo(alice), &fakeDir{})
+		if _, err := s.AuthenticateBearer(t.Context(), "tok"); !errors.Is(err, domain.ErrUnauthenticated) {
+			t.Fatalf("got %v", err)
+		}
+	})
+	t.Run("invalid token", func(t *testing.T) {
+		t.Parallel()
+		s := usecase.NewAuthService(fakeVerifier{err: domain.ErrUnauthenticated}, newFakeRepo(alice), &fakeDir{})
+		if _, err := s.AuthenticateBearer(t.Context(), "tok"); !errors.Is(err, domain.ErrUnauthenticated) {
+			t.Fatalf("got %v", err)
+		}
+	})
+}

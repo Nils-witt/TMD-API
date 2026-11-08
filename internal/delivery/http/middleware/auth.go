@@ -2,6 +2,7 @@
 package middleware
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -10,16 +11,37 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/problem"
+	"github.com/nils-witt/universal-go-api/internal/dn"
 	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
 const principalKey = "auth.principal"
 
-// Authenticate requires a valid "Authorization: Bearer <token>" header,
-// verifies the token and stores the resulting domain.Principal in the context.
-func Authenticate(verifier usecase.TokenVerifier) gin.HandlerFunc {
+// Authenticator authenticates callers. Implementations must return an error
+// wrapping domain.ErrUnauthenticated when the caller is not allowed in; any
+// other error is treated as a backend failure.
+type Authenticator interface {
+	AuthenticateBearer(ctx context.Context, rawToken string) (domain.Principal, error)
+	AuthenticateUsername(ctx context.Context, username string) (domain.Principal, error)
+}
+
+// Authenticate identifies the caller and stores the resulting
+// domain.Principal in the context.
+//
+// If proxyHeader is non-empty and the request carries that header, its value
+// is treated as the client certificate subject DN forwarded by a trusted
+// reverse proxy: the first CN is used as username, and on any failure the
+// request is rejected without falling back to the Authorization header.
+// Otherwise a valid "Authorization: Bearer <token>" header is required.
+func Authenticate(a Authenticator, proxyHeader string) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if proxyHeader != "" {
+			if v := c.GetHeader(proxyHeader); v != "" {
+				authenticateProxy(c, a, v)
+				return
+			}
+		}
+
 		raw, ok := bearerToken(c.GetHeader("Authorization"))
 		if !ok {
 			c.Header("WWW-Authenticate", `Bearer`)
@@ -27,13 +49,13 @@ func Authenticate(verifier usecase.TokenVerifier) gin.HandlerFunc {
 			return
 		}
 
-		p, err := verifier.Verify(c.Request.Context(), raw)
+		p, err := a.AuthenticateBearer(c.Request.Context(), raw)
 		if err != nil {
 			if !errors.Is(err, domain.ErrUnauthenticated) {
-				slog.ErrorContext(c.Request.Context(), "token verification failed", "error", err)
-			} else {
-				slog.DebugContext(c.Request.Context(), "invalid token", "error", err)
+				backendFailure(c, err)
+				return
 			}
+			slog.DebugContext(c.Request.Context(), "bearer authentication rejected", "error", err)
 			c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
 			problem.Write(c, http.StatusUnauthorized, "invalid or expired access token")
 			return
@@ -42,6 +64,33 @@ func Authenticate(verifier usecase.TokenVerifier) gin.HandlerFunc {
 		c.Set(principalKey, p)
 		c.Next()
 	}
+}
+
+func authenticateProxy(c *gin.Context, a Authenticator, subjectDN string) {
+	ctx := c.Request.Context()
+	cn, err := dn.FirstCN(subjectDN)
+	if err != nil {
+		slog.DebugContext(ctx, "invalid client certificate subject", "error", err)
+		problem.Write(c, http.StatusUnauthorized, "invalid client certificate subject")
+		return
+	}
+	p, err := a.AuthenticateUsername(ctx, cn)
+	if err != nil {
+		if !errors.Is(err, domain.ErrUnauthenticated) {
+			backendFailure(c, err)
+			return
+		}
+		slog.DebugContext(ctx, "client certificate user rejected", "cn", cn, "error", err)
+		problem.Write(c, http.StatusUnauthorized, "unknown client certificate user")
+		return
+	}
+	c.Set(principalKey, p)
+	c.Next()
+}
+
+func backendFailure(c *gin.Context, err error) {
+	slog.ErrorContext(c.Request.Context(), "authentication backend failure", "error", err)
+	problem.Write(c, http.StatusServiceUnavailable, "identity backend unavailable")
 }
 
 // RequireGroup allows the request only if the authenticated principal is a

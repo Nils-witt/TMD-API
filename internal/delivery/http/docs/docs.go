@@ -24,6 +24,9 @@ type Options struct {
 	TokenURL         string
 	ClientID         string
 	Scopes           []string
+	// ProxyAuthHeader documents proxy client-certificate authentication when
+	// non-empty.
+	ProxyAuthHeader string
 }
 
 // Handler serves /docs/*.

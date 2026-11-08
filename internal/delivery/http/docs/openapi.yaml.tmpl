@@ -6,6 +6,14 @@ info:
     API endpoints live under `/api`, auth helpers under `/auth`.
     Protected endpoints require an OAuth 2.0 access token issued by the
     configured OpenID provider, sent as `Authorization: Bearer <token>`.
+    The token's `preferred_username` must exist in the LDAP directory.
+{{- if .ProxyAuthHeader }}
+
+    Alternatively a trusted reverse proxy performing mTLS forwards the client
+    certificate subject DN in the `{{ .ProxyAuthHeader }}` header. The first CN
+    must match an LDAP username. When this header is present it takes
+    precedence and the request fails if it is invalid (no Bearer fallback).
+{{- end }}
 servers:
   - url: /
 tags:
@@ -36,6 +44,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Principal" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /auth/config:
     get:
       tags: [auth]
@@ -55,13 +64,17 @@ paths:
       summary: Validated claims of the caller's access token
       responses:
         "200":
-          description: Token claims.
+          description: Token claims (empty object for proxy-authenticated callers).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Me" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 security:
   - oauth2: []
+{{- if .ProxyAuthHeader }}
+  - proxyClientDN: []
+{{- end }}
 components:
   securitySchemes:
     oauth2:
@@ -75,12 +88,26 @@ components:
 {{- range .Scopes }}
             {{ json . }}: ""
 {{- end }}
+{{- if .ProxyAuthHeader }}
+    proxyClientDN:
+      type: apiKey
+      in: header
+      name: {{ json .ProxyAuthHeader }}
+      description: |
+        Client certificate subject DN (RFC 4514, e.g. `CN=alice,O=Example`)
+        set by the mTLS-terminating reverse proxy. Not settable by clients.
+{{- end }}
   responses:
     Unauthorized:
-      description: Missing, invalid or expired access token.
+      description: Missing, invalid or expired credentials, or unknown/disabled user.
       headers:
         WWW-Authenticate:
           schema: { type: string }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    Unavailable:
+      description: The identity backend (database or LDAP) is unavailable.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
@@ -92,7 +119,7 @@ components:
         status: { type: string, example: ok }
     Principal:
       type: object
-      required: [sub, groups, expires_at]
+      required: [sub, groups]
       properties:
         sub: { type: string }
         username: { type: string }
@@ -101,7 +128,10 @@ components:
         groups:
           type: array
           items: { type: string }
-        expires_at: { type: string, format: date-time }
+        expires_at:
+          type: string
+          format: date-time
+          description: Token expiry; absent for proxy-authenticated callers.
     AuthConfig:
       type: object
       required: [issuer, client_id, audience, scopes, authorization_endpoint, token_endpoint]
@@ -118,10 +148,13 @@ components:
         end_session_endpoint: { type: string, format: uri }
     Me:
       type: object
-      required: [sub, expires_at, claims]
+      required: [sub, claims]
       properties:
         sub: { type: string }
-        expires_at: { type: string, format: date-time }
+        expires_at:
+          type: string
+          format: date-time
+          description: Token expiry; absent for proxy-authenticated callers.
         claims:
           type: object
           additionalProperties: true

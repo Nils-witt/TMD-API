@@ -11,15 +11,16 @@ import (
 // ErrUnauthenticated is returned when a caller could not be authenticated.
 var ErrUnauthenticated = errors.New("unauthenticated")
 
-// Principal is the authenticated caller, derived from a validated access token.
+// Principal is the authenticated caller, derived from a validated access token
+// or from a proxy-supplied client certificate subject.
 type Principal struct {
 	Subject   string    `json:"sub"`
 	Username  string    `json:"username,omitempty"`
 	Email     string    `json:"email,omitempty"`
 	Name      string    `json:"name,omitempty"`
 	Groups    []string  `json:"groups"`
-	ExpiresAt time.Time `json:"expires_at"`
-	// Claims holds all raw claims of the validated token.
+	ExpiresAt time.Time `json:"expires_at,omitzero"`
+	// Claims holds all raw claims of the validated token (nil for proxy auth).
 	Claims map[string]any `json:"-"`
 }
 

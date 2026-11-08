@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/caarlos0/env/v11"
 	"github.com/joho/godotenv"
@@ -14,10 +15,43 @@ import (
 
 // Config is the application configuration.
 type Config struct {
-	HTTPAddr string     `env:"HTTP_ADDR" envDefault:":8080"`
-	LogLevel slog.Level `env:"LOG_LEVEL" envDefault:"info"`
-	OIDC     OIDC
-	CORS     CORS
+	HTTPAddr  string     `env:"HTTP_ADDR" envDefault:":8080"`
+	LogLevel  slog.Level `env:"LOG_LEVEL" envDefault:"info"`
+	OIDC      OIDC
+	CORS      CORS
+	Database  Database
+	LDAP      LDAP
+	ProxyAuth ProxyAuth
+}
+
+// Database configures the PostgreSQL connection.
+type Database struct {
+	// URL is a pgx connection string, e.g.
+	// postgres://user:pass@localhost:5432/app?sslmode=disable
+	URL string `env:"DATABASE_URL,required,notEmpty"`
+}
+
+// LDAP configures the user directory (e.g. the Authentik LDAP outpost).
+type LDAP struct {
+	// URL is ldap://host:389 or ldaps://host:636.
+	URL          string `env:"LDAP_URL,required,notEmpty"`
+	StartTLS     bool   `env:"LDAP_STARTTLS"`
+	BindDN       string `env:"LDAP_BIND_DN,required,notEmpty"`
+	BindPassword string `env:"LDAP_BIND_PASSWORD,required,notEmpty"`
+	BaseDN       string `env:"LDAP_BASE_DN,required,notEmpty"`
+	UserFilter   string `env:"LDAP_USER_FILTER" envDefault:"(objectClass=user)"`
+	IDAttr       string `env:"LDAP_ID_ATTR" envDefault:"entryUUID"`
+	UsernameAttr string `env:"LDAP_USERNAME_ATTR" envDefault:"cn"`
+	// SyncInterval is how often known users are refreshed from LDAP.
+	SyncInterval time.Duration `env:"LDAP_SYNC_INTERVAL" envDefault:"15m"`
+}
+
+// ProxyAuth configures authentication via a header set by a reverse proxy.
+type ProxyAuth struct {
+	// Header carries the client certificate subject DN (e.g. nginx
+	// $ssl_client_s_dn). Empty disables proxy authentication. The proxy must
+	// strip any client-supplied value of this header.
+	Header string `env:"PROXY_AUTH_HEADER"`
 }
 
 // OIDC configures access token validation against the OpenID provider.
@@ -52,6 +86,9 @@ func Load(envFile string) (Config, error) {
 	}
 	if cfg.OIDC.Audience == "" {
 		cfg.OIDC.Audience = cfg.OIDC.ClientID
+	}
+	if cfg.LDAP.SyncInterval <= 0 {
+		return Config{}, errors.New("LDAP_SYNC_INTERVAL must be positive")
 	}
 	return cfg, nil
 }

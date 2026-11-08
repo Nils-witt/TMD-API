@@ -16,6 +16,7 @@ func TestSpecIsValidYAML(t *testing.T) {
 		TokenURL:         "https://auth.example.com/application/o/token/",
 		ClientID:         "abc",
 		Scopes:           []string{"openid", "profile", "email", "goauthentik.io/api"},
+		ProxyAuthHeader:  "X-SSL-Client-DN",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -35,6 +36,11 @@ func TestSpecIsValidYAML(t *testing.T) {
 						} `yaml:"authorizationCode"`
 					} `yaml:"flows"`
 				} `yaml:"oauth2"`
+				Proxy struct {
+					Type string `yaml:"type"`
+					In   string `yaml:"in"`
+					Name string `yaml:"name"`
+				} `yaml:"proxyClientDN"`
 			} `yaml:"securitySchemes"`
 		} `yaml:"components"`
 	}
@@ -56,5 +62,23 @@ func TestSpecIsValidYAML(t *testing.T) {
 	}
 	if _, ok := flow.Scopes["goauthentik.io/api"]; !ok || len(flow.Scopes) != 4 {
 		t.Errorf("scopes: %v", flow.Scopes)
+	}
+	if px := spec.Components.SecuritySchemes.Proxy; px.Type != "apiKey" || px.In != "header" || px.Name != "X-SSL-Client-DN" {
+		t.Errorf("proxy scheme: %+v", px)
+	}
+}
+
+func TestSpecWithoutProxyAuth(t *testing.T) {
+	t.Parallel()
+	h, err := docs.New(docs.Options{AuthorizationURL: "https://a/", TokenURL: "https://t/", ClientID: "abc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec map[string]any
+	if err := yaml.Unmarshal(h.Spec(), &spec); err != nil {
+		t.Fatalf("spec is not valid YAML: %v\n%s", err, h.Spec())
+	}
+	if strings.Contains(string(h.Spec()), "proxyClientDN") {
+		t.Error("proxy scheme must not be documented when disabled")
 	}
 }

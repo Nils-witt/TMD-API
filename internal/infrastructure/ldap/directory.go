@@ -1,0 +1,168 @@
+// Package ldap implements usecase.UserDirectory against an LDAP server
+// (e.g. the Authentik LDAP outpost).
+package ldap
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
+	"strings"
+	"time"
+
+	goldap "github.com/go-ldap/ldap/v3"
+
+	"github.com/nils-witt/universal-go-api/internal/dn"
+	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/usecase"
+)
+
+// Options configures a Directory.
+type Options struct {
+	URL          string
+	StartTLS     bool
+	BindDN       string
+	BindPassword string
+	BaseDN       string
+	// UserFilter restricts searches to user entries, e.g. "(objectClass=user)".
+	UserFilter    string
+	IDAttr        string
+	UsernameAttr  string
+	EmailAttr     string
+	NameAttr      string
+	GroupsAttr    string
+	Timeout       time.Duration
+	TLSServerName string
+}
+
+// Directory implements usecase.UserDirectory. It opens a new connection per
+// lookup, which keeps it simple and robust for the low call volume (first
+// logins and the periodic sync).
+type Directory struct {
+	opts Options
+}
+
+var _ usecase.UserDirectory = (*Directory)(nil)
+
+// New creates a Directory. Empty attribute names fall back to the defaults of
+// the Authentik LDAP outpost.
+func New(opts Options) (*Directory, error) {
+	if opts.URL == "" || opts.BaseDN == "" {
+		return nil, errors.New("ldap: url and base DN must not be empty")
+	}
+	def := func(s *string, v string) {
+		if *s == "" {
+			*s = v
+		}
+	}
+	def(&opts.UserFilter, "(objectClass=user)")
+	def(&opts.IDAttr, "entryUUID")
+	def(&opts.UsernameAttr, "cn")
+	def(&opts.EmailAttr, "mail")
+	def(&opts.NameAttr, "displayName")
+	def(&opts.GroupsAttr, "memberOf")
+	if opts.Timeout == 0 {
+		opts.Timeout = 10 * time.Second
+	}
+	return &Directory{opts: opts}, nil
+}
+
+// FindByUsername returns the directory user with the given username.
+func (d *Directory) FindByUsername(ctx context.Context, username string) (domain.User, error) {
+	return d.findOne(ctx, d.opts.UsernameAttr, username)
+}
+
+// FindByID returns the directory user with the given ID.
+func (d *Directory) FindByID(ctx context.Context, id string) (domain.User, error) {
+	return d.findOne(ctx, d.opts.IDAttr, id)
+}
+
+func (d *Directory) findOne(ctx context.Context, attr, value string) (domain.User, error) {
+	// go-ldap has no context support; honour cancellation before dialing.
+	if err := ctx.Err(); err != nil {
+		return domain.User{}, fmt.Errorf("ldap: %w", err)
+	}
+	conn, err := d.connect()
+	if err != nil {
+		return domain.User{}, err
+	}
+	defer func() { _ = conn.Close() }()
+
+	filter := fmt.Sprintf("(&%s(%s=%s))", d.opts.UserFilter, attr, goldap.EscapeFilter(value))
+	req := goldap.NewSearchRequest(
+		d.opts.BaseDN, goldap.ScopeWholeSubtree, goldap.NeverDerefAliases,
+		2, int(d.opts.Timeout.Seconds()), false, filter,
+		[]string{d.opts.IDAttr, d.opts.UsernameAttr, d.opts.EmailAttr, d.opts.NameAttr, d.opts.GroupsAttr},
+		nil,
+	)
+	res, err := conn.Search(req)
+	if err != nil && !goldap.IsErrorWithCode(err, goldap.LDAPResultSizeLimitExceeded) {
+		return domain.User{}, fmt.Errorf("ldap: search %s: %w", filter, err)
+	}
+	if res == nil || len(res.Entries) == 0 {
+		return domain.User{}, fmt.Errorf("%w: %s=%q", domain.ErrUserNotFound, attr, value)
+	}
+	if len(res.Entries) > 1 {
+		return domain.User{}, fmt.Errorf("ldap: %s=%q matches multiple entries", attr, value)
+	}
+	return d.toUser(res.Entries[0])
+}
+
+func (d *Directory) connect() (*goldap.Conn, error) {
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: d.opts.TLSServerName}
+	conn, err := goldap.DialURL(d.opts.URL,
+		goldap.DialWithTLSConfig(tlsCfg),
+		goldap.DialWithDialer(&net.Dialer{Timeout: d.opts.Timeout}),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("ldap: dialing %s: %w", d.opts.URL, err)
+	}
+	conn.SetTimeout(d.opts.Timeout)
+	if d.opts.StartTLS {
+		if tlsCfg.ServerName == "" {
+			tlsCfg.ServerName = hostOf(d.opts.URL)
+		}
+		if err := conn.StartTLS(tlsCfg); err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("ldap: starttls: %w", err)
+		}
+	}
+	if d.opts.BindDN != "" {
+		if err := conn.Bind(d.opts.BindDN, d.opts.BindPassword); err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("ldap: bind as %q: %w", d.opts.BindDN, err)
+		}
+	}
+	return conn, nil
+}
+
+func (d *Directory) toUser(e *goldap.Entry) (domain.User, error) {
+	u := domain.User{
+		ID:       e.GetAttributeValue(d.opts.IDAttr),
+		Username: e.GetAttributeValue(d.opts.UsernameAttr),
+		Email:    e.GetAttributeValue(d.opts.EmailAttr),
+		Name:     e.GetAttributeValue(d.opts.NameAttr),
+		Groups:   []string{},
+	}
+	if u.ID == "" || u.Username == "" {
+		return domain.User{}, fmt.Errorf("ldap: entry %q lacks %s or %s", e.DN, d.opts.IDAttr, d.opts.UsernameAttr)
+	}
+	for _, g := range e.GetAttributeValues(d.opts.GroupsAttr) {
+		cn, err := dn.FirstCN(g)
+		if err != nil {
+			continue // not a DN with a CN; ignore
+		}
+		u.Groups = append(u.Groups, cn)
+	}
+	return u, nil
+}
+
+func hostOf(rawURL string) string {
+	_, rest, _ := strings.Cut(rawURL, "://")
+	host, _, _ := strings.Cut(rest, "/")
+	if h, _, ok := strings.Cut(host, ":"); ok {
+		return h
+	}
+	return host
+}

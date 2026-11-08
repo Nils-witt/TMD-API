@@ -17,12 +17,15 @@ import (
 
 // Deps are the dependencies of the HTTP router.
 type Deps struct {
-	Logger         *slog.Logger
-	Verifier       usecase.TokenVerifier
-	Identity       *usecase.IdentityService
-	AuthConfig     handler.AuthConfig
-	Docs           *docs.Handler
-	AllowedOrigins []string
+	Logger *slog.Logger
+	Auth   middleware.Authenticator
+	// ProxyAuthHeader is the header carrying the client certificate subject DN
+	// set by the reverse proxy. Empty disables proxy authentication.
+	ProxyAuthHeader string
+	Identity        *usecase.IdentityService
+	AuthConfig      handler.AuthConfig
+	Docs            *docs.Handler
+	AllowedOrigins  []string
 }
 
 // NewRouter builds the gin engine with all routes:
@@ -43,7 +46,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 		r.Use(middleware.CORS(d.AllowedOrigins))
 	}
 
-	authn := middleware.Authenticate(d.Verifier)
+	authn := middleware.Authenticate(d.Auth, d.ProxyAuthHeader)
 
 	api := r.Group("/api")
 	api.GET("/health", handler.Health)

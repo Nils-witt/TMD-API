@@ -26,7 +26,7 @@ type AuthConfig struct {
 // MeResponse is returned by GET /auth/me.
 type MeResponse struct {
 	Subject   string         `json:"sub"`
-	ExpiresAt time.Time      `json:"expires_at"`
+	ExpiresAt time.Time      `json:"expires_at,omitzero"`
 	Claims    map[string]any `json:"claims"`
 }
 
@@ -46,13 +46,18 @@ func (h *AuthHandler) Config(c *gin.Context) {
 	c.JSON(http.StatusOK, h.cfg)
 }
 
-// Me returns the validated claims of the caller's access token.
+// Me returns the validated claims of the caller's access token (empty for
+// proxy-authenticated callers).
 func (h *AuthHandler) Me(c *gin.Context) {
 	p, ok := middleware.PrincipalFrom(c)
 	if !ok {
 		problem.Write(c, http.StatusUnauthorized, "not authenticated")
 		return
 	}
+	claims := p.Claims
+	if claims == nil {
+		claims = map[string]any{} // proxy-authenticated callers have no token
+	}
 	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, MeResponse{Subject: p.Subject, ExpiresAt: p.ExpiresAt, Claims: p.Claims})
+	c.JSON(http.StatusOK, MeResponse{Subject: p.Subject, ExpiresAt: p.ExpiresAt, Claims: claims})
 }

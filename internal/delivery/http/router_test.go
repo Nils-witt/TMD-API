@@ -1,12 +1,14 @@
 package http_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -20,7 +22,65 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
-const clientID = "spa-client"
+const (
+	clientID    = "spa-client"
+	proxyHeader = "X-SSL-Client-DN"
+)
+
+// directoryUsers are the users known to the fake LDAP directory.
+var directoryUsers = []domain.User{
+	{ID: "uuid-jdoe", Username: "jdoe", Email: "jdoe@example.com", Groups: []string{"users"}},
+	{ID: "uuid-svc", Username: "svc-backup", Name: "Backup service", Groups: []string{"services", "backup"}},
+}
+
+type memDir struct{}
+
+func (memDir) FindByUsername(_ context.Context, name string) (domain.User, error) {
+	for _, u := range directoryUsers {
+		if strings.EqualFold(u.Username, name) { // LDAP cn matching is case-insensitive
+			return u, nil
+		}
+	}
+	return domain.User{}, domain.ErrUserNotFound
+}
+
+func (memDir) FindByID(_ context.Context, id string) (domain.User, error) {
+	for _, u := range directoryUsers {
+		if u.ID == id {
+			return u, nil
+		}
+	}
+	return domain.User{}, domain.ErrUserNotFound
+}
+
+type memRepo struct {
+	mu    sync.Mutex
+	users map[string]domain.User
+}
+
+func newMemRepo() *memRepo { return &memRepo{users: map[string]domain.User{}} }
+
+func (r *memRepo) GetByUsername(_ context.Context, name string) (domain.User, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, u := range r.users {
+		if u.Username == name {
+			return u, nil
+		}
+	}
+	return domain.User{}, domain.ErrUserNotFound
+}
+
+func (r *memRepo) Upsert(_ context.Context, u domain.User) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.users[u.ID] = u
+	return nil
+}
+
+func (r *memRepo) List(context.Context) ([]domain.User, error) { return nil, nil }
+
+func (r *memRepo) SetDisabled(context.Context, string, bool) error { return nil }
 
 type testEnv struct {
 	router   *gin.Engine
@@ -39,14 +99,16 @@ func newEnv(t *testing.T) testEnv {
 	d, err := docs.New(docs.Options{
 		AuthorizationURL: ep.AuthorizationEndpoint, TokenURL: ep.TokenEndpoint,
 		ClientID: clientID, Scopes: []string{"openid", "profile", "email"},
+		ProxyAuthHeader: proxyHeader,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	r, err := httpdelivery.NewRouter(httpdelivery.Deps{
-		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Verifier: v,
-		Identity: usecase.NewIdentityService(),
+		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Auth:            usecase.NewAuthService(v, newMemRepo(), memDir{}),
+		ProxyAuthHeader: proxyHeader,
+		Identity:        usecase.NewIdentityService(),
 		AuthConfig: handler.AuthConfig{
 			Issuer: ep.Issuer, ClientID: clientID, Audience: clientID,
 			Scopes:                []string{"openid", "profile", "email"},
@@ -101,6 +163,7 @@ func TestRoutes(t *testing.T) {
 		{"docs hidden file", "/docs/VERSION", "", 404, ""},
 		{"docs traversal", "/docs/../../go.mod", "", 404, ""},
 		{"not found", "/nope", "", 404, `"status":404`},
+		{"docs proxy scheme", "/docs/openapi.yaml", "", 200, `name: "X-SSL-Client-DN"`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -129,6 +192,56 @@ func TestWhoAmIResponse(t *testing.T) {
 	}
 	if p.Subject != "user-123" || len(p.Groups) != 2 {
 		t.Errorf("unexpected principal %+v", p)
+	}
+}
+
+func TestProxyAuth(t *testing.T) {
+	t.Parallel()
+	env := newEnv(t)
+	token := env.provider.Token(t, env.provider.Claims())
+
+	tests := []struct {
+		name     string
+		dn       string
+		token    string
+		status   int
+		contains string
+	}{
+		{"whoami via cert", "CN=svc-backup,OU=Services,O=Example", "", 200, `"username":"svc-backup"`},
+		{"cert groups from LDAP", "CN=svc-backup,O=Example", "", 200, `"groups":["services","backup"]`},
+		{"cert wins over bearer", "CN=svc-backup,O=Example", token, 200, `"sub":"uuid-svc"`},
+		{"CN matched lowercase", "CN=SVC-Backup,O=Example", "", 200, `"username":"svc-backup"`},
+		{"unknown CN", "CN=mallory,O=Example", "", 401, `unknown client certificate user`},
+		{"unknown CN no bearer fallback", "CN=mallory,O=Example", token, 401, `unknown client certificate user`},
+		{"malformed DN", "garbage", token, 401, `invalid client certificate subject`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rec := env.get("/api/v1/whoami", tc.token, proxyHeader, tc.dn)
+			if rec.Code != tc.status {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, tc.status, rec.Body)
+			}
+			if !strings.Contains(rec.Body.String(), tc.contains) {
+				t.Errorf("body does not contain %q:\n%s", tc.contains, rec.Body)
+			}
+		})
+	}
+
+	rec := env.get("/auth/me", "", proxyHeader, "CN=svc-backup")
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"claims":{}`) || strings.Contains(rec.Body.String(), "expires_at") {
+		t.Errorf("auth/me via cert: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestBearerUserMustExistInLDAP(t *testing.T) {
+	t.Parallel()
+	env := newEnv(t)
+	claims := env.provider.Claims()
+	claims["preferred_username"] = "not-in-ldap"
+	rec := env.get("/api/v1/whoami", env.provider.Token(t, claims))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d; body %s", rec.Code, rec.Body)
 	}
 }
 

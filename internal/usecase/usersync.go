@@ -1,0 +1,83 @@
+package usecase
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/nils-witt/universal-go-api/internal/domain"
+)
+
+// UserSync periodically refreshes all locally known users from the directory.
+// Users missing from the directory are disabled; returning users are
+// re-enabled.
+type UserSync struct {
+	users    UserRepository
+	dir      UserDirectory
+	interval time.Duration
+	log      *slog.Logger
+}
+
+// NewUserSync creates a UserSync.
+func NewUserSync(users UserRepository, dir UserDirectory, interval time.Duration, log *slog.Logger) *UserSync {
+	return &UserSync{users: users, dir: dir, interval: interval, log: log}
+}
+
+// Run refreshes users every interval until ctx is cancelled.
+func (s *UserSync) Run(ctx context.Context) {
+	t := time.NewTicker(s.interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if err := s.SyncOnce(ctx); err != nil {
+				s.log.ErrorContext(ctx, "user sync failed", "error", err)
+			}
+		}
+	}
+}
+
+// SyncOnce performs a single refresh of all known users. Per-user directory
+// errors are logged and skipped; only a failure to list users is returned.
+func (s *UserSync) SyncOnce(ctx context.Context) error {
+	known, err := s.users.List(ctx)
+	if err != nil {
+		return fmt.Errorf("listing users: %w", err)
+	}
+	var updated, disabled, failed int
+	for _, k := range known {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("user sync interrupted: %w", err)
+		}
+		u, err := s.dir.FindByID(ctx, k.ID)
+		switch {
+		case err == nil:
+			u.Username = domain.NormalizeUsername(u.Username)
+			if err := s.users.Upsert(ctx, u); err != nil {
+				failed++
+				s.log.ErrorContext(ctx, "user sync: storing user", "id", k.ID, "error", err)
+				continue
+			}
+			updated++
+		case errors.Is(err, domain.ErrUserNotFound):
+			if k.Disabled {
+				continue
+			}
+			if err := s.users.SetDisabled(ctx, k.ID, true); err != nil {
+				failed++
+				s.log.ErrorContext(ctx, "user sync: disabling user", "id", k.ID, "error", err)
+				continue
+			}
+			disabled++
+		default:
+			failed++
+			s.log.ErrorContext(ctx, "user sync: directory lookup", "id", k.ID, "error", err)
+		}
+	}
+	s.log.InfoContext(ctx, "user sync finished", "users", len(known), "updated", updated, "disabled", disabled, "failed", failed)
+	return nil
+}

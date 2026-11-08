@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/nils-witt/universal-go-api/internal/config"
 )
@@ -17,14 +18,28 @@ func clearEnv(t *testing.T) {
 	for _, k := range []string{
 		"HTTP_ADDR", "LOG_LEVEL", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_AUDIENCE",
 		"OIDC_SCOPES", "OIDC_GROUPS_CLAIM", "CORS_ALLOWED_ORIGINS",
+		"DATABASE_URL", "PROXY_AUTH_HEADER", "LDAP_URL", "LDAP_STARTTLS", "LDAP_BIND_DN",
+		"LDAP_BIND_PASSWORD", "LDAP_BASE_DN", "LDAP_USER_FILTER", "LDAP_ID_ATTR",
+		"LDAP_USERNAME_ATTR", "LDAP_SYNC_INTERVAL",
 	} {
 		t.Setenv(k, "")
 		os.Unsetenv(k)
 	}
 }
 
+// setBackends sets the required database and LDAP variables.
+func setBackends(t *testing.T) {
+	t.Helper()
+	t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/app")
+	t.Setenv("LDAP_URL", "ldap://ldap.example.com:389")
+	t.Setenv("LDAP_BIND_DN", "cn=svc,ou=users,dc=ldap,dc=goauthentik,dc=io")
+	t.Setenv("LDAP_BIND_PASSWORD", "secret")
+	t.Setenv("LDAP_BASE_DN", "dc=ldap,dc=goauthentik,dc=io")
+}
+
 func TestLoad_Defaults(t *testing.T) {
 	clearEnv(t)
+	setBackends(t)
 	t.Setenv("OIDC_ISSUER", "https://auth.example.com/application/o/app/")
 	t.Setenv("OIDC_CLIENT_ID", "client")
 
@@ -44,6 +59,40 @@ func TestLoad_Defaults(t *testing.T) {
 	if len(cfg.CORS.AllowedOrigins) != 0 {
 		t.Errorf("cors: %v", cfg.CORS.AllowedOrigins)
 	}
+	if cfg.ProxyAuth.Header != "" {
+		t.Errorf("proxy auth must be disabled by default, got %q", cfg.ProxyAuth.Header)
+	}
+	l := cfg.LDAP
+	if l.SyncInterval != 15*time.Minute || l.IDAttr != "entryUUID" || l.UsernameAttr != "cn" ||
+		l.UserFilter != "(objectClass=user)" || l.StartTLS {
+		t.Errorf("ldap defaults: %+v", l)
+	}
+}
+
+func TestLoad_BackendsRequired(t *testing.T) {
+	for _, missing := range []string{"DATABASE_URL", "LDAP_URL", "LDAP_BIND_DN", "LDAP_BIND_PASSWORD", "LDAP_BASE_DN"} {
+		t.Run(missing, func(t *testing.T) {
+			clearEnv(t)
+			setBackends(t)
+			t.Setenv("OIDC_ISSUER", "https://auth.example.com/")
+			t.Setenv("OIDC_CLIENT_ID", "client")
+			t.Setenv(missing, "")
+			if _, err := config.Load(""); err == nil {
+				t.Fatalf("expected error without %s", missing)
+			}
+		})
+	}
+}
+
+func TestLoad_InvalidSyncInterval(t *testing.T) {
+	clearEnv(t)
+	setBackends(t)
+	t.Setenv("OIDC_ISSUER", "https://auth.example.com/")
+	t.Setenv("OIDC_CLIENT_ID", "client")
+	t.Setenv("LDAP_SYNC_INTERVAL", "0s")
+	if _, err := config.Load(""); err == nil {
+		t.Fatal("expected error for zero sync interval")
+	}
 }
 
 func TestLoad_Required(t *testing.T) {
@@ -55,9 +104,11 @@ func TestLoad_Required(t *testing.T) {
 
 func TestLoad_EnvFileAndOverrides(t *testing.T) {
 	clearEnv(t)
+	setBackends(t)
 	file := filepath.Join(t.TempDir(), ".env")
 	content := "OIDC_ISSUER=https://file.example.com/\nOIDC_CLIENT_ID=from-file\n" +
-		"CORS_ALLOWED_ORIGINS=http://localhost:5173,https://app.example.com\nLOG_LEVEL=debug\n"
+		"CORS_ALLOWED_ORIGINS=http://localhost:5173,https://app.example.com\nLOG_LEVEL=debug\n" +
+		"PROXY_AUTH_HEADER=X-SSL-Client-DN\nLDAP_SYNC_INTERVAL=2m\n"
 	if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -76,10 +127,14 @@ func TestLoad_EnvFileAndOverrides(t *testing.T) {
 	if cfg.LogLevel != slog.LevelDebug {
 		t.Errorf("log level: %v", cfg.LogLevel)
 	}
+	if cfg.ProxyAuth.Header != "X-SSL-Client-DN" || cfg.LDAP.SyncInterval != 2*time.Minute {
+		t.Errorf("proxy/ldap: %q %v", cfg.ProxyAuth.Header, cfg.LDAP.SyncInterval)
+	}
 }
 
 func TestLoad_MissingEnvFileIsOK(t *testing.T) {
 	clearEnv(t)
+	setBackends(t)
 	t.Setenv("OIDC_ISSUER", "https://auth.example.com/")
 	t.Setenv("OIDC_CLIENT_ID", "client")
 	if _, err := config.Load(filepath.Join(t.TempDir(), "missing.env")); err != nil {
