@@ -150,6 +150,33 @@ func TestLoad_EnvFileAndOverrides(t *testing.T) {
 	}
 }
 
+func TestLoad_CORSOriginsAreTrimmed(t *testing.T) {
+	tests := []struct {
+		in   string
+		want []string
+	}{
+		{" http://localhost:5173 , https://app.example.com\t", []string{"http://localhost:5173", "https://app.example.com"}},
+		{"https://a.example.com,, ,https://b.example.com,", []string{"https://a.example.com", "https://b.example.com"}},
+		{"  ", nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.in, func(t *testing.T) {
+			clearEnv(t)
+			setBackends(t)
+			t.Setenv("OIDC_ISSUER", "https://auth.example.com/")
+			t.Setenv("OIDC_CLIENT_ID", "client")
+			t.Setenv("CORS_ALLOWED_ORIGINS", tc.in)
+			cfg, err := config.Load("")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(cfg.CORS.AllowedOrigins, tc.want) {
+				t.Errorf("origins = %q, want %q", cfg.CORS.AllowedOrigins, tc.want)
+			}
+		})
+	}
+}
+
 func TestLoad_MissingEnvFileIsOK(t *testing.T) {
 	clearEnv(t)
 	setBackends(t)

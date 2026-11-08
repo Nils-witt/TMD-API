@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/caarlos0/env/v11"
@@ -83,6 +84,8 @@ type OIDC struct {
 
 // CORS configures cross-origin access for the SPA.
 type CORS struct {
+	// AllowedOrigins is a comma-separated list. Whitespace around entries is
+	// trimmed and empty entries are dropped.
 	AllowedOrigins []string `env:"CORS_ALLOWED_ORIGINS" envSeparator:","`
 }
 
@@ -99,6 +102,7 @@ func Load(envFile string) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("parsing environment: %w", err)
 	}
+	cfg.CORS.AllowedOrigins = trimList(cfg.CORS.AllowedOrigins)
 	if cfg.OIDC.Audience == "" {
 		cfg.OIDC.Audience = cfg.OIDC.ClientID
 	}
@@ -106,4 +110,15 @@ func Load(envFile string) (Config, error) {
 		return Config{}, errors.New("LDAP_SYNC_INTERVAL must be positive")
 	}
 	return cfg, nil
+}
+
+// trimList trims whitespace around each item and drops empty items.
+func trimList(items []string) []string {
+	var out []string
+	for _, it := range items {
+		if it = strings.TrimSpace(it); it != "" {
+			out = append(out, it)
+		}
+	}
+	return out
 }
