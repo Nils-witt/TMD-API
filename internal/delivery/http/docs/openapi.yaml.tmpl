@@ -58,6 +58,19 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Health" }
+  /api/version:
+    get:
+      tags: [api]
+      operationId: getVersion
+      summary: Build information
+      description: Version, git commit and build metadata of the running server.
+      security: []
+      responses:
+        "200":
+          description: Build information of the running binary.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Version" }
   /api/v1/whoami:
     get:
       tags: [api]
@@ -1407,6 +1420,30 @@ components:
       required: [status]
       properties:
         status: { type: string, example: ok }
+    Version:
+      type: object
+      required: [version, commit, commit_time, build_time, modified, go_version]
+      properties:
+        version:
+          type: string
+          description: Release tag, or "dev" when unknown.
+          example: v1.2.3
+        commit:
+          type: string
+          description: Full git commit hash; empty when unknown.
+          example: 26cd96c0f1e2d3c4b5a6978877665544332211aa
+        commit_time:
+          type: string
+          description: Commit timestamp (RFC 3339); empty when unknown.
+          example: "2026-11-01T10:00:00Z"
+        build_time:
+          type: string
+          description: Build timestamp (RFC 3339); empty when unknown.
+          example: "2026-11-02T08:30:00Z"
+        modified:
+          type: boolean
+          description: Whether the working tree had uncommitted changes at build time.
+        go_version: { type: string, example: go1.27.3 }
     Principal:
       type: object
       required: [sub, groups]

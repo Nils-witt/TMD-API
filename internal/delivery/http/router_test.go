@@ -17,6 +17,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/nils-witt/universal-go-api/internal/buildinfo"
 	httpdelivery "github.com/nils-witt/universal-go-api/internal/delivery/http"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/docs"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/handler"
@@ -246,6 +247,7 @@ func newEnvWithAdminGroup(t *testing.T, admin string, opts ...func(*httpdelivery
 		},
 		Docs:           d,
 		AllowedOrigins: []string{"https://spa.example.com"},
+		Build:          buildinfo.Info{Version: "v9.9.9", Commit: "abc123"},
 	}
 	for _, opt := range opts {
 		opt(&deps)
@@ -283,6 +285,7 @@ func TestRoutes(t *testing.T) {
 		contains string
 	}{
 		{"health", "/api/health", "", 200, `"status":"ok"`},
+		{"version", "/api/version", "", 200, `"version":"v9.9.9"`},
 		{"whoami unauthenticated", "/api/v1/whoami", "", 401, `"status":401`},
 		{"whoami invalid token", "/api/v1/whoami", "garbage", 401, `invalid or expired`},
 		{"whoami", "/api/v1/whoami", token, 200, `"username":"jdoe"`},

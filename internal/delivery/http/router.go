@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/nils-witt/universal-go-api/internal/buildinfo"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/docs"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/handler"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/middleware"
@@ -45,6 +46,8 @@ type Deps struct {
 	AuthConfig     handler.AuthConfig
 	Docs           *docs.Handler
 	AllowedOrigins []string
+	// Build is reported by GET /api/version.
+	Build buildinfo.Info
 }
 
 // NewRouter builds the gin engine with all routes:
@@ -73,6 +76,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 
 	api := r.Group("/api")
 	api.GET("/health", handler.Health)
+	api.GET("/version", handler.NewVersion(d.Build))
 	v1 := api.Group("/v1", authn)
 	v1.GET("/whoami", handler.NewWhoAmIHandler(d.Identity).Get)
 

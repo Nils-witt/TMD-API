@@ -14,6 +14,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/nils-witt/universal-go-api/internal/buildinfo"
 	"github.com/nils-witt/universal-go-api/internal/config"
 	httpdelivery "github.com/nils-witt/universal-go-api/internal/delivery/http"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/docs"
@@ -41,6 +42,8 @@ func run() error {
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
 	slog.SetDefault(log)
+	build := buildinfo.Get()
+	log.Info("starting", "version", build.Version, "commit", build.Commit, "build_time", build.BuildTime)
 	if os.Getenv(gin.EnvGinMode) == "" {
 		gin.SetMode(gin.ReleaseMode)
 	}
@@ -66,6 +69,9 @@ func run() error {
 	}
 	defer pool.Close()
 	if err := postgres.Migrate(ctx, pool); err != nil {
+		return err
+	}
+	if err := postgres.Verify(ctx, pool); err != nil {
 		return err
 	}
 	users := postgres.NewUserRepository(pool)
@@ -143,6 +149,7 @@ func run() error {
 		},
 		Docs:           docsHandler,
 		AllowedOrigins: cfg.CORS.AllowedOrigins,
+		Build:          build,
 	})
 	if err != nil {
 		return fmt.Errorf("building router: %w", err)

@@ -8,8 +8,10 @@ COPY go.mod go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
 ARG TARGETOS TARGETARCH
+# Build metadata reported by GET /api/version (.git is not in the context).
+ARG VERSION=dev COMMIT="" BUILD_TIME=""
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/server ./cmd/server
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X github.com/nils-witt/universal-go-api/internal/buildinfo.version=${VERSION} -X github.com/nils-witt/universal-go-api/internal/buildinfo.commit=${COMMIT} -X github.com/nils-witt/universal-go-api/internal/buildinfo.buildTime=${BUILD_TIME}" -o /out/server ./cmd/server
 # Blob directory owned by nonroot (distroless has no shell to create it later).
 RUN mkdir -p /out/data/blobs
 

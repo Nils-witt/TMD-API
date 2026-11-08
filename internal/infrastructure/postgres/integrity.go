@@ -1,0 +1,330 @@
+package postgres
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/pressly/goose/v3"
+)
+
+// Expected schema, kept in sync with the migrations. Every table in the
+// schema must be listed in entityTables or plainTables, so a new table cannot
+// silently skip the entity convention (see CLAUDE.md).
+var (
+	// entityTables follow the entity convention: UUIDv7 id, created_* /
+	// updated_* maintained by entity_meta() and changes recorded by
+	// audit_row_change().
+	entityTables = []string{
+		"users", "groups",
+		"mission_type_groups", "mission_types", "logbook_types", "file_types",
+		"missions", "log_entries", "log_files", "tasks",
+	}
+	// plainTables are allowed without the entity convention.
+	plainTables = []string{"audit_log", "goose_db_version", "user_groups"}
+
+	// functions lists each required function (all take no arguments) with
+	// its result type and the SHA-256 of its body (see functionHash). When a
+	// migration changes a function, update its hash; the integrity test
+	// prints the new value.
+	functions = map[string]function{
+		"gen_uuid_v7":      {Result: "uuid", Hash: "b36d41d58118a319ad37b0a76f47b4dcb04a1384637b83839e0adf93824c3e00"},
+		"audit_actor":      {Result: "text", Hash: "0f063ac304170c6c1c24462250371d3fc73fe8d5889f96cf16fde1a78696866d"},
+		"entity_meta":      {Result: "trigger", Hash: "d6dd4d4f42c3e847c9efac55f45813716cd7edc43a87734683831c62808872bf"},
+		"audit_row_change": {Result: "trigger", Hash: "6cec1c8b09d6e95e447d5710b2d720755600c38ac30b85f6a480d05f54b65ede"},
+		"log_immutable":    {Result: "trigger", Hash: "d0fea1da10e188c1b0ff516cfbaeb1df6142b0444e57e3cd91909db416fb3236"},
+	}
+
+	// extraTriggers are required in addition to the per-entity triggers.
+	extraTriggers = []trigger{
+		{Name: "user_groups_audit", Table: "user_groups", Function: "audit_row_change", Type: afterAllRow, Args: []string{"user_id"}},
+		{Name: "log_entries_immutable", Table: "log_entries", Function: "log_immutable", Type: beforeUpdateRow},
+		{Name: "log_files_immutable", Table: "log_files", Function: "log_immutable", Type: beforeUpdateRow},
+	}
+)
+
+// pg_trigger.tgtype bits.
+const (
+	tgRow    = 1 << 0
+	tgBefore = 1 << 1
+	tgInsert = 1 << 2
+	tgDelete = 1 << 3
+	tgUpdate = 1 << 4
+
+	beforeInsertUpdateRow = tgRow | tgBefore | tgInsert | tgUpdate
+	afterAllRow           = tgRow | tgInsert | tgDelete | tgUpdate
+	beforeUpdateRow       = tgRow | tgBefore | tgUpdate
+)
+
+type function struct {
+	Result string
+	Hash   string
+}
+
+type trigger struct {
+	Name     string
+	Table    string
+	Function string
+	Type     int16
+	Args     []string
+}
+
+// column describes the expected shape of an entity convention column.
+type column struct {
+	Name     string
+	Type     string
+	Nullable bool
+	Default  string // substring the column default must contain, if set
+}
+
+var entityColumns = []column{
+	{Name: "id", Type: "uuid", Default: "gen_uuid_v7()"},
+	{Name: "created_by", Type: "text"},
+	{Name: "updated_by", Type: "text"},
+	{Name: "created_at", Type: "timestamp with time zone"},
+	{Name: "updated_at", Type: "timestamp with time zone"},
+	{Name: "deleted_at", Type: "timestamp with time zone", Nullable: true},
+}
+
+// Verify checks that the database schema matches what this binary expects:
+// every embedded migration is applied and none unknown to it, the required
+// functions exist, entity tables carry the convention columns, and all
+// metadata, audit and immutability triggers are installed and enabled. It
+// reports every problem found, not only the first.
+func Verify(ctx context.Context, pool *pgxpool.Pool) error {
+	var problems []error
+	add := func(format string, args ...any) { problems = append(problems, fmt.Errorf(format, args...)) }
+
+	if err := verifyMigrations(ctx, pool, add); err != nil {
+		return fmt.Errorf("postgres: verifying schema: %w", err)
+	}
+	if err := verifyTables(ctx, pool, add); err != nil {
+		return fmt.Errorf("postgres: verifying schema: %w", err)
+	}
+	if err := verifyFunctions(ctx, pool, add); err != nil {
+		return fmt.Errorf("postgres: verifying schema: %w", err)
+	}
+	if err := verifyTriggers(ctx, pool, add); err != nil {
+		return fmt.Errorf("postgres: verifying schema: %w", err)
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("postgres: schema integrity check failed:\n%w", errors.Join(problems...))
+	}
+	return nil
+}
+
+func verifyMigrations(ctx context.Context, pool *pgxpool.Pool, add func(string, ...any)) error {
+	return withProvider(pool, func(p *goose.Provider) error {
+		statuses, err := p.Status(ctx)
+		if err != nil {
+			return fmt.Errorf("reading migration status: %w", err)
+		}
+		for _, s := range statuses {
+			if s.State != goose.StateApplied {
+				add("migration %d (%s) is %s", s.Source.Version, s.Source.Path, s.State)
+			}
+		}
+		current, target, err := p.GetVersions(ctx)
+		if err != nil {
+			return fmt.Errorf("reading migration versions: %w", err)
+		}
+		if current > target {
+			add("database is at migration %d, newer than the latest known migration %d", current, target)
+		}
+		return nil
+	})
+}
+
+func verifyTables(ctx context.Context, pool *pgxpool.Pool, add func(string, ...any)) error {
+	rows, err := pool.Query(ctx, `
+SELECT c.table_name, c.column_name, c.data_type, c.is_nullable = 'YES', coalesce(c.column_default, '')
+FROM information_schema.tables t
+JOIN information_schema.columns c USING (table_schema, table_name)
+WHERE t.table_schema = current_schema() AND t.table_type = 'BASE TABLE'`)
+	if err != nil {
+		return fmt.Errorf("listing tables: %w", err)
+	}
+	tables := map[string]map[string]column{}
+	var table string
+	var col column
+	_, err = pgx.ForEachRow(rows, []any{&table, &col.Name, &col.Type, &col.Nullable, &col.Default}, func() error {
+		if tables[table] == nil {
+			tables[table] = map[string]column{}
+		}
+		tables[table][col.Name] = col
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("listing tables: %w", err)
+	}
+
+	for name := range tables {
+		if !slices.Contains(entityTables, name) && !slices.Contains(plainTables, name) {
+			add("table %s is unknown to the integrity check (entity convention not verified)", name)
+		}
+	}
+	for _, name := range slices.Concat(entityTables, plainTables) {
+		if tables[name] == nil {
+			add("table %s is missing", name)
+		}
+	}
+	for _, name := range entityTables {
+		cols := tables[name]
+		if cols == nil {
+			continue
+		}
+		for _, want := range entityColumns {
+			got, ok := cols[want.Name]
+			switch {
+			case !ok:
+				add("table %s: column %s is missing", name, want.Name)
+			case got.Type != want.Type:
+				add("table %s: column %s has type %s, want %s", name, want.Name, got.Type, want.Type)
+			case got.Nullable != want.Nullable:
+				add("table %s: column %s nullable = %t, want %t", name, want.Name, got.Nullable, want.Nullable)
+			case !strings.Contains(got.Default, want.Default):
+				add("table %s: column %s default %q, want %s", name, want.Name, got.Default, want.Default)
+			}
+		}
+	}
+	return nil
+}
+
+func verifyFunctions(ctx context.Context, pool *pgxpool.Pool, add func(string, ...any)) error {
+	rows, err := pool.Query(ctx, `
+SELECT p.proname, pg_get_function_result(p.oid), p.prosrc
+FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname = current_schema() AND p.pronargs = 0`)
+	if err != nil {
+		return fmt.Errorf("listing functions: %w", err)
+	}
+	found := map[string]function{}
+	var name, result, src string
+	if _, err := pgx.ForEachRow(rows, []any{&name, &result, &src}, func() error {
+		found[name] = function{Result: result, Hash: functionHash(src)}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("listing functions: %w", err)
+	}
+	for name, want := range functions {
+		got, ok := found[name]
+		switch {
+		case !ok:
+			add("function %s() is missing", name)
+		case got.Result != want.Result:
+			add("function %s() returns %s, want %s", name, got.Result, want.Result)
+		case got.Hash != want.Hash:
+			add("function %s() body hash is %s, want %s (changed outside the migrations, or its expected hash is outdated)", name, got.Hash, want.Hash)
+		}
+	}
+	return nil
+}
+
+// functionHash returns the hex SHA-256 of a function body (pg_proc.prosrc,
+// the text between the dollar quotes of CREATE FUNCTION). Line endings are
+// normalised so that a CRLF checkout of the migrations hashes the same.
+func functionHash(src string) string {
+	sum := sha256.Sum256([]byte(strings.ReplaceAll(src, "\r\n", "\n")))
+	return hex.EncodeToString(sum[:])
+}
+
+func verifyTriggers(ctx context.Context, pool *pgxpool.Pool, add func(string, ...any)) error {
+	rows, err := pool.Query(ctx, `
+SELECT t.tgname, c.relname, p.proname, t.tgtype, t.tgenabled, t.tgargs
+FROM pg_trigger t
+JOIN pg_class c ON c.oid = t.tgrelid
+JOIN pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_proc p ON p.oid = t.tgfoid
+WHERE NOT t.tgisinternal AND n.nspname = current_schema()`)
+	if err != nil {
+		return fmt.Errorf("listing triggers: %w", err)
+	}
+	type key struct{ table, name string }
+	found := map[key]trigger{}
+	disabled := map[key]bool{}
+	var tg trigger
+	var enabled string
+	var args []byte
+	if _, err := pgx.ForEachRow(rows, []any{&tg.Name, &tg.Table, &tg.Function, &tg.Type, &enabled, &args}, func() error {
+		tg.Args = splitTriggerArgs(args)
+		k := key{tg.Table, tg.Name}
+		found[k] = tg
+		// 'O' fires in origin and local mode, 'A' always; 'D' is disabled
+		// and 'R' fires only on replicas.
+		disabled[k] = enabled != "O" && enabled != "A"
+		return nil
+	}); err != nil {
+		return fmt.Errorf("listing triggers: %w", err)
+	}
+
+	want := slices.Clone(extraTriggers)
+	for _, table := range entityTables {
+		want = append(want,
+			trigger{Name: table + "_meta", Table: table, Function: "entity_meta", Type: beforeInsertUpdateRow},
+			trigger{Name: table + "_audit", Table: table, Function: "audit_row_change", Type: afterAllRow},
+		)
+	}
+	for _, w := range want {
+		k := key{w.Table, w.Name}
+		got, ok := found[k]
+		switch {
+		case !ok:
+			add("trigger %s on %s is missing", w.Name, w.Table)
+		case disabled[k]:
+			add("trigger %s on %s is disabled", w.Name, w.Table)
+		case got.Function != w.Function:
+			add("trigger %s on %s executes %s(), want %s()", w.Name, w.Table, got.Function, w.Function)
+		case got.Type != w.Type:
+			add("trigger %s on %s has timing/events %s, want %s", w.Name, w.Table, describeTriggerType(got.Type), describeTriggerType(w.Type))
+		case !slices.Equal(got.Args, w.Args):
+			add("trigger %s on %s has arguments %q, want %q", w.Name, w.Table, got.Args, w.Args)
+		}
+	}
+	return nil
+}
+
+// splitTriggerArgs decodes pg_trigger.tgargs: each argument is terminated by
+// a NUL byte.
+func splitTriggerArgs(b []byte) []string {
+	if len(b) == 0 {
+		return nil
+	}
+	parts := bytes.Split(bytes.TrimSuffix(b, []byte{0}), []byte{0})
+	args := make([]string, len(parts))
+	for i, p := range parts {
+		args[i] = string(p)
+	}
+	return args
+}
+
+func describeTriggerType(t int16) string {
+	var b strings.Builder
+	if t&tgBefore != 0 {
+		b.WriteString("BEFORE")
+	} else {
+		b.WriteString("AFTER")
+	}
+	var events []string
+	for _, e := range []struct {
+		bit  int16
+		name string
+	}{{tgInsert, "INSERT"}, {tgUpdate, "UPDATE"}, {tgDelete, "DELETE"}} {
+		if t&e.bit != 0 {
+			events = append(events, e.name)
+		}
+	}
+	b.WriteString(" " + strings.Join(events, " OR "))
+	if t&tgRow != 0 {
+		b.WriteString(" FOR EACH ROW")
+	} else {
+		b.WriteString(" FOR EACH STATEMENT")
+	}
+	return b.String()
+}

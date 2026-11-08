@@ -29,15 +29,21 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 
 // Migrate applies all pending embedded migrations.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
+	return withProvider(pool, func(p *goose.Provider) error {
+		if _, err := p.Up(ctx); err != nil {
+			return fmt.Errorf("postgres: applying migrations: %w", err)
+		}
+		return nil
+	})
+}
+
+// withProvider runs fn with a goose provider for the embedded migrations.
+func withProvider(pool *pgxpool.Pool, fn func(*goose.Provider) error) error {
 	db := stdlib.OpenDBFromPool(pool)
 	defer db.Close()
-
 	provider, err := goose.NewProvider(goose.DialectPostgres, db, mustSub(migrations, "migrations"))
 	if err != nil {
-		return fmt.Errorf("postgres: creating migration provider: %w", err)
+		return fmt.Errorf("creating migration provider: %w", err)
 	}
-	if _, err := provider.Up(ctx); err != nil {
-		return fmt.Errorf("postgres: applying migrations: %w", err)
-	}
-	return nil
+	return fn(provider)
 }
