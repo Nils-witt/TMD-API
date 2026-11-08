@@ -261,6 +261,9 @@ func TestCORS(t *testing.T) {
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "https://spa.example.com" {
 		t.Errorf("allowed origin: ACAO = %q", got)
 	}
+	if got := rec.Header().Get("Access-Control-Allow-Credentials"); got != "true" {
+		t.Errorf("allowed origin: ACAC = %q", got)
+	}
 
 	rec = env.get("/api/health", "", "Origin", "https://evil.example.com")
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
@@ -275,5 +278,8 @@ func TestCORS(t *testing.T) {
 	env.router.ServeHTTP(pre, req)
 	if pre.Code != http.StatusNoContent || !strings.Contains(strings.ToLower(pre.Header().Get("Access-Control-Allow-Headers")), "authorization") {
 		t.Errorf("preflight: %d %v", pre.Code, pre.Header())
+	}
+	if got := pre.Header().Get("Access-Control-Allow-Credentials"); got != "true" {
+		t.Errorf("preflight: ACAC = %q", got)
 	}
 }

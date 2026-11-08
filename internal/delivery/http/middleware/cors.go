@@ -8,14 +8,17 @@ import (
 )
 
 // CORS allows the configured SPA origins to call the API with bearer tokens.
-// Credentials (cookies) are not allowed because auth uses the Authorization header.
+// Credentials are allowed because browsers only present a TLS client
+// certificate (proxy mTLS auth) on cross-origin requests made with
+// credentials. The API sets no cookies, and origins are an explicit list,
+// never a wildcard.
 func CORS(allowedOrigins []string) gin.HandlerFunc {
 	return cors.New(cors.Config{
 		AllowOrigins:     allowedOrigins,
 		AllowMethods:     []string{"GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"},
 		AllowHeaders:     []string{"Authorization", "Content-Type", RequestIDHeader},
 		ExposeHeaders:    []string{RequestIDHeader, "WWW-Authenticate"},
-		AllowCredentials: false,
+		AllowCredentials: true,
 		MaxAge:           12 * time.Hour,
 	})
 }
