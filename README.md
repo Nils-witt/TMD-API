@@ -85,6 +85,7 @@ Values come from environment variables. A `.env` file in the working directory i
 | `LDAP_URL` | — (required) | `ldap://host:389` or `ldaps://host:636` |
 | `LDAP_STARTTLS` | `false` | Upgrade an `ldap://` connection with StartTLS |
 | `LDAP_TLS_INSECURE_SKIP_VERIFY` | `false` | Accept untrusted/self-signed LDAP server certificates (`ldaps://` and StartTLS). Insecure; test setups only |
+| `LDAP_CA_CERT_FILE` | — | PEM file with CA certificate(s) trusted for the LDAP server in addition to the system roots (e.g. a private CA). Mount it into the container |
 | `LDAP_BIND_DN` | — (required) | Service account DN |
 | `LDAP_BIND_PASSWORD` | — (required) | Service account password |
 | `LDAP_BASE_DN` | — (required) | Search base |

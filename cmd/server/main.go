@@ -75,6 +75,7 @@ func run() error {
 		URL:                cfg.LDAP.URL,
 		StartTLS:           cfg.LDAP.StartTLS,
 		InsecureSkipVerify: cfg.LDAP.TLSInsecureSkipVerify,
+		CACertFile:         cfg.LDAP.CACertFile,
 		BindDN:             cfg.LDAP.BindDN,
 		BindPassword:       cfg.LDAP.BindPassword,
 		BaseDN:             cfg.LDAP.BaseDN,

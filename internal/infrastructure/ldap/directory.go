@@ -5,9 +5,11 @@ package ldap
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"strings"
 	"time"
 
@@ -25,9 +27,12 @@ type Options struct {
 	// InsecureSkipVerify accepts any server certificate. Insecure: only for
 	// self-signed or otherwise untrusted test directories.
 	InsecureSkipVerify bool
-	BindDN             string
-	BindPassword       string
-	BaseDN             string
+	// CACertFile is a PEM file with CA certificates trusted in addition to the
+	// system roots when verifying the server certificate.
+	CACertFile   string
+	BindDN       string
+	BindPassword string
+	BaseDN       string
 	// UserFilter restricts searches to user entries, e.g. "(objectClass=user)".
 	UserFilter    string
 	IDAttr        string
@@ -43,7 +48,8 @@ type Options struct {
 // lookup, which keeps it simple and robust for the low call volume (first
 // logins and the periodic sync).
 type Directory struct {
-	opts Options
+	opts    Options
+	rootCAs *x509.CertPool // nil = system roots
 }
 
 var _ usecase.UserDirectory = (*Directory)(nil)
@@ -68,7 +74,31 @@ func New(opts Options) (*Directory, error) {
 	if opts.Timeout == 0 {
 		opts.Timeout = 10 * time.Second
 	}
-	return &Directory{opts: opts}, nil
+	dir := &Directory{opts: opts}
+	if opts.CACertFile != "" {
+		pool, err := loadCertPool(opts.CACertFile)
+		if err != nil {
+			return nil, err
+		}
+		dir.rootCAs = pool
+	}
+	return dir, nil
+}
+
+// loadCertPool returns the system roots plus the PEM certificates in path.
+func loadCertPool(path string) (*x509.CertPool, error) {
+	pem, err := os.ReadFile(path) //nolint:gosec // path comes from trusted configuration
+	if err != nil {
+		return nil, fmt.Errorf("ldap: reading CA cert file: %w", err)
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil {
+		pool = x509.NewCertPool()
+	}
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("ldap: no PEM certificates found in %s", path)
+	}
+	return pool, nil
 }
 
 // FindByUsername returns the directory user with the given username.
@@ -116,6 +146,7 @@ func (d *Directory) connect() (*goldap.Conn, error) {
 	tlsCfg := &tls.Config{
 		MinVersion:         tls.VersionTLS12,
 		ServerName:         d.opts.TLSServerName,
+		RootCAs:            d.rootCAs,
 		InsecureSkipVerify: d.opts.InsecureSkipVerify, //nolint:gosec // opt-in via LDAP_TLS_INSECURE_SKIP_VERIFY
 	}
 	conn, err := goldap.DialURL(d.opts.URL,

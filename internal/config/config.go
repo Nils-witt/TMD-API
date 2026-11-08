@@ -38,13 +38,16 @@ type LDAP struct {
 	StartTLS bool   `env:"LDAP_STARTTLS"`
 	// TLSInsecureSkipVerify disables verification of the server certificate
 	// (ldaps:// and StartTLS). Only for self-signed/untrusted test setups.
-	TLSInsecureSkipVerify bool   `env:"LDAP_TLS_INSECURE_SKIP_VERIFY"`
-	BindDN                string `env:"LDAP_BIND_DN,required,notEmpty"`
-	BindPassword          string `env:"LDAP_BIND_PASSWORD,required,notEmpty"`
-	BaseDN                string `env:"LDAP_BASE_DN,required,notEmpty"`
-	UserFilter            string `env:"LDAP_USER_FILTER" envDefault:"(objectClass=user)"`
-	IDAttr                string `env:"LDAP_ID_ATTR" envDefault:"entryUUID"`
-	UsernameAttr          string `env:"LDAP_USERNAME_ATTR" envDefault:"cn"`
+	TLSInsecureSkipVerify bool `env:"LDAP_TLS_INSECURE_SKIP_VERIFY"`
+	// CACertFile is a PEM file with extra CA certificates trusted for the
+	// LDAP server certificate (e.g. a private CA).
+	CACertFile   string `env:"LDAP_CA_CERT_FILE"`
+	BindDN       string `env:"LDAP_BIND_DN,required,notEmpty"`
+	BindPassword string `env:"LDAP_BIND_PASSWORD,required,notEmpty"`
+	BaseDN       string `env:"LDAP_BASE_DN,required,notEmpty"`
+	UserFilter   string `env:"LDAP_USER_FILTER" envDefault:"(objectClass=user)"`
+	IDAttr       string `env:"LDAP_ID_ATTR" envDefault:"entryUUID"`
+	UsernameAttr string `env:"LDAP_USERNAME_ATTR" envDefault:"cn"`
 	// SyncInterval is how often known users are refreshed from LDAP.
 	SyncInterval time.Duration `env:"LDAP_SYNC_INTERVAL" envDefault:"15m"`
 }

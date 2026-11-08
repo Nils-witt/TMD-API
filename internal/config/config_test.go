@@ -18,7 +18,7 @@ func clearEnv(t *testing.T) {
 	for _, k := range []string{
 		"HTTP_ADDR", "LOG_LEVEL", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_AUDIENCE",
 		"OIDC_SCOPES", "OIDC_GROUPS_CLAIM", "CORS_ALLOWED_ORIGINS",
-		"DATABASE_URL", "PROXY_AUTH_HEADER", "LDAP_URL", "LDAP_STARTTLS", "LDAP_TLS_INSECURE_SKIP_VERIFY", "LDAP_BIND_DN",
+		"DATABASE_URL", "PROXY_AUTH_HEADER", "LDAP_URL", "LDAP_STARTTLS", "LDAP_TLS_INSECURE_SKIP_VERIFY", "LDAP_CA_CERT_FILE", "LDAP_BIND_DN",
 		"LDAP_BIND_PASSWORD", "LDAP_BASE_DN", "LDAP_USER_FILTER", "LDAP_ID_ATTR",
 		"LDAP_USERNAME_ATTR", "LDAP_SYNC_INTERVAL",
 	} {
@@ -64,7 +64,7 @@ func TestLoad_Defaults(t *testing.T) {
 	}
 	l := cfg.LDAP
 	if l.SyncInterval != 15*time.Minute || l.IDAttr != "entryUUID" || l.UsernameAttr != "cn" ||
-		l.UserFilter != "(objectClass=user)" || l.StartTLS || l.TLSInsecureSkipVerify {
+		l.UserFilter != "(objectClass=user)" || l.StartTLS || l.TLSInsecureSkipVerify || l.CACertFile != "" {
 		t.Errorf("ldap defaults: %+v", l)
 	}
 }
