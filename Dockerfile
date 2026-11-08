@@ -2,6 +2,8 @@
 
 # The build stage runs natively on the builder's platform and cross-compiles
 # for the target, so multi-platform builds never compile under emulation.
+LABEL org.opencontainers.image.source = "https://github.com/Nils-witt/TDM-Backend"
+
 FROM --platform=$BUILDPLATFORM golang:1.27 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
