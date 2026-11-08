@@ -12,10 +12,13 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+          # Caches GOMODCACHE and GOCACHE, keyed on go.sum.
+          cache: true
+          cache-dependency-path: go.sum
       - run: go mod verify
       - run: go build ./...
       - run: go test -race -count=1 -coverprofile=coverage.out ./...
@@ -24,19 +27,25 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-go@v6
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - uses: golangci/golangci-lint-action@v8
+          cache: true
+          cache-dependency-path: go.sum
+      - uses: golangci/golangci-lint-action@v9
         with:
           version: latest
+          # Additionally caches golangci-lint's analysis results.
+          skip-cache: false
 
   vulncheck:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: golang/govulncheck-action@v1
         with:
           go-version-file: go.mod
           go-package: ./...
+          cache: true
+          cache-dependency-path: go.sum
