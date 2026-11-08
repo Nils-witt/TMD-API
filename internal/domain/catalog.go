@@ -1,0 +1,30 @@
+package domain
+
+// CatalogKind identifies a catalog of named entries.
+type CatalogKind string
+
+// Catalogs whose entries consist of a unique name only.
+const (
+	CatalogMissionTypeGroups CatalogKind = "mission_type_groups"
+	CatalogLogbookTypes      CatalogKind = "logbook_types"
+	CatalogFileTypes         CatalogKind = "file_types"
+)
+
+// CatalogEntry is an entry of a name-only catalog: a MissionTypeGroup (e.g.
+// "Fire"), a LogbookType (e.g. "Radio") or a FileType (e.g. "Image"). Names
+// are unique case-insensitively among the active entries of a catalog.
+type CatalogEntry struct {
+	ID   string
+	Name string
+	Meta
+}
+
+// MissionType is a type of mission (e.g. "Traffic Accident") within a
+// MissionTypeGroup. Names are unique case-insensitively among the active types
+// of a group.
+type MissionType struct {
+	ID      string
+	Name    string
+	GroupID string
+	Meta
+}

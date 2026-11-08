@@ -18,6 +18,8 @@ import (
 	httpdelivery "github.com/nils-witt/universal-go-api/internal/delivery/http"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/docs"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/handler"
+	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/blobfs"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/ldap"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/oidc"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
@@ -68,6 +70,13 @@ func run() error {
 	}
 	users := postgres.NewUserRepository(pool)
 
+	blobs, err := blobfs.New(cfg.Blobs.Dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = blobs.Close() }()
+	catalogs := postgres.NewCatalogRepository(pool)
+
 	if cfg.LDAP.TLSInsecureSkipVerify {
 		log.Warn("LDAP TLS certificate verification is disabled (LDAP_TLS_INSECURE_SKIP_VERIFY=true)")
 	}
@@ -89,9 +98,9 @@ func run() error {
 	go usecase.NewUserSync(users, directory, cfg.LDAP.SyncInterval, log).Run(ctx)
 
 	if cfg.Authz.AdminGroup == "" {
-		log.Warn("ADMIN_GROUP is not set: /api/v1/users, /api/v1/groups and /api/v1/audit-log deny all requests")
+		log.Warn("ADMIN_GROUP is not set: /api/v1/users, /api/v1/groups, /api/v1/audit-log and catalog changes deny all requests")
 	} else {
-		log.Info("admin endpoints (users, groups, audit-log) require admin group", "admin_group", cfg.Authz.AdminGroup)
+		log.Info("admin endpoints (users, groups, audit-log, catalog changes) require admin group", "admin_group", cfg.Authz.AdminGroup)
 	}
 
 	docsHandler, err := docs.New(docs.Options{
@@ -106,14 +115,22 @@ func run() error {
 	}
 
 	router, err := httpdelivery.NewRouter(httpdelivery.Deps{
-		Logger:          log,
-		Auth:            usecase.NewAuthService(verifier, users, directory),
-		ProxyAuthHeader: cfg.ProxyAuth.Header,
-		Identity:        usecase.NewIdentityService(),
-		Groups:          usecase.NewGroupService(postgres.NewGroupRepository(pool)),
-		Users:           usecase.NewUserService(users),
-		Audit:           usecase.NewAuditService(postgres.NewAuditLogRepository(pool)),
-		AdminGroup:      cfg.Authz.AdminGroup,
+		Logger:            log,
+		Auth:              usecase.NewAuthService(verifier, users, directory),
+		ProxyAuthHeader:   cfg.ProxyAuth.Header,
+		Identity:          usecase.NewIdentityService(),
+		Groups:            usecase.NewGroupService(postgres.NewGroupRepository(pool)),
+		Users:             usecase.NewUserService(users),
+		Audit:             usecase.NewAuditService(postgres.NewAuditLogRepository(pool)),
+		Missions:          usecase.NewMissionService(postgres.NewMissionRepository(pool)),
+		Logbook:           usecase.NewLogbookService(postgres.NewLogbookRepository(pool), blobs),
+		Tasks:             usecase.NewTaskService(postgres.NewTaskRepository(pool)),
+		MissionTypes:      usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool)),
+		MissionTypeGroups: usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups),
+		LogbookTypes:      usecase.NewCatalogService(catalogs, domain.CatalogLogbookTypes),
+		FileTypes:         usecase.NewCatalogService(catalogs, domain.CatalogFileTypes),
+		MaxUploadBytes:    cfg.Blobs.MaxUploadBytes,
+		AdminGroup:        cfg.Authz.AdminGroup,
 		AuthConfig: handler.AuthConfig{
 			Issuer:                ep.Issuer,
 			ClientID:              cfg.OIDC.ClientID,

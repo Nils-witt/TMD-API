@@ -1,0 +1,213 @@
+package handler
+
+import (
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/usecase"
+)
+
+// CatalogEntryResponse is the JSON representation of a mission type group,
+// logbook type or file type.
+type CatalogEntryResponse struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	MetaResponse
+}
+
+// CatalogHandler serves the routes of one name-only catalog below basePath.
+type CatalogHandler struct {
+	catalog  *usecase.CatalogService
+	basePath string
+}
+
+// NewCatalogHandler creates a CatalogHandler for the catalog served at
+// basePath (e.g. /api/v1/logbook-types).
+func NewCatalogHandler(catalog *usecase.CatalogService, basePath string) *CatalogHandler {
+	return &CatalogHandler{catalog: catalog, basePath: basePath}
+}
+
+// List returns a page of entries (before, limit).
+func (h *CatalogHandler) List(c *gin.Context) {
+	p, ok := parsePage(c)
+	if !ok {
+		return
+	}
+	entries, next, err := h.catalog.List(c.Request.Context(), p)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	resp := make([]CatalogEntryResponse, 0, len(entries))
+	for _, e := range entries {
+		resp = append(resp, toCatalogEntryResponse(e))
+	}
+	writeList(c, string(h.catalog.Kind()), resp, next)
+}
+
+// Get returns the entry with the id path parameter.
+func (h *CatalogHandler) Get(c *gin.Context) {
+	e, err := h.catalog.Get(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toCatalogEntryResponse(e))
+}
+
+// Create adds an entry.
+func (h *CatalogHandler) Create(c *gin.Context) {
+	d := readBody(c, modeCreate)
+	if d == nil {
+		return
+	}
+	name := requiredField[string](d, "name")
+	if !d.finish(c) {
+		return
+	}
+	e, err := h.catalog.Create(c.Request.Context(), name.Value)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	writeCreated(c, h.basePath+"/"+e.ID, toCatalogEntryResponse(e))
+}
+
+// Replace (PUT) replaces the entry with the id path parameter.
+func (h *CatalogHandler) Replace(c *gin.Context) { h.update(c, modePut) }
+
+// Patch (PATCH) applies a JSON merge patch to the entry.
+func (h *CatalogHandler) Patch(c *gin.Context) { h.update(c, modePatch) }
+
+func (h *CatalogHandler) update(c *gin.Context, mode decodeMode) {
+	d := readBody(c, mode)
+	if d == nil {
+		return
+	}
+	name := field[string](d, "name")
+	if !d.finish(c) {
+		return
+	}
+	e, err := h.catalog.Update(c.Request.Context(), c.Param("id"), name)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toCatalogEntryResponse(e))
+}
+
+// Delete soft-deletes the entry with the id path parameter.
+func (h *CatalogHandler) Delete(c *gin.Context) {
+	if err := h.catalog.Delete(c.Request.Context(), c.Param("id")); err != nil {
+		writeError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func toCatalogEntryResponse(e domain.CatalogEntry) CatalogEntryResponse {
+	return CatalogEntryResponse{ID: e.ID, Name: e.Name, MetaResponse: toMetaResponse(e.Meta)}
+}
+
+// MissionTypeResponse is the JSON representation of a mission type.
+type MissionTypeResponse struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	GroupID string `json:"group_id"`
+	MetaResponse
+}
+
+// MissionTypesHandler serves the /api/v1/mission-types routes.
+type MissionTypesHandler struct {
+	types *usecase.MissionTypeService
+}
+
+// NewMissionTypesHandler creates a MissionTypesHandler.
+func NewMissionTypesHandler(types *usecase.MissionTypeService) *MissionTypesHandler {
+	return &MissionTypesHandler{types: types}
+}
+
+// List returns a page of mission types (before, limit).
+func (h *MissionTypesHandler) List(c *gin.Context) {
+	p, ok := parsePage(c)
+	if !ok {
+		return
+	}
+	types, next, err := h.types.List(c.Request.Context(), p)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	resp := make([]MissionTypeResponse, 0, len(types))
+	for _, t := range types {
+		resp = append(resp, toMissionTypeResponse(t))
+	}
+	writeList(c, "mission_types", resp, next)
+}
+
+// Get returns the mission type with the id path parameter.
+func (h *MissionTypesHandler) Get(c *gin.Context) {
+	t, err := h.types.Get(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toMissionTypeResponse(t))
+}
+
+// Create adds a mission type.
+func (h *MissionTypesHandler) Create(c *gin.Context) {
+	d := readBody(c, modeCreate)
+	if d == nil {
+		return
+	}
+	name := requiredField[string](d, "name")
+	group := requiredField[string](d, "group_id")
+	if !d.finish(c) {
+		return
+	}
+	t, err := h.types.Create(c.Request.Context(), domain.MissionType{Name: name.Value, GroupID: group.Value})
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	writeCreated(c, "/api/v1/mission-types/"+t.ID, toMissionTypeResponse(t))
+}
+
+// Replace (PUT) replaces the mission type with the id path parameter.
+func (h *MissionTypesHandler) Replace(c *gin.Context) { h.update(c, modePut) }
+
+// Patch (PATCH) applies a JSON merge patch to the mission type.
+func (h *MissionTypesHandler) Patch(c *gin.Context) { h.update(c, modePatch) }
+
+func (h *MissionTypesHandler) update(c *gin.Context, mode decodeMode) {
+	d := readBody(c, mode)
+	if d == nil {
+		return
+	}
+	p := usecase.MissionTypePatch{Name: field[string](d, "name"), GroupID: field[string](d, "group_id")}
+	if !d.finish(c) {
+		return
+	}
+	t, err := h.types.Update(c.Request.Context(), c.Param("id"), p)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toMissionTypeResponse(t))
+}
+
+// Delete soft-deletes the mission type with the id path parameter.
+func (h *MissionTypesHandler) Delete(c *gin.Context) {
+	if err := h.types.Delete(c.Request.Context(), c.Param("id")); err != nil {
+		writeError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func toMissionTypeResponse(t domain.MissionType) MissionTypeResponse {
+	return MissionTypeResponse{ID: t.ID, Name: t.Name, GroupID: t.GroupID, MetaResponse: toMetaResponse(t.Meta)}
+}

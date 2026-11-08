@@ -50,7 +50,12 @@ func TestSpecIsValidYAML(t *testing.T) {
 	if !strings.HasPrefix(spec.OpenAPI, "3.") {
 		t.Errorf("openapi = %q", spec.OpenAPI)
 	}
-	for _, p := range []string{"/api/health", "/api/v1/whoami", "/auth/config", "/auth/me"} {
+	for _, p := range []string{
+		"/api/health", "/api/v1/whoami", "/auth/config", "/auth/me",
+		"/api/v1/missions", "/api/v1/missions/{id}", "/api/v1/log-entries", "/api/v1/log-entries/{id}/revoke",
+		"/api/v1/log-files/{id}/content", "/api/v1/tasks/{id}/done", "/api/v1/tasks/{id}/archive",
+		"/api/v1/mission-type-groups/{id}", "/api/v1/mission-types/{id}", "/api/v1/logbook-types", "/api/v1/file-types/{id}",
+	} {
 		if _, ok := spec.Paths[p]; !ok {
 			t.Errorf("missing path %s", p)
 		}

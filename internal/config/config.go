@@ -24,13 +24,25 @@ type Config struct {
 	LDAP      LDAP
 	ProxyAuth ProxyAuth
 	Authz     Authz
+	Blobs     Blobs
+}
+
+// Blobs configures the storage of log file contents.
+type Blobs struct {
+	// Dir is the directory holding the content-addressed blobs. It is
+	// created if missing.
+	Dir string `env:"BLOB_DIR" envDefault:"./data/blobs"`
+	// MaxUploadBytes limits the request body when creating a log entry with
+	// files (all files together).
+	MaxUploadBytes int64 `env:"MAX_UPLOAD_BYTES" envDefault:"52428800"`
 }
 
 // Authz configures authorization.
 type Authz struct {
 	// AdminGroup is the group name (as in Principal.Groups) whose members may
-	// use the directory endpoints (/api/v1/users, /api/v1/groups). Empty
-	// denies them to everyone.
+	// use the admin endpoints (/api/v1/users, /api/v1/groups,
+	// /api/v1/audit-log) and change the catalogs. Empty denies them to
+	// everyone.
 	AdminGroup string `env:"ADMIN_GROUP"`
 }
 
@@ -108,6 +120,12 @@ func Load(envFile string) (Config, error) {
 	}
 	if cfg.LDAP.SyncInterval <= 0 {
 		return Config{}, errors.New("LDAP_SYNC_INTERVAL must be positive")
+	}
+	if cfg.Blobs.Dir == "" {
+		return Config{}, errors.New("BLOB_DIR must not be empty")
+	}
+	if cfg.Blobs.MaxUploadBytes <= 0 {
+		return Config{}, errors.New("MAX_UPLOAD_BYTES must be positive")
 	}
 	return cfg, nil
 }

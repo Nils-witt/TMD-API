@@ -4,6 +4,7 @@ package usecase
 
 import (
 	"context"
+	"io"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
 )
@@ -61,4 +62,83 @@ type GroupRepository interface {
 type AuditLogRepository interface {
 	// List returns the entries matching f, newest first, at most f.Limit.
 	List(ctx context.Context, f domain.AuditFilter) ([]domain.AuditEntry, error)
+}
+
+// The repositories below share these rules. Lookups of unknown or deleted
+// entities (including entities of a deleted mission) return an error wrapping
+// domain.ErrNotFound. Lists return at most Page.Limit entities, newest first,
+// older than Page.Before. Writes are attributed to the actor in the context.
+// A taken unique name yields domain.ErrDuplicate. Setting a reference to an
+// entity that is missing or deleted yields domain.ErrInvalidReference; a
+// reference that is left unchanged is kept even if its target was deleted.
+//
+// Update methods lock the entity, pass its current state to fn and store the
+// state fn leaves (unless fn fails). MissionGuard functions run on the owning
+// mission, which stays locked against changes until the write commits.
+
+// MissionGuard checks whether a mission permits a write to something it owns.
+type MissionGuard func(m domain.Mission) error
+
+// CatalogRepository persists the name-only catalogs.
+type CatalogRepository interface {
+	List(ctx context.Context, kind domain.CatalogKind, p domain.Page) ([]domain.CatalogEntry, error)
+	Get(ctx context.Context, kind domain.CatalogKind, id string) (domain.CatalogEntry, error)
+	Create(ctx context.Context, kind domain.CatalogKind, e domain.CatalogEntry) (domain.CatalogEntry, error)
+	Update(ctx context.Context, kind domain.CatalogKind, id string, fn func(*domain.CatalogEntry) error) (domain.CatalogEntry, error)
+	Delete(ctx context.Context, kind domain.CatalogKind, id string) error
+}
+
+// MissionTypeRepository persists mission types.
+type MissionTypeRepository interface {
+	List(ctx context.Context, p domain.Page) ([]domain.MissionType, error)
+	Get(ctx context.Context, id string) (domain.MissionType, error)
+	Create(ctx context.Context, t domain.MissionType) (domain.MissionType, error)
+	Update(ctx context.Context, id string, fn func(*domain.MissionType) error) (domain.MissionType, error)
+	Delete(ctx context.Context, id string) error
+}
+
+// MissionRepository persists missions.
+type MissionRepository interface {
+	List(ctx context.Context, f domain.MissionFilter) ([]domain.Mission, error)
+	Get(ctx context.Context, id string) (domain.Mission, error)
+	Create(ctx context.Context, m domain.Mission) (domain.Mission, error)
+	Update(ctx context.Context, id string, fn func(*domain.Mission) error) (domain.Mission, error)
+	// Delete soft-deletes the mission if check, run on the locked mission,
+	// returns nil.
+	Delete(ctx context.Context, id string, check func(domain.Mission) error) error
+}
+
+// LogbookRepository persists log entries and their files.
+type LogbookRepository interface {
+	// CreateEntry stores e and its files (whose blobs must already be stored)
+	// in one transaction. The files' MissionID and EntryID are set from e.
+	CreateEntry(ctx context.Context, e domain.LogEntry, files []domain.LogFile, guard MissionGuard) (domain.LogEntry, []domain.LogFile, error)
+	GetEntry(ctx context.Context, id string) (domain.LogEntry, error)
+	ListEntries(ctx context.Context, f domain.LogFilter) ([]domain.LogEntry, error)
+	// RevokeEntry revokes the active entry and its active files with r
+	// (r.At is set by the repository).
+	RevokeEntry(ctx context.Context, id string, r domain.Revocation, guard MissionGuard) (domain.LogEntry, error)
+	GetFile(ctx context.Context, id string) (domain.LogFile, error)
+	ListFiles(ctx context.Context, f domain.LogFilter) ([]domain.LogFile, error)
+	// RevokeFile revokes the active file with r (r.At is set by the
+	// repository).
+	RevokeFile(ctx context.Context, id string, r domain.Revocation, guard MissionGuard) (domain.LogFile, error)
+}
+
+// TaskRepository persists tasks. Tasks are never deleted.
+type TaskRepository interface {
+	List(ctx context.Context, f domain.TaskFilter) ([]domain.Task, error)
+	Get(ctx context.Context, id string) (domain.Task, error)
+	Create(ctx context.Context, t domain.Task, guard MissionGuard) (domain.Task, error)
+	Update(ctx context.Context, id string, fn func(*domain.Task) error, guard MissionGuard) (domain.Task, error)
+}
+
+// BlobStore stores file contents addressed by their SHA-256 digest.
+type BlobStore interface {
+	// Put stores the content read from r and returns its lowercase hex
+	// SHA-256 digest and size. Storing existing content is a no-op.
+	Put(ctx context.Context, r io.Reader) (digest string, size int64, err error)
+	// Open returns the content with the digest, or an error wrapping
+	// domain.ErrNotFound.
+	Open(ctx context.Context, digest string) (io.ReadSeekCloser, error)
 }

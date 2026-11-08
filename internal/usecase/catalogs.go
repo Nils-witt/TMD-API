@@ -1,0 +1,184 @@
+package usecase
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/nils-witt/universal-go-api/internal/domain"
+)
+
+// CatalogService manages one name-only catalog (mission type groups, logbook
+// types or file types).
+type CatalogService struct {
+	repo CatalogRepository
+	kind domain.CatalogKind
+}
+
+// NewCatalogService creates a CatalogService for the catalog kind.
+func NewCatalogService(repo CatalogRepository, kind domain.CatalogKind) *CatalogService {
+	return &CatalogService{repo: repo, kind: kind}
+}
+
+// Kind returns the catalog the service manages.
+func (s *CatalogService) Kind() domain.CatalogKind { return s.kind }
+
+// List returns a page of entries, newest first, and the cursor of the next
+// page (empty on the last one).
+func (s *CatalogService) List(ctx context.Context, p domain.Page) ([]domain.CatalogEntry, string, error) {
+	p, want, err := normalizePage(p)
+	if err != nil {
+		return nil, "", err
+	}
+	entries, err := s.repo.List(ctx, s.kind, p)
+	if err != nil {
+		return nil, "", fmt.Errorf("listing %s: %w", s.kind, err)
+	}
+	entries, next := pageOf(entries, want, func(e domain.CatalogEntry) string { return e.ID })
+	return entries, next, nil
+}
+
+// Get returns the entry with the UUID id.
+func (s *CatalogService) Get(ctx context.Context, id string) (domain.CatalogEntry, error) {
+	if err := requireID(id); err != nil {
+		return domain.CatalogEntry{}, err
+	}
+	e, err := s.repo.Get(ctx, s.kind, id)
+	if err != nil {
+		return domain.CatalogEntry{}, fmt.Errorf("loading %s %q: %w", s.kind, id, err)
+	}
+	return e, nil
+}
+
+// Create adds an entry with the given name.
+func (s *CatalogService) Create(ctx context.Context, name string) (domain.CatalogEntry, error) {
+	if err := checkNotBlank("name", name); err != nil {
+		return domain.CatalogEntry{}, err
+	}
+	e, err := s.repo.Create(ctx, s.kind, domain.CatalogEntry{Name: name})
+	if err != nil {
+		return domain.CatalogEntry{}, fmt.Errorf("creating %s: %w", s.kind, err)
+	}
+	return e, nil
+}
+
+// Update changes the entry with the UUID id.
+func (s *CatalogService) Update(ctx context.Context, id string, name Field[string]) (domain.CatalogEntry, error) {
+	if err := requireID(id); err != nil {
+		return domain.CatalogEntry{}, err
+	}
+	if name.Set {
+		if err := checkNotBlank("name", name.Value); err != nil {
+			return domain.CatalogEntry{}, err
+		}
+	}
+	e, err := s.repo.Update(ctx, s.kind, id, func(e *domain.CatalogEntry) error {
+		name.apply(&e.Name)
+		return nil
+	})
+	if err != nil {
+		return domain.CatalogEntry{}, fmt.Errorf("updating %s %q: %w", s.kind, id, err)
+	}
+	return e, nil
+}
+
+// Delete soft-deletes the entry with the UUID id. Existing references to it
+// are kept.
+func (s *CatalogService) Delete(ctx context.Context, id string) error {
+	if err := requireID(id); err != nil {
+		return err
+	}
+	if err := s.repo.Delete(ctx, s.kind, id); err != nil {
+		return fmt.Errorf("deleting %s %q: %w", s.kind, id, err)
+	}
+	return nil
+}
+
+// MissionTypeService manages mission types.
+type MissionTypeService struct {
+	repo MissionTypeRepository
+}
+
+// NewMissionTypeService creates a MissionTypeService.
+func NewMissionTypeService(repo MissionTypeRepository) *MissionTypeService {
+	return &MissionTypeService{repo: repo}
+}
+
+// MissionTypePatch is a change of a mission type.
+type MissionTypePatch struct {
+	Name    Field[string]
+	GroupID Field[string]
+}
+
+// List returns a page of mission types, newest first, and the cursor of the
+// next page (empty on the last one).
+func (s *MissionTypeService) List(ctx context.Context, p domain.Page) ([]domain.MissionType, string, error) {
+	p, want, err := normalizePage(p)
+	if err != nil {
+		return nil, "", err
+	}
+	types, err := s.repo.List(ctx, p)
+	if err != nil {
+		return nil, "", fmt.Errorf("listing mission types: %w", err)
+	}
+	types, next := pageOf(types, want, func(t domain.MissionType) string { return t.ID })
+	return types, next, nil
+}
+
+// Get returns the mission type with the UUID id.
+func (s *MissionTypeService) Get(ctx context.Context, id string) (domain.MissionType, error) {
+	if err := requireID(id); err != nil {
+		return domain.MissionType{}, err
+	}
+	t, err := s.repo.Get(ctx, id)
+	if err != nil {
+		return domain.MissionType{}, fmt.Errorf("loading mission type %q: %w", id, err)
+	}
+	return t, nil
+}
+
+// Create adds a mission type to an active group.
+func (s *MissionTypeService) Create(ctx context.Context, t domain.MissionType) (domain.MissionType, error) {
+	if err := validateMissionType(t); err != nil {
+		return domain.MissionType{}, err
+	}
+	t, err := s.repo.Create(ctx, domain.MissionType{Name: t.Name, GroupID: t.GroupID})
+	if err != nil {
+		return domain.MissionType{}, fmt.Errorf("creating mission type: %w", err)
+	}
+	return t, nil
+}
+
+// Update changes the mission type with the UUID id.
+func (s *MissionTypeService) Update(ctx context.Context, id string, p MissionTypePatch) (domain.MissionType, error) {
+	if err := requireID(id); err != nil {
+		return domain.MissionType{}, err
+	}
+	t, err := s.repo.Update(ctx, id, func(t *domain.MissionType) error {
+		p.Name.apply(&t.Name)
+		p.GroupID.apply(&t.GroupID)
+		return validateMissionType(*t)
+	})
+	if err != nil {
+		return domain.MissionType{}, fmt.Errorf("updating mission type %q: %w", id, err)
+	}
+	return t, nil
+}
+
+// Delete soft-deletes the mission type with the UUID id. Missions keep their
+// reference to it.
+func (s *MissionTypeService) Delete(ctx context.Context, id string) error {
+	if err := requireID(id); err != nil {
+		return err
+	}
+	if err := s.repo.Delete(ctx, id); err != nil {
+		return fmt.Errorf("deleting mission type %q: %w", id, err)
+	}
+	return nil
+}
+
+func validateMissionType(t domain.MissionType) error {
+	if err := checkNotBlank("name", t.Name); err != nil {
+		return err
+	}
+	return checkRequiredRef("group_id", t.GroupID)
+}

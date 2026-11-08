@@ -4,7 +4,7 @@ A small Go API built with gin and organized as clean architecture. It accepts OA
 
 | Path | Purpose |
 |---|---|
-| `/api/...` | API endpoints (`GET /api/health` is public; `GET /api/v1/whoami` needs a token; the admin endpoints `GET /api/v1/users`, `/api/v1/users/{id}`, `/api/v1/groups`, `/api/v1/groups/{id}/members` and `/api/v1/audit-log` also need membership in `ADMIN_GROUP`. Every `{id}` is the entity's UUID) |
+| `/api/...` | API endpoints (`GET /api/health` is public; `GET /api/v1/whoami` needs a token; the admin endpoints `GET /api/v1/users`, `/api/v1/users/{id}`, `/api/v1/groups`, `/api/v1/groups/{id}/members` and `/api/v1/audit-log` also need membership in `ADMIN_GROUP`. The mission endpoints are described under [Missions](#missions). Every `{id}` is the entity's UUID) |
 | `/auth/...` | Auth helpers for the SPA: `GET /auth/config` (public OIDC client settings) and `GET /auth/me` (claims of the validated token) |
 | `/docs/` | Swagger UI, with the spec at `/docs/openapi.yaml`. "Authorize" logs in through Authentik using PKCE |
 
@@ -56,13 +56,34 @@ Usernames are always stored and compared **lowercase**: the certificate CN, `pre
 
 ## Entities and audit log
 
-Every entity table (currently `users` and `groups`) has a UUIDv7 primary key, `created_by`/`updated_by` (usernames), `created_at`/`updated_at` and a soft-delete `deleted_at`. Deleted rows are hidden from every lookup, so the API answers 404 for them. The API renders timestamps as RFC 3339 in UTC with milliseconds.
+Every entity table (`users`, `groups` and the [mission](#missions) tables) has a UUIDv7 primary key, `created_by`/`updated_by` (usernames), `created_at`/`updated_at` and a soft-delete `deleted_at`. Deleted rows are hidden from every lookup, so the API answers 404 for them. The API renders timestamps as RFC 3339 in UTC with milliseconds.
 
 Database triggers (migration `00003`) maintain the metadata columns and write every change to `audit_log`: the actor, the time, the entity, the action (`create`/`update`/`delete`, where setting `deleted_at` counts as `delete`) and the old and new value of each changed field. Writes that change nothing leave no trace, so the periodic sync does not flood the log. Every write transaction must name its actor with `SELECT set_config('app.actor', '<username>', true)`. Otherwise the database rejects the write. In Go, repositories do this through `writeTx`, which takes the actor from `domain.WithActor`. The auth middleware sets the actor to the caller's username, a login import uses the user logging in, and the LDAP sync uses `system`. To audit a new table, add `CREATE TRIGGER <t>_meta BEFORE INSERT OR UPDATE … EXECUTE FUNCTION entity_meta()` and `CREATE TRIGGER <t>_audit AFTER INSERT OR UPDATE OR DELETE … EXECUTE FUNCTION audit_row_change()`.
 
 `GET /api/v1/audit-log` lists entries newest first. It filters on `entity_type`, `entity_id` and `actor`, and pages with `before` (the `next_before` of the previous page) and `limit` (default 50, max 200).
 
 Authentik setup: create an **LDAP Provider** plus outpost, and a service account with permission to search the directory. Its DN looks like `cn=<svc>,ou=users,dc=ldap,dc=goauthentik,dc=io`. Then set `LDAP_BIND_DN`/`LDAP_BIND_PASSWORD` and `LDAP_BASE_DN` (e.g. `dc=ldap,dc=goauthentik,dc=io`). Check that the attribute defaults match your outpost.
+
+## Missions
+
+The entities of `entities.md` live in migration `00004`. Each table is named after its entity in plural form (`missions`, `mission_type_groups`, `mission_types`, `logbook_types`, `file_types`, `log_entries`, `log_files`, `tasks`). Every authenticated caller may use them. Changes to the catalogs (mission type groups, mission types, logbook types, file types) also need `ADMIN_GROUP`.
+
+| Resource | Routes |
+|---|---|
+| Missions | `GET/POST /api/v1/missions` (filters `status`, repeatable `tag`), `GET/PUT/PATCH/DELETE /api/v1/missions/{id}` |
+| Log entries | `GET /api/v1/log-entries?mission=` (`include_revoked`), `POST /api/v1/log-entries`, `GET /api/v1/log-entries/{id}`, `POST /api/v1/log-entries/{id}/revoke` |
+| Log files | `GET /api/v1/log-files?mission=` (`entry`, `include_revoked`), `GET /api/v1/log-files/{id}`, `GET /api/v1/log-files/{id}/content`, `POST /api/v1/log-files/{id}/revoke` |
+| Tasks | `GET /api/v1/tasks?mission=`, `POST /api/v1/tasks`, `GET/PUT/PATCH /api/v1/tasks/{id}`, `POST/DELETE /api/v1/tasks/{id}/done`, `POST/DELETE /api/v1/tasks/{id}/archive` |
+| Catalogs | `GET/POST /api/v1/{mission-type-groups,mission-types,logbook-types,file-types}`, `GET/PUT/PATCH/DELETE …/{id}` |
+
+The rules:
+
+- **Missions** start as `draft`. Once a mission has left `draft` it cannot go back, and only drafts can be deleted. Deleting a mission hides its log entries, files and tasks too. `closed` is final: after that the mission, its log entries and files, and its tasks reject every write with 409. `PATCH` changes tags through `tags_add`/`tags_remove`. A tag in both lists is kept (add wins), so concurrent edits merge. `PUT` replaces the whole tag set.
+- **Log entries and files** are immutable, and a database trigger enforces this. They can only be revoked (`{"reason": …}`): that records the reason and the caller, then soft-deletes them. Revoking an entry also revokes its files. Files are attached only when the entry is created, with a `multipart/form-data` body that has an `entry` JSON part and one `files` part per file, matched in order to `entry.files`. Contents are stored once under `BLOB_DIR`, addressed by SHA-256. Revoked items answer 404 but show up in lists with `include_revoked=true`.
+- **Tasks** are never deleted. Archiving hides them in a client and can be undone. Lists include archived tasks.
+- **Catalog** names are unique among active entries, ignoring case (mission types: unique within their group). Deleting an entry is a soft delete. Existing references to it are kept, but new references to deleted entries are rejected with 422.
+
+Lists are newest first and page with `before`/`limit` like the audit log. `PATCH` takes a JSON merge patch. `PUT` needs every writable field and ignores read-only fields, so a `GET` response can be sent back.
 
 ## Authentik setup
 
@@ -101,7 +122,9 @@ Values come from environment variables. A `.env` file in the working directory i
 | `LDAP_ID_ATTR` | `entryUUID` | Stable unique user ID attribute |
 | `LDAP_USERNAME_ATTR` | `cn` | Username attribute (matched against `preferred_username` and the certificate CN) |
 | `LDAP_SYNC_INTERVAL` | `15m` | How often stored users are refreshed from LDAP |
-| `ADMIN_GROUP` | empty (admin endpoints closed) | Group name whose members may use `/api/v1/users`, `/api/v1/groups` and `/api/v1/audit-log`. Matched against `Principal.Groups` (token `groups` claim, or LDAP groups for certificate callers). Empty = 403 for everyone |
+| `ADMIN_GROUP` | empty (admin endpoints closed) | Group name whose members may use `/api/v1/users`, `/api/v1/groups` and `/api/v1/audit-log` and change the catalogs. Matched against `Principal.Groups` (token `groups` claim, or LDAP groups for certificate callers). Empty = 403 for everyone |
+| `BLOB_DIR` | `./data/blobs` (image: `/data/blobs`) | Directory for log file contents. Created if missing |
+| `MAX_UPLOAD_BYTES` | `52428800` (50 MiB) | Maximum request body when creating a log entry with files |
 
 ## Development
 
@@ -135,12 +158,13 @@ Run the checks without committing via `make precommit`, and skip them once with 
 ```
 cmd/server/                     entrypoint: config, manual wiring, graceful shutdown
 internal/config/                env + .env loading
-internal/domain/                Principal, User, domain errors (no dependencies)
+internal/domain/                Principal, User, Mission, LogEntry, Task, catalogs, domain errors (no dependencies)
 internal/dn/                    RFC 4514 DN parsing (first CN)
-internal/usecase/               use cases (AuthService, UserSync, AuditService) + ports
+internal/usecase/               use cases (AuthService, UserSync, AuditService, MissionService, LogbookService, TaskService, CatalogService) + ports
 internal/infrastructure/oidc/   TokenVerifier implementation (go-oidc, JWKS)
 internal/infrastructure/ldap/   UserDirectory implementation (go-ldap)
-internal/infrastructure/postgres/ UserRepository (pgx) + goose migrations
+internal/infrastructure/postgres/ repositories (pgx) + goose migrations; pgtest/ starts test containers
+internal/infrastructure/blobfs/ BlobStore implementation (content-addressed files)
 internal/delivery/http/         gin router, middleware, handlers, problem details
 internal/delivery/http/docs/    OpenAPI template + embedded Swagger UI
 ```

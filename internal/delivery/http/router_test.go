@@ -211,7 +211,7 @@ func newEnv(t *testing.T) testEnv {
 	return newEnvWithAdminGroup(t, adminGroup)
 }
 
-func newEnvWithAdminGroup(t *testing.T, admin string) testEnv {
+func newEnvWithAdminGroup(t *testing.T, admin string, opts ...func(*httpdelivery.Deps)) testEnv {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	p := oidctest.New(t, clientID)
@@ -230,7 +230,7 @@ func newEnvWithAdminGroup(t *testing.T, admin string) testEnv {
 	}
 	users := newMemRepo()
 	audit := &memAudit{}
-	r, err := httpdelivery.NewRouter(httpdelivery.Deps{
+	deps := httpdelivery.Deps{
 		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Auth:            usecase.NewAuthService(v, users, memDir{}),
 		ProxyAuthHeader: proxyHeader,
@@ -246,7 +246,11 @@ func newEnvWithAdminGroup(t *testing.T, admin string) testEnv {
 		},
 		Docs:           d,
 		AllowedOrigins: []string{"https://spa.example.com"},
-	})
+	}
+	for _, opt := range opts {
+		opt(&deps)
+	}
+	r, err := httpdelivery.NewRouter(deps)
 	if err != nil {
 		t.Fatal(err)
 	}

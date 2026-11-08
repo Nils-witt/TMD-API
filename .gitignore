@@ -11,6 +11,9 @@ coverage.*
 .env.*
 !.env.example
 
+# Local blob storage (BLOB_DIR default)
+/data/
+
 # OS
 .DS_Store
 /universalGoApi.iml

@@ -1,0 +1,347 @@
+package http_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"net/textproto"
+	"regexp"
+	"strings"
+	"testing"
+
+	httpdelivery "github.com/nils-witt/universal-go-api/internal/delivery/http"
+	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/blobfs"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres/pgtest"
+	"github.com/nils-witt/universal-go-api/internal/usecase"
+)
+
+const (
+	testMaxUpload = 4096
+	missingID     = "0196f3a0-0000-7000-8000-0000000000ff"
+)
+
+var timestampRE = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$`)
+
+// entityEnv is a test router backed by PostgreSQL and a temporary blob
+// directory. admin is a bearer token of an admin group member; requests
+// without a token authenticate as the non-admin svc-backup via its client
+// certificate.
+type entityEnv struct {
+	testEnv
+	admin string
+	t     *testing.T
+}
+
+func newEntityEnv(t *testing.T) entityEnv {
+	t.Helper()
+	pool := pgtest.NewPool(t)
+	blobs, err := blobfs.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = blobs.Close() })
+	catalogs := postgres.NewCatalogRepository(pool)
+	env := newEnvWithAdminGroup(t, adminGroup, func(d *httpdelivery.Deps) {
+		d.Missions = usecase.NewMissionService(postgres.NewMissionRepository(pool))
+		d.Logbook = usecase.NewLogbookService(postgres.NewLogbookRepository(pool), blobs)
+		d.Tasks = usecase.NewTaskService(postgres.NewTaskRepository(pool))
+		d.MissionTypes = usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool))
+		d.MissionTypeGroups = usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups)
+		d.LogbookTypes = usecase.NewCatalogService(catalogs, domain.CatalogLogbookTypes)
+		d.FileTypes = usecase.NewCatalogService(catalogs, domain.CatalogFileTypes)
+		d.MaxUploadBytes = testMaxUpload
+	})
+	return entityEnv{testEnv: env, admin: env.provider.Token(t, env.provider.Claims()), t: t}
+}
+
+// do sends a request as the admin (asAdmin) or as svc-backup.
+func (e entityEnv) do(asAdmin bool, method, path, contentType string, body io.Reader, headers ...string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, body)
+	if asAdmin {
+		req.Header.Set("Authorization", "Bearer "+e.admin)
+	} else {
+		req.Header.Set(proxyHeader, "CN=svc-backup,O=Example")
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	for i := 0; i+1 < len(headers); i += 2 {
+		req.Header.Set(headers[i], headers[i+1])
+	}
+	rec := httptest.NewRecorder()
+	e.router.ServeHTTP(rec, req)
+	return rec
+}
+
+// json sends body as JSON (as svc-backup unless asAdmin) and checks the
+// status. It returns the decoded response object.
+func (e entityEnv) json(asAdmin bool, method, path, body string, status int) map[string]any {
+	e.t.Helper()
+	var r io.Reader
+	if body != "" {
+		r = strings.NewReader(body)
+	}
+	rec := e.do(asAdmin, method, path, "application/json", r)
+	return expect(e.t, rec, status)
+}
+
+func expect(t *testing.T, rec *httptest.ResponseRecorder, status int) map[string]any {
+	t.Helper()
+	if rec.Code != status {
+		t.Fatalf("status = %d, want %d; body: %s", rec.Code, status, rec.Body)
+	}
+	var v map[string]any
+	if rec.Body.Len() > 0 && strings.Contains(rec.Header().Get("Content-Type"), "json") {
+		if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+			t.Fatalf("decoding %s: %v", rec.Body, err)
+		}
+	}
+	return v
+}
+
+func wantDetail(t *testing.T, v map[string]any, substr string) {
+	t.Helper()
+	if d, _ := v["detail"].(string); !strings.Contains(d, substr) {
+		t.Errorf("detail %q does not contain %q", d, substr)
+	}
+}
+
+func TestCatalogEndpoints(t *testing.T) {
+	t.Parallel()
+	e := newEntityEnv(t)
+
+	// Changes need the admin group, reads do not.
+	wantDetail(t, e.json(false, http.MethodPost, "/api/v1/mission-type-groups", `{"name":"Fire"}`, 403), "missing required group")
+	rec := e.do(true, http.MethodPost, "/api/v1/mission-type-groups", "application/json", strings.NewReader(`{"name":"Fire"}`))
+	group := expect(t, rec, 201)
+	id, _ := group["id"].(string)
+	if rec.Header().Get("Location") != "/api/v1/mission-type-groups/"+id || group["name"] != "Fire" ||
+		group["created_by"] != "jdoe" || !timestampRE.MatchString(group["created_at"].(string)) {
+		t.Fatalf("created %v (Location %q)", group, rec.Header().Get("Location"))
+	}
+	list := e.json(false, http.MethodGet, "/api/v1/mission-type-groups", "", 200)
+	if items, _ := list["mission_type_groups"].([]any); len(items) != 1 || list["next_before"] != nil {
+		t.Errorf("list %v", list)
+	}
+	wantDetail(t, e.json(true, http.MethodPost, "/api/v1/mission-type-groups", `{"name":"FIRE"}`, 409), "already exists")
+	wantDetail(t, e.json(true, http.MethodPost, "/api/v1/mission-type-groups", `{}`, 400), "name is required")
+	wantDetail(t, e.json(true, http.MethodPost, "/api/v1/mission-type-groups", `{"name":1}`, 400), "name must be of type string")
+	wantDetail(t, e.json(true, http.MethodPost, "/api/v1/mission-type-groups", `{"name":"x","color":"red"}`, 400), `unknown field "color"`)
+	wantDetail(t, e.json(true, http.MethodPost, "/api/v1/mission-type-groups", `[]`, 400), "JSON object")
+	e.json(false, http.MethodPatch, "/api/v1/mission-type-groups/"+id, `{"name":"x"}`, 403)
+	e.json(false, http.MethodDelete, "/api/v1/mission-type-groups/"+id, "", 403)
+
+	// PATCH leaves absent fields alone; PUT needs them.
+	if v := e.json(true, http.MethodPatch, "/api/v1/mission-type-groups/"+id, `{}`, 200); v["name"] != "Fire" {
+		t.Errorf("empty patch %v", v)
+	}
+	wantDetail(t, e.json(true, http.MethodPut, "/api/v1/mission-type-groups/"+id, `{}`, 400), "name is required")
+	if v := e.json(true, http.MethodPut, "/api/v1/mission-type-groups/"+id, `{"id":"ignored","name":"Fire Brigade"}`, 200); v["name"] != "Fire Brigade" {
+		t.Errorf("put %v", v)
+	}
+
+	// Mission types reference an active group.
+	wantDetail(t, e.json(true, http.MethodPost, "/api/v1/mission-types", `{"name":"Building","group_id":"`+missingID+`"}`, 422), "group_id")
+	mt := e.json(true, http.MethodPost, "/api/v1/mission-types", `{"name":"Building","group_id":"`+id+`"}`, 201)
+	if mt["group_id"] != id {
+		t.Errorf("mission type %v", mt)
+	}
+	e.json(false, http.MethodGet, "/api/v1/mission-types/"+mt["id"].(string), "", 200)
+
+	for _, path := range []string{"/api/v1/logbook-types", "/api/v1/file-types"} {
+		e.json(false, http.MethodPost, path, `{"name":"Radio"}`, 403)
+		v := e.json(true, http.MethodPost, path, `{"name":"Radio"}`, 201)
+		e.json(true, http.MethodDelete, path+"/"+v["id"].(string), "", 204)
+		e.json(false, http.MethodGet, path+"/"+v["id"].(string), "", 404)
+	}
+	e.json(true, http.MethodDelete, "/api/v1/mission-type-groups/"+id, "", 204)
+	e.json(false, http.MethodGet, "/api/v1/mission-type-groups/"+id, "", 404)
+	e.json(false, http.MethodGet, "/api/v1/mission-type-groups/not-a-uuid", "", 404)
+	e.json(false, http.MethodGet, "/api/v1/mission-type-groups?limit=x", "", 400)
+}
+
+func TestMissionEndpoints(t *testing.T) {
+	t.Parallel()
+	e := newEntityEnv(t)
+	group := e.json(true, http.MethodPost, "/api/v1/mission-type-groups", `{"name":"Fire"}`, 201)["id"].(string)
+	mtype := e.json(true, http.MethodPost, "/api/v1/mission-types", `{"name":"Building","group_id":"`+group+`"}`, 201)["id"].(string)
+
+	wantDetail(t, e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"x","status":"open"}`, 400), `unknown field "status"`)
+	wantDetail(t, e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":" "}`, 400), "occurred_event must not be blank")
+	e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"x","mission_type":"`+missingID+`"}`, 422)
+
+	m := e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"Fire on 3rd floor","tags":["b","a"],
+		"mission_type":"`+mtype+`","address_city":"Bonn","address_coordinates":{"lat":50.7,"lon":7.1}}`, 201)
+	id := m["id"].(string)
+	if m["status"] != "draft" || m["mission_type_group"] != group || m["created_by"] != "svc-backup" ||
+		m["address_city"] != "Bonn" || m["callee"] != "" {
+		t.Fatalf("created %v", m)
+	}
+	if c := m["address_coordinates"].(map[string]any); c["lat"] != 50.7 || c["lon"] != 7.1 {
+		t.Errorf("coordinates %v", c)
+	}
+
+	wantDetail(t, e.json(false, http.MethodPatch, "/api/v1/missions/"+id, `{"tags":["x"]}`, 400), "tags_add")
+	m = e.json(false, http.MethodPatch, "/api/v1/missions/"+id, `{"tags_add":["c"],"tags_remove":["a"],"mission_type":null,"address_coordinates":null}`, 200)
+	if tags := m["tags"].([]any); len(tags) != 2 || tags[0] != "b" || tags[1] != "c" || m["mission_type"] != nil ||
+		m["mission_type_group"] != nil || m["address_coordinates"] != nil {
+		t.Errorf("patched %v", m)
+	}
+
+	// PUT accepts the GET representation (read-only fields are ignored).
+	wantDetail(t, e.json(false, http.MethodPut, "/api/v1/missions/"+id, `{"occurred_event":"x"}`, 400), "is required")
+	m["status"], m["callee"] = "open", "Jane"
+	body, _ := json.Marshal(m)
+	if v := e.json(false, http.MethodPut, "/api/v1/missions/"+id, string(body), 200); v["status"] != "open" || v["callee"] != "Jane" {
+		t.Errorf("put %v", v)
+	}
+	wantDetail(t, e.json(false, http.MethodPatch, "/api/v1/missions/"+id, `{"status":"draft"}`, 409), "cannot return to draft")
+	wantDetail(t, e.json(false, http.MethodDelete, "/api/v1/missions/"+id, "", 409), "only draft missions")
+
+	list := e.json(false, http.MethodGet, "/api/v1/missions?status=open&tag=b&tag=c", "", 200)
+	if items := list["missions"].([]any); len(items) != 1 {
+		t.Errorf("filtered list %v", list)
+	}
+	e.json(false, http.MethodGet, "/api/v1/missions?status=bogus", "", 400)
+
+	draft := e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"Flood"}`, 201)["id"].(string)
+	e.json(false, http.MethodDelete, "/api/v1/missions/"+draft, "", 204)
+	e.json(false, http.MethodGet, "/api/v1/missions/"+draft, "", 404)
+
+	// Closing freezes the mission.
+	e.json(false, http.MethodPatch, "/api/v1/missions/"+id, `{"status":"closed"}`, 200)
+	wantDetail(t, e.json(false, http.MethodPatch, "/api/v1/missions/"+id, `{"callee":"x"}`, 409), "mission is closed")
+	e.json(false, http.MethodPost, "/api/v1/tasks", `{"mission":"`+id+`","name":"late"}`, 409)
+}
+
+// multipartEntry builds a log entry request with one files part per file
+// (name -> content).
+func multipartEntry(t *testing.T, entry string, files ...[2]string) (string, *bytes.Buffer) {
+	t.Helper()
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	if err := w.WriteField("entry", entry); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		h := textproto.MIMEHeader{}
+		h.Set("Content-Disposition", `form-data; name="files"; filename="`+f[0]+`"`)
+		h.Set("Content-Type", "text/plain")
+		part, err := w.CreatePart(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = part.Write([]byte(f[1]))
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return w.FormDataContentType(), &buf
+}
+
+func TestLogbookAndTaskEndpoints(t *testing.T) {
+	t.Parallel()
+	e := newEntityEnv(t)
+	radio := e.json(true, http.MethodPost, "/api/v1/logbook-types", `{"name":"Radio"}`, 201)["id"].(string)
+	transcript := e.json(true, http.MethodPost, "/api/v1/file-types", `{"name":"Transcript"}`, 201)["id"].(string)
+	mission := e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"Fire"}`, 201)["id"].(string)
+
+	// Entry with files (multipart).
+	ct, body := multipartEntry(t, `{"mission":"`+mission+`","type_id":"`+radio+`","text":"Arrived",
+		"files":[{"type":"`+transcript+`","content_text":"hello"}]}`, [2]string{"dir/call.txt", "hello"})
+	created := expect(t, e.do(false, http.MethodPost, "/api/v1/log-entries", ct, body), 201)
+	entry := created["entry"].(map[string]any)
+	files := created["files"].([]any)
+	if entry["type_id"] != radio || entry["created_by"] != "svc-backup" || entry["revoked_at"] != nil || len(files) != 1 {
+		t.Fatalf("created %v", created)
+	}
+	file := files[0].(map[string]any)
+	if file["name"] != "call.txt" || file["media_type"] != "text/plain" || file["size"] != 5.0 || file["entry"] != entry["id"] ||
+		file["digest"] != "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824" {
+		t.Fatalf("file %v", file)
+	}
+	fileID := file["id"].(string)
+
+	rec := e.do(false, http.MethodGet, "/api/v1/log-files/"+fileID+"/content", "", nil)
+	if rec.Code != 200 || rec.Body.String() != "hello" || rec.Header().Get("Content-Type") != "text/plain" ||
+		rec.Header().Get("Content-Disposition") != `attachment; filename=call.txt` || rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("content: %d %q %v", rec.Code, rec.Body, rec.Header())
+	}
+	if rec := e.do(false, http.MethodGet, "/api/v1/log-files/"+fileID+"/content", "", nil, "Range", "bytes=1-2"); rec.Code != 206 || rec.Body.String() != "el" {
+		t.Errorf("range: %d %q", rec.Code, rec.Body)
+	}
+
+	// Malformed multipart requests.
+	ct, body = multipartEntry(t, `{"mission":"`+mission+`","text":"x"}`, [2]string{"a.txt", "a"})
+	wantDetail(t, expect(t, e.do(false, http.MethodPost, "/api/v1/log-entries", ct, body), 400), "describes 0 files but 1")
+	ct, body = multipartEntry(t, `{"mission":"`+mission+`","text":"x","files":[{"type":"`+transcript+`"}]}`,
+		[2]string{"big.txt", strings.Repeat("x", testMaxUpload)})
+	expect(t, e.do(false, http.MethodPost, "/api/v1/log-entries", ct, body), 413)
+	expect(t, e.do(false, http.MethodPost, "/api/v1/log-entries", "text/plain", strings.NewReader("x")), 415)
+
+	// Free-text entry as JSON.
+	free := e.json(false, http.MethodPost, "/api/v1/log-entries", `{"mission":"`+mission+`","text":"Note"}`, 201)["entry"].(map[string]any)
+	if free["type_id"] != nil {
+		t.Errorf("free-text entry %v", free)
+	}
+	e.json(false, http.MethodPost, "/api/v1/log-entries", `{"mission":"`+missingID+`","text":"x"}`, 422)
+
+	// Immutable: no update or delete routes.
+	for _, method := range []string{http.MethodPut, http.MethodPatch, http.MethodDelete} {
+		e.json(true, method, "/api/v1/log-entries/"+free["id"].(string), `{}`, 405)
+		e.json(true, method, "/api/v1/log-files/"+fileID, `{}`, 405)
+	}
+
+	// Revoking the entry revokes its file.
+	e.json(false, http.MethodPost, "/api/v1/log-entries/"+entry["id"].(string)+"/revoke", `{}`, 400)
+	revoked := e.json(false, http.MethodPost, "/api/v1/log-entries/"+entry["id"].(string)+"/revoke", `{"reason":"wrong mission"}`, 200)
+	if revoked["revoke_reason"] != "wrong mission" || revoked["revoked_by"] != "svc-backup" || !timestampRE.MatchString(revoked["revoked_at"].(string)) {
+		t.Errorf("revoked %v", revoked)
+	}
+	e.json(false, http.MethodGet, "/api/v1/log-entries/"+entry["id"].(string), "", 404)
+	e.json(false, http.MethodGet, "/api/v1/log-files/"+fileID, "", 404)
+	e.json(false, http.MethodGet, "/api/v1/log-files/"+fileID+"/content", "", 404)
+	if v := e.json(false, http.MethodGet, "/api/v1/log-entries?mission="+mission, "", 200); len(v["log_entries"].([]any)) != 1 {
+		t.Errorf("active entries %v", v)
+	}
+	if v := e.json(false, http.MethodGet, "/api/v1/log-files?mission="+mission+"&entry="+entry["id"].(string)+"&include_revoked=true", "", 200); len(v["log_files"].([]any)) != 1 {
+		t.Errorf("revoked files %v", v)
+	}
+	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/log-entries", "", 400), "mission is required")
+
+	// Tasks.
+	task := e.json(false, http.MethodPost, "/api/v1/tasks", `{"mission":"`+mission+`","name":"Pump","scheduled_at":"2026-11-09T09:00:00+01:00"}`, 201)
+	taskID := task["id"].(string)
+	if task["scheduled_at"] != "2026-11-09T08:00:00.000Z" || task["done_at"] != nil || task["done_by"] != "" {
+		t.Fatalf("task %v", task)
+	}
+	e.json(false, http.MethodPost, "/api/v1/tasks", `{"mission":"`+mission+`","name":"x","scheduled_at":"tomorrow"}`, 400)
+	if v := e.json(false, http.MethodPost, "/api/v1/tasks/"+taskID+"/done", "", 200); v["done_by"] != "svc-backup" || v["done_at"] == nil {
+		t.Errorf("done %v", v)
+	}
+	if v := e.json(false, http.MethodDelete, "/api/v1/tasks/"+taskID+"/done", "", 200); v["done_at"] != nil || v["done_by"] != "" {
+		t.Errorf("undone %v", v)
+	}
+	if v := e.json(false, http.MethodPost, "/api/v1/tasks/"+taskID+"/archive", "", 200); v["archived_by"] != "svc-backup" {
+		t.Errorf("archived %v", v)
+	}
+	if v := e.json(false, http.MethodPatch, "/api/v1/tasks/"+taskID, `{"scheduled_at":null,"done_by":"ignored"}`, 200); v["scheduled_at"] != nil || v["name"] != "Pump" {
+		t.Errorf("patched %v", v)
+	}
+	if v := e.json(false, http.MethodGet, "/api/v1/tasks?mission="+mission, "", 200); len(v["tasks"].([]any)) != 1 {
+		t.Errorf("tasks %v", v)
+	}
+	e.json(false, http.MethodDelete, "/api/v1/tasks/"+taskID, "", 405)
+	e.json(false, http.MethodPost, "/api/v1/tasks", `{"mission":"`+missingID+`","name":"x"}`, 422)
+
+	// A closed mission freezes its logbook and tasks.
+	e.json(false, http.MethodPatch, "/api/v1/missions/"+mission, `{"status":"closed"}`, 200)
+	e.json(false, http.MethodPost, "/api/v1/tasks/"+taskID+"/done", "", 409)
+	e.json(false, http.MethodPost, "/api/v1/log-entries/"+free["id"].(string)+"/revoke", `{"reason":"x"}`, 409)
+	e.json(false, http.MethodPost, "/api/v1/log-entries", `{"mission":"`+mission+`","text":"late"}`, 409)
+}

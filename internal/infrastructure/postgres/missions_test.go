@@ -1,0 +1,437 @@
+package postgres_test
+
+import (
+	"errors"
+	"io"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/blobfs"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
+	"github.com/nils-witt/universal-go-api/internal/usecase"
+)
+
+// services wires the mission use cases to the PostgreSQL repositories.
+type services struct {
+	groups, logbookTypes, fileTypes *usecase.CatalogService
+	types                           *usecase.MissionTypeService
+	missions                        *usecase.MissionService
+	logbook                         *usecase.LogbookService
+	tasks                           *usecase.TaskService
+	audit                           *postgres.AuditLogRepository
+}
+
+func newServices(t *testing.T) services {
+	t.Helper()
+	pool := newPool(t)
+	blobs, err := blobfs.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = blobs.Close() })
+	catalogs := postgres.NewCatalogRepository(pool)
+	return services{
+		groups:       usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups),
+		logbookTypes: usecase.NewCatalogService(catalogs, domain.CatalogLogbookTypes),
+		fileTypes:    usecase.NewCatalogService(catalogs, domain.CatalogFileTypes),
+		types:        usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool)),
+		missions:     usecase.NewMissionService(postgres.NewMissionRepository(pool)),
+		logbook:      usecase.NewLogbookService(postgres.NewLogbookRepository(pool), blobs),
+		tasks:        usecase.NewTaskService(postgres.NewTaskRepository(pool)),
+		audit:        postgres.NewAuditLogRepository(pool),
+	}
+}
+
+func must[T any](t *testing.T) func(T, error) T {
+	t.Helper()
+	return func(v T, err error) T {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+}
+
+func wantErr(t *testing.T, err, target error) {
+	t.Helper()
+	if !errors.Is(err, target) {
+		t.Fatalf("error = %v, want %v", err, target)
+	}
+}
+
+func TestCatalogs(t *testing.T) {
+	t.Parallel()
+	s := newServices(t)
+	ctx := asActor(t, "admin")
+
+	fire := must[domain.CatalogEntry](t)(s.groups.Create(ctx, "Fire"))
+	if !isUUIDv7(fire.ID) || fire.Name != "Fire" || fire.CreatedBy != "admin" || fire.UpdatedBy != "admin" {
+		t.Fatalf("created %+v", fire)
+	}
+	_, err := s.groups.Create(ctx, "fire")
+	wantErr(t, err, domain.ErrDuplicate)
+	// Catalogs are independent.
+	must[domain.CatalogEntry](t)(s.logbookTypes.Create(ctx, "Fire"))
+
+	rescue := must[domain.CatalogEntry](t)(s.groups.Create(asActor(t, "bob"), "Rescue"))
+	renamed := must[domain.CatalogEntry](t)(s.groups.Update(asActor(t, "carol"), rescue.ID, usecase.Set("Technical Rescue")))
+	if renamed.Name != "Technical Rescue" || renamed.CreatedBy != "bob" || renamed.UpdatedBy != "carol" {
+		t.Errorf("renamed %+v", renamed)
+	}
+	_, err = s.groups.Update(ctx, rescue.ID, usecase.Set("FIRE"))
+	wantErr(t, err, domain.ErrDuplicate)
+	_, err = s.groups.Update(ctx, rescue.ID, usecase.Set(" "))
+	wantErr(t, err, domain.ErrInvalid)
+
+	// Paging: newest first.
+	page, next := mustList[domain.CatalogEntry](t)(s.groups.List(ctx, domain.Page{Limit: 1}))
+	if len(page) != 1 || page[0].ID != rescue.ID || next != rescue.ID {
+		t.Fatalf("page 1: %+v next %q", page, next)
+	}
+	page, next = mustList[domain.CatalogEntry](t)(s.groups.List(ctx, domain.Page{Limit: 1, Before: next}))
+	if len(page) != 1 || page[0].ID != fire.ID || next != "" {
+		t.Fatalf("page 2: %+v next %q", page, next)
+	}
+
+	// Mission types: unique per group, the group must be active.
+	accident := must[domain.MissionType](t)(s.types.Create(ctx, domain.MissionType{Name: "Accident", GroupID: fire.ID}))
+	_, err = s.types.Create(ctx, domain.MissionType{Name: "ACCIDENT", GroupID: fire.ID})
+	wantErr(t, err, domain.ErrDuplicate)
+	must[domain.MissionType](t)(s.types.Create(ctx, domain.MissionType{Name: "Accident", GroupID: rescue.ID}))
+	_, err = s.types.Create(ctx, domain.MissionType{Name: "X", GroupID: missingID})
+	wantErr(t, err, domain.ErrInvalidReference)
+
+	// Deleting frees the name; deleted entries are not found.
+	if err := s.groups.Delete(ctx, fire.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.groups.Get(ctx, fire.ID)
+	wantErr(t, err, domain.ErrNotFound)
+	wantErr(t, s.groups.Delete(ctx, fire.ID), domain.ErrNotFound)
+	must[domain.CatalogEntry](t)(s.groups.Create(ctx, "Fire"))
+	// A type keeps its deleted group but cannot move to a deleted one.
+	if got := must[domain.MissionType](t)(s.types.Update(ctx, accident.ID, usecase.MissionTypePatch{Name: usecase.Set("Crash")})); got.GroupID != fire.ID {
+		t.Errorf("kept group: %+v", got)
+	}
+	_, err = s.types.Update(ctx, accident.ID, usecase.MissionTypePatch{GroupID: usecase.Set(fire.ID)})
+	if err != nil {
+		t.Errorf("unchanged deleted group rejected: %v", err)
+	}
+	other := must[domain.MissionType](t)(s.types.Create(ctx, domain.MissionType{Name: "Other", GroupID: rescue.ID}))
+	_, err = s.types.Update(ctx, other.ID, usecase.MissionTypePatch{GroupID: usecase.Set(fire.ID)})
+	wantErr(t, err, domain.ErrInvalidReference)
+
+	entries, err := s.audit.List(ctx, domain.AuditFilter{EntityType: "mission_type_groups", EntityID: fire.ID, Limit: 10})
+	if err != nil || len(entries) != 2 || entries[0].Action != domain.AuditDelete || entries[1].Action != domain.AuditCreate {
+		t.Errorf("audit of deleted group: %+v %v", entries, err)
+	}
+}
+
+func mustList[T any](t *testing.T) func([]T, string, error) ([]T, string) {
+	t.Helper()
+	return func(items []T, next string, err error) ([]T, string) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return items, next
+	}
+}
+
+func TestMissions(t *testing.T) {
+	t.Parallel()
+	s := newServices(t)
+	ctx := asActor(t, "alice")
+
+	group := must[domain.CatalogEntry](t)(s.groups.Create(ctx, "Fire"))
+	building := must[domain.MissionType](t)(s.types.Create(ctx, domain.MissionType{Name: "Building", GroupID: group.ID}))
+	vehicle := must[domain.MissionType](t)(s.types.Create(ctx, domain.MissionType{Name: "Vehicle", GroupID: group.ID}))
+
+	_, err := s.missions.Create(ctx, domain.Mission{OccurredEvent: "  "})
+	wantErr(t, err, domain.ErrInvalid)
+
+	m := must[domain.Mission](t)(s.missions.Create(ctx, domain.Mission{
+		OccurredEvent: "Fire on 3rd floor", Status: domain.MissionClosed, Tags: []string{"b", "a", "b"},
+		TypeID:  building.ID,
+		Address: domain.Address{City: "Bonn", Coordinates: &domain.Coordinates{Lat: 50.73, Lon: 7.1}},
+		Callee:  "Jane",
+	}))
+	if m.Status != domain.MissionDraft || !slices.Equal(m.Tags, []string{"a", "b"}) || m.TypeID != building.ID ||
+		m.TypeGroupID != group.ID || m.Address.City != "Bonn" || *m.Address.Coordinates != (domain.Coordinates{Lat: 50.73, Lon: 7.1}) ||
+		m.CreatedBy != "alice" || !isUUIDv7(m.ID) {
+		t.Fatalf("created %+v", m)
+	}
+	if got := must[domain.Mission](t)(s.missions.Get(ctx, m.ID)); got.Callee != "Jane" || got.TypeGroupID != group.ID {
+		t.Errorf("get %+v", got)
+	}
+
+	// Tags: add wins over remove.
+	m = must[domain.Mission](t)(s.missions.Update(ctx, m.ID, usecase.MissionPatch{
+		TagsAdd: []string{"c", "a"}, TagsRemove: []string{"a", "b"},
+	}))
+	if !slices.Equal(m.Tags, []string{"a", "c"}) {
+		t.Errorf("tags %v", m.Tags)
+	}
+
+	// A deleted type stays referenced; a new reference must be active.
+	if err := s.types.Delete(ctx, building.ID); err != nil {
+		t.Fatal(err)
+	}
+	m = must[domain.Mission](t)(s.missions.Update(ctx, m.ID, usecase.MissionPatch{Callee: usecase.Set("John")}))
+	if m.TypeID != building.ID || m.TypeGroupID != group.ID {
+		t.Errorf("kept type %+v", m)
+	}
+	_, err = s.missions.Update(ctx, m.ID, usecase.MissionPatch{TypeID: usecase.Set(missingID)})
+	wantErr(t, err, domain.ErrInvalidReference)
+	m = must[domain.Mission](t)(s.missions.Update(ctx, m.ID, usecase.MissionPatch{
+		TypeID: usecase.Set(vehicle.ID), AddressCoordinates: usecase.Set[*domain.Coordinates](nil),
+	}))
+	if m.TypeID != vehicle.ID || m.Address.Coordinates != nil {
+		t.Errorf("changed type %+v", m)
+	}
+	_, err = s.missions.Update(ctx, m.ID, usecase.MissionPatch{
+		AddressCoordinates: usecase.Set(&domain.Coordinates{Lat: 91}),
+	})
+	wantErr(t, err, domain.ErrInvalid)
+
+	// Filters.
+	other := must[domain.Mission](t)(s.missions.Create(ctx, domain.Mission{OccurredEvent: "Flood", Tags: []string{"c"}}))
+	list, _ := mustList[domain.Mission](t)(s.missions.List(ctx, domain.MissionFilter{Tags: []string{"a", "c"}}))
+	if len(list) != 1 || list[0].ID != m.ID {
+		t.Errorf("tag filter: %+v", list)
+	}
+
+	// Status rules: draft cannot be re-entered, only drafts can be deleted.
+	m = must[domain.Mission](t)(s.missions.Update(ctx, m.ID, usecase.MissionPatch{Status: usecase.Set(domain.MissionInProgress)}))
+	_, err = s.missions.Update(ctx, m.ID, usecase.MissionPatch{Status: usecase.Set(domain.MissionDraft)})
+	wantErr(t, err, domain.ErrConflict)
+	_, err = s.missions.Update(ctx, m.ID, usecase.MissionPatch{Status: usecase.Set(domain.MissionStatus("bogus"))})
+	wantErr(t, err, domain.ErrInvalid)
+	wantErr(t, s.missions.Delete(ctx, m.ID), domain.ErrConflict)
+	list, _ = mustList[domain.Mission](t)(s.missions.List(ctx, domain.MissionFilter{Status: domain.MissionDraft}))
+	if len(list) != 1 || list[0].ID != other.ID {
+		t.Errorf("status filter: %+v", list)
+	}
+
+	// A deleted draft hides its tasks.
+	task := must[domain.Task](t)(s.tasks.Create(ctx, domain.Task{MissionID: other.ID, Name: "Pump"}))
+	if err := s.missions.Delete(ctx, other.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.missions.Get(ctx, other.ID)
+	wantErr(t, err, domain.ErrNotFound)
+	_, err = s.tasks.Get(ctx, task.ID)
+	wantErr(t, err, domain.ErrNotFound)
+	_, err = s.tasks.Create(ctx, domain.Task{MissionID: other.ID, Name: "x"})
+	wantErr(t, err, domain.ErrInvalidReference)
+
+	// Closing freezes the mission.
+	m = must[domain.Mission](t)(s.missions.Update(ctx, m.ID, usecase.MissionPatch{Status: usecase.Set(domain.MissionClosed)}))
+	_, err = s.missions.Update(ctx, m.ID, usecase.MissionPatch{Callee: usecase.Set("x")})
+	wantErr(t, err, domain.ErrMissionClosed)
+	_, err = s.missions.Update(ctx, m.ID, usecase.MissionPatch{Status: usecase.Set(domain.MissionClosed)})
+	wantErr(t, err, domain.ErrMissionClosed)
+
+	// The audit log records coordinates as one field.
+	entries, err := s.audit.List(ctx, domain.AuditFilter{EntityType: "missions", EntityID: m.ID, Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created := entries[len(entries)-1]
+	if created.Action != domain.AuditCreate || created.Actor != "alice" {
+		t.Fatalf("create entry %+v", created)
+	}
+	coords, ok := created.Changes["address_coordinates"].New.(map[string]any)
+	if !ok || coords["lat"] != 50.73 || coords["lon"] != 7.1 {
+		t.Errorf("coordinates change %+v", created.Changes["address_coordinates"])
+	}
+}
+
+func TestLogbook(t *testing.T) {
+	t.Parallel()
+	s := newServices(t)
+	ctx := asActor(t, "alice")
+
+	radio := must[domain.CatalogEntry](t)(s.logbookTypes.Create(ctx, "Radio"))
+	image := must[domain.CatalogEntry](t)(s.fileTypes.Create(ctx, "Image"))
+	transcript := must[domain.CatalogEntry](t)(s.fileTypes.Create(ctx, "Transcript"))
+	m := must[domain.Mission](t)(s.missions.Create(ctx, domain.Mission{OccurredEvent: "Fire"}))
+
+	upload := func(name, typeID, mediaType, content string) usecase.FileUpload {
+		return usecase.FileUpload{Name: name, TypeID: typeID, MediaType: mediaType, Content: strings.NewReader(content)}
+	}
+	e, files, err := s.logbook.CreateEntry(ctx, domain.LogEntry{MissionID: m.ID, TypeID: radio.ID, Text: "Arrived", Sender: "Unit 1"},
+		[]usecase.FileUpload{
+			upload(`C:\photos\front.png`, image.ID, "", "\x89PNG\r\n\x1a\nrest"),
+			upload("call.txt", transcript.ID, "text/plain", "hello"),
+			upload("copy.txt", transcript.ID, "text/plain", "hello"),
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.MissionID != m.ID || e.TypeID != radio.ID || e.Text != "Arrived" || e.Sender != "Unit 1" || e.Revoked != nil || e.CreatedBy != "alice" {
+		t.Fatalf("entry %+v", e)
+	}
+	if len(files) != 3 || files[0].Name != "front.png" || files[0].MediaType != "image/png" || files[0].EntryID != e.ID ||
+		files[0].MissionID != m.ID || files[1].Size != 5 || files[1].Digest != files[2].Digest ||
+		files[1].Digest != "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824" {
+		t.Fatalf("files %+v", files)
+	}
+	_, content, err := s.logbook.OpenFile(ctx, files[1].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := io.ReadAll(content); string(b) != "hello" {
+		t.Errorf("content %q", b)
+	}
+	_ = content.Close()
+
+	// Free-text entry without files; invalid references are rejected.
+	free := must[domain.LogEntry](t)(func() (domain.LogEntry, error) {
+		e, _, err := s.logbook.CreateEntry(ctx, domain.LogEntry{MissionID: m.ID, Text: "Note"}, nil)
+		return e, err
+	}())
+	if free.TypeID != "" {
+		t.Errorf("free-text entry %+v", free)
+	}
+	_, _, err = s.logbook.CreateEntry(ctx, domain.LogEntry{MissionID: missingID, Text: "x"}, nil)
+	wantErr(t, err, domain.ErrInvalidReference)
+	_, _, err = s.logbook.CreateEntry(ctx, domain.LogEntry{MissionID: m.ID, Text: "x"}, []usecase.FileUpload{upload("a", missingID, "", "")})
+	wantErr(t, err, domain.ErrInvalidReference)
+	_, _, err = s.logbook.CreateEntry(ctx, domain.LogEntry{MissionID: m.ID, Text: " "}, nil)
+	wantErr(t, err, domain.ErrInvalid)
+
+	// Revoking a file, then the entry with its remaining files.
+	f := must[domain.LogFile](t)(s.logbook.RevokeFile(asActor(t, "bob"), files[2].ID, "duplicate"))
+	if f.Revoked == nil || f.Revoked.Reason != "duplicate" || f.Revoked.By != "bob" || f.Revoked.At.IsZero() {
+		t.Fatalf("revoked file %+v", f)
+	}
+	_, err = s.logbook.RevokeFile(ctx, files[2].ID, "again")
+	wantErr(t, err, domain.ErrNotFound)
+	_, err = s.logbook.RevokeEntry(ctx, e.ID, "")
+	wantErr(t, err, domain.ErrInvalid)
+	e = must[domain.LogEntry](t)(s.logbook.RevokeEntry(asActor(t, "carol"), e.ID, "wrong mission"))
+	if e.Revoked == nil || e.Revoked.By != "carol" || e.Revoked.Reason != "wrong mission" {
+		t.Fatalf("revoked entry %+v", e)
+	}
+	_, err = s.logbook.GetEntry(ctx, e.ID)
+	wantErr(t, err, domain.ErrNotFound)
+	_, _, err = s.logbook.OpenFile(ctx, files[0].ID)
+	wantErr(t, err, domain.ErrNotFound)
+
+	active, _ := mustList[domain.LogFile](t)(s.logbook.ListFiles(ctx, domain.LogFilter{MissionID: m.ID}))
+	all, _ := mustList[domain.LogFile](t)(s.logbook.ListFiles(ctx, domain.LogFilter{MissionID: m.ID, EntryID: e.ID, IncludeRevoked: true}))
+	if len(active) != 0 || len(all) != 3 || all[2].Revoked.Reason != "wrong mission" || all[0].Revoked.Reason != "duplicate" {
+		t.Errorf("files active %+v all %+v", active, all)
+	}
+	entries, _ := mustList[domain.LogEntry](t)(s.logbook.ListEntries(ctx, domain.LogFilter{MissionID: m.ID}))
+	if len(entries) != 1 || entries[0].ID != free.ID {
+		t.Errorf("active entries %+v", entries)
+	}
+	entries, _ = mustList[domain.LogEntry](t)(s.logbook.ListEntries(ctx, domain.LogFilter{MissionID: m.ID, IncludeRevoked: true}))
+	if len(entries) != 2 {
+		t.Errorf("all entries %+v", entries)
+	}
+	_, _, err = s.logbook.ListEntries(ctx, domain.LogFilter{})
+	wantErr(t, err, usecase.ErrInvalidFilter)
+
+	// Closing the mission freezes the logbook.
+	must[domain.Mission](t)(s.missions.Update(ctx, m.ID, usecase.MissionPatch{Status: usecase.Set(domain.MissionClosed)}))
+	_, _, err = s.logbook.CreateEntry(ctx, domain.LogEntry{MissionID: m.ID, Text: "late"}, nil)
+	wantErr(t, err, domain.ErrMissionClosed)
+	_, err = s.logbook.RevokeEntry(ctx, free.ID, "late")
+	wantErr(t, err, domain.ErrMissionClosed)
+}
+
+func TestLogEntriesAreImmutable(t *testing.T) {
+	t.Parallel()
+	pool := newPool(t)
+	s := services{
+		missions: usecase.NewMissionService(postgres.NewMissionRepository(pool)),
+		logbook:  usecase.NewLogbookService(postgres.NewLogbookRepository(pool), nil),
+	}
+	ctx := asActor(t, "alice")
+	m := must[domain.Mission](t)(s.missions.Create(ctx, domain.Mission{OccurredEvent: "Fire"}))
+	e, _, err := s.logbook.CreateEntry(ctx, domain.LogEntry{MissionID: m.ID, Text: "Arrived"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT set_config('app.actor', 'alice', true)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE log_entries SET text = 'changed' WHERE id = $1`, e.ID); err == nil ||
+		!strings.Contains(err.Error(), "immutable") {
+		t.Errorf("update of text: %v", err)
+	}
+}
+
+func TestTasks(t *testing.T) {
+	t.Parallel()
+	s := newServices(t)
+	ctx := asActor(t, "alice")
+	m := must[domain.Mission](t)(s.missions.Create(ctx, domain.Mission{OccurredEvent: "Fire"}))
+
+	_, err := s.tasks.Create(ctx, domain.Task{MissionID: m.ID, Name: strings.Repeat("ä", 201)})
+	wantErr(t, err, domain.ErrInvalid)
+	_, err = s.tasks.Create(ctx, domain.Task{MissionID: m.ID, Name: "x", Description: strings.Repeat("x", 5001)})
+	wantErr(t, err, domain.ErrInvalid)
+	_, err = s.tasks.Create(ctx, domain.Task{Name: "x"})
+	wantErr(t, err, domain.ErrInvalid)
+
+	at := time.Date(2026, 11, 9, 8, 0, 0, 0, time.UTC)
+	task := must[domain.Task](t)(s.tasks.Create(ctx, domain.Task{MissionID: m.ID, Name: strings.Repeat("ä", 200), ScheduledAt: &at}))
+	if task.MissionID != m.ID || !task.ScheduledAt.Equal(at) || task.DoneAt != nil || task.ArchivedAt != nil || task.CreatedBy != "alice" {
+		t.Fatalf("created %+v", task)
+	}
+	task = must[domain.Task](t)(s.tasks.Update(ctx, task.ID, usecase.TaskPatch{
+		Name: usecase.Set("Pump"), ScheduledAt: usecase.Set[*time.Time](nil),
+	}))
+	if task.Name != "Pump" || task.ScheduledAt != nil {
+		t.Errorf("updated %+v", task)
+	}
+
+	done := must[domain.Task](t)(s.tasks.SetDone(asActor(t, "bob"), task.ID, true))
+	if done.DoneAt == nil || done.DoneBy != "bob" {
+		t.Fatalf("done %+v", done)
+	}
+	again := must[domain.Task](t)(s.tasks.SetDone(asActor(t, "carol"), task.ID, true))
+	if !again.DoneAt.Equal(*done.DoneAt) || again.DoneBy != "bob" {
+		t.Errorf("done twice %+v", again)
+	}
+	undone := must[domain.Task](t)(s.tasks.SetDone(ctx, task.ID, false))
+	if undone.DoneAt != nil || undone.DoneBy != "" {
+		t.Errorf("undone %+v", undone)
+	}
+	archived := must[domain.Task](t)(s.tasks.SetArchived(asActor(t, "bob"), task.ID, true))
+	if archived.ArchivedAt == nil || archived.ArchivedBy != "bob" {
+		t.Errorf("archived %+v", archived)
+	}
+	list, _ := mustList[domain.Task](t)(s.tasks.List(ctx, domain.TaskFilter{MissionID: m.ID}))
+	if len(list) != 1 || list[0].ArchivedAt == nil {
+		t.Errorf("archived tasks are listed: %+v", list)
+	}
+	restored := must[domain.Task](t)(s.tasks.SetArchived(ctx, task.ID, false))
+	if restored.ArchivedAt != nil || restored.ArchivedBy != "" {
+		t.Errorf("restored %+v", restored)
+	}
+
+	must[domain.Mission](t)(s.missions.Update(ctx, m.ID, usecase.MissionPatch{Status: usecase.Set(domain.MissionClosed)}))
+	_, err = s.tasks.SetDone(ctx, task.ID, true)
+	wantErr(t, err, domain.ErrMissionClosed)
+	_, err = s.tasks.Create(ctx, domain.Task{MissionID: m.ID, Name: "late"})
+	wantErr(t, err, domain.ErrMissionClosed)
+
+	entries, err := s.audit.List(ctx, domain.AuditFilter{EntityType: "tasks", EntityID: task.ID, Limit: 100})
+	if err != nil || len(entries) != 6 {
+		t.Errorf("task audit entries: %d %v", len(entries), err)
+	}
+}

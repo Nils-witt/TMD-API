@@ -26,8 +26,21 @@ type Deps struct {
 	Groups          *usecase.GroupService
 	Users           *usecase.UserService
 	Audit           *usecase.AuditService
+	Missions        *usecase.MissionService
+	Logbook         *usecase.LogbookService
+	Tasks           *usecase.TaskService
+	MissionTypes    *usecase.MissionTypeService
+	// MissionTypeGroups, LogbookTypes and FileTypes manage the catalogs of
+	// these kinds.
+	MissionTypeGroups *usecase.CatalogService
+	LogbookTypes      *usecase.CatalogService
+	FileTypes         *usecase.CatalogService
+	// MaxUploadBytes limits the request body of a log entry with files.
+	MaxUploadBytes int64
 	// AdminGroup is required for the admin endpoints (/api/v1/users,
-	// /api/v1/groups, /api/v1/audit-log). Empty denies them to everyone.
+	// /api/v1/groups, /api/v1/audit-log) and for changing the catalogs
+	// (mission type groups, mission types, logbook types, file types). Empty
+	// denies them to everyone.
 	AdminGroup     string
 	AuthConfig     handler.AuthConfig
 	Docs           *docs.Handler
@@ -71,6 +84,60 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	admin.GET("/groups", groupsH.List)
 	admin.GET("/groups/:id/members", groupsH.Members)
 	admin.GET("/audit-log", handler.NewAuditHandler(d.Audit).List)
+
+	missionsH := handler.NewMissionsHandler(d.Missions)
+	v1.GET("/missions", missionsH.List)
+	v1.POST("/missions", missionsH.Create)
+	v1.GET("/missions/:id", missionsH.Get)
+	v1.PUT("/missions/:id", missionsH.Replace)
+	v1.PATCH("/missions/:id", missionsH.Patch)
+	v1.DELETE("/missions/:id", missionsH.Delete)
+
+	// Log entries and files are immutable: no PUT, PATCH or DELETE, only
+	// revocation.
+	logbookH := handler.NewLogbookHandler(d.Logbook, d.MaxUploadBytes)
+	v1.GET("/log-entries", logbookH.ListEntries)
+	v1.POST("/log-entries", logbookH.CreateEntry)
+	v1.GET("/log-entries/:id", logbookH.GetEntry)
+	v1.POST("/log-entries/:id/revoke", logbookH.RevokeEntry)
+	v1.GET("/log-files", logbookH.ListFiles)
+	v1.GET("/log-files/:id", logbookH.GetFile)
+	v1.GET("/log-files/:id/content", logbookH.FileContent)
+	v1.POST("/log-files/:id/revoke", logbookH.RevokeFile)
+
+	// Tasks are never deleted: no DELETE, archiving instead.
+	tasksH := handler.NewTasksHandler(d.Tasks)
+	v1.GET("/tasks", tasksH.List)
+	v1.POST("/tasks", tasksH.Create)
+	v1.GET("/tasks/:id", tasksH.Get)
+	v1.PUT("/tasks/:id", tasksH.Replace)
+	v1.PATCH("/tasks/:id", tasksH.Patch)
+	v1.POST("/tasks/:id/done", tasksH.MarkDone)
+	v1.DELETE("/tasks/:id/done", tasksH.UnmarkDone)
+	v1.POST("/tasks/:id/archive", tasksH.Archive)
+	v1.DELETE("/tasks/:id/archive", tasksH.Unarchive)
+
+	// Catalogs: readable by every caller, changeable by the admin group.
+	typesH := handler.NewMissionTypesHandler(d.MissionTypes)
+	v1.GET("/mission-types", typesH.List)
+	v1.GET("/mission-types/:id", typesH.Get)
+	admin.POST("/mission-types", typesH.Create)
+	admin.PUT("/mission-types/:id", typesH.Replace)
+	admin.PATCH("/mission-types/:id", typesH.Patch)
+	admin.DELETE("/mission-types/:id", typesH.Delete)
+	for path, svc := range map[string]*usecase.CatalogService{
+		"/mission-type-groups": d.MissionTypeGroups,
+		"/logbook-types":       d.LogbookTypes,
+		"/file-types":          d.FileTypes,
+	} {
+		h := handler.NewCatalogHandler(svc, "/api/v1"+path)
+		v1.GET(path, h.List)
+		v1.GET(path+"/:id", h.Get)
+		admin.POST(path, h.Create)
+		admin.PUT(path+"/:id", h.Replace)
+		admin.PATCH(path+"/:id", h.Patch)
+		admin.DELETE(path+"/:id", h.Delete)
+	}
 
 	authH := handler.NewAuthHandler(d.AuthConfig)
 	auth := r.Group("/auth")
