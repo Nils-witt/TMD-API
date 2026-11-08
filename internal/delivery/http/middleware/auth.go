@@ -61,7 +61,7 @@ func Authenticate(a Authenticator, proxyHeader string) gin.HandlerFunc {
 			return
 		}
 
-		c.Set(principalKey, p)
+		setPrincipal(c, p)
 		c.Next()
 	}
 }
@@ -84,8 +84,17 @@ func authenticateProxy(c *gin.Context, a Authenticator, subjectDN string) {
 		problem.Write(c, http.StatusUnauthorized, "unknown client certificate user")
 		return
 	}
-	c.Set(principalKey, p)
+	setPrincipal(c, p)
 	c.Next()
+}
+
+// setPrincipal stores p for PrincipalFrom and makes its username the actor of
+// changes made while handling the request (domain.WithActor).
+func setPrincipal(c *gin.Context, p domain.Principal) {
+	c.Set(principalKey, p)
+	if p.Username != "" {
+		c.Request = c.Request.WithContext(domain.WithActor(c.Request.Context(), domain.NormalizeUsername(p.Username)))
+	}
 }
 
 func backendFailure(c *gin.Context, err error) {

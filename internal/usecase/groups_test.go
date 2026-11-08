@@ -59,15 +59,15 @@ func TestGroupServiceList(t *testing.T) {
 
 func TestGroupServiceMembers(t *testing.T) {
 	t.Parallel()
-	admins := domain.Group{ID: "cn=admins,ou=groups,dc=example", Name: "admins"}
-	empty := domain.Group{ID: "cn=empty,dc=example", Name: "empty"}
+	admins := domain.Group{ID: "0196f3a0-0000-7000-8000-00000000000a", DN: "cn=admins,ou=groups,dc=example", Name: "admins"}
+	empty := domain.Group{ID: "0196f3a0-0000-7000-8000-00000000000e", DN: "cn=empty,dc=example", Name: "empty"}
 	repo := &fakeGroups{
 		groups:  map[string]domain.Group{admins.ID: admins, empty.ID: empty},
 		members: map[string][]domain.User{admins.ID: {{ID: "a", Username: "alice"}}},
 	}
 	s := usecase.NewGroupService(repo)
 
-	g, members, err := s.Members(t.Context(), "CN=Admins, OU=Groups, DC=example")
+	g, members, err := s.Members(t.Context(), admins.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestGroupServiceMembers(t *testing.T) {
 		t.Errorf("group without members = %#v, %v; want non-nil empty", members, err)
 	}
 
-	for _, id := range []string{"cn=missing,dc=example", "not a dn", ""} {
+	for _, id := range []string{"0196f3a0-0000-7000-8000-0000000000ff", admins.DN, "not a uuid", ""} {
 		if _, _, err := s.Members(t.Context(), id); !errors.Is(err, domain.ErrGroupNotFound) {
 			t.Errorf("Members(%q) error = %v, want ErrGroupNotFound", id, err)
 		}

@@ -25,8 +25,9 @@ type Deps struct {
 	Identity        *usecase.IdentityService
 	Groups          *usecase.GroupService
 	Users           *usecase.UserService
-	// AdminGroup is required for the directory endpoints (/api/v1/users,
-	// /api/v1/groups). Empty denies them to everyone.
+	Audit           *usecase.AuditService
+	// AdminGroup is required for the admin endpoints (/api/v1/users,
+	// /api/v1/groups, /api/v1/audit-log). Empty denies them to everyone.
 	AdminGroup     string
 	AuthConfig     handler.AuthConfig
 	Docs           *docs.Handler
@@ -69,6 +70,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	groupsH := handler.NewGroupsHandler(d.Groups)
 	admin.GET("/groups", groupsH.List)
 	admin.GET("/groups/:id/members", groupsH.Members)
+	admin.GET("/audit-log", handler.NewAuditHandler(d.Audit).List)
 
 	authH := handler.NewAuthHandler(d.AuthConfig)
 	auth := r.Group("/auth")

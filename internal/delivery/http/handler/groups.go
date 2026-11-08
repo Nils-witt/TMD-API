@@ -15,16 +15,20 @@ import (
 // GroupResponse is the JSON representation of a group.
 type GroupResponse struct {
 	ID   string `json:"id"`
+	DN   string `json:"dn"`
 	Name string `json:"name"`
+	MetaResponse
 }
 
 // MemberResponse is the JSON representation of a group member.
 type MemberResponse struct {
-	ID       string `json:"id"`
-	Username string `json:"username,omitempty"`
-	Email    string `json:"email,omitempty"`
-	Name     string `json:"name,omitempty"`
-	Disabled bool   `json:"disabled"`
+	ID          string `json:"id"`
+	DirectoryID string `json:"directory_id"`
+	Username    string `json:"username,omitempty"`
+	Email       string `json:"email,omitempty"`
+	Name        string `json:"name,omitempty"`
+	Disabled    bool   `json:"disabled"`
+	MetaResponse
 }
 
 // GroupListResponse is returned by GET /api/v1/groups.
@@ -62,8 +66,8 @@ func (h *GroupsHandler) List(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
-// Members returns the group identified by the (URL-encoded) DN in the id path
-// parameter together with its members.
+// Members returns the group identified by the UUID in the id path parameter
+// together with its members.
 func (h *GroupsHandler) Members(c *gin.Context) {
 	g, members, err := h.groups.Members(c.Request.Context(), c.Param("id"))
 	if errors.Is(err, domain.ErrGroupNotFound) {
@@ -77,14 +81,15 @@ func (h *GroupsHandler) Members(c *gin.Context) {
 	resp := GroupMembersResponse{Group: toGroupResponse(g), Members: make([]MemberResponse, 0, len(members))}
 	for _, u := range members {
 		resp.Members = append(resp.Members, MemberResponse{
-			ID: u.ID, Username: u.Username, Email: u.Email, Name: u.Name, Disabled: u.Disabled,
+			ID: u.ID, DirectoryID: u.DirectoryID, Username: u.Username, Email: u.Email, Name: u.Name,
+			Disabled: u.Disabled, MetaResponse: toMetaResponse(u.Meta),
 		})
 	}
 	c.JSON(http.StatusOK, resp)
 }
 
 func toGroupResponse(g domain.Group) GroupResponse {
-	return GroupResponse{ID: g.ID, Name: g.Name}
+	return GroupResponse{ID: g.ID, DN: g.DN, Name: g.Name, MetaResponse: toMetaResponse(g.Meta)}
 }
 
 func internalError(c *gin.Context, err error) {

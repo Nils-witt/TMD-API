@@ -23,6 +23,8 @@ type fakeRepo struct {
 	byID    map[string]domain.User
 	err     error
 	upserts int
+	// actors records the actor of every write.
+	actors []string
 }
 
 func newFakeRepo(users ...domain.User) *fakeRepo {
@@ -60,16 +62,37 @@ func (r *fakeRepo) GetByID(_ context.Context, id string) (domain.User, error) {
 	return u, nil
 }
 
-func (r *fakeRepo) Upsert(_ context.Context, u domain.User) error {
+// recordActor mimics the database: writes need an actor.
+func (r *fakeRepo) recordActor(ctx context.Context) error {
+	actor, ok := domain.ActorFrom(ctx)
+	if !ok {
+		return domain.ErrNoActor
+	}
+	r.actors = append(r.actors, actor)
+	return nil
+}
+
+// Upsert stores u keyed by DirectoryID; new users get the ID
+// "uuid-<DirectoryID>".
+func (r *fakeRepo) Upsert(ctx context.Context, u domain.User) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.err != nil {
-		return r.err
+		return "", r.err
+	}
+	if err := r.recordActor(ctx); err != nil {
+		return "", err
 	}
 	r.upserts++
+	u.ID = "uuid-" + u.DirectoryID
+	for _, k := range r.byID {
+		if k.DirectoryID == u.DirectoryID {
+			u.ID = k.ID
+		}
+	}
 	u.Disabled = false
 	r.byID[u.ID] = u
-	return nil
+	return u.ID, nil
 }
 
 func (r *fakeRepo) List(context.Context) ([]domain.User, error) {
@@ -81,9 +104,12 @@ func (r *fakeRepo) List(context.Context) ([]domain.User, error) {
 	return slices.Collect(maps.Values(r.byID)), nil
 }
 
-func (r *fakeRepo) SetDisabled(_ context.Context, id string, disabled bool) error {
+func (r *fakeRepo) SetDisabled(ctx context.Context, id string, disabled bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := r.recordActor(ctx); err != nil {
+		return err
+	}
 	u := r.byID[id]
 	u.Disabled = disabled
 	r.byID[id] = u
@@ -96,9 +122,15 @@ func (r *fakeRepo) get(id string) domain.User {
 	return r.byID[id]
 }
 
+func (r *fakeRepo) writeActors() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.actors)
+}
+
 type fakeDir struct {
 	users []domain.User
-	// errIDs makes FindByID fail with a non-NotFound error.
+	// errIDs (directory IDs) makes FindByID fail with a non-NotFound error.
 	errIDs map[string]bool
 	err    error
 }
@@ -120,7 +152,7 @@ func (d *fakeDir) FindByID(_ context.Context, id string) (domain.User, error) {
 		return domain.User{}, fmt.Errorf("ldap timeout")
 	}
 	for _, u := range d.users {
-		if u.ID == id {
+		if u.DirectoryID == id {
 			return u, nil
 		}
 	}

@@ -84,8 +84,14 @@ func (s *AuthService) ensureUser(ctx context.Context, username string) (domain.U
 		return domain.User{}, fmt.Errorf("directory lookup of %q: %w", username, err)
 	}
 	u.Username = domain.NormalizeUsername(u.Username)
-	if err := s.users.Upsert(ctx, u); err != nil {
+	// The import is attributed to the user logging in.
+	id, err := s.users.Upsert(domain.WithActor(ctx, u.Username), u)
+	if errors.Is(err, domain.ErrUserNotFound) {
+		return domain.User{}, fmt.Errorf("%w: user %q is deleted", domain.ErrUnauthenticated, username)
+	}
+	if err != nil {
 		return domain.User{}, fmt.Errorf("storing user %q: %w", username, err)
 	}
+	u.ID = id
 	return u, nil
 }

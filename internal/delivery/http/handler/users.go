@@ -13,12 +13,14 @@ import (
 
 // UserResponse is the JSON representation of a user with its groups.
 type UserResponse struct {
-	ID       string          `json:"id"`
-	Username string          `json:"username,omitempty"`
-	Email    string          `json:"email,omitempty"`
-	Name     string          `json:"name,omitempty"`
-	Disabled bool            `json:"disabled"`
-	Groups   []GroupResponse `json:"groups"`
+	ID          string          `json:"id"`
+	DirectoryID string          `json:"directory_id"`
+	Username    string          `json:"username,omitempty"`
+	Email       string          `json:"email,omitempty"`
+	Name        string          `json:"name,omitempty"`
+	Disabled    bool            `json:"disabled"`
+	Groups      []GroupResponse `json:"groups"`
+	MetaResponse
 }
 
 // UserListResponse is returned by GET /api/v1/users.
@@ -50,7 +52,7 @@ func (h *UsersHandler) List(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
-// Get returns the user identified by the id path parameter (its LDAP ID).
+// Get returns the user identified by the UUID in the id path parameter.
 func (h *UsersHandler) Get(c *gin.Context) {
 	u, err := h.users.Get(c.Request.Context(), c.Param("id"))
 	if errors.Is(err, domain.ErrUserNotFound) {
@@ -70,7 +72,7 @@ func toUserResponse(u domain.User) UserResponse {
 		groups = append(groups, toGroupResponse(g))
 	}
 	return UserResponse{
-		ID: u.ID, Username: u.Username, Email: u.Email, Name: u.Name, Disabled: u.Disabled,
-		Groups: groups,
+		ID: u.ID, DirectoryID: u.DirectoryID, Username: u.Username, Email: u.Email, Name: u.Name,
+		Disabled: u.Disabled, Groups: groups, MetaResponse: toMetaResponse(u.Meta),
 	}
 }

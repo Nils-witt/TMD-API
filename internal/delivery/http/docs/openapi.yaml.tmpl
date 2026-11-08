@@ -8,9 +8,15 @@ info:
     configured OpenID provider, sent as `Authorization: Bearer <token>`.
     The token's `preferred_username` must exist in the LDAP directory.
 
-    The directory endpoints (`/api/v1/users`, `/api/v1/groups`) additionally
-    require membership in the configured admin group (`ADMIN_GROUP`); if none
-    is configured they reject every request with 403.
+    The admin endpoints (`/api/v1/users`, `/api/v1/groups`,
+    `/api/v1/audit-log`) additionally require membership in the configured
+    admin group (`ADMIN_GROUP`); if none is configured they reject every
+    request with 403.
+
+    Entities have UUIDv7 IDs and carry `created_at`, `created_by`,
+    `updated_at` and `updated_by`. Timestamps are RFC 3339 in UTC with
+    millisecond precision (`2026-01-02T03:04:05.678Z`). Deleted entities
+    respond with 404. Every change is recorded in the audit log.
 {{- if .ProxyAuthHeader }}
 
     Alternatively a trusted reverse proxy performing mTLS forwards the client
@@ -24,6 +30,8 @@ tags:
   - name: api
   - name: directory
     description: Stored users and groups. Requires the admin group.
+  - name: audit
+    description: Change history of all entities. Requires the admin group.
   - name: auth
 paths:
   /api/health:
@@ -76,8 +84,8 @@ paths:
         - name: id
           in: path
           required: true
-          description: The user's LDAP ID (`LDAP_ID_ATTR`, default `entryUUID`).
-          schema: { type: string }
+          description: The user's ID (not its LDAP ID).
+          schema: { type: string, format: uuid }
       responses:
         "200":
           description: The user and its groups.
@@ -87,7 +95,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404":
-          description: No stored user with this ID.
+          description: No stored user with this ID (or the ID is not a UUID, or the user is deleted).
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -122,11 +130,8 @@ paths:
         - name: id
           in: path
           required: true
-          description: |
-            The group ID, i.e. its LDAP DN, URL-encoded. Case and RFC 4514
-            formatting do not matter.
-          schema: { type: string }
-          example: cn=admins,ou=groups,dc=ldap,dc=goauthentik,dc=io
+          description: The group's ID (not its DN).
+          schema: { type: string, format: uuid }
       responses:
         "200":
           description: The group and its members.
@@ -136,10 +141,57 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404":
-          description: No group with this ID (or the ID is not a valid DN).
+          description: No group with this ID (or the ID is not a UUID, or the group is deleted).
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/audit-log:
+    get:
+      tags: [audit]
+      operationId: listAuditLog
+      summary: Audit log
+      description: |
+        Recorded entity changes, newest first. Each entry names the acting
+        user (`system` for the LDAP sync), the changed entity and the old and
+        new value of every changed field. Membership changes have
+        `entity_type` `user_groups` and the user's ID as `entity_id`.
+        Page with `before` = `next_before` of the previous response.
+      parameters:
+        - name: entity_type
+          in: query
+          description: Only entries for this entity type (table name).
+          schema: { type: string, enum: [users, groups, user_groups] }
+        - name: entity_id
+          in: query
+          description: Only entries for this entity.
+          schema: { type: string, format: uuid }
+        - name: actor
+          in: query
+          description: Only changes made by this username.
+          schema: { type: string }
+        - name: before
+          in: query
+          description: Only entries older than the entry with this ID (pagination cursor).
+          schema: { type: string, format: uuid }
+        - name: limit
+          in: query
+          description: Maximum number of entries (larger values are capped).
+          schema: { type: integer, minimum: 0, maximum: 200, default: 50 }
+      responses:
+        "200":
+          description: A page of audit entries.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditLog" }
+        "400":
+          description: A query parameter is malformed.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /auth/config:
@@ -239,18 +291,34 @@ components:
           type: string
           format: date-time
           description: Token expiry; absent for proxy-authenticated callers.
-    Group:
+    Timestamp:
+      type: string
+      format: date-time
+      description: RFC 3339, UTC, millisecond precision.
+      example: "2026-01-02T03:04:05.678Z"
+    EntityMeta:
       type: object
-      required: [id, name]
+      required: [created_at, created_by, updated_at, updated_by]
       properties:
-        id:
-          type: string
-          description: Canonical (lowercase RFC 4514) LDAP DN of the group.
-          example: cn=admins,ou=groups,dc=ldap,dc=goauthentik,dc=io
-        name:
-          type: string
-          description: The group's CN.
-          example: admins
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        created_by: { type: string, description: Username that created the entity (`system` for the LDAP sync). }
+        updated_at: { $ref: "#/components/schemas/Timestamp" }
+        updated_by: { type: string, description: Username of the last change. }
+    Group:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, dn, name]
+          properties:
+            id: { type: string, format: uuid }
+            dn:
+              type: string
+              description: Canonical (lowercase RFC 4514) LDAP DN of the group.
+              example: cn=admins,ou=groups,dc=ldap,dc=goauthentik,dc=io
+            name:
+              type: string
+              description: The group's CN.
+              example: admins
     GroupList:
       type: object
       required: [groups]
@@ -259,21 +327,14 @@ components:
           type: array
           items: { $ref: "#/components/schemas/Group" }
     User:
-      type: object
-      required: [id, disabled, groups]
-      properties:
-        id: { type: string, description: LDAP ID (entryUUID) of the user. }
-        username:
-          type: string
-          description: Absent if the username was taken over by another LDAP entry.
-        email: { type: string, format: email }
-        name: { type: string }
-        disabled:
-          type: boolean
-          description: True if the user no longer exists in LDAP.
-        groups:
-          type: array
-          items: { $ref: "#/components/schemas/Group" }
+      allOf:
+        - $ref: "#/components/schemas/Member"
+        - type: object
+          required: [groups]
+          properties:
+            groups:
+              type: array
+              items: { $ref: "#/components/schemas/Group" }
     UserList:
       type: object
       required: [users]
@@ -282,18 +343,21 @@ components:
           type: array
           items: { $ref: "#/components/schemas/User" }
     Member:
-      type: object
-      required: [id, disabled]
-      properties:
-        id: { type: string, description: LDAP ID (entryUUID) of the user. }
-        username:
-          type: string
-          description: Absent if the username was taken over by another LDAP entry.
-        email: { type: string, format: email }
-        name: { type: string }
-        disabled:
-          type: boolean
-          description: True if the user no longer exists in LDAP.
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, directory_id, disabled]
+          properties:
+            id: { type: string, format: uuid }
+            directory_id: { type: string, description: LDAP ID (`LDAP_ID_ATTR`, default `entryUUID`) of the user. }
+            username:
+              type: string
+              description: Absent if the username was taken over by another LDAP entry.
+            email: { type: string, format: email }
+            name: { type: string }
+            disabled:
+              type: boolean
+              description: True if the user no longer exists in LDAP.
     GroupMembers:
       type: object
       required: [group, members]
@@ -302,6 +366,40 @@ components:
         members:
           type: array
           items: { $ref: "#/components/schemas/Member" }
+    AuditEntry:
+      type: object
+      required: [id, occurred_at, actor, entity_type, entity_id, action, changes]
+      properties:
+        id: { type: string, format: uuid }
+        occurred_at: { $ref: "#/components/schemas/Timestamp" }
+        actor: { type: string, description: Username the change is attributed to. }
+        entity_type: { type: string, example: users }
+        entity_id: { type: string, format: uuid }
+        action:
+          type: string
+          enum: [create, update, delete]
+          description: Setting `deleted_at` is recorded as `delete`.
+        changes:
+          type: object
+          description: The changed fields (metadata fields excluded).
+          additionalProperties:
+            type: object
+            required: [old, new]
+            properties:
+              old: { description: Previous value (null on create). }
+              new: { description: New value (null on delete). }
+          example: { email: { old: a@example.com, new: b@example.com } }
+    AuditLog:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          items: { $ref: "#/components/schemas/AuditEntry" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.
     AuthConfig:
       type: object
       required: [issuer, client_id, audience, scopes, authorization_endpoint, token_endpoint]

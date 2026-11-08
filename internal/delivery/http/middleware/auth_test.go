@@ -190,3 +190,23 @@ func assertProblem(t *testing.T, rec *httptest.ResponseRecorder, status int) {
 		t.Errorf("unexpected problem: %+v", d)
 	}
 }
+
+func TestAuthenticate_SetsActor(t *testing.T) {
+	t.Parallel()
+	v := &fakeVerifier{
+		principal:     domain.Principal{Subject: "s", Username: "JDoe"},
+		userPrincipal: domain.Principal{Subject: "s", Username: "svc-backup"},
+	}
+	actor := func(c *gin.Context) {
+		a, _ := domain.ActorFrom(c.Request.Context())
+		c.Header("X-Actor", a)
+	}
+	r := newEngine(v, actor)
+
+	if rec := do(r, "Bearer tok"); rec.Header().Get("X-Actor") != "jdoe" {
+		t.Errorf("bearer actor = %q, want normalised username", rec.Header().Get("X-Actor"))
+	}
+	if rec := doDN(r, "", "CN=svc-backup"); rec.Header().Get("X-Actor") != "svc-backup" {
+		t.Errorf("proxy actor = %q", rec.Header().Get("X-Actor"))
+	}
+}

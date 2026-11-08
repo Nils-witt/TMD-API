@@ -25,11 +25,15 @@ func TestUserServiceList(t *testing.T) {
 
 func TestUserServiceGet(t *testing.T) {
 	t.Parallel()
-	s := usecase.NewUserService(newFakeRepo(alice))
-	if u, err := s.Get(t.Context(), alice.ID); err != nil || u.Username != "alice" || len(u.Groups) != 1 {
+	stored := alice
+	stored.ID = "0196f3a0-0000-7000-8000-000000000001"
+	s := usecase.NewUserService(newFakeRepo(stored))
+	if u, err := s.Get(t.Context(), stored.ID); err != nil || u.Username != "alice" || len(u.Groups) != 1 {
 		t.Errorf("Get = %+v, %v", u, err)
 	}
-	if _, err := s.Get(t.Context(), "missing"); !errors.Is(err, domain.ErrUserNotFound) {
-		t.Errorf("Get unknown: %v", err)
+	for _, id := range []string{"0196f3a0-0000-7000-8000-000000000002", "missing", "", "{0196f3a0-0000-7000-8000-000000000001}"} {
+		if _, err := s.Get(t.Context(), id); !errors.Is(err, domain.ErrUserNotFound) {
+			t.Errorf("Get(%q): %v, want ErrUserNotFound", id, err)
+		}
 	}
 }

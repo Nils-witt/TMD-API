@@ -106,7 +106,7 @@ func (d *Directory) FindByUsername(ctx context.Context, username string) (domain
 	return d.findOne(ctx, d.opts.UsernameAttr, username)
 }
 
-// FindByID returns the directory user with the given ID.
+// FindByID returns the directory user with the given directory ID.
 func (d *Directory) FindByID(ctx context.Context, id string) (domain.User, error) {
 	return d.findOne(ctx, d.opts.IDAttr, id)
 }
@@ -177,22 +177,22 @@ func (d *Directory) connect() (*goldap.Conn, error) {
 
 func (d *Directory) toUser(e *goldap.Entry) (domain.User, error) {
 	u := domain.User{
-		ID:       e.GetAttributeValue(d.opts.IDAttr),
-		Username: e.GetAttributeValue(d.opts.UsernameAttr),
-		Email:    e.GetAttributeValue(d.opts.EmailAttr),
-		Name:     e.GetAttributeValue(d.opts.NameAttr),
-		Groups:   []domain.Group{},
+		DirectoryID: e.GetAttributeValue(d.opts.IDAttr),
+		Username:    e.GetAttributeValue(d.opts.UsernameAttr),
+		Email:       e.GetAttributeValue(d.opts.EmailAttr),
+		Name:        e.GetAttributeValue(d.opts.NameAttr),
+		Groups:      []domain.Group{},
 	}
-	if u.ID == "" || u.Username == "" {
+	if u.DirectoryID == "" || u.Username == "" {
 		return domain.User{}, fmt.Errorf("ldap: entry %q lacks %s or %s", e.DN, d.opts.IDAttr, d.opts.UsernameAttr)
 	}
 	seen := map[string]bool{}
 	for _, g := range e.GetAttributeValues(d.opts.GroupsAttr) {
 		group, ok := toGroup(g)
-		if !ok || seen[group.ID] {
+		if !ok || seen[group.DN] {
 			continue
 		}
-		seen[group.ID] = true
+		seen[group.DN] = true
 		u.Groups = append(u.Groups, group)
 	}
 	return u, nil
@@ -206,11 +206,11 @@ func toGroup(groupDN string) (domain.Group, bool) {
 	if err != nil {
 		return domain.Group{}, false
 	}
-	id, err := dn.Normalize(groupDN)
+	canonical, err := dn.Normalize(groupDN)
 	if err != nil {
 		return domain.Group{}, false
 	}
-	return domain.Group{ID: id, Name: name}, true
+	return domain.Group{DN: canonical, Name: name}, true
 }
 
 func hostOf(rawURL string) string {

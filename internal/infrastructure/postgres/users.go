@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -12,7 +13,8 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
-// UserRepository implements usecase.UserRepository.
+// UserRepository implements usecase.UserRepository. Soft-deleted users are
+// invisible to all lookups.
 type UserRepository struct {
 	pool *pgxpool.Pool
 }
@@ -24,20 +26,26 @@ func NewUserRepository(pool *pgxpool.Pool) *UserRepository {
 	return &UserRepository{pool: pool}
 }
 
-// selectUsers selects users with their groups (as a JSON array of
-// {"id","name"} objects, ordered by name). Append WHERE/ORDER clauses on u.
+// selectUsers selects active users with their active groups (as a JSON array
+// ordered by name). Append conditions with AND and ORDER clauses on u.
 const selectUsers = `
-SELECT u.id, coalesce(u.username, ''), u.email, u.name, u.disabled,
+SELECT u.id::text, u.directory_id, coalesce(u.username, ''), u.email, u.name, u.disabled,
+       u.created_at, u.created_by, u.updated_at, u.updated_by,
        coalesce((
-           SELECT json_agg(json_build_object('id', g.id, 'name', g.name) ORDER BY g.name, g.id)
+           SELECT json_agg(json_build_object(
+                      'ID', g.id, 'DN', g.dn, 'Name', g.name,
+                      'CreatedAt', g.created_at, 'CreatedBy', g.created_by,
+                      'UpdatedAt', g.updated_at, 'UpdatedBy', g.updated_by)
+                  ORDER BY g.name, g.dn)
            FROM user_groups ug JOIN groups g ON g.id = ug.group_id
-           WHERE ug.user_id = u.id
+           WHERE ug.user_id = u.id AND g.deleted_at IS NULL
        ), '[]')
-FROM users u`
+FROM users u
+WHERE u.deleted_at IS NULL`
 
 // GetByUsername returns the user with the exact username.
 func (r *UserRepository) GetByUsername(ctx context.Context, username string) (domain.User, error) {
-	row := r.pool.QueryRow(ctx, selectUsers+` WHERE u.username = $1`, username)
+	row := r.pool.QueryRow(ctx, selectUsers+` AND u.username = $1`, username)
 	u, err := scanUser(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.User{}, fmt.Errorf("%w: %q", domain.ErrUserNotFound, username)
@@ -48,11 +56,11 @@ func (r *UserRepository) GetByUsername(ctx context.Context, username string) (do
 	return u, nil
 }
 
-// GetByID returns the user with id.
+// GetByID returns the user with the UUID id.
 func (r *UserRepository) GetByID(ctx context.Context, id string) (domain.User, error) {
-	row := r.pool.QueryRow(ctx, selectUsers+` WHERE u.id = $1`, id)
+	row := r.pool.QueryRow(ctx, selectUsers+` AND u.id = $1::uuid`, id)
 	u, err := scanUser(row)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if notFound(err) {
 		return domain.User{}, fmt.Errorf("%w: id %q", domain.ErrUserNotFound, id)
 	}
 	if err != nil {
@@ -61,35 +69,42 @@ func (r *UserRepository) GetByID(ctx context.Context, id string) (domain.User, e
 	return u, nil
 }
 
-// Upsert inserts or updates u, re-enables it and moves its username away
-// from any other row holding it. u's groups are upserted (by ID, updating
-// their names) and replace its previous memberships.
-func (r *UserRepository) Upsert(ctx context.Context, u domain.User) error {
-	groupIDs, groupNames := splitGroups(u.Groups)
-	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+// Upsert inserts or updates u by DirectoryID, re-enables it and moves its
+// username away from any other row holding it. u's groups are upserted (by
+// DN, updating their names) and replace its previous memberships. It returns
+// the user's ID.
+func (r *UserRepository) Upsert(ctx context.Context, u domain.User) (string, error) {
+	dns, names := splitGroups(u.Groups)
+	var id string
+	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx,
-			`UPDATE users SET username = NULL, updated_at = now() WHERE username = $1 AND id <> $2`,
-			u.Username, u.ID); err != nil {
+			`UPDATE users SET username = NULL WHERE username = $1 AND directory_id <> $2`,
+			u.Username, u.DirectoryID); err != nil {
 			return fmt.Errorf("releasing username %q: %w", u.Username, err)
 		}
-		if _, err := tx.Exec(ctx, `
-INSERT INTO users (id, username, email, name, disabled)
+		err := tx.QueryRow(ctx, `
+INSERT INTO users (directory_id, username, email, name, disabled)
 VALUES ($1, $2, $3, $4, false)
-ON CONFLICT (id) DO UPDATE SET
+ON CONFLICT (directory_id) DO UPDATE SET
     username = EXCLUDED.username,
     email = EXCLUDED.email,
     name = EXCLUDED.name,
-    disabled = false,
-    updated_at = now()`,
-			u.ID, u.Username, u.Email, u.Name); err != nil {
-			return fmt.Errorf("upserting user %q: %w", u.ID, err)
+    disabled = false
+WHERE users.deleted_at IS NULL
+RETURNING id::text`,
+			u.DirectoryID, u.Username, u.Email, u.Name).Scan(&id)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("%w: directory id %q is deleted", domain.ErrUserNotFound, u.DirectoryID)
 		}
-		return replaceGroups(ctx, tx, u.ID, groupIDs, groupNames)
+		if err != nil {
+			return fmt.Errorf("upserting user %q: %w", u.DirectoryID, err)
+		}
+		return replaceGroups(ctx, tx, id, dns, names)
 	})
 	if err != nil {
-		return fmt.Errorf("upsert transaction: %w", err)
+		return "", fmt.Errorf("upserting user %q: %w", u.DirectoryID, err)
 	}
-	return nil
+	return id, nil
 }
 
 // List returns all users ordered by username (users without a username
@@ -108,66 +123,90 @@ func (r *UserRepository) List(ctx context.Context) ([]domain.User, error) {
 	return users, nil
 }
 
-// SetDisabled sets the disabled flag of the user with id.
+// SetDisabled sets the disabled flag of the user with the UUID id.
 func (r *UserRepository) SetDisabled(ctx context.Context, id string, disabled bool) error {
-	tag, err := r.pool.Exec(ctx, `UPDATE users SET disabled = $2, updated_at = now() WHERE id = $1`, id, disabled)
-	if err != nil {
-		return fmt.Errorf("updating user %q: %w", id, err)
-	}
-	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("%w: id %q", domain.ErrUserNotFound, id)
-	}
-	return nil
+	return writeTx(ctx, r.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`UPDATE users SET disabled = $2 WHERE id = $1::uuid AND deleted_at IS NULL`, id, disabled)
+		if notFound(err) {
+			return fmt.Errorf("%w: id %q", domain.ErrUserNotFound, id)
+		}
+		if err != nil {
+			return fmt.Errorf("updating user %q: %w", id, err)
+		}
+		if tag.RowsAffected() == 0 {
+			return fmt.Errorf("%w: id %q", domain.ErrUserNotFound, id)
+		}
+		return nil
+	})
 }
 
-// replaceGroups upserts the given groups and makes them the only memberships
-// of userID.
-func replaceGroups(ctx context.Context, tx pgx.Tx, userID string, ids, names []string) error {
+// replaceGroups upserts the groups with the given DNs and names and makes
+// them the only memberships of userID.
+func replaceGroups(ctx context.Context, tx pgx.Tx, userID string, dns, names []string) error {
 	if _, err := tx.Exec(ctx, `
-INSERT INTO groups (id, name)
+INSERT INTO groups (dn, name)
 SELECT * FROM unnest($1::text[], $2::text[])
-ON CONFLICT (id) DO UPDATE SET
-    name = EXCLUDED.name,
-    updated_at = now()
+ON CONFLICT (dn) DO UPDATE SET name = EXCLUDED.name
 WHERE groups.name IS DISTINCT FROM EXCLUDED.name`,
-		ids, names); err != nil {
+		dns, names); err != nil {
 		return fmt.Errorf("upserting groups of user %q: %w", userID, err)
 	}
-	if _, err := tx.Exec(ctx,
-		`DELETE FROM user_groups WHERE user_id = $1 AND NOT (group_id = ANY($2::text[]))`,
-		userID, ids); err != nil {
+	if _, err := tx.Exec(ctx, `
+DELETE FROM user_groups ug USING groups g
+WHERE ug.user_id = $1::uuid AND g.id = ug.group_id AND NOT (g.dn = ANY($2::text[]))`,
+		userID, dns); err != nil {
 		return fmt.Errorf("removing stale memberships of user %q: %w", userID, err)
 	}
 	if _, err := tx.Exec(ctx, `
 INSERT INTO user_groups (user_id, group_id)
-SELECT $1, unnest($2::text[])
+SELECT $1::uuid, g.id FROM groups g WHERE g.dn = ANY($2::text[])
 ON CONFLICT DO NOTHING`,
-		userID, ids); err != nil {
+		userID, dns); err != nil {
 		return fmt.Errorf("adding memberships of user %q: %w", userID, err)
 	}
 	return nil
 }
 
-// splitGroups returns the IDs and names of groups as parallel slices,
-// dropping repeated IDs (the first occurrence wins). Both are never nil.
-func splitGroups(groups []domain.Group) (ids, names []string) {
-	ids, names = make([]string, 0, len(groups)), make([]string, 0, len(groups))
+// splitGroups returns the DNs and names of groups as parallel slices,
+// dropping repeated DNs (the first occurrence wins). Both are never nil.
+func splitGroups(groups []domain.Group) (dns, names []string) {
+	dns, names = make([]string, 0, len(groups)), make([]string, 0, len(groups))
 	seen := make(map[string]bool, len(groups))
 	for _, g := range groups {
-		if seen[g.ID] {
+		if seen[g.DN] {
 			continue
 		}
-		seen[g.ID] = true
-		ids = append(ids, g.ID)
+		seen[g.DN] = true
+		dns = append(dns, g.DN)
 		names = append(names, g.Name)
 	}
-	return ids, names
+	return dns, names
+}
+
+// jsonGroup is a group as aggregated (to JSON) by selectUsers.
+type jsonGroup struct {
+	ID, DN, Name         string
+	CreatedBy, UpdatedBy string
+	CreatedAt, UpdatedAt time.Time
 }
 
 func scanUser(row pgx.Row) (domain.User, error) {
 	var u domain.User
-	if err := row.Scan(&u.ID, &u.Username, &u.Email, &u.Name, &u.Disabled, &u.Groups); err != nil {
+	var groups []jsonGroup
+	if err := row.Scan(&u.ID, &u.DirectoryID, &u.Username, &u.Email, &u.Name, &u.Disabled,
+		&u.CreatedAt, &u.CreatedBy, &u.UpdatedAt, &u.UpdatedBy, &groups); err != nil {
 		return domain.User{}, fmt.Errorf("scanning user: %w", err)
+	}
+	u.Groups = make([]domain.Group, 0, len(groups))
+	for _, g := range groups {
+		u.Groups = append(u.Groups, domain.Group{
+			ID: g.ID, DN: g.DN, Name: g.Name,
+			Meta: domain.Meta{
+				CreatedAt: g.CreatedAt.UTC(), CreatedBy: g.CreatedBy,
+				UpdatedAt: g.UpdatedAt.UTC(), UpdatedBy: g.UpdatedBy,
+			},
+		})
 	}
 	return u, nil
 }

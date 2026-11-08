@@ -8,10 +8,12 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -31,9 +33,29 @@ const (
 
 // directoryUsers are the users known to the fake LDAP directory.
 var directoryUsers = []domain.User{
-	{ID: "uuid-jdoe", Username: "jdoe", Email: "jdoe@example.com", Groups: []domain.Group{{ID: "cn=users,ou=groups", Name: "users"}}},
-	{ID: "uuid-svc", Username: "svc-backup", Name: "Backup service", Groups: []domain.Group{{ID: "cn=services,ou=groups", Name: "services"}, {ID: "cn=backup,ou=groups", Name: "backup"}}},
+	{DirectoryID: "dir-jdoe", Username: "jdoe", Email: "jdoe@example.com", Groups: []domain.Group{{DN: "cn=users,ou=groups", Name: "users"}}},
+	{DirectoryID: "dir-svc", Username: "svc-backup", Name: "Backup service", Groups: []domain.Group{{DN: "cn=services,ou=groups", Name: "services"}, {DN: "cn=backup,ou=groups", Name: "backup"}}},
 }
+
+// Entity IDs memRepo assigns, by directory ID or group DN.
+const (
+	jdoeID     = "0196f3a0-0000-7000-8000-000000000001"
+	svcID      = "0196f3a0-0000-7000-8000-000000000002"
+	usersID    = "0196f3a0-0000-7000-8000-0000000000a1"
+	servicesID = "0196f3a0-0000-7000-8000-0000000000a2"
+	backupID   = "0196f3a0-0000-7000-8000-0000000000a3"
+)
+
+var entityIDs = map[string]string{
+	"dir-jdoe": jdoeID, "dir-svc": svcID,
+	"cn=users,ou=groups": usersID, "cn=services,ou=groups": servicesID, "cn=backup,ou=groups": backupID,
+}
+
+// storedAt is the created/updated time memRepo assigns; the API must render
+// it in UTC with milliseconds.
+var storedAt = time.Date(2026, 11, 8, 10, 0, 0, 123456789, time.FixedZone("CET", 3600))
+
+const storedAtJSON = "2026-11-08T09:00:00.123Z"
 
 type memDir struct{}
 
@@ -48,7 +70,7 @@ func (memDir) FindByUsername(_ context.Context, name string) (domain.User, error
 
 func (memDir) FindByID(_ context.Context, id string) (domain.User, error) {
 	for _, u := range directoryUsers {
-		if u.ID == id {
+		if u.DirectoryID == id {
 			return u, nil
 		}
 	}
@@ -73,11 +95,23 @@ func (r *memRepo) GetByUsername(_ context.Context, name string) (domain.User, er
 	return domain.User{}, domain.ErrUserNotFound
 }
 
-func (r *memRepo) Upsert(_ context.Context, u domain.User) error {
+// Upsert stores u with the ID from entityIDs and metadata attributed to the
+// actor in ctx, like the database triggers do.
+func (r *memRepo) Upsert(ctx context.Context, u domain.User) (string, error) {
+	actor, ok := domain.ActorFrom(ctx)
+	if !ok {
+		return "", domain.ErrNoActor
+	}
+	meta := domain.Meta{CreatedAt: storedAt, CreatedBy: actor, UpdatedAt: storedAt, UpdatedBy: actor}
+	u.ID, u.Meta = entityIDs[u.DirectoryID], meta
+	u.Groups = slices.Clone(u.Groups)
+	for i := range u.Groups {
+		u.Groups[i].ID, u.Groups[i].Meta = entityIDs[u.Groups[i].DN], meta
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.users[u.ID] = u
-	return nil
+	return u.ID, nil
 }
 
 func (r *memRepo) GetByID(_ context.Context, id string) (domain.User, error) {
@@ -139,9 +173,33 @@ func (g memGroups) Members(_ context.Context, id string) ([]domain.User, error) 
 	return members, nil
 }
 
+// memAudit serves fixed audit entries and records the last filter.
+type memAudit struct {
+	mu  sync.Mutex
+	got domain.AuditFilter
+}
+
+func (a *memAudit) List(_ context.Context, f domain.AuditFilter) ([]domain.AuditEntry, error) {
+	a.mu.Lock()
+	a.got = f
+	a.mu.Unlock()
+	return []domain.AuditEntry{{
+		ID: "0196f3a0-0000-7000-8000-0000000000e1", OccurredAt: storedAt, Actor: "jdoe",
+		EntityType: "users", EntityID: jdoeID, Action: domain.AuditUpdate,
+		Changes: map[string]domain.FieldChange{"email": {Old: "old@example.com", New: "jdoe@example.com"}},
+	}}, nil
+}
+
+func (a *memAudit) filter() domain.AuditFilter {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.got
+}
+
 type testEnv struct {
 	router   *gin.Engine
 	provider *oidctest.Provider
+	audit    *memAudit
 }
 
 // adminGroup is the ADMIN_GROUP of the test router; the default test token
@@ -171,6 +229,7 @@ func newEnvWithAdminGroup(t *testing.T, admin string) testEnv {
 		t.Fatal(err)
 	}
 	users := newMemRepo()
+	audit := &memAudit{}
 	r, err := httpdelivery.NewRouter(httpdelivery.Deps{
 		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Auth:            usecase.NewAuthService(v, users, memDir{}),
@@ -178,6 +237,7 @@ func newEnvWithAdminGroup(t *testing.T, admin string) testEnv {
 		Identity:        usecase.NewIdentityService(),
 		Groups:          usecase.NewGroupService(memGroups{users: users}),
 		Users:           usecase.NewUserService(users),
+		Audit:           usecase.NewAuditService(audit),
 		AdminGroup:      admin,
 		AuthConfig: handler.AuthConfig{
 			Issuer: ep.Issuer, ClientID: clientID, Audience: clientID,
@@ -190,7 +250,7 @@ func newEnvWithAdminGroup(t *testing.T, admin string) testEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return testEnv{router: r, provider: p}
+	return testEnv{router: r, provider: p, audit: audit}
 }
 
 func (e testEnv) get(path, token string, headers ...string) *httptest.ResponseRecorder {
@@ -279,7 +339,7 @@ func TestProxyAuth(t *testing.T) {
 	}{
 		{"whoami via cert", "CN=svc-backup,OU=Services,O=Example", "", 200, `"username":"svc-backup"`},
 		{"cert groups from LDAP", "CN=svc-backup,O=Example", "", 200, `"groups":["services","backup"]`},
-		{"cert wins over bearer", "CN=svc-backup,O=Example", token, 200, `"sub":"uuid-svc"`},
+		{"cert wins over bearer", "CN=svc-backup,O=Example", token, 200, `"sub":"` + svcID + `"`},
 		{"CN matched lowercase", "CN=SVC-Backup,O=Example", "", 200, `"username":"svc-backup"`},
 		{"unknown CN", "CN=mallory,O=Example", "", 401, `unknown client certificate user`},
 		{"unknown CN no bearer fallback", "CN=mallory,O=Example", token, 401, `unknown client certificate user`},
@@ -334,17 +394,21 @@ func TestGroups(t *testing.T) {
 		{"list unauthenticated", "/api/v1/groups", "", 401, ""},
 		{
 			"list", "/api/v1/groups", token, 200,
-			`{"groups":[{"id":"cn=backup,ou=groups","name":"backup"},{"id":"cn=services,ou=groups","name":"services"},{"id":"cn=users,ou=groups","name":"users"}]}`,
+			`{"groups":[{"id":"` + backupID + `","dn":"cn=backup,ou=groups","name":"backup",` +
+				`"created_at":"` + storedAtJSON + `","created_by":"svc-backup","updated_at":"` + storedAtJSON + `","updated_by":"svc-backup"},` +
+				`{"id":"` + servicesID + `","dn":"cn=services,ou=groups","name":"services",`,
 		},
-		{"members unauthenticated", "/api/v1/groups/cn=users,ou=groups/members", "", 401, ""},
+		{"members unauthenticated", "/api/v1/groups/" + usersID + "/members", "", 401, ""},
 		{
-			"members", "/api/v1/groups/cn=users,ou=groups/members", token, 200,
-			`{"group":{"id":"cn=users,ou=groups","name":"users"},"members":[{"id":"uuid-jdoe","username":"jdoe","email":"jdoe@example.com","disabled":false}]}`,
+			"members", "/api/v1/groups/" + usersID + "/members", token, 200,
+			`{"group":{"id":"` + usersID + `","dn":"cn=users,ou=groups","name":"users",` +
+				`"created_at":"` + storedAtJSON + `","created_by":"jdoe","updated_at":"` + storedAtJSON + `","updated_by":"jdoe"},` +
+				`"members":[{"id":"` + jdoeID + `","directory_id":"dir-jdoe","username":"jdoe","email":"jdoe@example.com","disabled":false,` +
+				`"created_at":"` + storedAtJSON + `","created_by":"jdoe","updated_at":"` + storedAtJSON + `","updated_by":"jdoe"}]}`,
 		},
-		{"members url-encoded, any case", "/api/v1/groups/CN%3DBackup%2C%20OU%3Dgroups/members", token, 200, `"username":"svc-backup"`},
-		{"members unknown group", "/api/v1/groups/cn=nope/members", token, 404, `group not found`},
-		{"members invalid DN", "/api/v1/groups/not%20a%20dn/members", token, 404, `group not found`},
-		{"members encoded slash", "/api/v1/groups/cn=a%2Fb/members", token, 404, `group not found`},
+		{"members unknown group", "/api/v1/groups/0196f3a0-0000-7000-8000-0000000000ff/members", token, 404, `group not found`},
+		{"members by DN", "/api/v1/groups/cn=users,ou=groups/members", token, 404, `group not found`},
+		{"members not a UUID", "/api/v1/groups/not%20a%20uuid/members", token, 404, `group not found`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -376,9 +440,19 @@ func TestUsers(t *testing.T) {
 		contains string
 	}{
 		{"list unauthenticated", "/api/v1/users", "", 401, ""},
-		{"list", "/api/v1/users", token, 200, `{"users":[{"id":"uuid-jdoe","username":"jdoe","email":"jdoe@example.com","disabled":false,"groups":[{"id":"cn=users,ou=groups","name":"users"}]},{"id":"uuid-svc","username":"svc-backup",`},
-		{"get", "/api/v1/users/uuid-svc", token, 200, `{"id":"uuid-svc","username":"svc-backup","name":"Backup service","disabled":false,"groups":[{"id":"cn=services,ou=groups","name":"services"},{"id":"cn=backup,ou=groups","name":"backup"}]}`},
-		{"get unknown", "/api/v1/users/nope", token, 404, `user not found`},
+		{"list", "/api/v1/users", token, 200, `{"users":[{"id":"` + jdoeID + `","directory_id":"dir-jdoe","username":"jdoe",`},
+		{"list second", "/api/v1/users", token, 200, `{"id":"` + svcID + `","directory_id":"dir-svc","username":"svc-backup",`},
+		{
+			"get", "/api/v1/users/" + svcID, token, 200,
+			`{"id":"` + svcID + `","directory_id":"dir-svc","username":"svc-backup","name":"Backup service","disabled":false,` +
+				`"groups":[{"id":"` + servicesID + `","dn":"cn=services,ou=groups","name":"services",` +
+				`"created_at":"` + storedAtJSON + `","created_by":"svc-backup","updated_at":"` + storedAtJSON + `","updated_by":"svc-backup"},` +
+				`{"id":"` + backupID + `","dn":"cn=backup,ou=groups","name":"backup",` +
+				`"created_at":"` + storedAtJSON + `","created_by":"svc-backup","updated_at":"` + storedAtJSON + `","updated_by":"svc-backup"}],` +
+				`"created_at":"` + storedAtJSON + `","created_by":"svc-backup","updated_at":"` + storedAtJSON + `","updated_by":"svc-backup"}`,
+		},
+		{"get unknown", "/api/v1/users/0196f3a0-0000-7000-8000-0000000000ff", token, 404, `user not found`},
+		{"get by directory id", "/api/v1/users/dir-svc", token, 404, `user not found`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -396,7 +470,7 @@ func TestUsers(t *testing.T) {
 
 func TestDirectoryAccessControl(t *testing.T) {
 	t.Parallel()
-	paths := []string{"/api/v1/users", "/api/v1/users/uuid-jdoe", "/api/v1/groups", "/api/v1/groups/cn=users,ou=groups/members"}
+	paths := []string{"/api/v1/users", "/api/v1/users/" + jdoeID, "/api/v1/groups", "/api/v1/groups/" + usersID + "/members", "/api/v1/audit-log"}
 
 	env := newEnv(t)
 	for _, path := range paths {
@@ -423,6 +497,51 @@ func TestDirectoryAccessControl(t *testing.T) {
 	// Other endpoints are unaffected.
 	if rec := closed.get("/api/v1/whoami", token); rec.Code != http.StatusOK {
 		t.Errorf("whoami with no admin group: %d", rec.Code)
+	}
+}
+
+func TestAuditLog(t *testing.T) {
+	t.Parallel()
+	env := newEnv(t)
+	token := env.provider.Token(t, env.provider.Claims())
+
+	rec := env.get("/api/v1/audit-log?entity_type=users&entity_id="+jdoeID+"&actor=jdoe&limit=10", token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d; body %s", rec.Code, rec.Body)
+	}
+	want := `{"entries":[{"id":"0196f3a0-0000-7000-8000-0000000000e1","occurred_at":"` + storedAtJSON + `",` +
+		`"actor":"jdoe","entity_type":"users","entity_id":"` + jdoeID + `","action":"update",` +
+		`"changes":{"email":{"old":"old@example.com","new":"jdoe@example.com"}}}]}`
+	if got := strings.TrimSpace(rec.Body.String()); got != want {
+		t.Errorf("body\n got %s\nwant %s", got, want)
+	}
+	// The service asks for one extra entry to detect a next page.
+	if f := env.audit.filter(); f.EntityType != "users" || f.EntityID != jdoeID || f.Actor != "jdoe" || f.Limit != 11 {
+		t.Errorf("filter = %+v", f)
+	}
+
+	for _, q := range []string{"limit=x", "limit=-1", "entity_id=nope", "before=nope"} {
+		if rec := env.get("/api/v1/audit-log?"+q, token); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400; body %s", q, rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestTimestampFormat(t *testing.T) {
+	t.Parallel()
+	env := newEnv(t)
+	rec := env.get("/api/v1/users", env.provider.Token(t, env.provider.Claims()))
+	var body struct {
+		Users []map[string]any `json:"users"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body.Users) == 0 {
+		t.Fatalf("decoding %s: %v", rec.Body, err)
+	}
+	ts := regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$`)
+	for _, field := range []string{"created_at", "updated_at"} {
+		if v, _ := body.Users[0][field].(string); !ts.MatchString(v) {
+			t.Errorf("%s = %q, want RFC 3339 UTC with milliseconds", field, v)
+		}
 	}
 }
 

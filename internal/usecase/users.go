@@ -29,9 +29,12 @@ func (s *UserService) List(ctx context.Context) ([]domain.User, error) {
 	return users, nil
 }
 
-// Get returns the user with the directory id and its groups. An unknown id
-// yields an error wrapping domain.ErrUserNotFound.
+// Get returns the user with the UUID id and its groups. An id that is not a
+// UUID or is unknown yields an error wrapping domain.ErrUserNotFound.
 func (s *UserService) Get(ctx context.Context, id string) (domain.User, error) {
+	if !validID(id) {
+		return domain.User{}, fmt.Errorf("%w: invalid id %q", domain.ErrUserNotFound, id)
+	}
 	u, err := s.users.GetByID(ctx, id)
 	if err != nil {
 		return domain.User{}, fmt.Errorf("loading user %q: %w", id, err)

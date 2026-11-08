@@ -14,7 +14,7 @@ import (
 func TestUserSyncRunSyncsImmediately(t *testing.T) {
 	t.Parallel()
 	repo := newFakeRepo(alice)
-	renamed := domain.User{ID: alice.ID, Username: "alice2"}
+	renamed := domain.User{DirectoryID: alice.DirectoryID, Username: "alice2"}
 	// The interval is far longer than the test, so only the startup sync can
 	// apply the rename.
 	s := usecase.NewUserSync(repo, &fakeDir{users: []domain.User{renamed}}, time.Hour, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -44,15 +44,15 @@ func TestUserSyncRunSyncsImmediately(t *testing.T) {
 
 func TestUserSyncOnce(t *testing.T) {
 	t.Parallel()
-	renamed := domain.User{ID: "uuid-a", Username: "alice2", Groups: []domain.Group{{ID: "cn=g", Name: "g"}}}
-	gone := domain.User{ID: "uuid-b", Username: "bob"}
-	back := domain.User{ID: "uuid-c", Username: "carol", Disabled: true}
-	flaky := domain.User{ID: "uuid-d", Username: "dave"}
+	renamed := domain.User{DirectoryID: "a", Username: "alice2", Groups: []domain.Group{{DN: "cn=g", Name: "g"}}}
+	gone := domain.User{ID: "uuid-b", DirectoryID: "b", Username: "bob"}
+	back := domain.User{ID: "uuid-c", DirectoryID: "c", Username: "carol", Disabled: true}
+	flaky := domain.User{ID: "uuid-d", DirectoryID: "d", Username: "dave"}
 
 	repo := newFakeRepo(alice, gone, back, flaky)
 	dir := &fakeDir{
-		users:  []domain.User{renamed, {ID: "uuid-c", Username: "carol"}, flaky},
-		errIDs: map[string]bool{"uuid-d": true},
+		users:  []domain.User{renamed, {DirectoryID: "c", Username: "carol"}, flaky},
+		errIDs: map[string]bool{"d": true},
 	}
 	s := usecase.NewUserSync(repo, dir, time.Minute, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err := s.SyncOnce(t.Context()); err != nil {
@@ -70,5 +70,13 @@ func TestUserSyncOnce(t *testing.T) {
 	}
 	if u := repo.get("uuid-d"); u.Username != flaky.Username || u.Disabled {
 		t.Errorf("user with lookup error must stay untouched: %+v", u)
+	}
+	if len(repo.byID) != 4 {
+		t.Errorf("sync must update users in place, have %d users", len(repo.byID))
+	}
+	for _, a := range repo.writeActors() {
+		if a != domain.SystemActor {
+			t.Errorf("sync write attributed to %q, want %q", a, domain.SystemActor)
+		}
 	}
 }

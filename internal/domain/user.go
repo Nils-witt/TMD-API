@@ -11,8 +11,10 @@ var ErrUserNotFound = errors.New("user not found")
 
 // User is a locally known user, synchronised from the LDAP directory.
 type User struct {
-	// ID is the stable directory identifier (e.g. LDAP entryUUID).
+	// ID is the UUIDv7 primary key.
 	ID string
+	// DirectoryID is the stable directory identifier (e.g. LDAP entryUUID).
+	DirectoryID string
 	// Username is always stored lowercase (see NormalizeUsername).
 	Username string
 	Email    string
@@ -21,6 +23,7 @@ type User struct {
 	Groups []Group
 	// Disabled is set when the user vanished from the directory.
 	Disabled bool
+	Meta
 }
 
 // NormalizeUsername returns the canonical (lowercase) form of a username.

@@ -31,12 +31,12 @@ func TestToUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.ID != "0b2c-uuid" || u.Username != "alice" || u.Email != "alice@example.com" || u.Name != "Alice A." {
+	if u.DirectoryID != "0b2c-uuid" || u.Username != "alice" || u.Email != "alice@example.com" || u.Name != "Alice A." {
 		t.Errorf("user: %+v", u)
 	}
 	wantGroups := []domain.Group{
-		{ID: "cn=admins,ou=groups,dc=ldap,dc=goauthentik,dc=io", Name: "admins"},
-		{ID: `cn=team\, ops,ou=groups,dc=ldap,dc=goauthentik,dc=io`, Name: "Team, Ops"},
+		{DN: "cn=admins,ou=groups,dc=ldap,dc=goauthentik,dc=io", Name: "admins"},
+		{DN: `cn=team\, ops,ou=groups,dc=ldap,dc=goauthentik,dc=io`, Name: "Team, Ops"},
 	}
 	if !slices.Equal(u.Groups, wantGroups) {
 		t.Errorf("groups: %+v", u.Groups)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/nils-witt/universal-go-api/internal/dn"
 	"github.com/nils-witt/universal-go-api/internal/domain"
 )
 
@@ -30,14 +29,11 @@ func (s *GroupService) List(ctx context.Context) ([]domain.Group, error) {
 	return groups, nil
 }
 
-// Members returns the group identified by groupDN and its members. groupDN
-// may use any case or RFC 4514 formatting; it is normalised first. A DN that
-// cannot be parsed or is unknown yields an error wrapping
-// domain.ErrGroupNotFound.
-func (s *GroupService) Members(ctx context.Context, groupDN string) (domain.Group, []domain.User, error) {
-	id, err := dn.Normalize(groupDN)
-	if err != nil {
-		return domain.Group{}, nil, fmt.Errorf("%w: %q: %w", domain.ErrGroupNotFound, groupDN, err)
+// Members returns the group with the UUID id and its members. An id that is
+// not a UUID or is unknown yields an error wrapping domain.ErrGroupNotFound.
+func (s *GroupService) Members(ctx context.Context, id string) (domain.Group, []domain.User, error) {
+	if !validID(id) {
+		return domain.Group{}, nil, fmt.Errorf("%w: invalid id %q", domain.ErrGroupNotFound, id)
 	}
 	g, err := s.groups.Get(ctx, id)
 	if err != nil {

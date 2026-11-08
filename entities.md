@@ -1,0 +1,125 @@
+
+## Missions
+
+### Mission (`mission`, `mission.go`)
+
+An incident that is being handled. Any node can write it.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| OccurredEvent | `occurred_event` | string | What happened, e.g. "Fire on 3rd floor". Never blank. |
+| Status | `status` | MissionStatus | `draft` (initial), `open`, `in-progress`, `done`, `closed`. |
+| Tags | `tags` | set of string | Sorted. Concurrent add/remove resolve as add-wins. |
+| Type | `mission_type` | MissionTypeRef \| null | The type and sub-type, synced as one value. |
+| Address.Street / HouseNumber / City / District / ObjectName | `address_street`, `address_house_number`, `address_city`, `address_district`, `address_object_name` | string | All optional. `ObjectName` is a building or site name. |
+| Address.Coordinates | `address_coordinates` | `{"lat","lon"}` \| null | WGS 84, synced as one value. |
+| Callee / CalleePhone | `callee`, `callee_phone` | string | The person who called the mission in. |
+
+Rules:
+- Any status other than `closed` can be set from any other status.
+  `closed` locks the mission, once it is changed from draft to any other status it cannot be changed back to draft.
+
+**Relations:**
+- → MissionType and MissionSubType, optional (via `Type`).
+- ← LogEntry, LogFile, Task (via their mission field).
+
+### MissionTypeGroup (`mission_type_group`, `missiontypegroup.go`)
+A group of mission types, e.g. "Fire", "Rescue"
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| Name | `name` | string | The name of the mission type group. unique. |
+
+### MissionType (`mission_type`, `missiontype.go`)
+A type of mission, e.g. "Fire", "Rescue", "Traffic Accident".
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| Name | `name` | string | The name of the mission type. |
+| GroupID | `group_id` | UUID | → MissionTypeGroup. |
+
+**Relations:**
+- ← Mission (via `Type`).
+- → MissionTypeGroup (via `GroupID`).
+
+### LogEntry (`log_entry`, `logentry.go`)
+
+An immutable entry in a mission's logbook. Because entries never change,
+concurrent writes never conflict. An entry can only be *revoked*: the
+revoke reason is written, then the entry is deleted.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| MissionID | `mission` | UUID | → Mission (mission field). |
+| TypeID | `type_id` | UUID | → LogbookType. Zero means a free-text type. |
+| Text | `text` | string | Required. |
+| CreatedBy | `created_by` | string | Optional. |
+| Sender / Receiver | `sender`, `receiver` | string | Optional, e.g. the parties to a radio message. |
+| CreatedAt / DeletedAt | — | time | `DeletedAt` is the revocation time. |
+| RevokeReason | `revoke_reason` | string | Written just before the delete. |
+| RevokedBy / RevokedByRole | `revoked_by`, `revoked_by_role` | string / RoleRef | |
+
+Entry text can mention units as `@{uuid}` (the `/unit` command). In
+exports these mentions resolve through `MissionReport.UnitNames`.
+
+**Relations:**
+- → Mission
+- → LogbookType
+- ← LogFile
+
+### LogbookType (`logbook_type`, `logbooktype.go`)
+A type of logbook entry, e.g. "Radio", "Dispatch", "Status Update"
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| Name | `name` | string | The name of the logbook type. unique.
+
+### LogFile (`log_file`, `logfile.go`)
+
+A file attached to a log entry. It is written together with its entry, it
+is immutable, and it can only be revoked. The file content is a **blob**
+addressed by `Digest` (the lowercase hex SHA-256), synced separately from
+the fields.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| MissionID | `mission` | UUID | → Mission (mission field). |
+| EntryID | `entry` | UUID | → LogEntry. |
+| Name | `name` | string | File name without a directory. |
+| ContentText | `content_text` | string | Optional text rendering, e.g. a transcript. |
+| TypeID | `type` | string / UUID | → FileType (key snapshot plus ID). |
+| MediaType | `media_type` | string | MIME type. |
+| Size | `size` | int64 | |
+| Digest | `digest` | Digest | → blob. |
+| CreatedBy | `created_by` | string | Optional. |
+| CreatedAt / DeletedAt | — | time | `DeletedAt` is the revocation time. |
+
+### FileType (`file_type`, `filetype.go`)
+A type of file, e.g. "Image", "Video", "Transcript".
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| Name | `name` | string | The name of the file type. unique. |
+
+
+### Task (`task`, `task.go`)
+
+Something to be done within a mission, either at a scheduled time or
+without one. Any node can write tasks. Tasks are **never deleted**.
+Archiving hides a task and can be undone.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| MissionID | `mission` | UUID | → Mission (mission field). |
+| Name | `name` | string | Required, ≤ 200 characters. |
+| Description | `description` | string | ≤ 5000 characters. |
+| ScheduledAt | `scheduled_at` | RFC 3339 \| null | |
+| CreatedBy / CreatedByRole | `created_by`, `created_by_role` | string / RoleRef | |
+| DoneAt / DoneBy | `done_at`, `done_by` | time / string | Toggled. `null`/`""` while the task is not done. |
+| ArchivedAt / ArchivedBy | `archived_at`, `archived_by` | time / string | Reversible. |
+| CreatedAt / UpdatedAt | — | time | |

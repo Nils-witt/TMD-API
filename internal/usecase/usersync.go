@@ -49,7 +49,9 @@ func (s *UserSync) syncAndLog(ctx context.Context) {
 
 // SyncOnce performs a single refresh of all known users. Per-user directory
 // errors are logged and skipped; only a failure to list users is returned.
+// Changes are attributed to domain.SystemActor.
 func (s *UserSync) SyncOnce(ctx context.Context) error {
+	ctx = domain.WithActor(ctx, domain.SystemActor)
 	known, err := s.users.List(ctx)
 	if err != nil {
 		return fmt.Errorf("listing users: %w", err)
@@ -59,11 +61,11 @@ func (s *UserSync) SyncOnce(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("user sync interrupted: %w", err)
 		}
-		u, err := s.dir.FindByID(ctx, k.ID)
+		u, err := s.dir.FindByID(ctx, k.DirectoryID)
 		switch {
 		case err == nil:
 			u.Username = domain.NormalizeUsername(u.Username)
-			if err := s.users.Upsert(ctx, u); err != nil {
+			if _, err := s.users.Upsert(ctx, u); err != nil {
 				failed++
 				s.log.ErrorContext(ctx, "user sync: storing user", "id", k.ID, "error", err)
 				continue

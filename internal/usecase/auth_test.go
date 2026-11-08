@@ -12,7 +12,7 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
-var alice = domain.User{ID: "uuid-a", Username: "alice", Email: "a@example.com", Name: "Alice", Groups: []domain.Group{{ID: "cn=admins", Name: "admins"}}}
+var alice = domain.User{ID: "uuid-a", DirectoryID: "a", Username: "alice", Email: "a@example.com", Name: "Alice", Groups: []domain.Group{{DN: "cn=admins", Name: "admins"}}}
 
 func TestAuthenticateUsername(t *testing.T) {
 	t.Parallel()
@@ -60,13 +60,16 @@ func TestAuthenticateUsername(t *testing.T) {
 			if got := tc.repo.upserts > 0; got != tc.wantInsert {
 				t.Errorf("inserted = %v, want %v", got, tc.wantInsert)
 			}
+			if tc.wantInsert && !slices.Equal(tc.repo.writeActors(), []string{"alice"}) {
+				t.Errorf("import actors = %v, want the user logging in", tc.repo.writeActors())
+			}
 		})
 	}
 }
 
 func TestUsernamesAreLowercase(t *testing.T) {
 	t.Parallel()
-	mixed := domain.User{ID: "uuid-m", Username: "Alice.Mixed", Groups: []domain.Group{{ID: "cn=g", Name: "g"}}}
+	mixed := domain.User{DirectoryID: "m", Username: "Alice.Mixed", Groups: []domain.Group{{DN: "cn=g", Name: "g"}}}
 
 	t.Run("first login stores lowercase, any case matches", func(t *testing.T) {
 		t.Parallel()
@@ -97,7 +100,7 @@ func TestUsernamesAreLowercase(t *testing.T) {
 	})
 	t.Run("sync stores lowercase", func(t *testing.T) {
 		t.Parallel()
-		repo := newFakeRepo(domain.User{ID: "uuid-m", Username: "alice.mixed"})
+		repo := newFakeRepo(domain.User{ID: "uuid-m", DirectoryID: "m", Username: "alice.mixed"})
 		s := usecase.NewUserSync(repo, &fakeDir{users: []domain.User{mixed}}, time.Minute, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		if err := s.SyncOnce(t.Context()); err != nil {
 			t.Fatal(err)
