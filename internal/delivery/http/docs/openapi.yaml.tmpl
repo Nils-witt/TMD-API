@@ -1467,8 +1467,8 @@ paths:
     get:
       tags: [address]
       operationId: reverseAddress
-      summary: Address nearest to a coordinate
-      description: The house number of the address directory nearest to `lat`/`lon`, with its street, as an array of at most one; empty if the directory holds none. `distance_meters` tells how far away it is, so the caller decides whether it is the coordinate's address.
+      summary: Address and geo object nearest to a coordinate
+      description: The house number of the address directory nearest to `lat`/`lon`, with its street, and, independently, the geo object nearest to it, with its address. Each is a list of at most one, empty if the directory holds none. `distance_meters` tells how far away each is (for a geo object, from its own position), so the caller decides whether it is the coordinate's address or object.
       parameters:
         - name: lat
           in: query
@@ -1480,13 +1480,10 @@ paths:
           schema: { type: number, format: double, minimum: -180, maximum: 180 }
       responses:
         "200":
-          description: The nearest address.
+          description: The nearest address and geo object.
           content:
             application/json:
-              schema:
-                type: array
-                maxItems: 1
-                items: { $ref: "#/components/schemas/ReverseAddress" }
+              schema: { $ref: "#/components/schemas/ReverseResult" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404":
@@ -2472,6 +2469,25 @@ components:
         country: { type: string }
         latitude: { type: number, format: double, description: "The object's own position." }
         longitude: { type: number, format: double }
+    ReverseResult:
+      type: object
+      required: [addresses, geo_objects]
+      properties:
+        addresses:
+          type: array
+          maxItems: 1
+          items: { $ref: "#/components/schemas/ReverseAddress" }
+        geo_objects:
+          type: array
+          maxItems: 1
+          items: { $ref: "#/components/schemas/ReverseGeoObject" }
+    ReverseGeoObject:
+      allOf:
+        - $ref: "#/components/schemas/GeoObjectSuggestion"
+        - type: object
+          required: [distance_meters]
+          properties:
+            distance_meters: { type: number, format: double, description: "Great-circle distance from the queried coordinate to the object's own position." }
     ReverseAddress:
       type: object
       required: [street, house_number, postcode, district, city, country, latitude, longitude, distance_meters]

@@ -20,6 +20,7 @@ type fakeDirectory struct {
 	cities    []string
 	districts []domain.DistrictSuggestion
 	nearby    []domain.ReverseAddress
+	nearbyObj []domain.ReverseGeoObject
 	objects   []domain.GeoObjectSuggestion
 	err       error
 	query     *usecase.AddressQuery
@@ -50,10 +51,13 @@ func (f *fakeDirectory) Districts(_ context.Context, q usecase.AddressQuery) ([]
 	return slices.Clone(f.districts), f.err
 }
 
-func (f *fakeDirectory) Reverse(_ context.Context, c domain.Coordinates, limit int) ([]domain.ReverseAddress, error) {
+func (f *fakeDirectory) Reverse(_ context.Context, c domain.Coordinates, limit int) (domain.ReverseResult, error) {
 	f.at = &c
 
-	return slices.Clone(f.nearby[:min(len(f.nearby), limit)]), f.err
+	return domain.ReverseResult{
+		Addresses:  slices.Clone(f.nearby[:min(len(f.nearby), limit)]),
+		GeoObjects: slices.Clone(f.nearbyObj[:min(len(f.nearbyObj), limit)]),
+	}, f.err
 }
 
 func (f *fakeDirectory) GeoObjects(_ context.Context, q usecase.AddressQuery) ([]domain.GeoObjectSuggestion, error) {
@@ -89,11 +93,15 @@ func TestAddressLookup_GeoObjectsPrefixFirst(t *testing.T) {
 func TestAddressLookup_ReverseNearest(t *testing.T) {
 	t.Parallel()
 
-	dir := &fakeDirectory{nearby: []domain.ReverseAddress{{Street: "Hauptstraße", HouseNumber: "12a", DistanceMeters: 4}}}
+	dir := &fakeDirectory{
+		nearby:    []domain.ReverseAddress{{Street: "Hauptstraße", HouseNumber: "12a", DistanceMeters: 4}},
+		nearbyObj: []domain.ReverseGeoObject{{GeoObjectSuggestion: domain.GeoObjectSuggestion{Name: "Hydrant 12"}, DistanceMeters: 2}},
+	}
 	svc := usecase.NewAddressLookupService(dir)
 
 	got, err := svc.Reverse(t.Context(), domain.Coordinates{Lat: 50.7, Lon: 7.1})
-	if err != nil || len(got) != 1 || got[0].HouseNumber != "12a" {
+	if err != nil || len(got.Addresses) != 1 || got.Addresses[0].HouseNumber != "12a" ||
+		len(got.GeoObjects) != 1 || got.GeoObjects[0].Name != "Hydrant 12" {
 		t.Fatalf("Reverse() = %v, %v", got, err)
 	}
 
@@ -101,7 +109,8 @@ func TestAddressLookup_ReverseNearest(t *testing.T) {
 		t.Errorf("directory asked for %+v", *dir.at)
 	}
 
-	if got, err := usecase.NewAddressLookupService(&fakeDirectory{}).Reverse(t.Context(), domain.Coordinates{}); err != nil || got == nil || len(got) != 0 {
+	if got, err := usecase.NewAddressLookupService(&fakeDirectory{}).Reverse(t.Context(), domain.Coordinates{}); err != nil ||
+		got.Addresses == nil || len(got.Addresses) != 0 || got.GeoObjects == nil || len(got.GeoObjects) != 0 {
 		t.Errorf("Reverse() of an empty directory = %#v, %v, want []", got, err)
 	}
 }

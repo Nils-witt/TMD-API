@@ -50,15 +50,21 @@ func (f *fakeAddressLookup) Districts(_ context.Context, q usecase.AddressQuery)
 	return []domain.DistrictSuggestion{{Name: addrDistrict, City: addrCity}}, f.err
 }
 
-func (f *fakeAddressLookup) Reverse(_ context.Context, c domain.Coordinates) ([]domain.ReverseAddress, error) {
+func (f *fakeAddressLookup) Reverse(_ context.Context, c domain.Coordinates) (domain.ReverseResult, error) {
 	f.at = c
 	if c.Lat > 90 {
-		return nil, fmt.Errorf("%w: coordinates out of range", domain.ErrInvalid)
+		return domain.ReverseResult{}, fmt.Errorf("%w: coordinates out of range", domain.ErrInvalid)
 	}
-	return []domain.ReverseAddress{{
-		Street: "Hauptstraße", HouseNumber: "12a", Postcode: "53225", District: addrDistrict, City: addrCity, Country: "Germany",
-		Coordinates: domain.Coordinates{Lat: 50.8, Lon: 7.2}, DistanceMeters: 12.5,
-	}}, f.err
+	return domain.ReverseResult{
+		Addresses: []domain.ReverseAddress{{
+			Street: "Hauptstraße", HouseNumber: "12a", Postcode: "53225", District: addrDistrict, City: addrCity, Country: "Germany",
+			Coordinates: domain.Coordinates{Lat: 50.8, Lon: 7.2}, DistanceMeters: 12.5,
+		}},
+		GeoObjects: []domain.ReverseGeoObject{{GeoObjectSuggestion: domain.GeoObjectSuggestion{
+			Name: "Hydrant 12", Group: "hydrants", Street: "Hauptstraße", District: addrDistrict, City: addrCity, Country: "Germany",
+			Coordinates: domain.Coordinates{Lat: 50.9, Lon: 7.3},
+		}, DistanceMeters: 3.5}},
+	}, f.err
 }
 
 func (f *fakeAddressLookup) GeoObjects(_ context.Context, q usecase.AddressQuery) ([]domain.GeoObjectSuggestion, error) {
@@ -141,7 +147,8 @@ func TestAddress_Reverse(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body)
 	}
-	const want = `[{"street":"Hauptstraße","house_number":"12a","postcode":"53225","district":"Beuel","city":"Bonn","country":"Germany","latitude":50.8,"longitude":7.2,"distance_meters":12.5}]`
+	const want = `{"addresses":[{"street":"Hauptstraße","house_number":"12a","postcode":"53225","district":"Beuel","city":"Bonn","country":"Germany","latitude":50.8,"longitude":7.2,"distance_meters":12.5}],` +
+		`"geo_objects":[{"name":"Hydrant 12","group":"hydrants","street":"Hauptstraße","house_number":"","postcode":"","district":"Beuel","city":"Bonn","country":"Germany","latitude":50.9,"longitude":7.3,"distance_meters":3.5}]}`
 	if got := rec.Body.String(); got != want {
 		t.Errorf("body = %s, want %s", got, want)
 	}

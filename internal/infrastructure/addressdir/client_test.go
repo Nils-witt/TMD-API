@@ -95,7 +95,12 @@ func fakeDirectory(t *testing.T) *addressdir.Client {
 		}],"geoObjects":[{
 			"geoObject":{"id":"g1","name":"Hydrant 12","group":"hydrants","streetId":"` + main + `","houseNumberId":"x","latitude":50.7341,"longitude":7.0982},
 			"street":{"id":"` + main + `","name":"Hauptstraße","district":"Beuel","city":"Bonn","country":"Germany","latitude":50.8,"longitude":7.2},
+			"houseNumber":{"id":"x","streetId":"` + main + `","number":12,"numberAddition":"a","postcode":"53225","latitude":50.7342,"longitude":7.0983},
 			"distanceMeters":0
+		},{
+			"geoObject":{"id":"g2","name":"Hydrant Alt","group":"hydrants","streetId":"` + main + `","houseNumberId":null,"latitude":50.7343,"longitude":7.0984},
+			"street":{"id":"` + main + `","name":"Hauptstraße","district":"Beuel","city":"Bonn","country":"Germany","latitude":50.8,"longitude":7.2},
+			"distanceMeters":25.1
 		}]}`))
 	})
 
@@ -206,12 +211,26 @@ func TestClient_Reverse(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := []domain.ReverseAddress{{
+	wantAddresses := []domain.ReverseAddress{{
 		Street: "Hauptstraße", HouseNumber: "12a", Postcode: "53225", District: "Beuel", City: addrCity, Country: "Germany",
 		Coordinates: domain.Coordinates{Lat: 50.7342, Lon: 7.0983}, DistanceMeters: 12.4,
 	}}
-	if !slices.Equal(got, want) {
-		t.Errorf("Reverse() = %+v, want %+v", got, want)
+	if !slices.Equal(got.Addresses, wantAddresses) {
+		t.Errorf("Reverse() addresses = %+v, want %+v", got.Addresses, wantAddresses)
+	}
+
+	wantObjects := []domain.ReverseGeoObject{
+		{GeoObjectSuggestion: domain.GeoObjectSuggestion{
+			Name: "Hydrant 12", Group: "hydrants", Street: "Hauptstraße", HouseNumber: "12a", Postcode: "53225",
+			District: "Beuel", City: addrCity, Country: "Germany", Coordinates: domain.Coordinates{Lat: 50.7341, Lon: 7.0982},
+		}},
+		{GeoObjectSuggestion: domain.GeoObjectSuggestion{
+			Name: "Hydrant Alt", Group: "hydrants", Street: "Hauptstraße",
+			District: "Beuel", City: addrCity, Country: "Germany", Coordinates: domain.Coordinates{Lat: 50.7343, Lon: 7.0984},
+		}, DistanceMeters: 25.1},
+	}
+	if !slices.Equal(got.GeoObjects, wantObjects) {
+		t.Errorf("Reverse() geo objects = %+v, want %+v", got.GeoObjects, wantObjects)
 	}
 }
 

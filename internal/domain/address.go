@@ -39,6 +39,22 @@ type ReverseAddress struct {
 	DistanceMeters float64
 }
 
+// ReverseGeoObject is a geo object of an address directory near a
+// coordinate, with its address; DistanceMeters is measured to the object's
+// own position.
+type ReverseGeoObject struct {
+	GeoObjectSuggestion
+	DistanceMeters float64
+}
+
+// ReverseResult is what an address directory holds near a coordinate: its
+// nearest house numbers and, independently, its nearest geo objects, each
+// nearest first.
+type ReverseResult struct {
+	Addresses  []ReverseAddress
+	GeoObjects []ReverseGeoObject
+}
+
 // GeoObjectSuggestion is a named object of an address directory (a hydrant,
 // a building, a meeting point), with the address of its street and house
 // number. HouseNumber and Postcode are empty for an object on a street

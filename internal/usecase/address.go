@@ -40,9 +40,9 @@ type AddressDirectory interface {
 	// Districts lists the districts whose name contains q.Name, in q.City
 	// when set.
 	Districts(ctx context.Context, q AddressQuery) ([]domain.DistrictSuggestion, error)
-	// Reverse lists the house numbers nearest to c, nearest first, at
-	// most limit.
-	Reverse(ctx context.Context, c domain.Coordinates, limit int) ([]domain.ReverseAddress, error)
+	// Reverse lists the house numbers nearest to c and the geo objects
+	// nearest to c, each nearest first and at most limit.
+	Reverse(ctx context.Context, c domain.Coordinates, limit int) (domain.ReverseResult, error)
 	// GeoObjects lists the geo objects whose name contains q.Name, on
 	// streets in q.City and q.District when set.
 	GeoObjects(ctx context.Context, q AddressQuery) ([]domain.GeoObjectSuggestion, error)
@@ -193,21 +193,25 @@ func (s *AddressLookupService) GeoObjects(ctx context.Context, q AddressQuery) (
 	return capped(objects, maxSuggestions), nil
 }
 
-// Reverse finds the house number nearest to c, as an array of at most one
-// address, empty if the directory holds none. How near it must be to count
-// as c's address is the caller's choice, so its distance is returned.
-// Coordinates out of range yield an error wrapping domain.ErrInvalid.
-func (s *AddressLookupService) Reverse(ctx context.Context, c domain.Coordinates) ([]domain.ReverseAddress, error) {
+// Reverse finds the house number and the geo object nearest to c, each as
+// a list of at most one, empty if the directory holds none. How near they
+// must be to count as c's address or object is the caller's choice, so
+// their distances are returned. Coordinates out of range yield an error
+// wrapping domain.ErrInvalid.
+func (s *AddressLookupService) Reverse(ctx context.Context, c domain.Coordinates) (domain.ReverseResult, error) {
 	if math.IsNaN(c.Lat) || math.IsNaN(c.Lon) || c.Lat < -90 || c.Lat > 90 || c.Lon < -180 || c.Lon > 180 {
-		return nil, fmt.Errorf("%w: coordinates out of range", domain.ErrInvalid)
+		return domain.ReverseResult{}, fmt.Errorf("%w: coordinates out of range", domain.ErrInvalid)
 	}
 
 	found, err := s.dir.Reverse(ctx, c, 1)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrAddressLookupFailed, err)
+		return domain.ReverseResult{}, fmt.Errorf("%w: %w", ErrAddressLookupFailed, err)
 	}
 
-	return capped(found, 1), nil
+	return domain.ReverseResult{
+		Addresses:  capped(found.Addresses, 1),
+		GeoObjects: capped(found.GeoObjects, 1),
+	}, nil
 }
 
 // byPrefix orders a before b if only a starts with prefix, ignoring case.

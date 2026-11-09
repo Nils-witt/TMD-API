@@ -116,10 +116,19 @@ type nearbyJSON struct {
 	DistanceMeters float64         `json:"distanceMeters"`
 }
 
-// reverseJSON is the directory's answer to a reverse lookup. Its
-// geoObjects, the nearest geo objects, are not used.
+// nearbyGeoObjectJSON is a geo object near a coordinate as the directory
+// answers it, with its street and, if it has one, its house number.
+type nearbyGeoObjectJSON struct {
+	GeoObject      geoObjectJSON    `json:"geoObject"`
+	Street         streetJSON       `json:"street"`
+	HouseNumber    *houseNumberJSON `json:"houseNumber"`
+	DistanceMeters float64          `json:"distanceMeters"`
+}
+
+// reverseJSON is the directory's answer to a reverse lookup.
 type reverseJSON struct {
-	HouseNumbers []nearbyJSON `json:"houseNumbers"`
+	HouseNumbers []nearbyJSON          `json:"houseNumbers"`
+	GeoObjects   []nearbyGeoObjectJSON `json:"geoObjects"`
 }
 
 // geoObjectJSON is a geo object as the directory answers it.
@@ -220,7 +229,7 @@ func (c *Client) Districts(ctx context.Context, q usecase.AddressQuery) ([]domai
 }
 
 // Reverse implements usecase.AddressDirectory.
-func (c *Client) Reverse(ctx context.Context, at domain.Coordinates, limit int) ([]domain.ReverseAddress, error) {
+func (c *Client) Reverse(ctx context.Context, at domain.Coordinates, limit int) (domain.ReverseResult, error) {
 	q := url.Values{
 		"lat":   {strconv.FormatFloat(at.Lat, 'f', -1, 64)},
 		"lon":   {strconv.FormatFloat(at.Lon, 'f', -1, 64)},
@@ -229,17 +238,34 @@ func (c *Client) Reverse(ctx context.Context, at domain.Coordinates, limit int) 
 
 	var found reverseJSON
 	if err := c.get(ctx, "/api/reverse", q, &found); err != nil {
-		return nil, err
+		return domain.ReverseResult{}, err
 	}
 
-	out := make([]domain.ReverseAddress, len(found.HouseNumbers))
+	out := domain.ReverseResult{
+		Addresses:  make([]domain.ReverseAddress, len(found.HouseNumbers)),
+		GeoObjects: make([]domain.ReverseGeoObject, len(found.GeoObjects)),
+	}
+
 	for i, n := range found.HouseNumbers {
-		out[i] = domain.ReverseAddress{
+		out.Addresses[i] = domain.ReverseAddress{
 			Street: n.Street.Name, HouseNumber: n.HouseNumber.text(), Postcode: n.HouseNumber.Postcode,
 			District: n.Street.District, City: n.Street.City, Country: n.Street.Country,
 			Coordinates:    domain.Coordinates{Lat: n.HouseNumber.Latitude, Lon: n.HouseNumber.Longitude},
 			DistanceMeters: n.DistanceMeters,
 		}
+	}
+
+	for i, g := range found.GeoObjects {
+		o := domain.GeoObjectSuggestion{
+			Name: g.GeoObject.Name, Group: g.GeoObject.Group,
+			Street: g.Street.Name, District: g.Street.District, City: g.Street.City, Country: g.Street.Country,
+			Coordinates: domain.Coordinates{Lat: g.GeoObject.Latitude, Lon: g.GeoObject.Longitude},
+		}
+		if g.HouseNumber != nil {
+			o.HouseNumber, o.Postcode = g.HouseNumber.text(), g.HouseNumber.Postcode
+		}
+
+		out.GeoObjects[i] = domain.ReverseGeoObject{GeoObjectSuggestion: o, DistanceMeters: g.DistanceMeters}
 	}
 
 	return out, nil

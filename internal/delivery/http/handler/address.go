@@ -20,7 +20,7 @@ type AddressLookup interface {
 	HouseNumbers(ctx context.Context, q usecase.AddressQuery) ([]domain.HouseNumberSuggestion, error)
 	Cities(ctx context.Context, q usecase.AddressQuery) ([]string, error)
 	Districts(ctx context.Context, q usecase.AddressQuery) ([]domain.DistrictSuggestion, error)
-	Reverse(ctx context.Context, c domain.Coordinates) ([]domain.ReverseAddress, error)
+	Reverse(ctx context.Context, c domain.Coordinates) (domain.ReverseResult, error)
 	GeoObjects(ctx context.Context, q usecase.AddressQuery) ([]domain.GeoObjectSuggestion, error)
 }
 
@@ -47,6 +47,20 @@ type HouseNumberSuggestionResponse struct {
 type DistrictSuggestionResponse struct {
 	Name string `json:"name"`
 	City string `json:"city"`
+}
+
+// ReverseResponse is the answer of GET /api/v1/address/reverse: the nearest
+// address and the nearest geo object, each as a list of at most one.
+type ReverseResponse struct {
+	Addresses  []ReverseAddressResponse   `json:"addresses"`
+	GeoObjects []ReverseGeoObjectResponse `json:"geo_objects"`
+}
+
+// ReverseGeoObjectResponse is a geo object of GET /api/v1/address/reverse;
+// distance_meters is measured to the object's own position.
+type ReverseGeoObjectResponse struct {
+	GeoObjectSuggestionResponse
+	DistanceMeters float64 `json:"distance_meters"`
 }
 
 // ReverseAddressResponse is an address of GET /api/v1/address/reverse.
@@ -125,16 +139,18 @@ func (h *AddressHandler) Districts(c *gin.Context) {
 // GeoObjects suggests named objects (hydrants, buildings, …) with their
 // address.
 func (h *AddressHandler) GeoObjects(c *gin.Context) {
-	answer(c, h.lookup.GeoObjects, func(g domain.GeoObjectSuggestion) GeoObjectSuggestionResponse {
-		return GeoObjectSuggestionResponse{
-			Name: g.Name, Group: g.Group, Street: g.Street, HouseNumber: g.HouseNumber, Postcode: g.Postcode,
-			District: g.District, City: g.City, Country: g.Country,
-			Latitude: g.Coordinates.Lat, Longitude: g.Coordinates.Lon,
-		}
-	})
+	answer(c, h.lookup.GeoObjects, geoObjectResponse)
 }
 
-// Reverse finds the address nearest to ?lat= and ?lon=.
+func geoObjectResponse(g domain.GeoObjectSuggestion) GeoObjectSuggestionResponse {
+	return GeoObjectSuggestionResponse{
+		Name: g.Name, Group: g.Group, Street: g.Street, HouseNumber: g.HouseNumber, Postcode: g.Postcode,
+		District: g.District, City: g.City, Country: g.Country,
+		Latitude: g.Coordinates.Lat, Longitude: g.Coordinates.Lon,
+	}
+}
+
+// Reverse finds the address and the geo object nearest to ?lat= and ?lon=.
 func (h *AddressHandler) Reverse(c *gin.Context) {
 	lat, errLat := strconv.ParseFloat(c.Query("lat"), 64)
 	lon, errLon := strconv.ParseFloat(c.Query("lon"), 64)
@@ -147,12 +163,20 @@ func (h *AddressHandler) Reverse(c *gin.Context) {
 		problem.Write(c, http.StatusBadRequest, err.Error())
 		return
 	}
-	respond(c, found, err, func(a domain.ReverseAddress) ReverseAddressResponse {
-		return ReverseAddressResponse{
-			Street: a.Street, HouseNumber: a.HouseNumber, Postcode: a.Postcode,
-			District: a.District, City: a.City, Country: a.Country,
-			Latitude: a.Coordinates.Lat, Longitude: a.Coordinates.Lon, DistanceMeters: a.DistanceMeters,
-		}
+	if lookupFailed(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, ReverseResponse{
+		Addresses: mapped(found.Addresses, func(a domain.ReverseAddress) ReverseAddressResponse {
+			return ReverseAddressResponse{
+				Street: a.Street, HouseNumber: a.HouseNumber, Postcode: a.Postcode,
+				District: a.District, City: a.City, Country: a.Country,
+				Latitude: a.Coordinates.Lat, Longitude: a.Coordinates.Lon, DistanceMeters: a.DistanceMeters,
+			}
+		}),
+		GeoObjects: mapped(found.GeoObjects, func(g domain.ReverseGeoObject) ReverseGeoObjectResponse {
+			return ReverseGeoObjectResponse{GeoObjectSuggestionResponse: geoObjectResponse(g.GeoObjectSuggestion), DistanceMeters: g.DistanceMeters}
+		}),
 	})
 }
 
@@ -168,19 +192,32 @@ func answer[T, R any](
 }
 
 func respond[T, R any](c *gin.Context, found []T, err error, toResponse func(T) R) {
+	if lookupFailed(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, mapped(found, toResponse))
+}
+
+// lookupFailed answers err, if any, and reports whether it did.
+func lookupFailed(c *gin.Context, err error) bool {
 	switch {
 	case errors.Is(err, usecase.ErrAddressLookupFailed):
 		// The cause, which may name the directory, stays in the log.
 		slog.WarnContext(c.Request.Context(), "address lookup failed", "error", err)
 		problem.Write(c, http.StatusBadGateway, usecase.ErrAddressLookupFailed.Error())
-		return
+		return true
 	case err != nil:
 		internalError(c, err)
-		return
+		return true
 	}
-	out := make([]R, len(found))
-	for i, v := range found {
-		out[i] = toResponse(v)
+	return false
+}
+
+// mapped converts every element; nil becomes an empty list, so JSON answers [].
+func mapped[T, R any](in []T, f func(T) R) []R {
+	out := make([]R, len(in))
+	for i, v := range in {
+		out[i] = f(v)
 	}
-	c.JSON(http.StatusOK, out)
+	return out
 }
