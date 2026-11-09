@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -21,6 +22,8 @@ const (
 	maxReportNote  = 4000
 	maxSignatures  = 32
 	signedAtLeeway = time.Minute
+	maxShareUsers  = 64
+	maxShareGroups = 32
 )
 
 // ErrNotPDF is returned for an uploaded signed report that is not a PDF
@@ -56,11 +59,19 @@ type SignedReport struct {
 	Note       string
 }
 
+// ReportShares are the users (users.id) and groups (group names) a report is
+// shared with.
+type ReportShares struct {
+	Users  []string
+	Groups []string
+}
+
 // Viewer returns the report viewer of the actor of ctx: their username, their
-// users.id if they have a synced user, and whether they are an admin.
-func (s *ReportService) Viewer(ctx context.Context, isAdmin bool) (domain.ReportViewer, error) {
+// users.id if they have a synced user, their groups and whether they are an
+// admin.
+func (s *ReportService) Viewer(ctx context.Context, groups []string, isAdmin bool) (domain.ReportViewer, error) {
 	username, _ := domain.ActorFrom(ctx)
-	v := domain.ReportViewer{Username: username, IsAdmin: isAdmin}
+	v := domain.ReportViewer{Username: username, Groups: groups, IsAdmin: isAdmin}
 	if username == "" {
 		return v, nil
 	}
@@ -86,7 +97,7 @@ func (s *ReportService) List(ctx context.Context, f domain.ReportFilter) ([]doma
 	if f.MissionID != "" && !validID(f.MissionID) {
 		return nil, "", fmt.Errorf("%w: mission is not a UUID", ErrInvalidFilter)
 	}
-	if !f.Viewer.IsAdmin && f.Viewer.Username == "" {
+	if !f.Viewer.IsAdmin && f.Viewer.Username == "" && len(f.Viewer.Groups) == 0 {
 		return []domain.Report{}, "", nil
 	}
 	list, err := s.repo.List(ctx, f)
@@ -194,6 +205,75 @@ func (s *ReportService) Sign(ctx context.Context, id string, up SignedReport, v 
 		return domain.Report{}, fmt.Errorf("signing report %q: %w", id, err)
 	}
 	return r, nil
+}
+
+// Share replaces the users and groups the report with the UUID id is shared
+// with. A viewer who may not see the report gets domain.ErrNotFound; only its
+// creator or an admin may share it (domain.ErrForbidden). Every user added
+// must be a known, enabled user (domain.ErrInvalidReference); users shared
+// with already are kept even if disabled since.
+func (s *ReportService) Share(ctx context.Context, id string, sh ReportShares, v domain.ReportViewer) (domain.Report, error) {
+	r, err := s.Get(ctx, id, v)
+	if err != nil {
+		return domain.Report{}, err
+	}
+	if !v.CanShare(r) {
+		return domain.Report{}, fmt.Errorf("%w: only the report's creator or an admin may share it", domain.ErrForbidden)
+	}
+	users, err := s.validateShareUsers(ctx, r, sh.Users)
+	if err != nil {
+		return domain.Report{}, err
+	}
+	groups, err := validateShareGroups(sh.Groups)
+	if err != nil {
+		return domain.Report{}, err
+	}
+	r, err = s.repo.Share(ctx, id, users, groups)
+	if err != nil {
+		return domain.Report{}, fmt.Errorf("sharing report %q: %w", id, err)
+	}
+	return r, nil
+}
+
+// validateShareUsers returns the user IDs of ids, sorted and deduplicated, or
+// the problem with them.
+func (s *ReportService) validateShareUsers(ctx context.Context, r domain.Report, ids []string) ([]string, error) {
+	users := make([]string, 0, len(ids))
+	for _, id := range ids {
+		users = append(users, strings.ToLower(strings.TrimSpace(id)))
+	}
+	slices.Sort(users)
+	users = slices.Compact(users)
+	if len(users) > maxShareUsers {
+		return nil, fmt.Errorf("%w: users has more than %d entries", domain.ErrInvalid, maxShareUsers)
+	}
+	for _, id := range users {
+		if slices.Contains(r.SharedUsers, id) {
+			continue
+		}
+		if err := s.checkSigner(ctx, id); err != nil {
+			return nil, err
+		}
+	}
+	return users, nil
+}
+
+// validateShareGroups returns the group names of groups, trimmed, sorted and
+// deduplicated, or the problem with them.
+func validateShareGroups(groups []string) ([]string, error) {
+	groups = normalizeGroups(groups)
+	if len(groups) > maxShareGroups {
+		return nil, fmt.Errorf("%w: groups has more than %d entries", domain.ErrInvalid, maxShareGroups)
+	}
+	for _, g := range groups {
+		if err := checkNotBlank("group name", g); err != nil {
+			return nil, err
+		}
+		if err := checkMaxLen("group name", g, maxGroupName); err != nil {
+			return nil, err
+		}
+	}
+	return groups, nil
 }
 
 // validateSigning returns the signatures (names trimmed, times in UTC to the

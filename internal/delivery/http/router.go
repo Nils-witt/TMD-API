@@ -198,14 +198,16 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	admin.DELETE("/export-templates/:id", templatesH.Delete)
 	v1.GET("/missions/:id/export", templatesH.Export)
 
-	// Reports are never deleted: no PUT, PATCH or DELETE. Callers see the
-	// reports they created or sign, the admin group every report (checked by
-	// the use case).
+	// Reports are never deleted and their content never changes: no PATCH or
+	// DELETE. Callers see the reports they created, sign or that are shared
+	// with them or their groups, the admin group every report (checked by the
+	// use case). The creator or an admin changes the shares.
 	reportsH := handler.NewReportsHandler(d.Reports, d.Identity, d.MaxUploadBytes)
 	v1.GET("/reports", reportsH.List)
 	v1.POST("/reports", reportsH.Create)
 	v1.GET("/reports/:id", reportsH.Get)
 	v1.POST("/reports/:id/signed", reportsH.Sign)
+	v1.PUT("/reports/:id/shares", reportsH.Share)
 	v1.GET("/reports/:id/pdf", reportsH.PDF)
 	v1.GET("/reports/:id/signed-pdf", reportsH.SignedPDF)
 

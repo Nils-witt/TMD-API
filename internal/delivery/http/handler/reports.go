@@ -41,7 +41,11 @@ type ReportResponse struct {
 	Template string                 `json:"template"`
 	PDFSize  int64                  `json:"pdf_size"`
 	Signed   *ReportSigningResponse `json:"signed"`
-	Data     json.RawMessage        `json:"data,omitempty"`
+	// SharedUsers (users.id) and SharedGroups (group names) may read the
+	// report too.
+	SharedUsers  []string        `json:"shared_users"`
+	SharedGroups []string        `json:"shared_groups"`
+	Data         json.RawMessage `json:"data,omitempty"`
 	MetaResponse
 }
 
@@ -61,7 +65,7 @@ func NewReportsHandler(reports *usecase.ReportService, identity *usecase.Identit
 // viewer returns the caller as a report viewer, or writes the error.
 func (h *ReportsHandler) viewer(c *gin.Context) (domain.ReportViewer, bool) {
 	p, _ := middleware.PrincipalFrom(c)
-	v, err := h.reports.Viewer(c.Request.Context(), h.identity.IsAdmin(p))
+	v, err := h.reports.Viewer(c.Request.Context(), p.Groups, h.identity.IsAdmin(p))
 	if err != nil {
 		writeError(c, err)
 		return v, false
@@ -202,6 +206,30 @@ func (h *ReportsHandler) Sign(c *gin.Context) {
 	c.JSON(http.StatusOK, toReportResponse(r, true))
 }
 
+// Share replaces the users and groups the report with the id path parameter
+// is shared with ({"users": [user IDs], "groups": [group names]}).
+func (h *ReportsHandler) Share(c *gin.Context) {
+	d := readBody(c, modePut)
+	if d == nil {
+		return
+	}
+	users := field[[]string](d, "users")
+	groups := field[[]string](d, "groups")
+	if !d.finish(c) {
+		return
+	}
+	v, ok := h.viewer(c)
+	if !ok {
+		return
+	}
+	r, err := h.reports.Share(c.Request.Context(), c.Param("id"), usecase.ReportShares{Users: users.Value, Groups: groups.Value}, v)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toReportResponse(r, true))
+}
+
 // PDF serves the generated PDF of the report with the id path parameter.
 func (h *ReportsHandler) PDF(c *gin.Context) { h.servePDF(c, false) }
 
@@ -236,6 +264,7 @@ func (h *ReportsHandler) servePDF(c *gin.Context, signed bool) {
 func toReportResponse(r domain.Report, withData bool) ReportResponse {
 	out := ReportResponse{
 		ID: r.ID, Mission: r.MissionID, Template: r.TemplateID, PDFSize: r.PDFSize,
+		SharedUsers: nonNil(r.SharedUsers), SharedGroups: nonNil(r.SharedGroups),
 		MetaResponse: toMetaResponse(r.Meta),
 	}
 	if withData {
@@ -259,4 +288,12 @@ func deref[T any](p *T) T {
 		return zero
 	}
 	return *p
+}
+
+// nonNil renders s as [] rather than null.
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
 }

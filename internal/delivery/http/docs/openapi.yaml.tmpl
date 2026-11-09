@@ -2022,8 +2022,8 @@ paths:
       summary: List reports
       description: |
         The reports the caller sees, newest first, without their data: the
-        admin group sees all of them, anyone else those they created or sign
-        as a user.
+        admin group sees all of them, anyone else those they created, sign
+        as a user, or that are shared with them or one of their groups.
       parameters:
         - name: mission
           in: query
@@ -2146,6 +2146,40 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/reports/{id}/shares:
+    put:
+      tags: [reports]
+      operationId: shareReport
+      summary: Share a report
+      description: |
+        Replaces the users and groups the report is shared with, who may then
+        read it and its PDFs. By the report's creator or the admin group.
+        Users added must be enabled; groups are names as in whoami's
+        `groups`. Both lists are required; empty stops sharing.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReportShares" }
+      responses:
+        "200":
+          description: The report.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Report" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: The caller is neither the report's creator nor in the admin group.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "422": { $ref: "#/components/responses/InvalidReference" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
@@ -3113,12 +3147,20 @@ components:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [id, mission, template, pdf_size, signed]
+          required: [id, mission, template, pdf_size, signed, shared_users, shared_groups]
           properties:
             id: { type: string, format: uuid }
             mission: { type: string, format: uuid }
             template: { type: string, format: uuid }
             pdf_size: { type: integer, format: int64 }
+            shared_users:
+              type: array
+              items: { type: string, format: uuid }
+              description: The users (IDs) the report is shared with.
+            shared_groups:
+              type: array
+              items: { type: string }
+              description: The groups (names) the report is shared with.
             signed:
               allOf:
                 - $ref: "#/components/schemas/ReportSigning"
@@ -3127,6 +3169,18 @@ components:
             data:
               type: object
               description: The template variables the PDF was rendered from (without image content). Only on a single report.
+    ReportShares:
+      type: object
+      required: [users, groups]
+      properties:
+        users:
+          type: array
+          maxItems: 64
+          items: { type: string, format: uuid }
+        groups:
+          type: array
+          maxItems: 32
+          items: { type: string, maxLength: 200 }
     ReportCreate:
       type: object
       required: [mission, template]

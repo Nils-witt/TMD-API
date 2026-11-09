@@ -87,19 +87,19 @@ Lists are newest first and page with `before`/`limit` like the audit log. `PATCH
 
 ## Reports
 
-Migration `00008` adds `export_templates` and `reports` (see `entities.md`).
+Migration `00008` adds `export_templates` and `reports` (see `entities.md`), `00009` their shares.
 
 | Resource | Routes |
 |---|---|
 | Export templates | `GET /api/v1/export-templates`, `GET /api/v1/export-templates/{id}`; with `ADMIN_GROUP`: `POST`, `PUT/PATCH/DELETE …/{id}`, `POST /api/v1/export-templates/preview` |
 | Printing | `GET /api/v1/missions/{id}/export?template=` |
-| Reports | `GET/POST /api/v1/reports` (filters `mission`, `signed`), `GET /api/v1/reports/{id}`, `POST /api/v1/reports/{id}/signed`, `GET /api/v1/reports/{id}/pdf`, `GET /api/v1/reports/{id}/signed-pdf` |
+| Reports | `GET/POST /api/v1/reports` (filters `mission`, `signed`), `GET /api/v1/reports/{id}`, `POST /api/v1/reports/{id}/signed`, `PUT /api/v1/reports/{id}/shares`, `GET /api/v1/reports/{id}/pdf`, `GET /api/v1/reports/{id}/signed-pdf` |
 
 The rules:
 
 - **Export templates** are [pongo2](https://github.com/flosch/pongo2) (Jinja-like) sources for the body of an HTML page; a source must compile to be saved. They cannot load other templates or files, and the page they render into loads nothing but inline styles and `data:` images, so the PDF converter fetches nothing. The migration seeds a "Mission report" template. The variables are listed in `entities.md`; times are shown in `REPORT_TIME_ZONE`.
 - **Printing** renders a mission in any status with a template and converts it to PDF with [Gotenberg](https://gotenberg.dev) (`GOTENBERG_URL`). Nothing is stored. Without `GOTENBERG_URL`, printing and making reports answer 503; a failing conversion answers 502, a template that fails to render 422.
-- **Reports** store the PDF of a `done` or `closed` mission (409 otherwise) and the data it was rendered from (without image content). They are never deleted. The admin group sees every report; anyone else only the reports they created or sign as a user (others answer 404). The report's creator or the admin group uploads the signed PDF once (409 after that), as `multipart/form-data` with a `signing` JSON part (`signatures`: each a `user_id` of an enabled user or an external `name`, and `signed_at`; `note`) and a `file` part. PDFs are stored under `BLOB_DIR`.
+- **Reports** store the PDF of a `done` or `closed` mission (409 otherwise) and the data it was rendered from (without image content). They are never deleted. The admin group sees every report; anyone else only the reports they created, sign as a user, or that are shared with them or one of their groups (others answer 404). The creator or the admin group shares a report with users and groups (`PUT /api/v1/reports/{id}/shares` with `{"users": [user IDs], "groups": [group names]}`), who may read it and its PDFs but not sign it. The report's creator or the admin group uploads the signed PDF once (409 after that), as `multipart/form-data` with a `signing` JSON part (`signatures`: each a `user_id` of an enabled user or an external `name`, and `signed_at`; `note`) and a `file` part. PDFs are stored under `BLOB_DIR`.
 
 ## Authentik setup
 

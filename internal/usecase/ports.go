@@ -193,6 +193,9 @@ type ReportRepository interface {
 	// check runs on it. A report signed already fails with domain.ErrConflict.
 	// s.UploadedAt is set by the repository.
 	Sign(ctx context.Context, id string, s domain.ReportSigning, check func(domain.Report) error) (domain.Report, error)
+	// Share replaces the users (users.id) and groups the report with id is
+	// shared with.
+	Share(ctx context.Context, id string, users, groups []string) (domain.Report, error)
 }
 
 // TemplateRenderer compiles and renders export template sources.

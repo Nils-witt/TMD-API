@@ -162,8 +162,9 @@ are shown in `REPORT_TIME_ZONE`, users by their display name:
 ### Report (`report`, `report.go`)
 A PDF an export template rendered of a done or closed mission, stored with the
 data it was rendered from. Reports are **never deleted**. The admin group sees
-every report; anyone else the reports they created or sign as a user (others
-get 404). The creator or the admin group uploads the signed PDF once.
+every report; anyone else the reports they created, sign as a user, or that
+are shared with them or one of their groups (others get 404). The creator or
+the admin group uploads the signed PDF once and changes the shares.
 
 | Field | Stored as | Type | Notes |
 |---|---|---|---|
@@ -176,10 +177,12 @@ get 404). The creator or the admin group uploads the signed PDF once.
 | Signed.Signatures | `signatures` | `[{"user_id","name","signed_at"}]` \| null | 1–32; each names a user (`users.id`, enabled) or an external signer (`name`, ≤ 255 characters), signed between the report's creation and now. |
 | Signed.Note | `signed_note` | string \| null | ≤ 4000 characters. |
 | Signed.UploadedBy / UploadedAt | `signed_by`, `signed_at` | string / time \| null | Username of the uploader. |
+| SharedUsers | `shared_users` | UUID[] | ≤ 64; users who may read it (enabled when added). |
+| SharedGroups | `shared_groups` | string[] | ≤ 32 group names (≤ 200 characters), matched against `Principal.Groups`. |
 
 **Relations:**
 - → Mission, ExportTemplate. Reports stay visible after either is deleted.
-- → User (via `signatures[].user_id`).
+- → User (via `signatures[].user_id` and `shared_users`).
 
 ## Maps
 

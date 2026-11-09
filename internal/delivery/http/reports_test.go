@@ -134,6 +134,36 @@ func TestReportEndpoints(t *testing.T) {
 	e.json(false, http.MethodGet, "/api/v1/reports?signed=maybe", "", 400)
 	e.json(false, http.MethodGet, "/api/v1/reports?mission=x", "", 400)
 
+	// The creator or the admin group shares a report with users and groups,
+	// who read it and its PDF but neither share nor sign it.
+	if own["shared_users"] == nil || len(own["shared_users"].([]any)) != 0 || len(own["shared_groups"].([]any)) != 0 {
+		t.Errorf("unshared %v", own)
+	}
+	shares := "/api/v1/reports/" + adminReport + "/shares"
+	e.json(false, http.MethodPut, shares, `{"users":[],"groups":[]}`, 404)
+	wantDetail(t, e.json(true, http.MethodPut, shares, `{"users":["`+missingID+`"],"groups":[]}`, 422), "does not exist")
+	wantDetail(t, e.json(true, http.MethodPut, shares, `{"users":[],"groups":[" "]}`, 400), "group name")
+	e.json(true, http.MethodPut, shares, `{"users":[]}`, 400)
+	sh := e.json(true, http.MethodPut, shares, `{"users":["`+svcID+`","`+svcID+`"],"groups":[" ops "]}`, 200)
+	if u, g := sh["shared_users"].([]any), sh["shared_groups"].([]any); len(u) != 1 || u[0] != svcID || len(g) != 1 || g[0] != "ops" {
+		t.Errorf("shared %v", sh)
+	}
+	e.json(false, http.MethodGet, "/api/v1/reports/"+adminReport, "", 200)
+	if rec := e.do(false, http.MethodGet, "/api/v1/reports/"+adminReport+"/pdf", "", nil); rec.Code != 200 {
+		t.Errorf("shared pdf %d", rec.Code)
+	}
+	if list := e.json(false, http.MethodGet, "/api/v1/reports", "", 200)["reports"].([]any); len(list) != 2 {
+		t.Errorf("list with a shared report %v", list)
+	}
+	wantDetail(t, e.json(false, http.MethodPut, shares, `{"users":[],"groups":[]}`, 403), "creator")
+	e.json(true, http.MethodPut, shares, `{"users":[],"groups":["backup"]}`, 200)
+	if list := e.json(false, http.MethodGet, "/api/v1/reports", "", 200)["reports"].([]any); len(list) != 2 {
+		t.Errorf("list with a report shared with a group %v", list)
+	}
+	e.json(true, http.MethodPut, shares, `{"users":[],"groups":[]}`, 200)
+	e.json(false, http.MethodGet, "/api/v1/reports/"+adminReport, "", 404)
+	e.json(false, http.MethodPut, "/api/v1/reports/"+ownID+"/shares", `{"users":["`+jdoeID+`"],"groups":[]}`, 200)
+
 	rec := e.do(false, http.MethodGet, "/api/v1/reports/"+ownID+"/pdf", "", nil)
 	if rec.Code != 200 || rec.Header().Get("Content-Type") != "application/pdf" || rec.Body.String() != "%PDF-1.7 generated" {
 		t.Fatalf("pdf %d %s", rec.Code, rec.Body)

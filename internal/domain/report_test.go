@@ -13,6 +13,7 @@ func TestReportViewerCanSee(t *testing.T) {
 	signed := domain.Report{Meta: domain.Meta{CreatedBy: "alice"}, Signed: &domain.ReportSigning{
 		Signatures: []domain.Signature{{UserID: "u-bob"}, {Name: "External"}},
 	}}
+	shared := domain.Report{Meta: domain.Meta{CreatedBy: "alice"}, SharedUsers: []string{"u-bob"}, SharedGroups: []string{"ops"}}
 	tests := []struct {
 		name string
 		v    domain.ReportViewer
@@ -25,6 +26,9 @@ func TestReportViewerCanSee(t *testing.T) {
 		{"user signer", domain.ReportViewer{Username: "bob", UserID: "u-bob"}, signed, true},
 		{"signer without user", domain.ReportViewer{Username: "bob"}, signed, false},
 		{"unknown", domain.ReportViewer{}, domain.Report{}, false},
+		{"shared user", domain.ReportViewer{Username: "bob", UserID: "u-bob"}, shared, true},
+		{"shared group", domain.ReportViewer{Username: "carol", Groups: []string{"x", "ops"}}, shared, true},
+		{"other group", domain.ReportViewer{Username: "carol", UserID: "u-carol", Groups: []string{"x"}}, shared, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

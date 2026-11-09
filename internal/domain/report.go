@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -33,6 +34,10 @@ type Report struct {
 	Data json.RawMessage
 	// Signed is the signed report, nil until uploaded.
 	Signed *ReportSigning
+	// SharedUsers (users.id) and SharedGroups (group names as in
+	// Principal.Groups) may read the report too.
+	SharedUsers  []string
+	SharedGroups []string
 	Meta
 }
 
@@ -71,12 +76,15 @@ type ReportViewer struct {
 	// Username is the normalised username, empty if unknown.
 	Username string
 	// UserID is the caller's users.id, empty if they have no synced user.
-	UserID  string
+	UserID string
+	// Groups are the caller's group names, matched against
+	// Report.SharedGroups.
+	Groups  []string
 	IsAdmin bool
 }
 
-// CanSee reports whether v may see r: an admin, its creator, or a user
-// signing it.
+// CanSee reports whether v may see r: an admin, its creator, a user signing
+// it, or a user or member of a group it is shared with.
 func (v ReportViewer) CanSee(r Report) bool {
 	if v.IsAdmin {
 		return true
@@ -84,7 +92,16 @@ func (v ReportViewer) CanSee(r Report) bool {
 	if v.Username != "" && r.CreatedBy == v.Username {
 		return true
 	}
-	if v.UserID == "" || r.Signed == nil {
+	if slices.ContainsFunc(v.Groups, func(g string) bool { return slices.Contains(r.SharedGroups, g) }) {
+		return true
+	}
+	if v.UserID == "" {
+		return false
+	}
+	if slices.Contains(r.SharedUsers, v.UserID) {
+		return true
+	}
+	if r.Signed == nil {
 		return false
 	}
 	for _, s := range r.Signed.Signatures {
@@ -93,6 +110,12 @@ func (v ReportViewer) CanSee(r Report) bool {
 		}
 	}
 	return false
+}
+
+// CanShare reports whether v may change who r is shared with: its creator or
+// an admin.
+func (v ReportViewer) CanShare(r Report) bool {
+	return v.IsAdmin || (v.Username != "" && r.CreatedBy == v.Username)
 }
 
 // ReportFilter selects reports; zero fields select all.

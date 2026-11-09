@@ -34,7 +34,8 @@ type signatureJSON struct {
 }
 
 var selectReports = `SELECT r.id::text, r.mission::text, r.template::text, r.pdf_digest, r.pdf_size, r.data,
-       r.signed_digest, r.signed_size, r.signatures, r.signed_note, r.signed_by, r.signed_at, ` + metaColumns("r") + `
+       r.signed_digest, r.signed_size, r.signatures, r.signed_note, r.signed_by, r.signed_at,
+       r.shared_users::text[], r.shared_groups, ` + metaColumns("r") + `
 FROM reports r WHERE r.deleted_at IS NULL`
 
 func scanReport(row pgx.Row) (domain.Report, error) {
@@ -48,7 +49,7 @@ func scanReport(row pgx.Row) (domain.Report, error) {
 	)
 	dest := []any{
 		&r.ID, &r.MissionID, &r.TemplateID, &r.PDFDigest, &r.PDFSize, &r.Data,
-		&digest, &size, &signatures, &note, &by, &at,
+		&digest, &size, &signatures, &note, &by, &at, &r.SharedUsers, &r.SharedGroups,
 	}
 	if err := row.Scan(append(dest, metaDest(&r.Meta)...)...); err != nil {
 		return domain.Report{}, fmt.Errorf("scanning report: %w", err)
@@ -78,7 +79,8 @@ func deref[T any](p *T) T {
 }
 
 // List returns the reports f selects, newest first. A viewer other than an
-// admin sees the reports they created or sign as a user.
+// admin sees the reports they created, sign as a user, or that are shared with
+// them or one of their groups.
 func (r *ReportRepository) List(ctx context.Context, f domain.ReportFilter) ([]domain.Report, error) {
 	var signedBy *string
 	if f.Viewer.UserID != "" {
@@ -92,10 +94,12 @@ func (r *ReportRepository) List(ctx context.Context, f domain.ReportFilter) ([]d
 	rows, err := r.pool.Query(ctx, selectReports+`
   AND ($1::uuid IS NULL OR r.mission = $1)
   AND ($2::boolean IS NULL OR (r.signed_digest IS NOT NULL) = $2)
-  AND ($3 OR r.created_by = $4 OR ($5::jsonb IS NOT NULL AND r.signatures @> $5::jsonb))
+  AND ($3 OR r.created_by = $4 OR ($5::jsonb IS NOT NULL AND r.signatures @> $5::jsonb)
+       OR ($8::uuid IS NOT NULL AND r.shared_users @> ARRAY[$8::uuid]) OR r.shared_groups && $9::text[])
   AND ($6::uuid IS NULL OR r.id < $6)
 ORDER BY r.id DESC LIMIT $7`,
-		nullIfEmpty(f.MissionID), f.Signed, f.Viewer.IsAdmin, f.Viewer.Username, signedBy, nullIfEmpty(f.Before), f.Limit)
+		nullIfEmpty(f.MissionID), f.Signed, f.Viewer.IsAdmin, f.Viewer.Username, signedBy, nullIfEmpty(f.Before), f.Limit,
+		nullIfEmpty(f.Viewer.UserID), groupsArg(f.Viewer.Groups))
 	return collect(rows, err, scanReport, "reports")
 }
 
@@ -155,6 +159,25 @@ WHERE id = $1::uuid AND signed_digest IS NULL`, id, s.Digest, s.Size, signatures
 		}
 		if tag.RowsAffected() == 0 {
 			return fmt.Errorf("%w: report is already signed", domain.ErrConflict)
+		}
+		out, err = scanOne(tx.QueryRow(ctx, selectReports+` AND r.id = $1::uuid`, id), scanReport, "report", id)
+		return err
+	})
+	return out, err
+}
+
+// Share replaces the users and groups the report with the UUID id is shared
+// with.
+func (r *ReportRepository) Share(ctx context.Context, id string, users, groups []string) (domain.Report, error) {
+	var out domain.Report
+	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE reports SET shared_users = $2::uuid[], shared_groups = $3::text[]
+WHERE id = $1::uuid AND deleted_at IS NULL`, id, groupsArg(users), groupsArg(groups))
+		if err != nil {
+			return mapWriteErr(err)
+		}
+		if tag.RowsAffected() == 0 {
+			return fmt.Errorf("%w: report %q", domain.ErrNotFound, id)
 		}
 		out, err = scanOne(tx.QueryRow(ctx, selectReports+` AND r.id = $1::uuid`, id), scanReport, "report", id)
 		return err
