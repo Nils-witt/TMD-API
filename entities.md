@@ -127,7 +127,7 @@ Archiving hides a task and can be undone.
 ## Reports
 
 ### ExportTemplate (`export_template`, `report.go`)
-A template the admin group writes to print a mission as PDF: the pongo2
+A template the admin group writes to render a mission as PDF: the pongo2
 (Jinja-like) source of the body of an HTML page. The migration seeds
 "Mission report". Every caller reads the templates and prints missions with
 them.
@@ -157,7 +157,9 @@ are shown in `REPORT_TIME_ZONE`, users by their display name:
 - `tasks`, not archived, scheduled ones first by time: `id`, `name`,
   `description`, `scheduled_at`, `done`, `done_at`, `done_by`, `created_by`,
   `created_at`;
-- `exported_at`, `exported_by`.
+- `exported_at`, `exported_by`;
+- `is_intermediate`: true for an intermediate report, false for a final
+  one, so a template can leave out what belongs only in a final report.
 
 ### Report (`report`, `report.go`)
 A PDF an export template rendered of a done or closed mission, stored with the

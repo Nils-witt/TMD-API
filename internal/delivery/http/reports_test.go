@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"mime/multipart"
 	"net/http"
+	"net/http/httptest"
 	"net/textproto"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nils-witt/universal-go-api/internal/domain"
 )
 
 // multipartSigning builds a signed report upload.
@@ -68,28 +71,56 @@ func TestExportTemplateEndpoints(t *testing.T) {
 	}
 	wantDetail(t, e.json(true, http.MethodPost, "/api/v1/export-templates/preview", `{"mission":"`+missingID+`","source":""}`, 422), "mission")
 
-	// Any caller prints a mission in any status, with any active template.
-	rec := e.do(false, http.MethodGet, "/api/v1/missions/"+mission+"/export?template="+id, "", nil)
+	// The preview of an intermediate report carries the flag and the watermark.
+	page = e.json(true, http.MethodPost, "/api/v1/export-templates/preview",
+		`{"mission":"`+mission+`","source":"{% if is_intermediate %}draft{% endif %}","is_intermediate":true}`, 200)["html"].(string)
+	if !strings.Contains(page, "draft") || !strings.Contains(page, "INTERMEDIATE REPORT") {
+		t.Errorf("intermediate preview %s", page)
+	}
+	if page := e.json(true, http.MethodPost, "/api/v1/export-templates/preview",
+		`{"mission":"`+mission+`","source":"{% if is_intermediate %}draft{% endif %}"}`, 200)["html"].(string); strings.Contains(page, "draft") ||
+		strings.Contains(page, "INTERMEDIATE REPORT") {
+		t.Errorf("final preview %s", page)
+	}
+
+	// Any caller makes an intermediate report of a mission in any status, with
+	// any active template; it is watermarked and recorded in the mission's
+	// audit log.
+	intermediate := func(missionID, templateID string) *httptest.ResponseRecorder {
+		return e.do(false, http.MethodPost, "/api/v1/missions/"+missionID+"/intermediate-report", "application/json",
+			strings.NewReader(`{"template":"`+templateID+`"}`))
+	}
+	rec := intermediate(mission, id)
 	if rec.Code != 200 || rec.Header().Get("Content-Type") != "application/pdf" || rec.Body.String() != "%PDF-1.7 generated" ||
 		!strings.Contains(rec.Header().Get("Content-Disposition"), "Fire") {
-		t.Fatalf("export %d %v %s", rec.Code, rec.Header(), rec.Body)
+		t.Fatalf("intermediate report %d %v %s", rec.Code, rec.Header(), rec.Body)
 	}
-	if p := e.pdf.last(); !strings.Contains(p, "<p>1 Arrived</p><p>2 Wrong</p>") {
-		t.Errorf("exported page %s", p)
+	if p := e.pdf.last(); !strings.Contains(p, "<p>1 Arrived</p><p>2 Wrong</p>") ||
+		!strings.Contains(p, "INTERMEDIATE REPORT") || !strings.Contains(p, "created ") {
+		t.Errorf("intermediate report page %s", p)
+	}
+	entries, err := e.audit.List(t.Context(), domain.AuditFilter{EntityType: "missions", EntityID: mission, Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Action != domain.AuditIntermediateReport || entries[0].Actor != "svc-backup" ||
+		entries[0].Changes["template"].New != id || entries[0].Changes["status"].New != "draft" {
+		t.Errorf("audit entries %+v", entries)
 	}
 	// The seeded template renders a mission.
-	if rec := e.do(false, http.MethodGet, "/api/v1/missions/"+mission+"/export?template="+defaultID, "", nil); rec.Code != 200 {
-		t.Fatalf("default template export %d %s", rec.Code, rec.Body)
+	if rec := intermediate(mission, defaultID); rec.Code != 200 {
+		t.Fatalf("default template intermediate report %d %s", rec.Code, rec.Body)
 	}
 	if p := e.pdf.last(); !strings.Contains(p, "Revoked") || !strings.Contains(p, "typo") {
 		t.Errorf("default template page lacks the revoked entry: %s", p)
 	}
-	e.json(false, http.MethodGet, "/api/v1/missions/"+mission+"/export?template="+missingID, "", 422)
-	e.json(false, http.MethodGet, "/api/v1/missions/"+missingID+"/export?template="+id, "", 422)
+	expect(t, intermediate(mission, missingID), 422)
+	expect(t, intermediate(missingID, id), 422)
+	e.json(false, http.MethodPost, "/api/v1/missions/"+mission+"/intermediate-report", `{}`, 400)
 
 	// A template that compiles but fails to render.
 	bad := e.json(true, http.MethodPost, "/api/v1/export-templates", `{"name":"Bad","source":"{{ mission.event|date:\"02\" }}"}`, 201)["id"].(string)
-	e.json(false, http.MethodGet, "/api/v1/missions/"+mission+"/export?template="+bad, "", 422)
+	expect(t, intermediate(mission, bad), 422)
 
 	e.json(false, http.MethodPatch, "/api/v1/export-templates/"+id, `{"name":"x"}`, 403)
 	if v := e.json(true, http.MethodPatch, "/api/v1/export-templates/"+id, `{"name":"Shorter"}`, 200); v["name"] != "Shorter" || v["source"] == "" {
@@ -97,7 +128,7 @@ func TestExportTemplateEndpoints(t *testing.T) {
 	}
 	e.json(true, http.MethodDelete, "/api/v1/export-templates/"+id, "", 204)
 	e.json(false, http.MethodGet, "/api/v1/export-templates/"+id, "", 404)
-	e.json(false, http.MethodGet, "/api/v1/missions/"+mission+"/export?template="+id, "", 422)
+	expect(t, intermediate(mission, id), 422)
 }
 
 func TestReportEndpoints(t *testing.T) {

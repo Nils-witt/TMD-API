@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
@@ -11,13 +12,17 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
-// AuditLogRepository implements usecase.AuditLogRepository. Entries are
-// written by database triggers (see migration 00003), never by Go code.
+// AuditLogRepository implements usecase.AuditLogRepository and
+// usecase.AuditRecorder. Row changes are recorded by database triggers (see
+// migration 00003); Record writes only the events that change no row.
 type AuditLogRepository struct {
 	pool *pgxpool.Pool
 }
 
-var _ usecase.AuditLogRepository = (*AuditLogRepository)(nil)
+var (
+	_ usecase.AuditLogRepository = (*AuditLogRepository)(nil)
+	_ usecase.AuditRecorder      = (*AuditLogRepository)(nil)
+)
 
 // NewAuditLogRepository creates an AuditLogRepository.
 func NewAuditLogRepository(pool *pgxpool.Pool) *AuditLogRepository {
@@ -50,6 +55,22 @@ LIMIT $5`,
 		return nil, fmt.Errorf("scanning audit log: %w", err)
 	}
 	return entries, nil
+}
+
+// Record adds e, attributed to the actor of ctx.
+func (r *AuditLogRepository) Record(ctx context.Context, e domain.AuditEntry) error {
+	changes, err := json.Marshal(e.Changes)
+	if err != nil {
+		return fmt.Errorf("encoding audit changes: %w", err)
+	}
+	return writeTx(ctx, r.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO audit_log (actor, entity_type, entity_id, action, changes)
+VALUES (audit_actor(), $1, $2, $3, $4)`, e.EntityType, e.EntityID, e.Action, changes); err != nil {
+			return fmt.Errorf("recording audit entry: %w", err)
+		}
+		return nil
+	})
 }
 
 // nullIfEmpty maps "" to SQL NULL, meaning "no filter".

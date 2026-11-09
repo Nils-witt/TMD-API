@@ -39,6 +39,7 @@ type entityEnv struct {
 	testEnv
 	admin string
 	pdf   *fakePDF
+	audit *postgres.AuditLogRepository
 	t     *testing.T
 }
 
@@ -76,6 +77,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 	catalogs := postgres.NewCatalogRepository(pool)
 	users := newMemRepo()
 	pdf := &fakePDF{}
+	audit := postgres.NewAuditLogRepository(pool)
 	renderer, err := pongo2tpl.New()
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +88,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 		export := usecase.NewMissionExportService(usecase.ExportSources{
 			Missions: missions, Logbook: postgres.NewLogbookRepository(pool), Tasks: postgres.NewTaskRepository(pool),
 			Blobs: blobs, Catalogs: catalogs, MissionTypes: postgres.NewMissionTypeRepository(pool), Users: users,
-		}, templates, renderer, pdf, time.UTC)
+		}, templates, renderer, pdf, audit, time.UTC)
 		d.ExportTemplates = usecase.NewExportTemplateService(templates, renderer)
 		d.MissionExport = export
 		d.Reports = usecase.NewReportService(postgres.NewReportRepository(pool), blobs, export, users, missions)
@@ -101,7 +103,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.Layouts = usecase.NewLayoutService(postgres.NewLayoutRepository(pool))
 		d.MaxUploadBytes = testMaxUpload
 	})
-	return entityEnv{testEnv: env, admin: env.provider.Token(t, env.provider.Claims()), pdf: pdf, t: t}
+	return entityEnv{testEnv: env, admin: env.provider.Token(t, env.provider.Claims()), pdf: pdf, audit: audit, t: t}
 }
 
 // do sends a request as the admin (asAdmin) or as svc-backup.

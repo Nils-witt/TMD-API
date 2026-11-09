@@ -154,6 +154,7 @@ func run() error {
 		log.Warn("GOTENBERG_URL is not set: printing missions and making reports answer 503")
 	}
 	missions := postgres.NewMissionRepository(pool)
+	audit := postgres.NewAuditLogRepository(pool)
 	templates := postgres.NewExportTemplateRepository(pool)
 	export := usecase.NewMissionExportService(usecase.ExportSources{
 		Missions:     missions,
@@ -163,7 +164,7 @@ func run() error {
 		Catalogs:     catalogs,
 		MissionTypes: postgres.NewMissionTypeRepository(pool),
 		Users:        users,
-	}, templates, renderer, pdf, cfg.Reports.Location)
+	}, templates, renderer, pdf, audit, cfg.Reports.Location)
 
 	docsHandler, err := docs.New(docs.Options{
 		AuthorizationURL: ep.AuthorizationEndpoint,
@@ -183,7 +184,7 @@ func run() error {
 		Identity:          usecase.NewIdentityService(cfg.Authz.AdminGroup),
 		Groups:            usecase.NewGroupService(postgres.NewGroupRepository(pool)),
 		Users:             usecase.NewUserService(users),
-		Audit:             usecase.NewAuditService(postgres.NewAuditLogRepository(pool)),
+		Audit:             usecase.NewAuditService(audit),
 		Missions:          usecase.NewMissionService(missions),
 		Logbook:           usecase.NewLogbookService(postgres.NewLogbookRepository(pool), blobs),
 		Tasks:             usecase.NewTaskService(postgres.NewTaskRepository(pool)),

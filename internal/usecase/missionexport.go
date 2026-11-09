@@ -45,17 +45,18 @@ type MissionExportService struct {
 	templates ExportTemplateRepository
 	renderer  TemplateRenderer
 	pdf       PDFConverter
+	audit     AuditRecorder
 	loc       *time.Location
 	now       func() time.Time
 }
 
 // NewMissionExportService creates a MissionExportService rendering with
-// renderer, converting to PDF with pdf (nil if none is configured) and showing
-// times in loc.
+// renderer, converting to PDF with pdf (nil if none is configured), recording
+// intermediate reports with audit and showing times in loc.
 func NewMissionExportService(src ExportSources, templates ExportTemplateRepository, renderer TemplateRenderer,
-	pdf PDFConverter, loc *time.Location,
+	pdf PDFConverter, audit AuditRecorder, loc *time.Location,
 ) *MissionExportService {
-	return &MissionExportService{src: src, templates: templates, renderer: renderer, pdf: pdf, loc: loc, now: time.Now}
+	return &MissionExportService{src: src, templates: templates, renderer: renderer, pdf: pdf, audit: audit, loc: loc, now: time.Now}
 }
 
 // ExportPDF is an exported mission report.
@@ -65,17 +66,39 @@ type ExportPDF struct {
 	Title string
 }
 
-// Export renders the active mission with the UUID missionID, in any status,
-// with the active export template templateID for the caller and converts it
-// to PDF. Without a PDF converter it fails with ErrPDFUnavailable, a failing
-// one with ErrPDFConversion, a failing template with ErrTemplateRender.
-func (s *MissionExportService) Export(ctx context.Context, missionID, templateID string) (ExportPDF, error) {
-	pdf, _, err := s.ExportReport(ctx, missionID, templateID)
-	return pdf, err
+// IntermediateReport renders the active mission with the UUID missionID, in
+// any status, with the active export template templateID for the caller as an
+// intermediate report and converts it to PDF: is_intermediate is true and
+// every page carries a watermark naming when and by whom it was made. The PDF
+// is not stored; that it was made is recorded in the mission's audit log, and
+// a PDF that could not be recorded is not returned. Without a PDF converter it
+// fails with ErrPDFUnavailable, a failing one with ErrPDFConversion, a failing
+// template with ErrTemplateRender.
+func (s *MissionExportService) IntermediateReport(ctx context.Context, missionID, templateID string) (ExportPDF, error) {
+	pdf, report, err := s.export(ctx, missionID, templateID, true)
+	if err != nil {
+		return ExportPDF{}, err
+	}
+	if err := s.audit.Record(ctx, domain.AuditEntry{
+		EntityType: "missions", EntityID: report.Mission.ID, Action: domain.AuditIntermediateReport,
+		Changes: map[string]domain.FieldChange{
+			"template": {New: templateID},
+			"status":   {New: string(report.Mission.Status)},
+		},
+	}); err != nil {
+		return ExportPDF{}, fmt.Errorf("recording intermediate report: %w", err)
+	}
+	return pdf, nil
 }
 
-// ExportReport is Export also returning the report the PDF was rendered from.
+// ExportReport renders the mission as a final report (is_intermediate false,
+// no watermark), as IntermediateReport does but recording nothing, and also
+// returns the report the PDF was rendered from.
 func (s *MissionExportService) ExportReport(ctx context.Context, missionID, templateID string) (ExportPDF, domain.MissionReport, error) {
+	return s.export(ctx, missionID, templateID, false)
+}
+
+func (s *MissionExportService) export(ctx context.Context, missionID, templateID string, intermediate bool) (ExportPDF, domain.MissionReport, error) {
 	if s.pdf == nil {
 		return ExportPDF{}, domain.MissionReport{}, ErrPDFUnavailable
 	}
@@ -93,6 +116,7 @@ func (s *MissionExportService) ExportReport(ctx context.Context, missionID, temp
 	if err != nil {
 		return ExportPDF{}, domain.MissionReport{}, err
 	}
+	report.Intermediate = intermediate
 	page, err := s.renderReport(report, t.Source)
 	if err != nil {
 		return ExportPDF{}, domain.MissionReport{}, err
@@ -105,8 +129,9 @@ func (s *MissionExportService) ExportReport(ctx context.Context, missionID, temp
 }
 
 // Preview renders the mission with missionID with the unsaved template source
-// src as the HTML page Export converts.
-func (s *MissionExportService) Preview(ctx context.Context, missionID, src string) (string, error) {
+// src as the HTML page an export converts: as an intermediate report, with its
+// watermark, if intermediate is set, else as a final one.
+func (s *MissionExportService) Preview(ctx context.Context, missionID, src string, intermediate bool) (string, error) {
 	if err := checkTemplate(s.renderer, src); err != nil {
 		return "", err
 	}
@@ -114,21 +139,34 @@ func (s *MissionExportService) Preview(ctx context.Context, missionID, src strin
 	if err != nil {
 		return "", err
 	}
+	report.Intermediate = intermediate
 	return s.renderReport(report, src)
 }
 
+// watermarkTime is how an intermediate report's watermark shows its time.
+const watermarkTime = "2006-01-02 15:04 MST"
+
 // renderReport returns the export page of report rendered with the template
-// source src.
+// source src, watermarked if it is an intermediate report.
 func (s *MissionExportService) renderReport(report domain.MissionReport, src string) (string, error) {
-	body, err := s.renderer.Render(src, report.Context())
+	vars := report.Context()
+	body, err := s.renderer.Render(src, vars)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrTemplateRender, err)
 	}
-	var b bytes.Buffer
-	if err := exportShell.Execute(&b, map[string]any{
+	page := map[string]any{
 		"Title": report.Mission.OccurredEvent,
 		"Body":  template.HTML(body), //nolint:gosec // the template output is HTML; the page's CSP blocks scripts and loads
-	}); err != nil {
+	}
+	if report.Intermediate {
+		loc := cmp.Or(s.loc, time.UTC)
+		page["Watermark"] = map[string]any{
+			"At": report.ExportedAt.In(loc).Format(watermarkTime),
+			"By": vars["exported_by"],
+		}
+	}
+	var b bytes.Buffer
+	if err := exportShell.Execute(&b, page); err != nil {
 		return "", fmt.Errorf("rendering export page: %w", err)
 	}
 	return b.String(), nil
@@ -316,10 +354,22 @@ var exportShell = template.Must(template.New("export").Parse(`<!doctype html>
   body { margin: 0 auto; max-width: 180mm; padding: 12mm 0; font: 10pt/1.4 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
   @media print { body { padding: 0; max-width: none; } }
   img { max-width: 100%; }
+  /* Fixed, so Chromium repeats it on every printed page, above the body. */
+  .intermediate-watermark {
+    position: fixed; inset: 0; z-index: 2147483647; pointer-events: none;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4mm;
+    color: rgba(190, 20, 20, 0.2); text-align: center; transform: rotate(-35deg);
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+  .intermediate-watermark strong { font-size: 54pt; font-weight: 700; letter-spacing: 0.04em; white-space: nowrap; }
+  .intermediate-watermark span { font-size: 15pt; white-space: nowrap; }
 </style>
 </head>
 <body>
 {{.Body}}
+{{- with .Watermark}}
+<div class="intermediate-watermark" aria-hidden="true"><strong>INTERMEDIATE REPORT</strong><span>created {{.At}} by {{.By}}</span></div>
+{{- end}}
 </body>
 </html>
 `))

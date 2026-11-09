@@ -118,7 +118,8 @@ func (h *ExportTemplatesHandler) Delete(c *gin.Context) {
 }
 
 // Preview renders a mission with an unsaved template source
-// ({"mission", "source"}) as the HTML page its export converts to PDF.
+// ({"mission", "source", "is_intermediate"}) as the HTML page its export
+// converts to PDF.
 func (h *ExportTemplatesHandler) Preview(c *gin.Context) {
 	d := readBody(c, modeCreate)
 	if d == nil {
@@ -126,10 +127,11 @@ func (h *ExportTemplatesHandler) Preview(c *gin.Context) {
 	}
 	mission := requiredField[string](d, "mission")
 	source := requiredField[string](d, "source")
+	intermediate := field[bool](d, "is_intermediate")
 	if !d.finish(c) {
 		return
 	}
-	page, err := h.export.Preview(c.Request.Context(), mission.Value, source.Value)
+	page, err := h.export.Preview(c.Request.Context(), mission.Value, source.Value, intermediate.Value)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -137,10 +139,20 @@ func (h *ExportTemplatesHandler) Preview(c *gin.Context) {
 	c.JSON(http.StatusOK, PreviewResponse{HTML: page})
 }
 
-// Export renders the mission with the id path parameter with the export
-// template named by the template query parameter as PDF, shown inline.
-func (h *ExportTemplatesHandler) Export(c *gin.Context) {
-	pdf, err := h.export.Export(c.Request.Context(), c.Param("id"), c.Query("template"))
+// IntermediateReport renders the mission with the id path parameter with the
+// export template of the body ({"template"}) as a watermarked intermediate
+// report PDF, shown inline, and records that it was made. It is a POST, as it
+// writes to the audit log.
+func (h *ExportTemplatesHandler) IntermediateReport(c *gin.Context) {
+	d := readBody(c, modeCreate)
+	if d == nil {
+		return
+	}
+	tpl := requiredField[string](d, "template")
+	if !d.finish(c) {
+		return
+	}
+	pdf, err := h.export.IntermediateReport(c.Request.Context(), c.Param("id"), tpl.Value)
 	if err != nil {
 		writeError(c, err)
 		return

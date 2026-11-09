@@ -33,6 +33,9 @@ type MissionReport struct {
 	// is made.
 	ExportedAt time.Time
 	ExportedBy string
+	// Intermediate is set for an intermediate report: a PDF of a mission in
+	// any status that is not stored as a Report.
+	Intermediate bool
 	// Location is the time zone the times are shown in; nil is UTC.
 	Location *time.Location
 }
@@ -74,7 +77,9 @@ var missionStatusLabels = map[MissionStatus]string{
 //   - tasks, those not archived, scheduled ones first by time: id, name,
 //     description, scheduled_at, done, done_at, done_by, created_by,
 //     created_at;
-//   - exported_at and exported_by.
+//   - exported_at and exported_by;
+//   - is_intermediate, true for an intermediate report, so a template can
+//     leave out what only belongs in a final one.
 //
 // Times are time.Time values in r.Location, or nil when unset; users are
 // shown by their display name.
@@ -91,12 +96,13 @@ func (r MissionReport) Context() map[string]any {
 	}
 
 	return map[string]any{
-		"mission":     r.mission(),
-		"entries":     entries,
-		"files":       files,
-		"tasks":       r.tasks(),
-		"exported_at": r.time(r.ExportedAt),
-		"exported_by": r.user(r.ExportedBy),
+		"mission":         r.mission(),
+		"entries":         entries,
+		"files":           files,
+		"tasks":           r.tasks(),
+		"exported_at":     r.time(r.ExportedAt),
+		"exported_by":     r.user(r.ExportedBy),
+		"is_intermediate": r.Intermediate,
 	}
 }
 

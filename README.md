@@ -4,7 +4,7 @@ A small Go API built with gin and organized as clean architecture. It accepts OA
 
 | Path | Purpose |
 |---|---|
-| `/api/...` | API endpoints (`GET /api/health` is public; `GET /api/v1/whoami` needs a token; `GET /api/v1/users` and `/api/v1/users/{id}` need only a token; the admin endpoints `/api/v1/groups`, `/api/v1/groups/{id}/members` and `/api/v1/audit-log` also need membership in `ADMIN_GROUP`. The mission endpoints are described under [Missions](#missions), printing and reports under [Reports](#reports). Every `{id}` is the entity's UUID) |
+| `/api/...` | API endpoints (`GET /api/health` is public; `GET /api/v1/whoami` needs a token; `GET /api/v1/users` and `/api/v1/users/{id}` need only a token; the admin endpoints `/api/v1/groups`, `/api/v1/groups/{id}/members` and `/api/v1/audit-log` also need membership in `ADMIN_GROUP`. The mission endpoints are described under [Missions](#missions), intermediate and final reports under [Reports](#reports). Every `{id}` is the entity's UUID) |
 | `/auth/...` | Auth helpers for the SPA: `GET /auth/config` (public OIDC client settings) and `GET /auth/me` (claims of the validated token) |
 | `/docs/` | Swagger UI, with the spec at `/docs/openapi.yaml`. "Authorize" logs in through Authentik using PKCE |
 
@@ -58,7 +58,7 @@ Usernames are always stored and compared **lowercase**: the certificate CN, `pre
 
 Every entity table (`users`, `groups` and the [mission](#missions) tables) has a UUIDv7 primary key, `created_by`/`updated_by` (usernames), `created_at`/`updated_at` and a soft-delete `deleted_at`. Deleted rows are hidden from every lookup, so the API answers 404 for them. The API renders timestamps as RFC 3339 in UTC with milliseconds.
 
-Database triggers (migration `00003`) maintain the metadata columns and write every change to `audit_log`: the actor, the time, the entity, the action (`create`/`update`/`delete`, where setting `deleted_at` counts as `delete`) and the old and new value of each changed field. Writes that change nothing leave no trace, so the periodic sync does not flood the log. Every write transaction must name its actor with `SELECT set_config('app.actor', '<username>', true)`. Otherwise the database rejects the write. In Go, repositories do this through `writeTx`, which takes the actor from `domain.WithActor`. The auth middleware sets the actor to the caller's username, a login import uses the user logging in, and the LDAP sync uses `system`. To audit a new table, add `CREATE TRIGGER <t>_meta BEFORE INSERT OR UPDATE … EXECUTE FUNCTION entity_meta()` and `CREATE TRIGGER <t>_audit AFTER INSERT OR UPDATE OR DELETE … EXECUTE FUNCTION audit_row_change()`.
+Database triggers (migration `00003`) maintain the metadata columns and write every change to `audit_log`: the actor, the time, the entity, the action (`create`/`update`/`delete`, where setting `deleted_at` counts as `delete`; Go code adds `intermediate_report` entries of missions, see [Reports](#reports)) and the old and new value of each changed field. Writes that change nothing leave no trace, so the periodic sync does not flood the log. Every write transaction must name its actor with `SELECT set_config('app.actor', '<username>', true)`. Otherwise the database rejects the write. In Go, repositories do this through `writeTx`, which takes the actor from `domain.WithActor`. The auth middleware sets the actor to the caller's username, a login import uses the user logging in, and the LDAP sync uses `system`. To audit a new table, add `CREATE TRIGGER <t>_meta BEFORE INSERT OR UPDATE … EXECUTE FUNCTION entity_meta()` and `CREATE TRIGGER <t>_audit AFTER INSERT OR UPDATE OR DELETE … EXECUTE FUNCTION audit_row_change()`.
 
 `GET /api/v1/audit-log` lists entries newest first. It filters on `entity_type`, `entity_id` and `actor`, and pages with `before` (the `next_before` of the previous page) and `limit` (default 50, max 200).
 
@@ -87,18 +87,18 @@ Lists are newest first and page with `before`/`limit` like the audit log. `PATCH
 
 ## Reports
 
-Migration `00008` adds `export_templates` and `reports` (see `entities.md`), `00009` their shares.
+Migration `00008` adds `export_templates` and `reports` (see `entities.md`), `00009` their shares, `00011` the `intermediate_report` audit action.
 
 | Resource | Routes |
 |---|---|
 | Export templates | `GET /api/v1/export-templates`, `GET /api/v1/export-templates/{id}`; with `ADMIN_GROUP`: `POST`, `PUT/PATCH/DELETE …/{id}`, `POST /api/v1/export-templates/preview` |
-| Printing | `GET /api/v1/missions/{id}/export?template=` |
+| Intermediate reports | `POST /api/v1/missions/{id}/intermediate-report` (`{"template"}`) |
 | Reports | `GET/POST /api/v1/reports` (filters `mission`, `signed`), `GET /api/v1/reports/{id}`, `POST /api/v1/reports/{id}/signed`, `PUT /api/v1/reports/{id}/shares`, `GET /api/v1/reports/{id}/pdf`, `GET /api/v1/reports/{id}/signed-pdf` |
 
 The rules:
 
 - **Export templates** are [pongo2](https://github.com/flosch/pongo2) (Jinja-like) sources for the body of an HTML page; a source must compile to be saved. They cannot load other templates or files, and the page they render into loads nothing but inline styles and `data:` images, so the PDF converter fetches nothing. The migration seeds a "Mission report" template. The variables are listed in `entities.md`; times are shown in `REPORT_TIME_ZONE`.
-- **Printing** renders a mission in any status with a template and converts it to PDF with [Gotenberg](https://gotenberg.dev) (`GOTENBERG_URL`). Nothing is stored. Without `GOTENBERG_URL`, printing and making reports answer 503; a failing conversion answers 502, a template that fails to render 422.
+- **Intermediate reports** render a mission in any status with a template and convert it to PDF with [Gotenberg](https://gotenberg.dev) (`GOTENBERG_URL`). The template sees `is_intermediate` as true, and every page carries a diagonal "INTERMEDIATE REPORT" watermark with the creation time and user. The PDF is not stored; an `intermediate_report` audit entry of the mission (changes `template` and `status`) records that it was made, and a PDF whose entry could not be written is not returned. Without `GOTENBERG_URL`, intermediate and final reports answer 503; a failing conversion answers 502, a template that fails to render 422.
 - **Reports** store the PDF of a `done` or `closed` mission (409 otherwise) and the data it was rendered from (without image content). They are never deleted. The admin group sees every report; anyone else only the reports they created, sign as a user, or that are shared with them or one of their groups (others answer 404). The creator or the admin group shares a report with users and groups (`PUT /api/v1/reports/{id}/shares` with `{"users": [user IDs], "groups": [group names]}`), who may read it and its PDFs but not sign it. The report's creator or the admin group uploads the signed PDF once (409 after that), as `multipart/form-data` with a `signing` JSON part (`signatures`: each a `user_id` of an enabled user or an external `name`, and `signed_at`; `note`) and a `file` part. PDFs are stored under `BLOB_DIR`.
 
 ## Authentik setup
@@ -145,8 +145,8 @@ Values come from environment variables. A `.env` file in the working directory i
 | `ADDRESS_TOKEN` | — | Bearer token (`asv_…` API token) for `ADDRESS_URL`; required with it, never sent to the browser |
 | `TILESERVER_URL` | — | Tile server ([tileserve-go](https://github.com/Nils-witt/Tileserve-GO)) whose maps `GET /api/v1/overlays` offers as map overlays, proxying its tiles (`https://…`; `http://` for loopback only). Unset: the overlay list is empty |
 | `TILESERVER_TOKEN` | — | API token for `TILESERVER_URL`; required with it, never sent to the browser |
-| `GOTENBERG_URL` | — | [Gotenberg](https://gotenberg.dev) 8 or 9 server (`http(s)://host[:port]`) that converts mission exports to PDF. Unset: printing and making reports answer 503 |
-| `REPORT_TIME_ZONE` | `Europe/Berlin` | IANA time zone the times of printed missions and reports are shown in |
+| `GOTENBERG_URL` | — | [Gotenberg](https://gotenberg.dev) 8 or 9 server (`http(s)://host[:port]`) that converts mission exports to PDF. Unset: intermediate and final reports answer 503 |
+| `REPORT_TIME_ZONE` | `Europe/Berlin` | IANA time zone the times of intermediate and final reports are shown in |
 
 ## Development
 

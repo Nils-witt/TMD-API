@@ -7,6 +7,9 @@ const (
 	AuditCreate = "create"
 	AuditUpdate = "update"
 	AuditDelete = "delete"
+	// AuditIntermediateReport records that an intermediate report of a
+	// mission was made; nothing else records it.
+	AuditIntermediateReport = "intermediate_report"
 )
 
 // AuditEntry is one recorded change of an entity.
@@ -18,7 +21,8 @@ type AuditEntry struct {
 	// EntityType is the table of the changed entity (e.g. "users").
 	EntityType string
 	EntityID   string
-	// Action is one of AuditCreate, AuditUpdate, AuditDelete.
+	// Action is one of AuditCreate, AuditUpdate, AuditDelete,
+	// AuditIntermediateReport.
 	Action string
 	// Changes maps each changed field to its old and new value.
 	Changes map[string]FieldChange

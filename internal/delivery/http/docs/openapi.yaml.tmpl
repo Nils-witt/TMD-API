@@ -2014,25 +2014,33 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
-  /api/v1/missions/{id}/export:
-    get:
+  /api/v1/missions/{id}/intermediate-report:
+    post:
       tags: [reports]
-      operationId: exportMission
-      summary: Print a mission as PDF
-      description: Renders the mission, in any status, with an export template and converts it to PDF, shown inline. Nothing is stored; see /api/v1/reports for that.
+      operationId: createIntermediateReport
+      summary: Make an intermediate report of a mission as PDF
+      description: |
+        Renders the mission, in any status, with an export template as an
+        intermediate report and converts it to PDF, shown inline. The
+        template sees `is_intermediate` as true, and every page carries a
+        watermark ("INTERMEDIATE REPORT", created <time> by <user>). The PDF
+        is not stored; that it was made is recorded in the mission's audit
+        log (action `intermediate_report`, changes `template` and `status`).
+        See /api/v1/reports for final reports.
       parameters:
         - { $ref: "#/components/parameters/ID" }
-        - name: template
-          in: query
-          required: true
-          description: The export template.
-          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IntermediateReportRequest" }
       responses:
         "200":
           description: The PDF, named after the mission's event.
           content:
             application/pdf:
               schema: { type: string, format: binary }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "422": { $ref: "#/components/responses/TemplateFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
@@ -2519,8 +2527,8 @@ components:
         entity_id: { type: string, format: uuid }
         action:
           type: string
-          enum: [create, update, delete]
-          description: Setting `deleted_at` is recorded as `delete`.
+          enum: [create, update, delete, intermediate_report]
+          description: Setting `deleted_at` is recorded as `delete`. `intermediate_report` records that an intermediate report of a mission was made.
         changes:
           type: object
           description: The changed fields (metadata fields excluded).
@@ -3092,7 +3100,8 @@ components:
                 pongo2 (Jinja-like) source of the body of an HTML page. It loads
                 no other templates or files, and the page loads nothing but
                 inline styles and data: images. Variables: mission, entries,
-                files, tasks, exported_at, exported_by (see entities.md).
+                files, tasks, exported_at, exported_by, is_intermediate (see
+                entities.md).
     ExportTemplateInput:
       type: object
       required: [name]
@@ -3127,6 +3136,15 @@ components:
       properties:
         mission: { type: string, format: uuid }
         source: { type: string }
+        is_intermediate:
+          type: boolean
+          default: false
+          description: Render as an intermediate report, with its watermark.
+    IntermediateReportRequest:
+      type: object
+      required: [template]
+      properties:
+        template: { type: string, format: uuid, description: The export template. }
     ExportPreview:
       type: object
       required: [html]

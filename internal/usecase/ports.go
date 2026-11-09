@@ -64,6 +64,13 @@ type AuditLogRepository interface {
 	List(ctx context.Context, f domain.AuditFilter) ([]domain.AuditEntry, error)
 }
 
+// AuditRecorder records an event that changes no row, attributed to the actor
+// of ctx (domain.ErrNoActor without one). ID, OccurredAt and Actor of e are
+// ignored.
+type AuditRecorder interface {
+	Record(ctx context.Context, e domain.AuditEntry) error
+}
+
 // The repositories below share these rules. Lookups of unknown or deleted
 // entities (including entities of a deleted mission) return an error wrapping
 // domain.ErrNotFound. Lists return at most Page.Limit entities, newest first,

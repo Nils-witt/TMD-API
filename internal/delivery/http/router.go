@@ -211,7 +211,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	admin.PUT("/export-templates/:id", templatesH.Replace)
 	admin.PATCH("/export-templates/:id", templatesH.Patch)
 	admin.DELETE("/export-templates/:id", templatesH.Delete)
-	v1.GET("/missions/:id/export", templatesH.Export)
+	v1.POST("/missions/:id/intermediate-report", templatesH.IntermediateReport)
 
 	// Reports are never deleted and their content never changes: no PATCH or
 	// DELETE. Callers see the reports they created, sign or that are shared
