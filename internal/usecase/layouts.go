@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
 )
@@ -14,27 +16,34 @@ const (
 	maxLayoutName     = 200
 	maxLayoutMonitors = 32
 	maxLayoutChannels = 64
+	maxLayoutGroups   = 32
+	maxGroupName      = 200
 )
 
 // LayoutActor is who reads or writes dashboard layouts: the acting username
-// comes from the context, IsAdmin lets it write the global layouts.
+// comes from the context. Groups are the caller's group names, which group
+// layouts are matched against. IsAdmin lets it write the global and group
+// layouts and manage every user's layouts.
 type LayoutActor struct {
 	IsAdmin bool
+	Groups  []string
 }
 
-// LayoutPatch is a change of a layout. Changing the scope needs the admin
-// group: a layout made global loses its owner, one made a user layout becomes
-// the caller's.
+// LayoutPatch is a change of a layout. Changing the scope or the groups needs
+// the admin group: a layout made global or a group layout loses its owner,
+// one made a user layout becomes the caller's.
 type LayoutPatch struct {
 	Name     Field[string]
 	Scope    Field[domain.LayoutScope]
+	Groups   Field[[]string]
 	Monitors Field[json.RawMessage]
 	Channels Field[json.RawMessage]
 }
 
 // LayoutService manages the dashboard layouts and the per-user preferences.
-// Every caller sees the global layouts and its own user layouts; other users'
-// layouts do not exist for it.
+// Every caller sees the global layouts, the group layouts of its groups and
+// its own user layouts; other layouts do not exist for it, except for the
+// admin group, which manages them all.
 type LayoutService struct {
 	repo LayoutRepository
 }
@@ -44,18 +53,31 @@ func NewLayoutService(repo LayoutRepository) *LayoutService {
 	return &LayoutService{repo: repo}
 }
 
-// List returns a page of the layouts the caller sees, newest first, and the
-// cursor of the next page (empty on the last one).
-func (s *LayoutService) List(ctx context.Context, p domain.Page) ([]domain.Layout, string, error) {
+// viewer returns the caller as a domain.Viewer.
+func viewer(ctx context.Context, a LayoutActor) (domain.Viewer, error) {
 	user, err := actorOf(ctx)
 	if err != nil {
+		return domain.Viewer{}, err
+	}
+	return domain.Viewer{Username: user, Groups: a.Groups}, nil
+}
+
+// List returns a page of the layouts the caller sees, newest first, and the
+// cursor of the next page (empty on the last one). all lists every layout and
+// needs the admin group.
+func (s *LayoutService) List(ctx context.Context, a LayoutActor, all bool, p domain.Page) ([]domain.Layout, string, error) {
+	v, err := viewer(ctx, a)
+	if err != nil {
 		return nil, "", err
+	}
+	if all && !a.IsAdmin {
+		return nil, "", fmt.Errorf("%w: listing every user's layouts needs the admin group", domain.ErrForbidden)
 	}
 	p, want, err := normalizePage(p)
 	if err != nil {
 		return nil, "", err
 	}
-	layouts, err := s.repo.List(ctx, user, p)
+	layouts, err := s.repo.List(ctx, v, all, p)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing layouts: %w", err)
 	}
@@ -63,9 +85,10 @@ func (s *LayoutService) List(ctx context.Context, p domain.Page) ([]domain.Layou
 	return layouts, next, nil
 }
 
-// Get returns the layout with the UUID id if the caller sees it.
-func (s *LayoutService) Get(ctx context.Context, id string) (domain.Layout, error) {
-	user, err := actorOf(ctx)
+// Get returns the layout with the UUID id if the caller sees it; admins see
+// every layout.
+func (s *LayoutService) Get(ctx context.Context, a LayoutActor, id string) (domain.Layout, error) {
+	v, err := viewer(ctx, a)
 	if err != nil {
 		return domain.Layout{}, err
 	}
@@ -73,7 +96,7 @@ func (s *LayoutService) Get(ctx context.Context, id string) (domain.Layout, erro
 		return domain.Layout{}, err
 	}
 	l, err := s.repo.Get(ctx, id)
-	if err == nil && !l.VisibleTo(user) {
+	if err == nil && !sees(a, v, l) {
 		err = fmt.Errorf("%w: layout %q", domain.ErrNotFound, id)
 	}
 	if err != nil {
@@ -82,8 +105,8 @@ func (s *LayoutService) Get(ctx context.Context, id string) (domain.Layout, erro
 	return l, nil
 }
 
-// Create adds a layout; a user layout is owned by the caller. Global layouts
-// need the admin group. Channels default to none.
+// Create adds a layout; a user layout is owned by the caller. Global and group
+// layouts need the admin group. Channels default to none.
 func (s *LayoutService) Create(ctx context.Context, a LayoutActor, l domain.Layout) (domain.Layout, error) {
 	user, err := actorOf(ctx)
 	if err != nil {
@@ -93,7 +116,7 @@ func (s *LayoutService) Create(ctx context.Context, a LayoutActor, l domain.Layo
 		l.Scope = domain.LayoutScopeUser
 	}
 	if !l.Scope.Valid() {
-		return domain.Layout{}, fmt.Errorf("%w: scope must be global or user", domain.ErrInvalid)
+		return domain.Layout{}, errScope
 	}
 	if err := checkWrite(a, l.Scope); err != nil {
 		return domain.Layout{}, err
@@ -101,7 +124,7 @@ func (s *LayoutService) Create(ctx context.Context, a LayoutActor, l domain.Layo
 	if len(l.Channels) == 0 {
 		l.Channels = json.RawMessage("[]")
 	}
-	l = domain.Layout{Name: l.Name, Scope: l.Scope, Monitors: l.Monitors, Channels: l.Channels}
+	l = domain.Layout{Name: l.Name, Scope: l.Scope, Groups: l.Groups, Monitors: l.Monitors, Channels: l.Channels}
 	if l.Scope == domain.LayoutScopeUser {
 		l.Owner = user
 	}
@@ -116,9 +139,9 @@ func (s *LayoutService) Create(ctx context.Context, a LayoutActor, l domain.Layo
 }
 
 // Update changes the layout with the UUID id, which the caller must see and
-// may write.
+// may write. Admins may change every user's layouts.
 func (s *LayoutService) Update(ctx context.Context, a LayoutActor, id string, p LayoutPatch) (domain.Layout, error) {
-	user, err := actorOf(ctx)
+	v, err := viewer(ctx, a)
 	if err != nil {
 		return domain.Layout{}, err
 	}
@@ -126,16 +149,14 @@ func (s *LayoutService) Update(ctx context.Context, a LayoutActor, id string, p 
 		return domain.Layout{}, err
 	}
 	l, err := s.repo.Update(ctx, id, func(l *domain.Layout) error {
-		if !l.VisibleTo(user) {
+		if !sees(a, v, *l) {
 			return fmt.Errorf("%w: layout %q", domain.ErrNotFound, id)
 		}
 		if err := checkWrite(a, l.Scope); err != nil {
 			return err
 		}
-		if p.Scope.Set && p.Scope.Value != l.Scope {
-			if err := changeScope(a, user, l, p.Scope.Value); err != nil {
-				return err
-			}
+		if err := share(a, v.Username, l, p); err != nil {
+			return err
 		}
 		p.Name.apply(&l.Name)
 		p.Monitors.apply(&l.Monitors)
@@ -151,7 +172,7 @@ func (s *LayoutService) Update(ctx context.Context, a LayoutActor, id string, p 
 // Delete soft-deletes the layout with the UUID id, which the caller must see
 // and may write. Preferences naming it fall back to the built-in layout.
 func (s *LayoutService) Delete(ctx context.Context, a LayoutActor, id string) error {
-	l, err := s.Get(ctx, id)
+	l, err := s.Get(ctx, a, id)
 	if err != nil {
 		return err
 	}
@@ -165,12 +186,12 @@ func (s *LayoutService) Delete(ctx context.Context, a LayoutActor, id string) er
 }
 
 // Preferences returns the caller's preferences.
-func (s *LayoutService) Preferences(ctx context.Context) (domain.Preferences, error) {
-	user, err := actorOf(ctx)
+func (s *LayoutService) Preferences(ctx context.Context, a LayoutActor) (domain.Preferences, error) {
+	v, err := viewer(ctx, a)
 	if err != nil {
 		return domain.Preferences{}, err
 	}
-	p, err := s.repo.Preferences(ctx, user)
+	p, err := s.repo.Preferences(ctx, v)
 	if err != nil {
 		return domain.Preferences{}, fmt.Errorf("loading preferences: %w", err)
 	}
@@ -178,17 +199,18 @@ func (s *LayoutService) Preferences(ctx context.Context) (domain.Preferences, er
 }
 
 // SetDefaultLayout makes the layout with the UUID id, which the caller must
-// see, its default; empty chooses the built-in layout.
-func (s *LayoutService) SetDefaultLayout(ctx context.Context, id string) (domain.Preferences, error) {
-	user, err := actorOf(ctx)
+// see itself (being an admin does not count), its default; empty chooses the
+// built-in layout.
+func (s *LayoutService) SetDefaultLayout(ctx context.Context, a LayoutActor, id string) (domain.Preferences, error) {
+	v, err := viewer(ctx, a)
 	if err != nil {
 		return domain.Preferences{}, err
 	}
 	if err := checkRef("default_layout_id", id); err != nil {
 		return domain.Preferences{}, err
 	}
-	p, err := s.repo.SetPreferences(ctx, user, domain.Preferences{DefaultLayoutID: id}, func(l domain.Layout) error {
-		if !l.VisibleTo(user) {
+	p, err := s.repo.SetPreferences(ctx, v.Username, domain.Preferences{DefaultLayoutID: id}, func(l domain.Layout) error {
+		if !l.VisibleTo(v) {
 			return fmt.Errorf("%w: default_layout_id %q does not exist", domain.ErrInvalidReference, id)
 		}
 		return nil
@@ -199,24 +221,78 @@ func (s *LayoutService) SetDefaultLayout(ctx context.Context, id string) (domain
 	return p, nil
 }
 
-// changeScope moves l to scope.
-func changeScope(a LayoutActor, user string, l *domain.Layout, scope domain.LayoutScope) error {
-	if !scope.Valid() {
-		return fmt.Errorf("%w: scope must be global or user", domain.ErrInvalid)
+var errScope = fmt.Errorf("%w: scope must be global, group or user", domain.ErrInvalid)
+
+// sees reports whether the caller may read l.
+func sees(a LayoutActor, v domain.Viewer, l domain.Layout) bool {
+	return a.IsAdmin || l.VisibleTo(v)
+}
+
+// share applies a change of the scope or the groups, which needs the admin
+// group. Groups alone change those of a group layout; a scope other than group
+// drops them.
+func share(a LayoutActor, user string, l *domain.Layout, p LayoutPatch) error {
+	scopeChanged := p.Scope.Set && p.Scope.Value != l.Scope
+	groupsChanged := p.Groups.Set && !slices.Equal(normalizeGroups(p.Groups.Value), l.Groups)
+	if !scopeChanged && !groupsChanged {
+		return nil
+	}
+	if p.Scope.Set && !p.Scope.Value.Valid() {
+		return errScope
 	}
 	if !a.IsAdmin {
-		return fmt.Errorf("%w: the scope of a layout is changed by the admin group", domain.ErrForbidden)
+		return fmt.Errorf("%w: sharing a layout is changed by the admin group", domain.ErrForbidden)
 	}
-	l.Scope, l.Owner = scope, ""
-	if scope == domain.LayoutScopeUser {
-		l.Owner = user
+	p.Scope.apply(&l.Scope)
+	p.Groups.apply(&l.Groups)
+	if scopeChanged {
+		l.Owner = ""
+		if l.Scope == domain.LayoutScopeUser {
+			l.Owner = user
+		}
+		if l.Scope != domain.LayoutScopeGroup && !p.Groups.Set {
+			l.Groups = nil
+		}
 	}
 	return nil
 }
 
 func checkWrite(a LayoutActor, scope domain.LayoutScope) error {
-	if scope == domain.LayoutScopeGlobal && !a.IsAdmin {
-		return fmt.Errorf("%w: global layouts are changed by the admin group", domain.ErrForbidden)
+	if scope != domain.LayoutScopeUser && !a.IsAdmin {
+		return fmt.Errorf("%w: global and group layouts are changed by the admin group", domain.ErrForbidden)
+	}
+	return nil
+}
+
+// normalizeGroups trims, sorts and deduplicates group names.
+func normalizeGroups(groups []string) []string {
+	out := make([]string, 0, len(groups))
+	for _, g := range groups {
+		out = append(out, strings.TrimSpace(g))
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// validateGroups normalises the groups of l: a group layout needs at least
+// one, the other scopes none.
+func validateGroups(l *domain.Layout) error {
+	l.Groups = normalizeGroups(l.Groups)
+	switch {
+	case l.Scope != domain.LayoutScopeGroup && len(l.Groups) > 0:
+		return fmt.Errorf("%w: only group layouts name groups", domain.ErrInvalid)
+	case l.Scope == domain.LayoutScopeGroup && len(l.Groups) == 0:
+		return fmt.Errorf("%w: a group layout needs at least one group", domain.ErrInvalid)
+	case len(l.Groups) > maxLayoutGroups:
+		return fmt.Errorf("%w: groups has more than %d entries", domain.ErrInvalid, maxLayoutGroups)
+	}
+	for _, g := range l.Groups {
+		if err := checkNotBlank("group name", g); err != nil {
+			return err
+		}
+		if err := checkMaxLen("group name", g, maxGroupName); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -224,6 +300,9 @@ func checkWrite(a LayoutActor, scope domain.LayoutScope) error {
 // validateLayout checks l and compacts its JSON.
 func validateLayout(l *domain.Layout) error {
 	if err := checkNotBlank("name", l.Name); err != nil {
+		return err
+	}
+	if err := validateGroups(l); err != nil {
 		return err
 	}
 	if err := checkMaxLen("name", l.Name, maxLayoutName); err != nil {

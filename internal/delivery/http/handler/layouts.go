@@ -17,6 +17,7 @@ type LayoutResponse struct {
 	Name     string          `json:"name"`
 	Scope    string          `json:"scope"`
 	Owner    *string         `json:"owner"`
+	Groups   []string        `json:"groups"`
 	Monitors json.RawMessage `json:"monitors"`
 	Channels json.RawMessage `json:"channels"`
 	MetaResponse
@@ -43,16 +44,21 @@ func NewLayoutsHandler(layouts *usecase.LayoutService, identity *usecase.Identit
 
 func (h *LayoutsHandler) actor(c *gin.Context) usecase.LayoutActor {
 	p, _ := middleware.PrincipalFrom(c)
-	return usecase.LayoutActor{IsAdmin: h.identity.IsAdmin(p)}
+	return usecase.LayoutActor{IsAdmin: h.identity.IsAdmin(p), Groups: p.Groups}
 }
 
-// List returns a page of the layouts the caller sees (before, limit).
+// List returns a page of the layouts the caller sees (before, limit); with
+// all=true every user's layouts (admin group only).
 func (h *LayoutsHandler) List(c *gin.Context) {
 	p, ok := parsePage(c)
 	if !ok {
 		return
 	}
-	layouts, next, err := h.layouts.List(c.Request.Context(), p)
+	all, ok := parseBool(c, "all")
+	if !ok {
+		return
+	}
+	layouts, next, err := h.layouts.List(c.Request.Context(), h.actor(c), all, p)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -66,7 +72,7 @@ func (h *LayoutsHandler) List(c *gin.Context) {
 
 // Get returns the layout with the id path parameter.
 func (h *LayoutsHandler) Get(c *gin.Context) {
-	l, err := h.layouts.Get(c.Request.Context(), c.Param("id"))
+	l, err := h.layouts.Get(c.Request.Context(), h.actor(c), c.Param("id"))
 	if err != nil {
 		writeError(c, err)
 		return
@@ -82,13 +88,15 @@ func (h *LayoutsHandler) Create(c *gin.Context) {
 	}
 	name := requiredField[string](d, "name")
 	scope := field[string](d, "scope")
+	groups := field[[]string](d, "groups")
 	monitors := requiredField[json.RawMessage](d, "monitors")
 	channels := field[json.RawMessage](d, "channels")
 	if !d.finish(c, "owner") {
 		return
 	}
 	l, err := h.layouts.Create(c.Request.Context(), h.actor(c), domain.Layout{
-		Name: name.Value, Scope: domain.LayoutScope(scope.Value), Monitors: monitors.Value, Channels: channels.Value,
+		Name: name.Value, Scope: domain.LayoutScope(scope.Value), Groups: groups.Value,
+		Monitors: monitors.Value, Channels: channels.Value,
 	})
 	if err != nil {
 		writeError(c, err)
@@ -112,6 +120,7 @@ func (h *LayoutsHandler) update(c *gin.Context, mode decodeMode) {
 	}
 	scope := decodeField[string](d, "scope", false)
 	p := usecase.LayoutPatch{
+		Groups:   decodeField[[]string](d, "groups", false),
 		Name:     field[string](d, "name"),
 		Scope:    usecase.Field[domain.LayoutScope]{Value: domain.LayoutScope(scope.Value), Set: scope.Set},
 		Monitors: field[json.RawMessage](d, "monitors"),
@@ -139,7 +148,7 @@ func (h *LayoutsHandler) Delete(c *gin.Context) {
 
 // Preferences returns the caller's preferences.
 func (h *LayoutsHandler) Preferences(c *gin.Context) {
-	p, err := h.layouts.Preferences(c.Request.Context())
+	p, err := h.layouts.Preferences(c.Request.Context(), h.actor(c))
 	if err != nil {
 		writeError(c, err)
 		return
@@ -168,7 +177,7 @@ func (h *LayoutsHandler) updatePreferences(c *gin.Context, mode decodeMode) {
 		h.Preferences(c)
 		return
 	}
-	p, err := h.layouts.SetDefaultLayout(c.Request.Context(), def.Value)
+	p, err := h.layouts.SetDefaultLayout(c.Request.Context(), h.actor(c), def.Value)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -182,11 +191,19 @@ func toLayoutResponse(l domain.Layout) LayoutResponse {
 		owner = &l.Owner
 	}
 	return LayoutResponse{
-		ID: l.ID, Name: l.Name, Scope: string(l.Scope), Owner: owner,
+		ID: l.ID, Name: l.Name, Scope: string(l.Scope), Owner: owner, Groups: groupsOf(l),
 		Monitors: l.Monitors, Channels: l.Channels, MetaResponse: toMetaResponse(l.Meta),
 	}
 }
 
 func toPreferencesResponse(p domain.Preferences) PreferencesResponse {
 	return PreferencesResponse{DefaultLayoutID: optionalID(p.DefaultLayoutID)}
+}
+
+// groupsOf renders the groups of l, [] rather than null.
+func groupsOf(l domain.Layout) []string {
+	if l.Groups == nil {
+		return []string{}
+	}
+	return l.Groups
 }

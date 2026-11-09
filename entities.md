@@ -143,15 +143,17 @@ server configured by `TILESERVER_URL`, proxied with its token.
 ## Dashboard
 
 ### Layout (`dashboard_layout`, `layout.go`)
-A dashboard layout of the SPA. Global layouts are seen by everyone and
-changed by the admin group; user layouts exist only for their owner (others
-get 404).
+A dashboard layout of the SPA. Global layouts are seen by everyone, group
+layouts by the members of their groups; both are changed by the admin group; user layouts exist only for their owner (others
+get 404). The admin group manages every layout: it lists all of them with
+`GET /api/v1/layouts?all=true` and may change or delete other users' ones.
 
 | Field | Stored as | Type | Notes |
 |---|---|---|---|
 | Name | `name` | string | Not blank, ≤ 200 characters. Not unique. |
-| Scope | `scope` | `global` / `user` | `user` by default. Only the admin group creates global layouts or changes the scope. |
-| Owner | `owner` | string | Normalised username of a user layout, `null` for a global one. Follows the scope: cleared when a layout is made global, the admin's own when one is made a user layout. |
+| Scope | `scope` | `global` / `group` / `user` | `user` by default. Only the admin group creates global or group layouts, changes them, or changes the scope. |
+| Owner | `owner` | string | Normalised username of a user layout, `null` otherwise. Follows the scope: cleared when a layout is made global or a group layout, the admin's own when one is made a user layout. |
+| Groups | `groups` | string[] | Group names (`Principal.Groups`) a `group` layout is shared with: its members see it. Sorted, unique, 1–32 for `group`, empty for the other scopes. Changed by the admin group only. |
 | Monitors | `monitors` | JSON array | 1–32 objects, each with a unique string `id` and a `widgets` array; the rest is kept as sent. |
 | Channels | `channels` | JSON array | ≤ 64 objects whose `monitors` name monitors of the layout. `[]` by default. |
 
