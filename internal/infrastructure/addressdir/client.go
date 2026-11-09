@@ -116,6 +116,12 @@ type nearbyJSON struct {
 	DistanceMeters float64         `json:"distanceMeters"`
 }
 
+// reverseJSON is the directory's answer to a reverse lookup. Its
+// geoObjects, the nearest geo objects, are not used.
+type reverseJSON struct {
+	HouseNumbers []nearbyJSON `json:"houseNumbers"`
+}
+
 // geoObjectJSON is a geo object as the directory answers it.
 type geoObjectJSON struct {
 	Name          string  `json:"name"`
@@ -221,13 +227,13 @@ func (c *Client) Reverse(ctx context.Context, at domain.Coordinates, limit int) 
 		"limit": {strconv.Itoa(limit)},
 	}
 
-	var nearby []nearbyJSON
-	if err := c.get(ctx, "/api/reverse", q, &nearby); err != nil {
+	var found reverseJSON
+	if err := c.get(ctx, "/api/reverse", q, &found); err != nil {
 		return nil, err
 	}
 
-	out := make([]domain.ReverseAddress, len(nearby))
-	for i, n := range nearby {
+	out := make([]domain.ReverseAddress, len(found.HouseNumbers))
+	for i, n := range found.HouseNumbers {
 		out[i] = domain.ReverseAddress{
 			Street: n.Street.Name, HouseNumber: n.HouseNumber.text(), Postcode: n.HouseNumber.Postcode,
 			District: n.Street.District, City: n.Street.City, Country: n.Street.Country,

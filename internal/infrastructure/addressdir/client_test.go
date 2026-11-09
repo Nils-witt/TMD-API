@@ -88,11 +88,15 @@ func fakeDirectory(t *testing.T) *addressdir.Client {
 			t.Errorf("reverse query = %v", q)
 		}
 
-		_, _ = w.Write([]byte(`[{
+		_, _ = w.Write([]byte(`{"houseNumbers":[{
 			"houseNumber":{"id":"x","streetId":"` + main + `","number":12,"numberAddition":"a","postcode":"53225","latitude":50.7342,"longitude":7.0983},
 			"street":{"id":"` + main + `","name":"Hauptstraße","district":"Beuel","city":"Bonn","country":"Germany","latitude":50.8,"longitude":7.2},
 			"distanceMeters":12.4
-		}]`))
+		}],"geoObjects":[{
+			"geoObject":{"id":"g1","name":"Hydrant 12","group":"hydrants","streetId":"` + main + `","houseNumberId":"x","latitude":50.7341,"longitude":7.0982},
+			"street":{"id":"` + main + `","name":"Hauptstraße","district":"Beuel","city":"Bonn","country":"Germany","latitude":50.8,"longitude":7.2},
+			"distanceMeters":0
+		}]}`))
 	})
 
 	mux.HandleFunc("GET /api/geo-objects", func(w http.ResponseWriter, r *http.Request) {
