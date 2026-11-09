@@ -124,6 +124,63 @@ Archiving hides a task and can be undone.
 | ArchivedAt / ArchivedBy | `archived_at`, `archived_by` | time / string | Reversible. |
 | CreatedAt / UpdatedAt | — | time | |
 
+## Reports
+
+### ExportTemplate (`export_template`, `report.go`)
+A template the admin group writes to print a mission as PDF: the pongo2
+(Jinja-like) source of the body of an HTML page. The migration seeds
+"Mission report". Every caller reads the templates and prints missions with
+them.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| Name | `name` | string | Not blank, ≤ 200 characters. Not unique. |
+| Source | `source` | string | Must compile; ≤ 512 KiB. It cannot load other templates or files. |
+
+The template variables (`MissionReport.Context`, `missionreport.go`); times
+are shown in `REPORT_TIME_ZONE`, users by their display name:
+
+- `mission`: `id`, `event`, `status`, `status_label`, `tags`, `type` and
+  `type_group` (`id`, `name`; null for none), `address` (`street`,
+  `house_number`, `city`, `district`, `object_name`, `latitude`,
+  `longitude`, `text`), `callee`, `callee_phone`, `created_by`,
+  `created_at`, `updated_by`, `updated_at`;
+- `entries`, oldest first, revoked ones included: `id`, `number`,
+  `created_at`, `type` (null for free text), `text`, `created_by`, `sender`,
+  `receiver`, `revoked`, `revoked_at`, `revoke_reason`, `revoked_by`,
+  `files`;
+- `files`, the files of every entry: `id`, `entry_id`, `name`, `type`,
+  `media_type`, `size`, `content_text`, `created_by`, `created_at`,
+  `revoked`, `revoked_at`, `revoke_reason`, `revoked_by`, `is_image`,
+  `data_uri` (the content of an active image, else empty);
+- `tasks`, not archived, scheduled ones first by time: `id`, `name`,
+  `description`, `scheduled_at`, `done`, `done_at`, `done_by`, `created_by`,
+  `created_at`;
+- `exported_at`, `exported_by`.
+
+### Report (`report`, `report.go`)
+A PDF an export template rendered of a done or closed mission, stored with the
+data it was rendered from. Reports are **never deleted**. The admin group sees
+every report; anyone else the reports they created or sign as a user (others
+get 404). The creator or the admin group uploads the signed PDF once.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| MissionID | `mission` | UUID | → Mission; done or closed when made. |
+| TemplateID | `template` | UUID | → ExportTemplate. |
+| PDFDigest / PDFSize | `pdf_digest`, `pdf_size` | Digest / int64 | → blob (`BLOB_DIR`). |
+| Data | `data` | JSON | The template variables, without image content. |
+| Signed.Digest / Size | `signed_digest`, `signed_size` | Digest / int64 \| null | → blob of the signed PDF. |
+| Signed.Signatures | `signatures` | `[{"user_id","name","signed_at"}]` \| null | 1–32; each names a user (`users.id`, enabled) or an external signer (`name`, ≤ 255 characters), signed between the report's creation and now. |
+| Signed.Note | `signed_note` | string \| null | ≤ 4000 characters. |
+| Signed.UploadedBy / UploadedAt | `signed_by`, `signed_at` | string / time \| null | Username of the uploader. |
+
+**Relations:**
+- → Mission, ExportTemplate. Reports stay visible after either is deleted.
+- → User (via `signatures[].user_id`).
+
 ## Maps
 
 ### MapStyle (`map_style`, `mapstyle.go`)

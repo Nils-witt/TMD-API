@@ -1,0 +1,284 @@
+package usecase
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/nils-witt/universal-go-api/internal/domain"
+)
+
+// Signed report limits.
+const (
+	maxSignerName  = 255
+	maxReportNote  = 4000
+	maxSignatures  = 32
+	signedAtLeeway = time.Minute
+)
+
+// ErrNotPDF is returned for an uploaded signed report that is not a PDF
+// document.
+var ErrNotPDF = errors.New("signed report must be a PDF document")
+
+// pdfMagic starts every PDF document.
+var pdfMagic = []byte("%PDF-")
+
+// ReportService makes mission reports, stores their PDFs and records their
+// signed PDFs once.
+type ReportService struct {
+	repo     ReportRepository
+	blobs    BlobStore
+	exporter *MissionExportService
+	users    UserRepository
+	missions MissionRepository
+	now      func() time.Time
+}
+
+// NewReportService creates a ReportService keeping the PDFs in blobs.
+func NewReportService(repo ReportRepository, blobs BlobStore, exporter *MissionExportService,
+	users UserRepository, missions MissionRepository,
+) *ReportService {
+	return &ReportService{repo: repo, blobs: blobs, exporter: exporter, users: users, missions: missions, now: time.Now}
+}
+
+// SignedReport is the upload signing a report.
+type SignedReport struct {
+	// Content is the signed PDF.
+	Content    io.Reader
+	Signatures []domain.Signature
+	Note       string
+}
+
+// Viewer returns the report viewer of the actor of ctx: their username, their
+// users.id if they have a synced user, and whether they are an admin.
+func (s *ReportService) Viewer(ctx context.Context, isAdmin bool) (domain.ReportViewer, error) {
+	username, _ := domain.ActorFrom(ctx)
+	v := domain.ReportViewer{Username: username, IsAdmin: isAdmin}
+	if username == "" {
+		return v, nil
+	}
+	u, err := s.users.GetByUsername(ctx, username)
+	switch {
+	case errors.Is(err, domain.ErrUserNotFound):
+	case err != nil:
+		return v, fmt.Errorf("loading user %q: %w", username, err)
+	default:
+		v.UserID = u.ID
+	}
+	return v, nil
+}
+
+// List returns a page of the reports f selects that f.Viewer may see, newest
+// first, and the cursor of the next page (empty on the last one).
+func (s *ReportService) List(ctx context.Context, f domain.ReportFilter) ([]domain.Report, string, error) {
+	page, want, err := normalizePage(f.Page)
+	if err != nil {
+		return nil, "", err
+	}
+	f.Page = page
+	if f.MissionID != "" && !validID(f.MissionID) {
+		return nil, "", fmt.Errorf("%w: mission is not a UUID", ErrInvalidFilter)
+	}
+	if !f.Viewer.IsAdmin && f.Viewer.Username == "" {
+		return []domain.Report{}, "", nil
+	}
+	list, err := s.repo.List(ctx, f)
+	if err != nil {
+		return nil, "", fmt.Errorf("listing reports: %w", err)
+	}
+	list, next := pageOf(list, want, func(r domain.Report) string { return r.ID })
+	return list, next, nil
+}
+
+// Get returns the report with the UUID id; domain.ErrNotFound unless v may see
+// it.
+func (s *ReportService) Get(ctx context.Context, id string, v domain.ReportViewer) (domain.Report, error) {
+	if err := requireID(id); err != nil {
+		return domain.Report{}, err
+	}
+	r, err := s.repo.Get(ctx, id)
+	if err != nil {
+		return domain.Report{}, fmt.Errorf("loading report %q: %w", id, err)
+	}
+	if !v.CanSee(r) {
+		return domain.Report{}, fmt.Errorf("%w: report %q", domain.ErrNotFound, id)
+	}
+	return r, nil
+}
+
+// Create makes a report of the done or closed mission missionID with the
+// export template templateID for the actor of ctx. A mission in another status
+// fails with domain.ErrConflict; otherwise errors are those of
+// MissionExportService.Export.
+func (s *ReportService) Create(ctx context.Context, missionID, templateID string) (domain.Report, error) {
+	if _, err := actorOf(ctx); err != nil {
+		return domain.Report{}, err
+	}
+	if err := requireID(missionID); err != nil {
+		return domain.Report{}, fmt.Errorf("%w: mission %q does not exist", domain.ErrInvalidReference, missionID)
+	}
+	m, err := s.missions.Get(ctx, missionID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return domain.Report{}, fmt.Errorf("%w: mission %q does not exist", domain.ErrInvalidReference, missionID)
+	}
+	if err != nil {
+		return domain.Report{}, fmt.Errorf("loading mission %q: %w", missionID, err)
+	}
+	if !domain.MissionFinished(m) {
+		return domain.Report{}, fmt.Errorf("%w: reports are made only of done or closed missions", domain.ErrConflict)
+	}
+
+	pdf, report, err := s.exporter.ExportReport(ctx, missionID, templateID)
+	if err != nil {
+		return domain.Report{}, err
+	}
+	data, err := json.Marshal(report.DataContext())
+	if err != nil {
+		return domain.Report{}, fmt.Errorf("encoding report data: %w", err)
+	}
+	digest, size, err := s.blobs.Put(ctx, bytes.NewReader(pdf.Content))
+	if err != nil {
+		return domain.Report{}, fmt.Errorf("storing report PDF: %w", err)
+	}
+	r, err := s.repo.Create(ctx, domain.Report{
+		MissionID: missionID, TemplateID: templateID, PDFDigest: digest, PDFSize: size, Data: data,
+	})
+	if err != nil {
+		return domain.Report{}, fmt.Errorf("creating report: %w", err)
+	}
+	return r, nil
+}
+
+// Sign records the signed PDF of the report with the UUID id, uploaded by v.
+// A viewer who may not see the report gets domain.ErrNotFound. Only the
+// report's creator or an admin may sign it (domain.ErrForbidden), and only
+// once (domain.ErrConflict). The content must be a PDF (ErrNotPDF), and every
+// signing user must be a known, enabled user (domain.ErrInvalidReference).
+func (s *ReportService) Sign(ctx context.Context, id string, up SignedReport, v domain.ReportViewer) (domain.Report, error) {
+	r, err := s.Get(ctx, id, v)
+	if err != nil {
+		return domain.Report{}, err
+	}
+	if !v.IsAdmin && r.CreatedBy != v.Username {
+		return domain.Report{}, fmt.Errorf("%w: only the report's creator or an admin may upload the signed report", domain.ErrForbidden)
+	}
+	if r.Signed != nil {
+		return domain.Report{}, fmt.Errorf("%w: report is already signed", domain.ErrConflict)
+	}
+	sigs, note, err := s.validateSigning(ctx, r, up)
+	if err != nil {
+		return domain.Report{}, err
+	}
+
+	// Validated before the content is stored, so a rejected upload stores
+	// nothing.
+	digest, size, err := s.storePDF(ctx, up.Content)
+	if err != nil {
+		return domain.Report{}, err
+	}
+	signing := domain.ReportSigning{Digest: digest, Size: size, Signatures: sigs, Note: note, UploadedBy: v.Username}
+	r, err = s.repo.Sign(ctx, id, signing, func(r domain.Report) error {
+		if r.Signed != nil {
+			return fmt.Errorf("%w: report is already signed", domain.ErrConflict)
+		}
+		return nil
+	})
+	if err != nil {
+		return domain.Report{}, fmt.Errorf("signing report %q: %w", id, err)
+	}
+	return r, nil
+}
+
+// validateSigning returns the signatures (names trimmed, times in UTC to the
+// millisecond) and note of up, or the problem with them.
+func (s *ReportService) validateSigning(ctx context.Context, r domain.Report, up SignedReport) ([]domain.Signature, string, error) {
+	switch {
+	case len(up.Signatures) == 0:
+		return nil, "", fmt.Errorf("%w: a signed report needs at least one signature", domain.ErrInvalid)
+	case len(up.Signatures) > maxSignatures:
+		return nil, "", fmt.Errorf("%w: at most %d signatures", domain.ErrInvalid, maxSignatures)
+	}
+	note := strings.TrimSpace(up.Note)
+	if utf8.RuneCountInString(note) > maxReportNote {
+		return nil, "", fmt.Errorf("%w: note is longer than %d characters", domain.ErrInvalid, maxReportNote)
+	}
+	now := s.now()
+	sigs := make([]domain.Signature, len(up.Signatures))
+	for i, sig := range up.Signatures {
+		sig.Name = strings.TrimSpace(sig.Name)
+		if (sig.UserID == "") == (sig.Name == "") || utf8.RuneCountInString(sig.Name) > maxSignerName {
+			return nil, "", fmt.Errorf("%w: signature %d names either a user or an external signer", domain.ErrInvalid, i+1)
+		}
+		// A little leeway for the client's clock.
+		if sig.SignedAt.Before(r.CreatedAt.Truncate(time.Minute)) || sig.SignedAt.After(now.Add(signedAtLeeway)) {
+			return nil, "", fmt.Errorf("%w: signature %d: signing time must be between the report's creation and now", domain.ErrInvalid, i+1)
+		}
+		if sig.UserID != "" {
+			if err := s.checkSigner(ctx, sig.UserID); err != nil {
+				return nil, "", fmt.Errorf("signature %d: %w", i+1, err)
+			}
+		}
+		sig.SignedAt = sig.SignedAt.UTC().Truncate(time.Millisecond)
+		sigs[i] = sig
+	}
+	return sigs, note, nil
+}
+
+// checkSigner fails with domain.ErrInvalidReference unless id is a known,
+// enabled user.
+func (s *ReportService) checkSigner(ctx context.Context, id string) error {
+	if !validID(id) {
+		return fmt.Errorf("%w: user %q does not exist", domain.ErrInvalidReference, id)
+	}
+	u, err := s.users.GetByID(ctx, id)
+	if errors.Is(err, domain.ErrUserNotFound) || (err == nil && u.Disabled) {
+		return fmt.Errorf("%w: user %q does not exist", domain.ErrInvalidReference, id)
+	}
+	if err != nil {
+		return fmt.Errorf("loading user %q: %w", id, err)
+	}
+	return nil
+}
+
+// storePDF stores the PDF document read from r and returns its digest and
+// size.
+func (s *ReportService) storePDF(ctx context.Context, r io.Reader) (string, int64, error) {
+	content := bufio.NewReader(r)
+	if magic, err := content.Peek(len(pdfMagic)); err != nil || !bytes.Equal(magic, pdfMagic) {
+		return "", 0, ErrNotPDF
+	}
+	digest, size, err := s.blobs.Put(ctx, content)
+	if err != nil {
+		return "", 0, fmt.Errorf("storing signed report: %w", err)
+	}
+	return digest, size, nil
+}
+
+// OpenPDF returns the report with the UUID id and its generated PDF, or its
+// signed one if signed (domain.ErrNotFound while not uploaded). The caller
+// must close the content.
+func (s *ReportService) OpenPDF(ctx context.Context, id string, signed bool, v domain.ReportViewer) (domain.Report, io.ReadSeekCloser, error) {
+	r, err := s.Get(ctx, id, v)
+	if err != nil {
+		return domain.Report{}, nil, err
+	}
+	digest := r.PDFDigest
+	if signed {
+		if r.Signed == nil {
+			return domain.Report{}, nil, fmt.Errorf("%w: report %q is not signed", domain.ErrNotFound, id)
+		}
+		digest = r.Signed.Digest
+	}
+	content, err := s.blobs.Open(ctx, digest)
+	if err != nil {
+		return domain.Report{}, nil, fmt.Errorf("opening PDF of report %q: %w", id, err)
+	}
+	return r, content, nil
+}

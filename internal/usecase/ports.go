@@ -171,3 +171,40 @@ type LayoutRepository interface {
 	// a deleted or missing one fails with domain.ErrInvalidReference.
 	SetPreferences(ctx context.Context, username string, p domain.Preferences, check func(domain.Layout) error) (domain.Preferences, error)
 }
+
+// ExportTemplateRepository persists the export templates.
+type ExportTemplateRepository interface {
+	List(ctx context.Context, p domain.Page) ([]domain.ExportTemplate, error)
+	Get(ctx context.Context, id string) (domain.ExportTemplate, error)
+	Create(ctx context.Context, t domain.ExportTemplate) (domain.ExportTemplate, error)
+	Update(ctx context.Context, id string, fn func(*domain.ExportTemplate) error) (domain.ExportTemplate, error)
+	Delete(ctx context.Context, id string) error
+}
+
+// ReportRepository persists the mission reports. Reports are never deleted.
+type ReportRepository interface {
+	// List returns the reports f selects, newest first, at most f.Limit.
+	List(ctx context.Context, f domain.ReportFilter) ([]domain.Report, error)
+	Get(ctx context.Context, id string) (domain.Report, error)
+	// Create stores r, of the active mission r.MissionID made with the active
+	// template r.TemplateID (else domain.ErrInvalidReference).
+	Create(ctx context.Context, r domain.Report) (domain.Report, error)
+	// Sign stores s as the signed report of the report with id, locked while
+	// check runs on it. A report signed already fails with domain.ErrConflict.
+	// s.UploadedAt is set by the repository.
+	Sign(ctx context.Context, id string, s domain.ReportSigning, check func(domain.Report) error) (domain.Report, error)
+}
+
+// TemplateRenderer compiles and renders export template sources.
+type TemplateRenderer interface {
+	// Check returns an error describing where src fails to compile, nil if it
+	// compiles.
+	Check(src string) error
+	// Render renders src with the variables of data.
+	Render(src string, data map[string]any) (string, error)
+}
+
+// PDFConverter converts a self-contained HTML page to a PDF document.
+type PDFConverter interface {
+	Convert(ctx context.Context, html string) ([]byte, error)
+}

@@ -1,0 +1,109 @@
+// Package gotenberg is the outbound adapter to a Gotenberg server, whose
+// Chromium converts mission export pages to PDF documents.
+package gotenberg
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/nils-witt/universal-go-api/internal/usecase"
+)
+
+var _ usecase.PDFConverter = (*Client)(nil)
+
+const (
+	// timeout bounds a conversion, including reading the PDF.
+	timeout = 60 * time.Second
+	// maxPDFBytes bounds the PDF documents read.
+	maxPDFBytes = 256 << 20
+	// maxMessageBytes bounds the error message read from a failed answer.
+	maxMessageBytes = 1 << 10
+)
+
+// convertPath is the route converting an HTML page with Chromium.
+const convertPath = "/forms/chromium/convert/html"
+
+// Client is a Gotenberg client.
+type Client struct {
+	endpoint string
+	http     *http.Client
+}
+
+// New returns a client of the Gotenberg server at rawURL, e.g.
+// http://127.0.0.1:3000.
+func New(rawURL string) (*Client, error) {
+	u, err := url.Parse(strings.TrimSuffix(rawURL, "/"))
+	if err != nil {
+		return nil, fmt.Errorf("parse Gotenberg URL: %w", err)
+	}
+
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, fmt.Errorf("gotenberg URL %q: want http(s)://host[:port]", rawURL)
+	}
+
+	return &Client{endpoint: u.String() + convertPath, http: &http.Client{Timeout: timeout}}, nil
+}
+
+// Convert returns the PDF document of the self-contained HTML page html,
+// laid out by the page's @page rules with backgrounds printed.
+func (c *Client) Convert(ctx context.Context, html string) ([]byte, error) {
+	var body bytes.Buffer
+
+	form := multipart.NewWriter(&body)
+
+	file, err := form.CreateFormFile("files", "index.html")
+	if err != nil {
+		return nil, fmt.Errorf("build Gotenberg request: %w", err)
+	}
+
+	if _, err := io.WriteString(file, html); err != nil {
+		return nil, fmt.Errorf("build Gotenberg request: %w", err)
+	}
+
+	for _, field := range [][2]string{{"preferCssPageSize", "true"}, {"printBackground", "true"}} {
+		if err := form.WriteField(field[0], field[1]); err != nil {
+			return nil, fmt.Errorf("build Gotenberg request: %w", err)
+		}
+	}
+
+	if err := form.Close(); err != nil {
+		return nil, fmt.Errorf("build Gotenberg request: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, &body)
+	if err != nil {
+		return nil, fmt.Errorf("build Gotenberg request: %w", err)
+	}
+
+	req.Header.Set("Content-Type", form.FormDataContentType())
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("gotenberg: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, maxMessageBytes))
+
+		return nil, fmt.Errorf("gotenberg: %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+	}
+
+	pdf, err := io.ReadAll(io.LimitReader(resp.Body, maxPDFBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read Gotenberg PDF: %w", err)
+	}
+
+	if len(pdf) > maxPDFBytes {
+		return nil, fmt.Errorf("gotenberg PDF exceeds %d bytes", maxPDFBytes)
+	}
+
+	return pdf, nil
+}

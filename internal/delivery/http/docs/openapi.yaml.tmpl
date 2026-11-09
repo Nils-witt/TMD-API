@@ -8,11 +8,11 @@ info:
     configured OpenID provider, sent as `Authorization: Bearer <token>`.
     The token's `preferred_username` must exist in the LDAP directory.
 
-    The admin endpoints (`/api/v1/users`, `/api/v1/groups`,
-    `/api/v1/audit-log`) and all changes to the catalogs (mission type
-    groups, mission types, logbook types, file types) additionally require
-    membership in the configured admin group (`ADMIN_GROUP`); if none is
-    configured they reject every request with 403.
+    The admin endpoints (`/api/v1/groups`, `/api/v1/audit-log`) and all
+    changes to the catalogs (mission type groups, mission types, logbook
+    types, file types), map styles and export templates additionally
+    require membership in the configured admin group (`ADMIN_GROUP`); if
+    none is configured they reject every request with 403.
 
     Lists are ordered newest first and paged with `before` (the
     `next_before` of the previous page) and `limit`.
@@ -33,7 +33,7 @@ servers:
 tags:
   - name: api
   - name: directory
-    description: Stored users and groups. Requires the admin group.
+    description: Stored users and groups. Users are readable by every caller; groups require the admin group.
   - name: audit
     description: Change history of all entities. Requires the admin group.
   - name: missions
@@ -59,6 +59,11 @@ tags:
       The SPA's dashboard layouts and each caller's default layout. Global
       layouts are seen by everyone and changed by the admin group; user
       layouts exist only for their owner.
+  - name: reports
+    description: |
+      Export templates (pongo2 sources, changed by the admin group), printing
+      a mission as PDF with one, and mission reports: stored PDFs of done or
+      closed missions, signed once. PDFs need GOTENBERG_URL.
   - name: auth
 paths:
   /api/health:
@@ -104,7 +109,7 @@ paths:
       tags: [directory]
       operationId: listUsers
       summary: Stored users
-      description: All stored users (enabled and disabled) with their groups, ordered by username.
+      description: All stored users (enabled and disabled) with their groups, ordered by username. Readable by every caller, e.g. to name the users signing a report.
       responses:
         "200":
           description: The users.
@@ -112,7 +117,6 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/UserList" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/users/{id}:
@@ -133,7 +137,6 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/User" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
         "404":
           description: No stored user with this ID (or the ID is not a UUID, or the user is deleted).
           content:
@@ -1841,6 +1844,347 @@ paths:
               schema: { $ref: "#/components/schemas/Me" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/export-templates:
+    get:
+      tags: [reports]
+      operationId: listExportTemplates
+      summary: List export templates
+      description: Active export templates, newest first.
+      parameters:
+        - { $ref: "#/components/parameters/Before" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: A page of export templates.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExportTemplateList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [reports]
+      operationId: createExportTemplate
+      summary: Create an export template
+      description: Requires the admin group. The source must compile (400 names the line and column).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExportTemplateInput" }
+      responses:
+        "201":
+          description: The new export template.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExportTemplate" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/export-templates/preview:
+    post:
+      tags: [reports]
+      operationId: previewExportTemplate
+      summary: Preview an unsaved template
+      description: Requires the admin group. Renders a mission with the source as the HTML page its export converts to PDF. Needs no PDF converter.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExportPreviewRequest" }
+      responses:
+        "200":
+          description: The rendered page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExportPreview" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/TemplateFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/export-templates/{id}:
+    get:
+      tags: [reports]
+      operationId: getExportTemplate
+      summary: Get an export template
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The export template.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExportTemplate" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      tags: [reports]
+      operationId: replaceExportTemplate
+      summary: Replace an export template
+      description: Requires the admin group. The source must compile.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ExportTemplateReplace" }
+      responses:
+        "200":
+          description: The updated export template.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExportTemplate" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [reports]
+      operationId: patchExportTemplate
+      summary: Update an export template (JSON merge patch)
+      description: Requires the admin group. A new source must compile.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/ExportTemplatePatch" }
+      responses:
+        "200":
+          description: The updated export template.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExportTemplate" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [reports]
+      operationId: deleteExportTemplate
+      summary: Delete an export template
+      description: Soft-deletes the template (requires the admin group). Missions are no longer printed with it; reports made with it keep their PDFs.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "204":
+          description: Deleted.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/missions/{id}/export:
+    get:
+      tags: [reports]
+      operationId: exportMission
+      summary: Print a mission as PDF
+      description: Renders the mission, in any status, with an export template and converts it to PDF, shown inline. Nothing is stored; see /api/v1/reports for that.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - name: template
+          in: query
+          required: true
+          description: The export template.
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The PDF, named after the mission's event.
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/TemplateFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "502": { $ref: "#/components/responses/PDFFailed" }
+        "503": { $ref: "#/components/responses/PDFUnavailable" }
+  /api/v1/reports:
+    get:
+      tags: [reports]
+      operationId: listReports
+      summary: List reports
+      description: |
+        The reports the caller sees, newest first, without their data: the
+        admin group sees all of them, anyone else those they created or sign
+        as a user.
+      parameters:
+        - name: mission
+          in: query
+          description: Only the reports of this mission.
+          schema: { type: string, format: uuid }
+        - name: signed
+          in: query
+          description: Only signed (true) or unsigned (false) reports.
+          schema: { type: boolean }
+        - { $ref: "#/components/parameters/Before" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: A page of reports.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ReportList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [reports]
+      operationId: createReport
+      summary: Make a report
+      description: Renders a done or closed mission with an export template as PDF and stores it with the data it was rendered from.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ReportCreate" }
+      responses:
+        "201":
+          description: The new report, with its data.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Report" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "409":
+          description: The mission is neither done nor closed.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422":
+          description: The mission or template does not exist, or the template failed to render.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "502": { $ref: "#/components/responses/PDFFailed" }
+        "503": { $ref: "#/components/responses/PDFUnavailable" }
+  /api/v1/reports/{id}:
+    get:
+      tags: [reports]
+      operationId: getReport
+      summary: Get a report
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The report, with its data.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Report" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/reports/{id}/signed:
+    post:
+      tags: [reports]
+      operationId: signReport
+      summary: Upload the signed PDF
+      description: |
+        Once, by the report's creator or the admin group. Each signature
+        names either a user (`user_id`, an enabled user) or an external
+        signer (`name`), signed between the report's creation and now.
+        The body is limited by MAX_UPLOAD_BYTES.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [signing, file]
+              properties:
+                signing: { $ref: "#/components/schemas/ReportSigningInput" }
+                file: { type: string, format: binary, description: The signed PDF. }
+            encoding:
+              signing: { contentType: application/json }
+      responses:
+        "200":
+          description: The signed report.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Report" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: The caller is neither the report's creator nor in the admin group.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The report is signed already.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415":
+          description: Not multipart/form-data, or the file is not a PDF.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/reports/{id}/pdf:
+    get:
+      tags: [reports]
+      operationId: getReportPDF
+      summary: The generated PDF
+      description: Shown inline. Range requests are supported.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The PDF.
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/reports/{id}/signed-pdf:
+    get:
+      tags: [reports]
+      operationId: getSignedReportPDF
+      summary: The signed PDF
+      description: Shown inline; 404 while not uploaded. Range requests are supported.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The signed PDF.
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
 security:
   - oauth2: []
 {{- if .ProxyAuthHeader }}
@@ -1938,6 +2282,21 @@ components:
           schema: { $ref: "#/components/schemas/Problem" }
     InternalError:
       description: Unexpected server error.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    TemplateFailed:
+      description: The mission or template does not exist, or the template failed to render the mission.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    PDFFailed:
+      description: The PDF converter (Gotenberg) failed.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    PDFUnavailable:
+      description: No PDF converter is configured (GOTENBERG_URL), or the identity backend is unavailable.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
@@ -2662,3 +3021,126 @@ components:
         status: { type: integer }
         detail: { type: string }
         instance: { type: string }
+    ExportTemplate:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, name, source]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string, example: Mission report }
+            source:
+              type: string
+              description: |
+                pongo2 (Jinja-like) source of the body of an HTML page. It loads
+                no other templates or files, and the page loads nothing but
+                inline styles and data: images. Variables: mission, entries,
+                files, tasks, exported_at, exported_by (see entities.md).
+    ExportTemplateInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        source: { type: string, default: "" }
+    ExportTemplateReplace:
+      type: object
+      required: [name, source]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        source: { type: string }
+    ExportTemplatePatch:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        source: { type: string }
+    ExportTemplateList:
+      type: object
+      required: [export_templates]
+      properties:
+        export_templates:
+          type: array
+          items: { $ref: "#/components/schemas/ExportTemplate" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.
+    ExportPreviewRequest:
+      type: object
+      required: [mission, source]
+      properties:
+        mission: { type: string, format: uuid }
+        source: { type: string }
+    ExportPreview:
+      type: object
+      required: [html]
+      properties:
+        html: { type: string, description: The page the export converts to PDF. }
+    Signature:
+      type: object
+      required: [user_id, name, signed_at]
+      properties:
+        user_id: { type: string, format: uuid, nullable: true, description: The signing user; null for an external signer. }
+        name: { type: string, description: The external signer; empty for a user. }
+        signed_at: { $ref: "#/components/schemas/Timestamp" }
+    ReportSigning:
+      type: object
+      required: [size, signatures, note, uploaded_by, uploaded_at]
+      properties:
+        size: { type: integer, format: int64 }
+        signatures:
+          type: array
+          items: { $ref: "#/components/schemas/Signature" }
+        note: { type: string }
+        uploaded_by: { type: string, description: Username. }
+        uploaded_at: { $ref: "#/components/schemas/Timestamp" }
+    ReportSigningInput:
+      type: object
+      required: [signatures]
+      properties:
+        signatures:
+          type: array
+          minItems: 1
+          maxItems: 32
+          items:
+            type: object
+            required: [signed_at]
+            properties:
+              user_id: { type: string, format: uuid, nullable: true }
+              name: { type: string, maxLength: 255 }
+              signed_at: { type: string, format: date-time }
+        note: { type: string, maxLength: 4000 }
+    Report:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, mission, template, pdf_size, signed]
+          properties:
+            id: { type: string, format: uuid }
+            mission: { type: string, format: uuid }
+            template: { type: string, format: uuid }
+            pdf_size: { type: integer, format: int64 }
+            signed:
+              allOf:
+                - $ref: "#/components/schemas/ReportSigning"
+              nullable: true
+              description: Null until the signed PDF is uploaded.
+            data:
+              type: object
+              description: The template variables the PDF was rendered from (without image content). Only on a single report.
+    ReportCreate:
+      type: object
+      required: [mission, template]
+      properties:
+        mission: { type: string, format: uuid }
+        template: { type: string, format: uuid }
+    ReportList:
+      type: object
+      required: [reports]
+      properties:
+        reports:
+          type: array
+          items: { $ref: "#/components/schemas/Report" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.

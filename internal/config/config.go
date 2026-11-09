@@ -27,6 +27,19 @@ type Config struct {
 	Blobs     Blobs
 	Address   Address
 	Tiles     Tiles
+	Reports   Reports
+}
+
+// Reports configures printing missions and mission reports.
+type Reports struct {
+	// GotenbergURL is the Gotenberg server (http(s)://host[:port]) whose
+	// Chromium converts mission exports to PDF. Empty disables printing and
+	// making reports (503).
+	GotenbergURL string `env:"GOTENBERG_URL"`
+	// TimeZone is the IANA time zone report times are shown in.
+	TimeZone string `env:"REPORT_TIME_ZONE" envDefault:"Europe/Berlin"`
+	// Location is TimeZone, loaded.
+	Location *time.Location `env:"-"`
 }
 
 // Address configures the address directory (address-serv) that suggests
@@ -64,7 +77,7 @@ type Blobs struct {
 // Authz configures authorization.
 type Authz struct {
 	// AdminGroup is the group name (as in Principal.Groups) whose members may
-	// use the admin endpoints (/api/v1/users, /api/v1/groups,
+	// use the admin endpoints (/api/v1/groups,
 	// /api/v1/audit-log) and change the catalogs. Empty denies them to
 	// everyone.
 	AdminGroup string `env:"ADMIN_GROUP"`
@@ -148,6 +161,10 @@ func Load(envFile string) (Config, error) {
 	cfg.Tiles.Token = strings.TrimSpace(cfg.Tiles.Token)
 	if (cfg.Tiles.URL == "") != (cfg.Tiles.Token == "") {
 		return Config{}, errors.New("TILESERVER_URL and TILESERVER_TOKEN must be set together")
+	}
+	cfg.Reports.GotenbergURL = strings.TrimSpace(cfg.Reports.GotenbergURL)
+	if cfg.Reports.Location, err = time.LoadLocation(strings.TrimSpace(cfg.Reports.TimeZone)); err != nil {
+		return Config{}, fmt.Errorf("REPORT_TIME_ZONE: %w", err)
 	}
 	if cfg.OIDC.Audience == "" {
 		cfg.OIDC.Audience = cfg.OIDC.ClientID

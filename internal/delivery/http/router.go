@@ -40,16 +40,23 @@ type Deps struct {
 	MapStyles *usecase.MapStyleService
 	// Layouts manages the SPA's dashboard layouts and per-user preferences.
 	Layouts *usecase.LayoutService
+	// ExportTemplates manages the templates missions are printed with, and
+	// MissionExport renders them.
+	ExportTemplates *usecase.ExportTemplateService
+	MissionExport   *usecase.MissionExportService
+	// Reports manages the stored mission reports and their signed PDFs.
+	Reports *usecase.ReportService
 	// Overlays proxies the maps of a tile server. Nil answers an empty,
 	// disabled overlay list.
 	Overlays handler.Overlays
-	// MaxUploadBytes limits the request body of a log entry with files.
+	// MaxUploadBytes limits the request body of a log entry with files and of
+	// a signed report.
 	MaxUploadBytes int64
-	// AdminGroup is required for the admin endpoints (/api/v1/users,
-	// /api/v1/groups, /api/v1/audit-log) and for changing the catalogs
-	// (mission type groups, mission types, logbook types, file types) and
-	// the map styles. Empty
-	// denies them to everyone.
+	// AdminGroup is required for the admin endpoints (/api/v1/groups,
+	// /api/v1/audit-log), for changing the catalogs (mission type groups,
+	// mission types, logbook types, file types), the map styles and the
+	// export templates, and for seeing every report. Empty denies them to
+	// everyone.
 	AdminGroup     string
 	AuthConfig     handler.AuthConfig
 	Docs           *docs.Handler
@@ -93,9 +100,11 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/whoami", handler.NewWhoAmIHandler(d.Identity).Get)
 
 	admin := v1.Group("", requireAdmin(d.AdminGroup))
+	// Users are readable by every caller, so report creators can name the
+	// users signing a report.
 	usersH := handler.NewUsersHandler(d.Users)
-	admin.GET("/users", usersH.List)
-	admin.GET("/users/:id", usersH.Get)
+	v1.GET("/users", usersH.List)
+	v1.GET("/users/:id", usersH.Get)
 	groupsH := handler.NewGroupsHandler(d.Groups)
 	admin.GET("/groups", groupsH.List)
 	admin.GET("/groups/:id/members", groupsH.Members)
@@ -176,6 +185,29 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/me/preferences", layoutsH.Preferences)
 	v1.PUT("/me/preferences", layoutsH.ReplacePreferences)
 	v1.PATCH("/me/preferences", layoutsH.PatchPreferences)
+
+	// Export templates: readable by every caller, changeable and previewed by
+	// the admin group. Any caller prints a mission with one.
+	templatesH := handler.NewExportTemplatesHandler(d.ExportTemplates, d.MissionExport)
+	v1.GET("/export-templates", templatesH.List)
+	v1.GET("/export-templates/:id", templatesH.Get)
+	admin.POST("/export-templates", templatesH.Create)
+	admin.POST("/export-templates/preview", templatesH.Preview)
+	admin.PUT("/export-templates/:id", templatesH.Replace)
+	admin.PATCH("/export-templates/:id", templatesH.Patch)
+	admin.DELETE("/export-templates/:id", templatesH.Delete)
+	v1.GET("/missions/:id/export", templatesH.Export)
+
+	// Reports are never deleted: no PUT, PATCH or DELETE. Callers see the
+	// reports they created or sign, the admin group every report (checked by
+	// the use case).
+	reportsH := handler.NewReportsHandler(d.Reports, d.Identity, d.MaxUploadBytes)
+	v1.GET("/reports", reportsH.List)
+	v1.POST("/reports", reportsH.Create)
+	v1.GET("/reports/:id", reportsH.Get)
+	v1.POST("/reports/:id/signed", reportsH.Sign)
+	v1.GET("/reports/:id/pdf", reportsH.PDF)
+	v1.GET("/reports/:id/signed-pdf", reportsH.SignedPDF)
 
 	overlaysH := handler.NewOverlaysHandler(d.Overlays)
 	v1.GET("/overlays", overlaysH.List)

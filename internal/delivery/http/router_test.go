@@ -214,6 +214,13 @@ func newEnv(t *testing.T) testEnv {
 
 func newEnvWithAdminGroup(t *testing.T, admin string, opts ...func(*httpdelivery.Deps)) testEnv {
 	t.Helper()
+	return newEnvWithUsers(t, admin, newMemRepo(), opts...)
+}
+
+// newEnvWithUsers is newEnvWithAdminGroup keeping the users signed in in
+// users.
+func newEnvWithUsers(t *testing.T, admin string, users *memRepo, opts ...func(*httpdelivery.Deps)) testEnv {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	p := oidctest.New(t, clientID)
 	v, err := oidc.NewVerifier(t.Context(), oidc.Options{Issuer: p.Issuer(), Audience: clientID})
@@ -229,7 +236,6 @@ func newEnvWithAdminGroup(t *testing.T, admin string, opts ...func(*httpdelivery
 	if err != nil {
 		t.Fatal(err)
 	}
-	users := newMemRepo()
 	audit := &memAudit{}
 	deps := httpdelivery.Deps{
 		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -513,9 +519,14 @@ func TestUsers(t *testing.T) {
 
 func TestDirectoryAccessControl(t *testing.T) {
 	t.Parallel()
-	paths := []string{"/api/v1/users", "/api/v1/users/" + jdoeID, "/api/v1/groups", "/api/v1/groups/" + usersID + "/members", "/api/v1/audit-log"}
+	paths := []string{"/api/v1/groups", "/api/v1/groups/" + usersID + "/members", "/api/v1/audit-log"}
 
 	env := newEnv(t)
+	// Users are readable by every caller, so report creators can name the
+	// users signing a report.
+	if rec := env.get("/api/v1/users", "", proxyHeader, "CN=svc-backup"); rec.Code != http.StatusOK {
+		t.Errorf("non-admin /api/v1/users: %d %s", rec.Code, rec.Body)
+	}
 	for _, path := range paths {
 		// svc-backup (groups services, backup) is authenticated but no admin.
 		rec := env.get(path, "", proxyHeader, "CN=svc-backup")
@@ -534,7 +545,7 @@ func TestDirectoryAccessControl(t *testing.T) {
 		}
 	}
 	// Authentication still runs first.
-	if rec := closed.get("/api/v1/users", ""); rec.Code != http.StatusUnauthorized {
+	if rec := closed.get("/api/v1/groups", ""); rec.Code != http.StatusUnauthorized {
 		t.Errorf("unauthenticated with no admin group: %d", rec.Code)
 	}
 	// Other endpoints are unaffected.

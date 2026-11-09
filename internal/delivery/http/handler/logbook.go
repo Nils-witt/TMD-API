@@ -126,7 +126,7 @@ func (h *LogbookHandler) CreateEntry(c *gin.Context) {
 			return
 		}
 		defer func() { _ = c.Request.MultipartForm.RemoveAll() }()
-		entry, err := entryPart(c.Request.MultipartForm)
+		entry, err := jsonPart(c.Request.MultipartForm, "entry")
 		if err != nil {
 			problem.Write(c, http.StatusBadRequest, err.Error())
 			return
@@ -180,29 +180,29 @@ func (h *LogbookHandler) CreateEntry(c *gin.Context) {
 	writeCreated(c, "/api/v1/log-entries/"+entry.ID, resp)
 }
 
-// entryPart returns the "entry" part of a multipart form, sent either as a
-// plain field or as a (JSON) file part.
-func entryPart(form *multipart.Form) ([]byte, error) {
-	values, files := form.Value["entry"], form.File["entry"]
+// jsonPart returns the JSON part name of a multipart form, sent either as a
+// plain field or as a file part.
+func jsonPart(form *multipart.Form, name string) ([]byte, error) {
+	values, files := form.Value[name], form.File[name]
 	switch {
 	case len(values) == 1 && len(files) == 0:
 		return []byte(values[0]), nil
 	case len(values) == 0 && len(files) == 1:
 		f, err := files[0].Open()
 		if err != nil {
-			return nil, fmt.Errorf("reading entry part: %w", err)
+			return nil, fmt.Errorf("reading %s part: %w", name, err)
 		}
 		defer func() { _ = f.Close() }()
 		b, err := io.ReadAll(io.LimitReader(f, maxJSONBody+1))
 		if err != nil {
-			return nil, fmt.Errorf("reading entry part: %w", err)
+			return nil, fmt.Errorf("reading %s part: %w", name, err)
 		}
 		if len(b) > maxJSONBody {
-			return nil, errors.New("entry part too large")
+			return nil, fmt.Errorf("%s part too large", name)
 		}
 		return b, nil
 	default:
-		return nil, errors.New("exactly one entry part is required")
+		return nil, fmt.Errorf("exactly one %s part is required", name)
 	}
 }
 

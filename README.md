@@ -4,7 +4,7 @@ A small Go API built with gin and organized as clean architecture. It accepts OA
 
 | Path | Purpose |
 |---|---|
-| `/api/...` | API endpoints (`GET /api/health` is public; `GET /api/v1/whoami` needs a token; the admin endpoints `GET /api/v1/users`, `/api/v1/users/{id}`, `/api/v1/groups`, `/api/v1/groups/{id}/members` and `/api/v1/audit-log` also need membership in `ADMIN_GROUP`. The mission endpoints are described under [Missions](#missions). Every `{id}` is the entity's UUID) |
+| `/api/...` | API endpoints (`GET /api/health` is public; `GET /api/v1/whoami` needs a token; `GET /api/v1/users` and `/api/v1/users/{id}` need only a token; the admin endpoints `/api/v1/groups`, `/api/v1/groups/{id}/members` and `/api/v1/audit-log` also need membership in `ADMIN_GROUP`. The mission endpoints are described under [Missions](#missions), printing and reports under [Reports](#reports). Every `{id}` is the entity's UUID) |
 | `/auth/...` | Auth helpers for the SPA: `GET /auth/config` (public OIDC client settings) and `GET /auth/me` (claims of the validated token) |
 | `/docs/` | Swagger UI, with the spec at `/docs/openapi.yaml`. "Authorize" logs in through Authentik using PKCE |
 
@@ -85,6 +85,22 @@ The rules:
 
 Lists are newest first and page with `before`/`limit` like the audit log. `PATCH` takes a JSON merge patch. `PUT` needs every writable field and ignores read-only fields, so a `GET` response can be sent back.
 
+## Reports
+
+Migration `00008` adds `export_templates` and `reports` (see `entities.md`).
+
+| Resource | Routes |
+|---|---|
+| Export templates | `GET /api/v1/export-templates`, `GET /api/v1/export-templates/{id}`; with `ADMIN_GROUP`: `POST`, `PUT/PATCH/DELETE …/{id}`, `POST /api/v1/export-templates/preview` |
+| Printing | `GET /api/v1/missions/{id}/export?template=` |
+| Reports | `GET/POST /api/v1/reports` (filters `mission`, `signed`), `GET /api/v1/reports/{id}`, `POST /api/v1/reports/{id}/signed`, `GET /api/v1/reports/{id}/pdf`, `GET /api/v1/reports/{id}/signed-pdf` |
+
+The rules:
+
+- **Export templates** are [pongo2](https://github.com/flosch/pongo2) (Jinja-like) sources for the body of an HTML page; a source must compile to be saved. They cannot load other templates or files, and the page they render into loads nothing but inline styles and `data:` images, so the PDF converter fetches nothing. The migration seeds a "Mission report" template. The variables are listed in `entities.md`; times are shown in `REPORT_TIME_ZONE`.
+- **Printing** renders a mission in any status with a template and converts it to PDF with [Gotenberg](https://gotenberg.dev) (`GOTENBERG_URL`). Nothing is stored. Without `GOTENBERG_URL`, printing and making reports answer 503; a failing conversion answers 502, a template that fails to render 422.
+- **Reports** store the PDF of a `done` or `closed` mission (409 otherwise) and the data it was rendered from (without image content). They are never deleted. The admin group sees every report; anyone else only the reports they created or sign as a user (others answer 404). The report's creator or the admin group uploads the signed PDF once (409 after that), as `multipart/form-data` with a `signing` JSON part (`signatures`: each a `user_id` of an enabled user or an external `name`, and `signed_at`; `note`) and a `file` part. PDFs are stored under `BLOB_DIR`.
+
 ## Authentik setup
 
 1. Create an **OAuth2/OpenID Provider** with these settings:
@@ -122,13 +138,15 @@ Values come from environment variables. A `.env` file in the working directory i
 | `LDAP_ID_ATTR` | `entryUUID` | Stable unique user ID attribute |
 | `LDAP_USERNAME_ATTR` | `cn` | Username attribute (matched against `preferred_username` and the certificate CN) |
 | `LDAP_SYNC_INTERVAL` | `15m` | How often stored users are refreshed from LDAP |
-| `ADMIN_GROUP` | empty (admin endpoints closed) | Group name whose members may use `/api/v1/users`, `/api/v1/groups` and `/api/v1/audit-log` and change the catalogs. Matched against `Principal.Groups` (token `groups` claim, or LDAP groups for certificate callers). Empty = 403 for everyone |
+| `ADMIN_GROUP` | empty (admin endpoints closed) | Group name whose members may use `/api/v1/groups` and `/api/v1/audit-log`, change the catalogs, map styles and export templates, and see every report. Matched against `Principal.Groups` (token `groups` claim, or LDAP groups for certificate callers). Empty = 403 for everyone |
 | `BLOB_DIR` | `./data/blobs` (image: `/data/blobs`) | Directory for log file contents. Created if missing |
-| `MAX_UPLOAD_BYTES` | `52428800` (50 MiB) | Maximum request body when creating a log entry with files |
+| `MAX_UPLOAD_BYTES` | `52428800` (50 MiB) | Maximum request body when creating a log entry with files or uploading a signed report |
 | `ADDRESS_URL` | — | Address directory ([address-serv](https://address.nilswitt.dev/docs)) behind `GET /api/v1/address/{streets,house-numbers,cities,districts}`, which suggest addresses in the SPA's forms (`https://…`; `http://` for loopback only). Unset: those routes answer 404 and the SPA offers no suggestions |
 | `ADDRESS_TOKEN` | — | Bearer token (`asv_…` API token) for `ADDRESS_URL`; required with it, never sent to the browser |
 | `TILESERVER_URL` | — | Tile server ([tileserve-go](https://github.com/Nils-witt/Tileserve-GO)) whose maps `GET /api/v1/overlays` offers as map overlays, proxying its tiles (`https://…`; `http://` for loopback only). Unset: the overlay list is empty |
 | `TILESERVER_TOKEN` | — | API token for `TILESERVER_URL`; required with it, never sent to the browser |
+| `GOTENBERG_URL` | — | [Gotenberg](https://gotenberg.dev) server (`http(s)://host[:port]`) that converts mission exports to PDF. Unset: printing and making reports answer 503 |
+| `REPORT_TIME_ZONE` | `Europe/Berlin` | IANA time zone the times of printed missions and reports are shown in |
 
 ## Development
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strconv"
@@ -28,6 +29,16 @@ var readOnlyFields = []string{"id", "created_at", "created_by", "updated_at", "u
 
 // writeError maps an error of a use case to a problem response.
 func writeError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, usecase.ErrPDFUnavailable):
+		problem.Write(c, http.StatusServiceUnavailable, usecase.ErrPDFUnavailable.Error())
+		return
+	case errors.Is(err, usecase.ErrPDFConversion):
+		// The converter's message stays in the log.
+		slog.ErrorContext(c.Request.Context(), "PDF conversion failed", "path", c.FullPath(), "error", err)
+		problem.Write(c, http.StatusBadGateway, usecase.ErrPDFConversion.Error())
+		return
+	}
 	for _, m := range []struct {
 		target error
 		status int
@@ -41,6 +52,8 @@ func writeError(c *gin.Context, err error) {
 		{domain.ErrConflict, http.StatusConflict},
 		{domain.ErrNoActor, http.StatusForbidden},
 		{domain.ErrForbidden, http.StatusForbidden},
+		{usecase.ErrTemplateRender, http.StatusUnprocessableEntity},
+		{usecase.ErrNotPDF, http.StatusUnsupportedMediaType},
 	} {
 		if errors.Is(err, m.target) {
 			problem.Write(c, m.status, detailOf(err, m.target))

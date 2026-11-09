@@ -2,6 +2,7 @@ package http_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"mime/multipart"
@@ -10,11 +11,14 @@ import (
 	"net/textproto"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	httpdelivery "github.com/nils-witt/universal-go-api/internal/delivery/http"
 	"github.com/nils-witt/universal-go-api/internal/domain"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/blobfs"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/pongo2tpl"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres/pgtest"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
@@ -34,7 +38,31 @@ var timestampRE = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3
 type entityEnv struct {
 	testEnv
 	admin string
+	pdf   *fakePDF
 	t     *testing.T
+}
+
+// fakePDF is a PDF converter that records the pages it converts.
+type fakePDF struct {
+	mu    sync.Mutex
+	pages []string
+}
+
+func (f *fakePDF) Convert(_ context.Context, html string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pages = append(f.pages, html)
+	return []byte("%PDF-1.7 generated"), nil
+}
+
+// last returns the last page converted.
+func (f *fakePDF) last() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.pages) == 0 {
+		return ""
+	}
+	return f.pages[len(f.pages)-1]
 }
 
 func newEntityEnv(t *testing.T) entityEnv {
@@ -46,8 +74,23 @@ func newEntityEnv(t *testing.T) entityEnv {
 	}
 	t.Cleanup(func() { _ = blobs.Close() })
 	catalogs := postgres.NewCatalogRepository(pool)
-	env := newEnvWithAdminGroup(t, adminGroup, func(d *httpdelivery.Deps) {
-		d.Missions = usecase.NewMissionService(postgres.NewMissionRepository(pool))
+	users := newMemRepo()
+	pdf := &fakePDF{}
+	renderer, err := pongo2tpl.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := newEnvWithUsers(t, adminGroup, users, func(d *httpdelivery.Deps) {
+		missions := postgres.NewMissionRepository(pool)
+		templates := postgres.NewExportTemplateRepository(pool)
+		export := usecase.NewMissionExportService(usecase.ExportSources{
+			Missions: missions, Logbook: postgres.NewLogbookRepository(pool), Tasks: postgres.NewTaskRepository(pool),
+			Blobs: blobs, Catalogs: catalogs, MissionTypes: postgres.NewMissionTypeRepository(pool), Users: users,
+		}, templates, renderer, pdf, time.UTC)
+		d.ExportTemplates = usecase.NewExportTemplateService(templates, renderer)
+		d.MissionExport = export
+		d.Reports = usecase.NewReportService(postgres.NewReportRepository(pool), blobs, export, users, missions)
+		d.Missions = usecase.NewMissionService(missions)
 		d.Logbook = usecase.NewLogbookService(postgres.NewLogbookRepository(pool), blobs)
 		d.Tasks = usecase.NewTaskService(postgres.NewTaskRepository(pool))
 		d.MissionTypes = usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool))
@@ -58,7 +101,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.Layouts = usecase.NewLayoutService(postgres.NewLayoutRepository(pool))
 		d.MaxUploadBytes = testMaxUpload
 	})
-	return entityEnv{testEnv: env, admin: env.provider.Token(t, env.provider.Claims()), t: t}
+	return entityEnv{testEnv: env, admin: env.provider.Token(t, env.provider.Claims()), pdf: pdf, t: t}
 }
 
 // do sends a request as the admin (asAdmin) or as svc-backup.

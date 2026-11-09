@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+	_ "time/tzdata" // REPORT_TIME_ZONE loads without the host's time zone data.
 
 	"github.com/gin-gonic/gin"
 
@@ -22,8 +23,10 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/domain"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/addressdir"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/blobfs"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/gotenberg"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/ldap"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/oidc"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/pongo2tpl"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/tileserver"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
@@ -106,9 +109,9 @@ func run() error {
 	go usecase.NewUserSync(users, directory, cfg.LDAP.SyncInterval, log).Run(ctx)
 
 	if cfg.Authz.AdminGroup == "" {
-		log.Warn("ADMIN_GROUP is not set: /api/v1/users, /api/v1/groups, /api/v1/audit-log catalog and map style changes deny all requests")
+		log.Warn("ADMIN_GROUP is not set: /api/v1/groups, /api/v1/audit-log, catalog, map style and export template changes deny all requests")
 	} else {
-		log.Info("admin endpoints (users, groups, audit-log, catalog and map style changes) require admin group", "admin_group", cfg.Authz.AdminGroup)
+		log.Info("admin endpoints (groups, audit-log, catalog, map style and export template changes) require admin group", "admin_group", cfg.Authz.AdminGroup)
 	}
 
 	// A nil interface, not a nil *AddressLookupService, so the router leaves
@@ -134,6 +137,32 @@ func run() error {
 		log.Info("map overlays enabled", "tileserver_url", cfg.Tiles.URL)
 	}
 
+	renderer, err := pongo2tpl.New()
+	if err != nil {
+		return err
+	}
+	// A nil interface, not a nil *gotenberg.Client, so exports answer 503.
+	var pdf usecase.PDFConverter
+	if cfg.Reports.GotenbergURL != "" {
+		if pdf, err = gotenberg.New(cfg.Reports.GotenbergURL); err != nil {
+			return err
+		}
+		log.Info("PDF export enabled", "gotenberg_url", cfg.Reports.GotenbergURL, "time_zone", cfg.Reports.TimeZone)
+	} else {
+		log.Warn("GOTENBERG_URL is not set: printing missions and making reports answer 503")
+	}
+	missions := postgres.NewMissionRepository(pool)
+	templates := postgres.NewExportTemplateRepository(pool)
+	export := usecase.NewMissionExportService(usecase.ExportSources{
+		Missions:     missions,
+		Logbook:      postgres.NewLogbookRepository(pool),
+		Tasks:        postgres.NewTaskRepository(pool),
+		Blobs:        blobs,
+		Catalogs:     catalogs,
+		MissionTypes: postgres.NewMissionTypeRepository(pool),
+		Users:        users,
+	}, templates, renderer, pdf, cfg.Reports.Location)
+
 	docsHandler, err := docs.New(docs.Options{
 		AuthorizationURL: ep.AuthorizationEndpoint,
 		TokenURL:         ep.TokenEndpoint,
@@ -153,7 +182,7 @@ func run() error {
 		Groups:            usecase.NewGroupService(postgres.NewGroupRepository(pool)),
 		Users:             usecase.NewUserService(users),
 		Audit:             usecase.NewAuditService(postgres.NewAuditLogRepository(pool)),
-		Missions:          usecase.NewMissionService(postgres.NewMissionRepository(pool)),
+		Missions:          usecase.NewMissionService(missions),
 		Logbook:           usecase.NewLogbookService(postgres.NewLogbookRepository(pool), blobs),
 		Tasks:             usecase.NewTaskService(postgres.NewTaskRepository(pool)),
 		MissionTypes:      usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool)),
@@ -162,6 +191,9 @@ func run() error {
 		FileTypes:         usecase.NewCatalogService(catalogs, domain.CatalogFileTypes),
 		MapStyles:         usecase.NewMapStyleService(postgres.NewMapStyleRepository(pool)),
 		Layouts:           usecase.NewLayoutService(postgres.NewLayoutRepository(pool)),
+		ExportTemplates:   usecase.NewExportTemplateService(templates, renderer),
+		MissionExport:     export,
+		Reports:           usecase.NewReportService(postgres.NewReportRepository(pool), blobs, export, users, missions),
 		Overlays:          overlays,
 		MaxUploadBytes:    cfg.Blobs.MaxUploadBytes,
 		AdminGroup:        cfg.Authz.AdminGroup,
