@@ -125,6 +125,8 @@ Values come from environment variables. A `.env` file in the working directory i
 | `ADMIN_GROUP` | empty (admin endpoints closed) | Group name whose members may use `/api/v1/users`, `/api/v1/groups` and `/api/v1/audit-log` and change the catalogs. Matched against `Principal.Groups` (token `groups` claim, or LDAP groups for certificate callers). Empty = 403 for everyone |
 | `BLOB_DIR` | `./data/blobs` (image: `/data/blobs`) | Directory for log file contents. Created if missing |
 | `MAX_UPLOAD_BYTES` | `52428800` (50 MiB) | Maximum request body when creating a log entry with files |
+| `ADDRESS_URL` | — | Address directory ([address-serv](https://address.nilswitt.dev/docs)) behind `GET /api/v1/address/{streets,house-numbers,cities,districts}`, which suggest addresses in the SPA's forms (`https://…`; `http://` for loopback only). Unset: those routes answer 404 and the SPA offers no suggestions |
+| `ADDRESS_TOKEN` | — | Bearer token (`asv_…` API token) for `ADDRESS_URL`; required with it, never sent to the browser |
 
 ## Development
 
@@ -160,11 +162,12 @@ cmd/server/                     entrypoint: config, manual wiring, graceful shut
 internal/config/                env + .env loading
 internal/domain/                Principal, User, Mission, LogEntry, Task, catalogs, domain errors (no dependencies)
 internal/dn/                    RFC 4514 DN parsing (first CN)
-internal/usecase/               use cases (AuthService, UserSync, AuditService, MissionService, LogbookService, TaskService, CatalogService) + ports
+internal/usecase/               use cases (AuthService, UserSync, AuditService, MissionService, LogbookService, TaskService, CatalogService, AddressLookupService) + ports
 internal/infrastructure/oidc/   TokenVerifier implementation (go-oidc, JWKS)
 internal/infrastructure/ldap/   UserDirectory implementation (go-ldap)
 internal/infrastructure/postgres/ repositories (pgx) + goose migrations; pgtest/ starts test containers
 internal/infrastructure/blobfs/ BlobStore implementation (content-addressed files)
+internal/infrastructure/addressdir/ AddressDirectory implementation (address-serv HTTPS client)
 internal/delivery/http/         gin router, middleware, handlers, problem details
 internal/delivery/http/docs/    OpenAPI template + embedded Swagger UI
 ```

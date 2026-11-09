@@ -20,7 +20,7 @@ func clearEnv(t *testing.T) {
 		"OIDC_SCOPES", "OIDC_GROUPS_CLAIM", "CORS_ALLOWED_ORIGINS",
 		"DATABASE_URL", "PROXY_AUTH_HEADER", "LDAP_URL", "LDAP_STARTTLS", "LDAP_TLS_INSECURE_SKIP_VERIFY", "LDAP_CA_CERT_FILE", "LDAP_BIND_DN",
 		"LDAP_BIND_PASSWORD", "LDAP_BASE_DN", "LDAP_USER_FILTER", "LDAP_ID_ATTR",
-		"LDAP_USERNAME_ATTR", "LDAP_SYNC_INTERVAL", "ADMIN_GROUP",
+		"LDAP_USERNAME_ATTR", "LDAP_SYNC_INTERVAL", "ADMIN_GROUP", "ADDRESS_URL", "ADDRESS_TOKEN",
 	} {
 		t.Setenv(k, "")
 		os.Unsetenv(k)
@@ -184,5 +184,38 @@ func TestLoad_MissingEnvFileIsOK(t *testing.T) {
 	t.Setenv("OIDC_CLIENT_ID", "client")
 	if _, err := config.Load(filepath.Join(t.TempDir(), "missing.env")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLoad_Address(t *testing.T) {
+	clearEnv(t)
+	setBackends(t)
+	t.Setenv("OIDC_ISSUER", "https://auth.example.com/")
+	t.Setenv("OIDC_CLIENT_ID", "client")
+	t.Setenv("ADDRESS_URL", " https://address.example.org ")
+	t.Setenv("ADDRESS_TOKEN", " asv_secret ")
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Address.URL != "https://address.example.org" || cfg.Address.Token != "asv_secret" {
+		t.Errorf("address = %+v, want trimmed", cfg.Address)
+	}
+}
+
+func TestLoad_AddressNeedsBoth(t *testing.T) {
+	for _, tc := range []struct{ url, token string }{
+		{"https://address.example.org", ""},
+		{"", "asv_secret"},
+	} {
+		clearEnv(t)
+		setBackends(t)
+		t.Setenv("OIDC_ISSUER", "https://auth.example.com/")
+		t.Setenv("OIDC_CLIENT_ID", "client")
+		t.Setenv("ADDRESS_URL", tc.url)
+		t.Setenv("ADDRESS_TOKEN", tc.token)
+		if _, err := config.Load(""); err == nil {
+			t.Errorf("Load() with ADDRESS_URL=%q ADDRESS_TOKEN=%q succeeded", tc.url, tc.token)
+		}
 	}
 }

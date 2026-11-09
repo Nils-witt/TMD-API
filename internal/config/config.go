@@ -25,6 +25,18 @@ type Config struct {
 	ProxyAuth ProxyAuth
 	Authz     Authz
 	Blobs     Blobs
+	Address   Address
+}
+
+// Address configures the address directory (address-serv) that suggests
+// streets, house numbers, cities and districts while an address is typed in.
+// Both empty disables the suggestions.
+type Address struct {
+	// URL is https://host[:port]; plain http only for loopback hosts.
+	URL string `env:"ADDRESS_URL"`
+	// Token is the bearer token (an asv_… API token) for URL. It is never
+	// sent to the browser.
+	Token string `env:"ADDRESS_TOKEN"`
 }
 
 // Blobs configures the storage of log file contents.
@@ -115,6 +127,11 @@ func Load(envFile string) (Config, error) {
 		return Config{}, fmt.Errorf("parsing environment: %w", err)
 	}
 	cfg.CORS.AllowedOrigins = trimList(cfg.CORS.AllowedOrigins)
+	cfg.Address.URL = strings.TrimSpace(cfg.Address.URL)
+	cfg.Address.Token = strings.TrimSpace(cfg.Address.Token)
+	if (cfg.Address.URL == "") != (cfg.Address.Token == "") {
+		return Config{}, errors.New("ADDRESS_URL and ADDRESS_TOKEN must be set together")
+	}
 	if cfg.OIDC.Audience == "" {
 		cfg.OIDC.Audience = cfg.OIDC.ClientID
 	}

@@ -20,6 +20,7 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/docs"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/handler"
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/addressdir"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/blobfs"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/ldap"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/oidc"
@@ -109,6 +110,18 @@ func run() error {
 		log.Info("admin endpoints (users, groups, audit-log, catalog changes) require admin group", "admin_group", cfg.Authz.AdminGroup)
 	}
 
+	// A nil interface, not a nil *AddressLookupService, so the router leaves
+	// the routes out.
+	var address handler.AddressLookup
+	if cfg.Address.URL != "" {
+		dir, err := addressdir.New(cfg.Address.URL, cfg.Address.Token)
+		if err != nil {
+			return err
+		}
+		address = usecase.NewAddressLookupService(dir)
+		log.Info("address suggestions enabled", "address_url", cfg.Address.URL)
+	}
+
 	docsHandler, err := docs.New(docs.Options{
 		AuthorizationURL: ep.AuthorizationEndpoint,
 		TokenURL:         ep.TokenEndpoint,
@@ -150,6 +163,7 @@ func run() error {
 		Docs:           docsHandler,
 		AllowedOrigins: cfg.CORS.AllowedOrigins,
 		Build:          build,
+		Address:        address,
 	})
 	if err != nil {
 		return fmt.Errorf("building router: %w", err)

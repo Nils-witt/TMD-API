@@ -48,6 +48,10 @@ type Deps struct {
 	AllowedOrigins []string
 	// Build is reported by GET /api/version.
 	Build buildinfo.Info
+	// Address suggests addresses from an address directory. Nil leaves
+	// /api/v1/address/* unregistered, so they answer 404 and the SPA offers
+	// no suggestions.
+	Address handler.AddressLookup
 }
 
 // NewRouter builds the gin engine with all routes:
@@ -141,6 +145,14 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 		admin.PUT(path+"/:id", h.Replace)
 		admin.PATCH(path+"/:id", h.Patch)
 		admin.DELETE(path+"/:id", h.Delete)
+	}
+
+	if d.Address != nil {
+		addressH := handler.NewAddressHandler(d.Address)
+		v1.GET("/address/streets", addressH.Streets)
+		v1.GET("/address/house-numbers", addressH.HouseNumbers)
+		v1.GET("/address/cities", addressH.Cities)
+		v1.GET("/address/districts", addressH.Districts)
 	}
 
 	authH := handler.NewAuthHandler(d.AuthConfig)

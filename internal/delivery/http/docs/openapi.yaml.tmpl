@@ -44,6 +44,11 @@ tags:
     description: Things to be done within a mission. Never deleted; archived instead.
   - name: catalogs
     description: Mission type groups, mission types, logbook types and file types. Changes require the admin group.
+  - name: address
+    description: |
+      Suggestions from the address directory while an address is typed in.
+      Only present when ADDRESS_URL is configured; otherwise they answer 404.
+      They only help: a mission's address may hold any text.
   - name: auth
 paths:
   /api/health:
@@ -1294,6 +1299,134 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/address/streets:
+    get:
+      tags: [address]
+      operationId: listAddressStreets
+      summary: Suggested streets
+      description: Streets whose name contains `name`, those starting with it first; at most 25. Empty while `name` is shorter than two characters.
+      parameters:
+        - name: name
+          in: query
+          description: Text typed into the street field.
+          schema: { type: string }
+        - name: city
+          in: query
+          description: City filled in already.
+          schema: { type: string }
+        - name: district
+          in: query
+          description: District filled in already.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The suggestions.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/StreetSuggestion" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: No address directory is configured.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "502": { $ref: "#/components/responses/BadGateway" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/address/house-numbers:
+    get:
+      tags: [address]
+      operationId: listAddressHouseNumbers
+      summary: Suggested house numbers
+      description: House numbers of the streets named `street` exactly (ignoring case), in numeric order; at most 500. Empty without a street.
+      parameters:
+        - name: street
+          in: query
+          description: The street filled in.
+          schema: { type: string }
+        - name: city
+          in: query
+          description: City filled in already.
+          schema: { type: string }
+        - name: district
+          in: query
+          description: District filled in already.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The suggestions.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/HouseNumberSuggestion" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: No address directory is configured.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "502": { $ref: "#/components/responses/BadGateway" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/address/cities:
+    get:
+      tags: [address]
+      operationId: listAddressCities
+      summary: Suggested cities
+      description: Cities whose name contains `name`, those starting with it first; at most 25.
+      parameters:
+        - name: name
+          in: query
+          description: Text typed into the city field.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The suggestions.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: No address directory is configured.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "502": { $ref: "#/components/responses/BadGateway" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/address/districts:
+    get:
+      tags: [address]
+      operationId: listAddressDistricts
+      summary: Suggested districts
+      description: Districts whose name contains `name`, in `city` when set, those starting with it first; at most 25.
+      parameters:
+        - name: name
+          in: query
+          description: Text typed into the district field.
+          schema: { type: string }
+        - name: city
+          in: query
+          description: City filled in already.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The suggestions.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/DistrictSuggestion" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: No address directory is configured.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "502": { $ref: "#/components/responses/BadGateway" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /auth/config:
     get:
       tags: [auth]
@@ -1409,12 +1542,41 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+    BadGateway:
+      description: The address directory is unreachable or answered with an error.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
     InternalError:
       description: Unexpected server error.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
   schemas:
+    StreetSuggestion:
+      type: object
+      required: [name, district, city, country, latitude, longitude]
+      properties:
+        name: { type: string }
+        district: { type: string }
+        city: { type: string }
+        country: { type: string }
+        latitude: { type: number }
+        longitude: { type: number }
+    HouseNumberSuggestion:
+      type: object
+      required: [number, postcode, latitude, longitude]
+      properties:
+        number: { type: string, description: 'With its addition, e.g. "12a".' }
+        postcode: { type: string }
+        latitude: { type: number }
+        longitude: { type: number }
+    DistrictSuggestion:
+      type: object
+      required: [name, city]
+      properties:
+        name: { type: string }
+        city: { type: string }
     Health:
       type: object
       required: [status]

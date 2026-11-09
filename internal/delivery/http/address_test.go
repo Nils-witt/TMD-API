@@ -1,0 +1,133 @@
+package http_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"reflect"
+	"testing"
+
+	httpdelivery "github.com/nils-witt/universal-go-api/internal/delivery/http"
+	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/usecase"
+)
+
+const (
+	addrCity     = "Bonn"
+	addrDistrict = "Beuel"
+)
+
+// fakeAddressLookup answers every lookup with one suggestion, or err, and
+// records the last query.
+type fakeAddressLookup struct {
+	err   error
+	query usecase.AddressQuery
+}
+
+func (f *fakeAddressLookup) Streets(_ context.Context, q usecase.AddressQuery) ([]domain.StreetSuggestion, error) {
+	f.query = q
+	return []domain.StreetSuggestion{{
+		Name: "Hauptstraße", District: addrDistrict, City: addrCity, Country: "Germany",
+		Coordinates: domain.Coordinates{Lat: 50.7, Lon: 7.1},
+	}}, f.err
+}
+
+func (f *fakeAddressLookup) HouseNumbers(_ context.Context, q usecase.AddressQuery) ([]domain.HouseNumberSuggestion, error) {
+	f.query = q
+	return []domain.HouseNumberSuggestion{{Number: "12a", Postcode: "53225", Coordinates: domain.Coordinates{Lat: 50.8, Lon: 7.2}}}, f.err
+}
+
+func (f *fakeAddressLookup) Cities(_ context.Context, q usecase.AddressQuery) ([]string, error) {
+	f.query = q
+	return []string{addrCity}, f.err
+}
+
+func (f *fakeAddressLookup) Districts(_ context.Context, q usecase.AddressQuery) ([]domain.DistrictSuggestion, error) {
+	f.query = q
+	return []domain.DistrictSuggestion{{Name: addrDistrict, City: addrCity}}, f.err
+}
+
+func newAddressEnv(t *testing.T, lookup *fakeAddressLookup) testEnv {
+	t.Helper()
+	return newEnvWithAdminGroup(t, adminGroup, func(d *httpdelivery.Deps) {
+		if lookup != nil {
+			d.Address = lookup
+		}
+	})
+}
+
+func TestAddress_Suggestions(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		target    string
+		wantQuery usecase.AddressQuery
+		want      string
+	}{
+		{
+			"/api/v1/address/streets?name=haupt&city=Bonn&district=Beuel",
+			usecase.AddressQuery{Name: "haupt", City: addrCity, District: addrDistrict},
+			`[{"name":"Hauptstraße","district":"Beuel","city":"Bonn","country":"Germany","latitude":50.7,"longitude":7.1}]`,
+		},
+		{
+			"/api/v1/address/house-numbers?street=Hauptstra%C3%9Fe&city=Bonn",
+			usecase.AddressQuery{Street: "Hauptstraße", City: addrCity},
+			`[{"number":"12a","postcode":"53225","latitude":50.8,"longitude":7.2}]`,
+		},
+		{"/api/v1/address/cities?name=bo", usecase.AddressQuery{Name: "bo"}, `["Bonn"]`},
+		{
+			"/api/v1/address/districts?name=be&city=Bonn",
+			usecase.AddressQuery{Name: "be", City: addrCity},
+			`[{"name":"Beuel","city":"Bonn"}]`,
+		},
+	} {
+		t.Run(tc.target, func(t *testing.T) {
+			t.Parallel()
+			lookup := &fakeAddressLookup{}
+			env := newAddressEnv(t, lookup)
+			rec := env.get(tc.target, env.provider.Token(t, env.provider.Claims()))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body)
+			}
+			var got, want any
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal([]byte(tc.want), &want); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("body = %v, want %v", got, want)
+			}
+			if lookup.query != tc.wantQuery {
+				t.Errorf("query = %+v, want %+v", lookup.query, tc.wantQuery)
+			}
+		})
+	}
+}
+
+func TestAddress_NeedsAuthentication(t *testing.T) {
+	t.Parallel()
+	env := newAddressEnv(t, &fakeAddressLookup{})
+	if rec := env.get("/api/v1/address/cities", ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("cities without a token = %d, want 401", rec.Code)
+	}
+}
+
+func TestAddress_DirectoryUnavailable(t *testing.T) {
+	t.Parallel()
+	env := newAddressEnv(t, &fakeAddressLookup{err: errors.Join(usecase.ErrAddressLookupFailed, errors.New("dial tcp: refused"))})
+	rec := env.get("/api/v1/address/cities", env.provider.Token(t, env.provider.Claims()))
+	if rec.Code != http.StatusBadGateway {
+		t.Errorf("cities with the directory down = %d, want 502", rec.Code)
+	}
+}
+
+func TestAddress_NotConfigured(t *testing.T) {
+	t.Parallel()
+	env := newAddressEnv(t, nil)
+	rec := env.get("/api/v1/address/streets?name=haupt", env.provider.Token(t, env.provider.Claims()))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("streets without a directory = %d, want 404", rec.Code)
+	}
+}
