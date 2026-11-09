@@ -94,6 +94,24 @@ type houseNumberJSON struct {
 	Longitude      float64 `json:"longitude"`
 }
 
+// text is the number with its addition, e.g. "12a".
+func (n houseNumberJSON) text() string {
+	s := strconv.Itoa(n.Number)
+	if n.NumberAddition != nil {
+		s += strings.TrimSpace(*n.NumberAddition)
+	}
+
+	return s
+}
+
+// nearbyJSON is a house number near a coordinate as the directory answers
+// it.
+type nearbyJSON struct {
+	HouseNumber    houseNumberJSON `json:"houseNumber"`
+	Street         streetJSON      `json:"street"`
+	DistanceMeters float64         `json:"distanceMeters"`
+}
+
 type districtJSON struct {
 	Name string `json:"name"`
 	City string `json:"city"`
@@ -146,13 +164,8 @@ func (c *Client) HouseNumbers(ctx context.Context, q usecase.AddressQuery) ([]do
 		}
 
 		for _, n := range numbers {
-			number := strconv.Itoa(n.Number)
-			if n.NumberAddition != nil {
-				number += strings.TrimSpace(*n.NumberAddition)
-			}
-
 			out = append(out, domain.HouseNumberSuggestion{
-				Number: number, Postcode: n.Postcode,
+				Number: n.text(), Postcode: n.Postcode,
 				Coordinates: domain.Coordinates{Lat: n.Latitude, Lon: n.Longitude},
 			})
 		}
@@ -181,6 +194,32 @@ func (c *Client) Districts(ctx context.Context, q usecase.AddressQuery) ([]domai
 	out := make([]domain.DistrictSuggestion, len(districts))
 	for i, d := range districts {
 		out[i] = domain.DistrictSuggestion{Name: d.Name, City: d.City}
+	}
+
+	return out, nil
+}
+
+// Reverse implements usecase.AddressDirectory.
+func (c *Client) Reverse(ctx context.Context, at domain.Coordinates, limit int) ([]domain.ReverseAddress, error) {
+	q := url.Values{
+		"lat":   {strconv.FormatFloat(at.Lat, 'f', -1, 64)},
+		"lon":   {strconv.FormatFloat(at.Lon, 'f', -1, 64)},
+		"limit": {strconv.Itoa(limit)},
+	}
+
+	var nearby []nearbyJSON
+	if err := c.get(ctx, "/api/reverse", q, &nearby); err != nil {
+		return nil, err
+	}
+
+	out := make([]domain.ReverseAddress, len(nearby))
+	for i, n := range nearby {
+		out[i] = domain.ReverseAddress{
+			Street: n.Street.Name, HouseNumber: n.HouseNumber.text(), Postcode: n.HouseNumber.Postcode,
+			District: n.Street.District, City: n.Street.City, Country: n.Street.Country,
+			Coordinates:    domain.Coordinates{Lat: n.HouseNumber.Latitude, Lon: n.HouseNumber.Longitude},
+			DistanceMeters: n.DistanceMeters,
+		}
 	}
 
 	return out, nil

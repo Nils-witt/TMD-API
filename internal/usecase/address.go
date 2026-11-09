@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,6 +40,9 @@ type AddressDirectory interface {
 	// Districts lists the districts whose name contains q.Name, in q.City
 	// when set.
 	Districts(ctx context.Context, q AddressQuery) ([]domain.DistrictSuggestion, error)
+	// Reverse lists the house numbers nearest to c, nearest first, at
+	// most limit.
+	Reverse(ctx context.Context, c domain.Coordinates, limit int) ([]domain.ReverseAddress, error)
 }
 
 const (
@@ -160,6 +164,23 @@ func (s *AddressLookupService) Districts(ctx context.Context, q AddressQuery) ([
 	})
 
 	return capped(districts, maxSuggestions), nil
+}
+
+// Reverse finds the house number nearest to c, as an array of at most one
+// address, empty if the directory holds none. How near it must be to count
+// as c's address is the caller's choice, so its distance is returned.
+// Coordinates out of range yield an error wrapping domain.ErrInvalid.
+func (s *AddressLookupService) Reverse(ctx context.Context, c domain.Coordinates) ([]domain.ReverseAddress, error) {
+	if math.IsNaN(c.Lat) || math.IsNaN(c.Lon) || c.Lat < -90 || c.Lat > 90 || c.Lon < -180 || c.Lon > 180 {
+		return nil, fmt.Errorf("%w: coordinates out of range", domain.ErrInvalid)
+	}
+
+	found, err := s.dir.Reverse(ctx, c, 1)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrAddressLookupFailed, err)
+	}
+
+	return capped(found, 1), nil
 }
 
 // byPrefix orders a before b if only a starts with prefix, ignoring case.

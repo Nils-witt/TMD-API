@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 
@@ -19,6 +20,7 @@ type AddressLookup interface {
 	HouseNumbers(ctx context.Context, q usecase.AddressQuery) ([]domain.HouseNumberSuggestion, error)
 	Cities(ctx context.Context, q usecase.AddressQuery) ([]string, error)
 	Districts(ctx context.Context, q usecase.AddressQuery) ([]domain.DistrictSuggestion, error)
+	Reverse(ctx context.Context, c domain.Coordinates) ([]domain.ReverseAddress, error)
 }
 
 // StreetSuggestionResponse is a street of GET /api/v1/address/streets.
@@ -44,6 +46,19 @@ type HouseNumberSuggestionResponse struct {
 type DistrictSuggestionResponse struct {
 	Name string `json:"name"`
 	City string `json:"city"`
+}
+
+// ReverseAddressResponse is an address of GET /api/v1/address/reverse.
+type ReverseAddressResponse struct {
+	Street         string  `json:"street"`
+	HouseNumber    string  `json:"house_number"`
+	Postcode       string  `json:"postcode"`
+	District       string  `json:"district"`
+	City           string  `json:"city"`
+	Country        string  `json:"country"`
+	Latitude       float64 `json:"latitude"`
+	Longitude      float64 `json:"longitude"`
+	DistanceMeters float64 `json:"distance_meters"`
 }
 
 // AddressHandler serves the /api/v1/address routes. Each takes the text
@@ -90,6 +105,28 @@ func (h *AddressHandler) Districts(c *gin.Context) {
 	})
 }
 
+// Reverse finds the address nearest to ?lat= and ?lon=.
+func (h *AddressHandler) Reverse(c *gin.Context) {
+	lat, errLat := strconv.ParseFloat(c.Query("lat"), 64)
+	lon, errLon := strconv.ParseFloat(c.Query("lon"), 64)
+	if errLat != nil || errLon != nil {
+		problem.Write(c, http.StatusBadRequest, "lat and lon must be numbers")
+		return
+	}
+	found, err := h.lookup.Reverse(c.Request.Context(), domain.Coordinates{Lat: lat, Lon: lon})
+	if errors.Is(err, domain.ErrInvalid) {
+		problem.Write(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	respond(c, found, err, func(a domain.ReverseAddress) ReverseAddressResponse {
+		return ReverseAddressResponse{
+			Street: a.Street, HouseNumber: a.HouseNumber, Postcode: a.Postcode,
+			District: a.District, City: a.City, Country: a.Country,
+			Latitude: a.Coordinates.Lat, Longitude: a.Coordinates.Lon, DistanceMeters: a.DistanceMeters,
+		}
+	})
+}
+
 func answer[T, R any](
 	c *gin.Context,
 	list func(context.Context, usecase.AddressQuery) ([]T, error),
@@ -98,6 +135,10 @@ func answer[T, R any](
 	found, err := list(c.Request.Context(), usecase.AddressQuery{
 		Name: c.Query("name"), Street: c.Query("street"), City: c.Query("city"), District: c.Query("district"),
 	})
+	respond(c, found, err, toResponse)
+}
+
+func respond[T, R any](c *gin.Context, found []T, err error, toResponse func(T) R) {
 	switch {
 	case errors.Is(err, usecase.ErrAddressLookupFailed):
 		// The cause, which may name the directory, stays in the log.

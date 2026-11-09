@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"testing"
@@ -23,6 +24,7 @@ const (
 type fakeAddressLookup struct {
 	err   error
 	query usecase.AddressQuery
+	at    domain.Coordinates
 }
 
 func (f *fakeAddressLookup) Streets(_ context.Context, q usecase.AddressQuery) ([]domain.StreetSuggestion, error) {
@@ -46,6 +48,17 @@ func (f *fakeAddressLookup) Cities(_ context.Context, q usecase.AddressQuery) ([
 func (f *fakeAddressLookup) Districts(_ context.Context, q usecase.AddressQuery) ([]domain.DistrictSuggestion, error) {
 	f.query = q
 	return []domain.DistrictSuggestion{{Name: addrDistrict, City: addrCity}}, f.err
+}
+
+func (f *fakeAddressLookup) Reverse(_ context.Context, c domain.Coordinates) ([]domain.ReverseAddress, error) {
+	f.at = c
+	if c.Lat > 90 {
+		return nil, fmt.Errorf("%w: coordinates out of range", domain.ErrInvalid)
+	}
+	return []domain.ReverseAddress{{
+		Street: "Hauptstraße", HouseNumber: "12a", Postcode: "53225", District: addrDistrict, City: addrCity, Country: "Germany",
+		Coordinates: domain.Coordinates{Lat: 50.8, Lon: 7.2}, DistanceMeters: 12.5,
+	}}, f.err
 }
 
 func newAddressEnv(t *testing.T, lookup *fakeAddressLookup) testEnv {
@@ -103,6 +116,33 @@ func TestAddress_Suggestions(t *testing.T) {
 				t.Errorf("query = %+v, want %+v", lookup.query, tc.wantQuery)
 			}
 		})
+	}
+}
+
+func TestAddress_Reverse(t *testing.T) {
+	t.Parallel()
+	lookup := &fakeAddressLookup{}
+	env := newAddressEnv(t, lookup)
+	token := env.provider.Token(t, env.provider.Claims())
+	rec := env.get("/api/v1/address/reverse?lat=50.7341&lon=7.0982", token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body)
+	}
+	const want = `[{"street":"Hauptstraße","house_number":"12a","postcode":"53225","district":"Beuel","city":"Bonn","country":"Germany","latitude":50.8,"longitude":7.2,"distance_meters":12.5}]`
+	if got := rec.Body.String(); got != want {
+		t.Errorf("body = %s, want %s", got, want)
+	}
+	if lookup.at != (domain.Coordinates{Lat: 50.7341, Lon: 7.0982}) {
+		t.Errorf("looked up %+v", lookup.at)
+	}
+	for _, target := range []string{
+		"/api/v1/address/reverse?lat=50.7",
+		"/api/v1/address/reverse?lat=x&lon=7",
+		"/api/v1/address/reverse?lat=91&lon=7",
+	} {
+		if rec := env.get(target, token); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s = %d, want 400", target, rec.Code)
+		}
 	}
 }
 

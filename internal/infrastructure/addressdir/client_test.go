@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nils-witt/universal-go-api/internal/domain"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/addressdir"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
@@ -82,6 +83,18 @@ func fakeDirectory(t *testing.T) *addressdir.Client {
 		_, _ = w.Write([]byte(`[{"name":"Beuel","city":"Bonn"}]`))
 	})
 
+	mux.HandleFunc("GET /api/reverse", func(w http.ResponseWriter, r *http.Request) {
+		if q := r.URL.Query(); q.Get("lat") != "50.7341" || q.Get("lon") != "7.0982" || q.Get("limit") != "1" {
+			t.Errorf("reverse query = %v", q)
+		}
+
+		_, _ = w.Write([]byte(`[{
+			"houseNumber":{"id":"x","streetId":"` + main + `","number":12,"numberAddition":"a","postcode":"53225","latitude":50.7342,"longitude":7.0983},
+			"street":{"id":"` + main + `","name":"Hauptstraße","district":"Beuel","city":"Bonn","country":"Germany","latitude":50.8,"longitude":7.2},
+			"distanceMeters":12.4
+		}]`))
+	})
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+token {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -148,6 +161,23 @@ func TestClient_CitiesAndDistricts(t *testing.T) {
 
 	if d, err := c.Districts(t.Context(), usecase.AddressQuery{City: addrCity}); err != nil || len(d) != 1 || d[0].Name != "Beuel" || d[0].City != addrCity {
 		t.Errorf("Districts() = %v, %v", d, err)
+	}
+}
+
+func TestClient_Reverse(t *testing.T) {
+	t.Parallel()
+
+	got, err := fakeDirectory(t).Reverse(t.Context(), domain.Coordinates{Lat: 50.7341, Lon: 7.0982}, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []domain.ReverseAddress{{
+		Street: "Hauptstraße", HouseNumber: "12a", Postcode: "53225", District: "Beuel", City: addrCity, Country: "Germany",
+		Coordinates: domain.Coordinates{Lat: 50.7342, Lon: 7.0983}, DistanceMeters: 12.4,
+	}}
+	if !slices.Equal(got, want) {
+		t.Errorf("Reverse() = %+v, want %+v", got, want)
 	}
 }
 

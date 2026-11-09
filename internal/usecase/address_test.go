@@ -3,6 +3,7 @@ package usecase_test
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"testing"
 
@@ -18,8 +19,10 @@ type fakeDirectory struct {
 	numbers   []domain.HouseNumberSuggestion
 	cities    []string
 	districts []domain.DistrictSuggestion
+	nearby    []domain.ReverseAddress
 	err       error
 	query     *usecase.AddressQuery
+	at        *domain.Coordinates
 }
 
 func (f *fakeDirectory) Streets(_ context.Context, q usecase.AddressQuery) ([]domain.StreetSuggestion, error) {
@@ -44,6 +47,54 @@ func (f *fakeDirectory) Districts(_ context.Context, q usecase.AddressQuery) ([]
 	f.query = &q
 
 	return slices.Clone(f.districts), f.err
+}
+
+func (f *fakeDirectory) Reverse(_ context.Context, c domain.Coordinates, limit int) ([]domain.ReverseAddress, error) {
+	f.at = &c
+
+	return slices.Clone(f.nearby[:min(len(f.nearby), limit)]), f.err
+}
+
+func TestAddressLookup_ReverseNearest(t *testing.T) {
+	t.Parallel()
+
+	dir := &fakeDirectory{nearby: []domain.ReverseAddress{{Street: "Hauptstraße", HouseNumber: "12a", DistanceMeters: 4}}}
+	svc := usecase.NewAddressLookupService(dir)
+
+	got, err := svc.Reverse(t.Context(), domain.Coordinates{Lat: 50.7, Lon: 7.1})
+	if err != nil || len(got) != 1 || got[0].HouseNumber != "12a" {
+		t.Fatalf("Reverse() = %v, %v", got, err)
+	}
+
+	if *dir.at != (domain.Coordinates{Lat: 50.7, Lon: 7.1}) {
+		t.Errorf("directory asked for %+v", *dir.at)
+	}
+
+	if got, err := usecase.NewAddressLookupService(&fakeDirectory{}).Reverse(t.Context(), domain.Coordinates{}); err != nil || got == nil || len(got) != 0 {
+		t.Errorf("Reverse() of an empty directory = %#v, %v, want []", got, err)
+	}
+}
+
+func TestAddressLookup_ReverseValidates(t *testing.T) {
+	t.Parallel()
+
+	dir := &fakeDirectory{}
+	svc := usecase.NewAddressLookupService(dir)
+
+	for _, c := range []domain.Coordinates{{Lat: 91}, {Lon: -181}, {Lat: math.NaN()}} {
+		if _, err := svc.Reverse(t.Context(), c); !errors.Is(err, domain.ErrInvalid) {
+			t.Errorf("Reverse(%+v) error = %v, want ErrInvalid", c, err)
+		}
+	}
+
+	if dir.at != nil {
+		t.Error("the directory was asked for invalid coordinates")
+	}
+
+	dir.err = errors.New("down")
+	if _, err := svc.Reverse(t.Context(), domain.Coordinates{}); !errors.Is(err, usecase.ErrAddressLookupFailed) {
+		t.Errorf("Reverse() error = %v, want ErrAddressLookupFailed", err)
+	}
 }
 
 func TestAddressLookup_StreetsPrefixFirst(t *testing.T) {

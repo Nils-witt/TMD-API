@@ -24,3 +24,17 @@ type DistrictSuggestion struct {
 	Name string
 	City string
 }
+
+// ReverseAddress is the house number of an address directory nearest to a
+// coordinate, with its street. HouseNumber holds the number with its
+// addition, e.g. "12a"; Coordinates are the house number's.
+type ReverseAddress struct {
+	Street         string
+	HouseNumber    string
+	Postcode       string
+	District       string
+	City           string
+	Country        string
+	Coordinates    Coordinates
+	DistanceMeters float64
+}

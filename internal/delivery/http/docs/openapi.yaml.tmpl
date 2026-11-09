@@ -1463,6 +1463,39 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "502": { $ref: "#/components/responses/BadGateway" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/address/reverse:
+    get:
+      tags: [address]
+      operationId: reverseAddress
+      summary: Address nearest to a coordinate
+      description: The house number of the address directory nearest to `lat`/`lon`, with its street, as an array of at most one; empty if the directory holds none. `distance_meters` tells how far away it is, so the caller decides whether it is the coordinate's address.
+      parameters:
+        - name: lat
+          in: query
+          required: true
+          schema: { type: number, format: double, minimum: -90, maximum: 90 }
+        - name: lon
+          in: query
+          required: true
+          schema: { type: number, format: double, minimum: -180, maximum: 180 }
+      responses:
+        "200":
+          description: The nearest address.
+          content:
+            application/json:
+              schema:
+                type: array
+                maxItems: 1
+                items: { $ref: "#/components/schemas/ReverseAddress" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: No address directory is configured.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "502": { $ref: "#/components/responses/BadGateway" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/map-styles:
     get:
       tags: [maps]
@@ -2390,6 +2423,19 @@ components:
       properties:
         name: { type: string }
         city: { type: string }
+    ReverseAddress:
+      type: object
+      required: [street, house_number, postcode, district, city, country, latitude, longitude, distance_meters]
+      properties:
+        street: { type: string }
+        house_number: { type: string, description: 'With its addition, e.g. "12a".' }
+        postcode: { type: string }
+        district: { type: string }
+        city: { type: string }
+        country: { type: string }
+        latitude: { type: number, format: double, description: The house number's. }
+        longitude: { type: number, format: double }
+        distance_meters: { type: number, format: double, description: Great-circle distance from the queried coordinate. }
     Health:
       type: object
       required: [status]
