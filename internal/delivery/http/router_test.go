@@ -235,7 +235,7 @@ func newEnvWithAdminGroup(t *testing.T, admin string, opts ...func(*httpdelivery
 		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Auth:            usecase.NewAuthService(v, users, memDir{}),
 		ProxyAuthHeader: proxyHeader,
-		Identity:        usecase.NewIdentityService(),
+		Identity:        usecase.NewIdentityService(admin),
 		Groups:          usecase.NewGroupService(memGroups{users: users}),
 		Users:           usecase.NewUserService(users),
 		Audit:           usecase.NewAuditService(audit),
@@ -329,6 +329,42 @@ func TestWhoAmIResponse(t *testing.T) {
 	}
 	if p.Subject != "user-123" || len(p.Groups) != 2 {
 		t.Errorf("unexpected principal %+v", p)
+	}
+}
+
+func TestWhoAmIPermissions(t *testing.T) {
+	t.Parallel()
+	permissions := func(t *testing.T, rec *httptest.ResponseRecorder) []string {
+		t.Helper()
+		var body struct {
+			Permissions []string `json:"permissions"`
+		}
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d; body %s", rec.Code, rec.Body)
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Permissions == nil {
+			t.Fatalf("permissions missing or null: %s", rec.Body)
+		}
+		return body.Permissions
+	}
+
+	env := newEnv(t)
+	// jdoe's token has the admins group.
+	admin := env.get("/api/v1/whoami", env.provider.Token(t, env.provider.Claims()))
+	if got := permissions(t, admin); !slices.Equal(got, []string{"admin"}) {
+		t.Errorf("admin permissions = %v", got)
+	}
+	// svc-backup (groups services, backup) is no admin.
+	if got := permissions(t, env.get("/api/v1/whoami", "", proxyHeader, "CN=svc-backup")); len(got) != 0 {
+		t.Errorf("non-admin permissions = %v", got)
+	}
+	// Without ADMIN_GROUP no one is an admin.
+	closed := newEnvWithAdminGroup(t, "")
+	if got := permissions(t, closed.get("/api/v1/whoami", closed.provider.Token(t, closed.provider.Claims()))); len(got) != 0 {
+		t.Errorf("permissions without admin group = %v", got)
 	}
 }
 

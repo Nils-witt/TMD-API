@@ -1446,7 +1446,7 @@ components:
         go_version: { type: string, example: go1.27.3 }
     Principal:
       type: object
-      required: [sub, groups]
+      required: [sub, groups, permissions]
       properties:
         sub: { type: string }
         username: { type: string }
@@ -1459,6 +1459,13 @@ components:
           type: string
           format: date-time
           description: Token expiry; absent for proxy-authenticated callers.
+        permissions:
+          type: array
+          description: |
+            What the caller may do. `admin` (member of the admin group) allows
+            the admin endpoints and changing the catalogs. Empty when no admin
+            group is configured.
+          items: { type: string, enum: [admin] }
     Timestamp:
       type: string
       format: date-time

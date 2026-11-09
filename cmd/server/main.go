@@ -124,7 +124,7 @@ func run() error {
 		Logger:            log,
 		Auth:              usecase.NewAuthService(verifier, users, directory),
 		ProxyAuthHeader:   cfg.ProxyAuth.Header,
-		Identity:          usecase.NewIdentityService(),
+		Identity:          usecase.NewIdentityService(cfg.Authz.AdminGroup),
 		Groups:            usecase.NewGroupService(postgres.NewGroupRepository(pool)),
 		Users:             usecase.NewUserService(users),
 		Audit:             usecase.NewAuditService(postgres.NewAuditLogRepository(pool)),
