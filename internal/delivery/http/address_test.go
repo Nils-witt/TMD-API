@@ -61,6 +61,14 @@ func (f *fakeAddressLookup) Reverse(_ context.Context, c domain.Coordinates) ([]
 	}}, f.err
 }
 
+func (f *fakeAddressLookup) GeoObjects(_ context.Context, q usecase.AddressQuery) ([]domain.GeoObjectSuggestion, error) {
+	f.query = q
+	return []domain.GeoObjectSuggestion{{
+		Name: "Hydrant 12", Group: "hydrants", Street: "Hauptstraße", HouseNumber: "12a", Postcode: "53225",
+		District: addrDistrict, City: addrCity, Country: "Germany", Coordinates: domain.Coordinates{Lat: 50.9, Lon: 7.3},
+	}}, f.err
+}
+
 func newAddressEnv(t *testing.T, lookup *fakeAddressLookup) testEnv {
 	t.Helper()
 	return newEnvWithAdminGroup(t, adminGroup, func(d *httpdelivery.Deps) {
@@ -92,6 +100,11 @@ func TestAddress_Suggestions(t *testing.T) {
 			"/api/v1/address/districts?name=be&city=Bonn",
 			usecase.AddressQuery{Name: "be", City: addrCity},
 			`[{"name":"Beuel","city":"Bonn"}]`,
+		},
+		{
+			"/api/v1/address/geo-objects?name=hyd&city=Bonn",
+			usecase.AddressQuery{Name: "hyd", City: addrCity},
+			`[{"name":"Hydrant 12","group":"hydrants","street":"Hauptstraße","house_number":"12a","postcode":"53225","district":"Beuel","city":"Bonn","country":"Germany","latitude":50.9,"longitude":7.3}]`,
 		},
 	} {
 		t.Run(tc.target, func(t *testing.T) {

@@ -33,6 +33,10 @@ const maxResponseBytes = 8 << 20
 // numbers are listed.
 const maxStreetsForNumbers = 5
 
+// maxGeoObjects bounds the geo objects whose street and house number are
+// looked up, as each distinct one costs a request.
+const maxGeoObjects = 50
+
 // Client is an address directory client.
 type Client struct {
 	base  *url.URL
@@ -110,6 +114,16 @@ type nearbyJSON struct {
 	HouseNumber    houseNumberJSON `json:"houseNumber"`
 	Street         streetJSON      `json:"street"`
 	DistanceMeters float64         `json:"distanceMeters"`
+}
+
+// geoObjectJSON is a geo object as the directory answers it.
+type geoObjectJSON struct {
+	Name          string  `json:"name"`
+	Group         string  `json:"group"`
+	StreetID      string  `json:"streetId"`
+	HouseNumberID *string `json:"houseNumberId"`
+	Latitude      float64 `json:"latitude"`
+	Longitude     float64 `json:"longitude"`
 }
 
 type districtJSON struct {
@@ -223,6 +237,69 @@ func (c *Client) Reverse(ctx context.Context, at domain.Coordinates, limit int) 
 	}
 
 	return out, nil
+}
+
+// GeoObjects implements usecase.AddressDirectory. The directory names an
+// object's street and house number by ID only, so each distinct one is
+// fetched to answer the address.
+func (c *Client) GeoObjects(ctx context.Context, q usecase.AddressQuery) ([]domain.GeoObjectSuggestion, error) {
+	var objects []geoObjectJSON
+	if err := c.get(ctx, "/api/geo-objects", params("name", q.Name), &objects); err != nil {
+		return nil, err
+	}
+
+	streets := map[string]streetJSON{}
+	numbers := map[string]*houseNumberJSON{}
+
+	var out []domain.GeoObjectSuggestion
+
+	for _, o := range objects[:min(len(objects), maxGeoObjects)] {
+		s, ok := streets[o.StreetID]
+		if !ok {
+			if err := c.get(ctx, "/api/streets/"+url.PathEscape(o.StreetID), nil, &s); err != nil {
+				return nil, err
+			}
+
+			streets[o.StreetID] = s
+		}
+
+		if !matches(s.City, q.City) || !matches(s.District, q.District) {
+			continue
+		}
+
+		g := domain.GeoObjectSuggestion{
+			Name: o.Name, Group: o.Group,
+			Street: s.Name, District: s.District, City: s.City, Country: s.Country,
+			Coordinates: domain.Coordinates{Lat: o.Latitude, Lon: o.Longitude},
+		}
+
+		if o.HouseNumberID != nil {
+			n, ok := numbers[*o.HouseNumberID]
+			if !ok {
+				// The object is still worth suggesting with its street only.
+				var found houseNumberJSON
+				if err := c.get(ctx, "/api/house-numbers/"+url.PathEscape(*o.HouseNumberID), nil, &found); err == nil {
+					n = &found
+				}
+
+				numbers[*o.HouseNumberID] = n
+			}
+
+			if n != nil {
+				g.HouseNumber, g.Postcode = n.text(), n.Postcode
+			}
+		}
+
+		out = append(out, g)
+	}
+
+	return out, nil
+}
+
+// matches reports whether have is want, ignoring case; an empty want
+// matches anything.
+func matches(have, want string) bool {
+	return want == "" || strings.EqualFold(have, want)
 }
 
 // streets lists the streets whose name contains name, in q's city and

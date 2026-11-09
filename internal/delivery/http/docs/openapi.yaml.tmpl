@@ -1496,6 +1496,41 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "502": { $ref: "#/components/responses/BadGateway" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/address/geo-objects:
+    get:
+      tags: [address]
+      operationId: listAddressGeoObjects
+      summary: Suggested geo objects
+      description: Named objects of the address directory (hydrants, buildings, …) whose name contains `name`, on streets in `city` and `district` when set, those starting with it first; at most 25, none for fewer than two characters. Each comes with its street's address and, if it has one, its house number.
+      parameters:
+        - name: name
+          in: query
+          description: Text typed into the object field.
+          schema: { type: string }
+        - name: city
+          in: query
+          description: City filled in already.
+          schema: { type: string }
+        - name: district
+          in: query
+          description: District filled in already.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The suggestions.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/GeoObjectSuggestion" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404":
+          description: No address directory is configured.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "502": { $ref: "#/components/responses/BadGateway" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/map-styles:
     get:
       tags: [maps]
@@ -2423,6 +2458,20 @@ components:
       properties:
         name: { type: string }
         city: { type: string }
+    GeoObjectSuggestion:
+      type: object
+      required: [name, group, street, house_number, postcode, district, city, country, latitude, longitude]
+      properties:
+        name: { type: string }
+        group: { type: string }
+        street: { type: string }
+        house_number: { type: string, description: 'With its addition, e.g. "12a"; empty if the object has none.' }
+        postcode: { type: string, description: "The house number's; empty without one." }
+        district: { type: string }
+        city: { type: string }
+        country: { type: string }
+        latitude: { type: number, format: double, description: "The object's own position." }
+        longitude: { type: number, format: double }
     ReverseAddress:
       type: object
       required: [street, house_number, postcode, district, city, country, latitude, longitude, distance_meters]

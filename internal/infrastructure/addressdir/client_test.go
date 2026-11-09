@@ -95,6 +95,36 @@ func fakeDirectory(t *testing.T) *addressdir.Client {
 		}]`))
 	})
 
+	mux.HandleFunc("GET /api/geo-objects", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("name") != "hyd" {
+			t.Errorf("geo objects query = %v", r.URL.Query())
+		}
+
+		_, _ = w.Write([]byte(`[
+			{"id":"g1","name":"Hydrant 12","group":"hydrants","streetId":"` + main + `","houseNumberId":"x","latitude":50.9,"longitude":7.3},
+			{"id":"g2","name":"Hydrant Alt","group":"hydrants","streetId":"` + old + `","houseNumberId":null,"latitude":50.6,"longitude":7.0},
+			{"id":"g3","name":"Hydrant Gone","group":"hydrants","streetId":"` + main + `","houseNumberId":"gone","latitude":50.5,"longitude":7.4}
+		]`))
+	})
+	mux.HandleFunc("GET /api/streets/{id}", func(w http.ResponseWriter, r *http.Request) {
+		name, district := "Hauptstraße", "Beuel"
+		if r.PathValue("id") == old {
+			name, district = "Alte Hauptstraße", "Mitte"
+		}
+
+		_, _ = w.Write([]byte(`{"id":"` + r.PathValue("id") + `","name":"` + name + `","district":"` + district + `","city":"Bonn","country":"Germany","latitude":50.8,"longitude":7.2}`))
+	})
+	mux.HandleFunc("GET /api/house-numbers/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if r.PathValue("id") != "x" {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"not found"}`))
+
+			return
+		}
+
+		_, _ = w.Write([]byte(`{"id":"x","streetId":"` + main + `","number":12,"numberAddition":"a","postcode":"53225","latitude":50.81,"longitude":7.21}`))
+	})
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+token {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -178,6 +208,40 @@ func TestClient_Reverse(t *testing.T) {
 	}}
 	if !slices.Equal(got, want) {
 		t.Errorf("Reverse() = %+v, want %+v", got, want)
+	}
+}
+
+func TestClient_GeoObjectsWithAddress(t *testing.T) {
+	t.Parallel()
+
+	c := fakeDirectory(t)
+
+	got, err := c.GeoObjects(t.Context(), usecase.AddressQuery{Name: "hyd"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []domain.GeoObjectSuggestion{
+		{
+			Name: "Hydrant 12", Group: "hydrants", Street: "Hauptstraße", HouseNumber: "12a", Postcode: "53225",
+			District: "Beuel", City: addrCity, Country: "Germany", Coordinates: domain.Coordinates{Lat: 50.9, Lon: 7.3},
+		},
+		{
+			Name: "Hydrant Alt", Group: "hydrants", Street: "Alte Hauptstraße",
+			District: "Mitte", City: addrCity, Country: "Germany", Coordinates: domain.Coordinates{Lat: 50.6, Lon: 7.0},
+		},
+		{
+			Name: "Hydrant Gone", Group: "hydrants", Street: "Hauptstraße",
+			District: "Beuel", City: addrCity, Country: "Germany", Coordinates: domain.Coordinates{Lat: 50.5, Lon: 7.4},
+		},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("GeoObjects() = %+v, want %+v", got, want)
+	}
+
+	inBeuel, err := c.GeoObjects(t.Context(), usecase.AddressQuery{Name: "hyd", City: "bonn", District: "beuel"})
+	if err != nil || len(inBeuel) != 2 || inBeuel[0].Name != "Hydrant 12" || inBeuel[1].Name != "Hydrant Gone" {
+		t.Errorf("GeoObjects() in Beuel = %+v, %v", inBeuel, err)
 	}
 }
 

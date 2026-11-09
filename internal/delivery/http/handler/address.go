@@ -21,6 +21,7 @@ type AddressLookup interface {
 	Cities(ctx context.Context, q usecase.AddressQuery) ([]string, error)
 	Districts(ctx context.Context, q usecase.AddressQuery) ([]domain.DistrictSuggestion, error)
 	Reverse(ctx context.Context, c domain.Coordinates) ([]domain.ReverseAddress, error)
+	GeoObjects(ctx context.Context, q usecase.AddressQuery) ([]domain.GeoObjectSuggestion, error)
 }
 
 // StreetSuggestionResponse is a street of GET /api/v1/address/streets.
@@ -59,6 +60,22 @@ type ReverseAddressResponse struct {
 	Latitude       float64 `json:"latitude"`
 	Longitude      float64 `json:"longitude"`
 	DistanceMeters float64 `json:"distance_meters"`
+}
+
+// GeoObjectSuggestionResponse is a geo object of GET
+// /api/v1/address/geo-objects, with its address; latitude and longitude are
+// the object's own position.
+type GeoObjectSuggestionResponse struct {
+	Name        string  `json:"name"`
+	Group       string  `json:"group"`
+	Street      string  `json:"street"`
+	HouseNumber string  `json:"house_number"` // with its addition, e.g. "12a"; may be empty
+	Postcode    string  `json:"postcode"`
+	District    string  `json:"district"`
+	City        string  `json:"city"`
+	Country     string  `json:"country"`
+	Latitude    float64 `json:"latitude"`
+	Longitude   float64 `json:"longitude"`
 }
 
 // AddressHandler serves the /api/v1/address routes. Each takes the text
@@ -102,6 +119,18 @@ func (h *AddressHandler) Cities(c *gin.Context) {
 func (h *AddressHandler) Districts(c *gin.Context) {
 	answer(c, h.lookup.Districts, func(d domain.DistrictSuggestion) DistrictSuggestionResponse {
 		return DistrictSuggestionResponse{Name: d.Name, City: d.City}
+	})
+}
+
+// GeoObjects suggests named objects (hydrants, buildings, …) with their
+// address.
+func (h *AddressHandler) GeoObjects(c *gin.Context) {
+	answer(c, h.lookup.GeoObjects, func(g domain.GeoObjectSuggestion) GeoObjectSuggestionResponse {
+		return GeoObjectSuggestionResponse{
+			Name: g.Name, Group: g.Group, Street: g.Street, HouseNumber: g.HouseNumber, Postcode: g.Postcode,
+			District: g.District, City: g.City, Country: g.Country,
+			Latitude: g.Coordinates.Lat, Longitude: g.Coordinates.Lon,
+		}
 	})
 }
 

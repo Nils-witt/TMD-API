@@ -38,3 +38,19 @@ type ReverseAddress struct {
 	Coordinates    Coordinates
 	DistanceMeters float64
 }
+
+// GeoObjectSuggestion is a named object of an address directory (a hydrant,
+// a building, a meeting point), with the address of its street and house
+// number. HouseNumber and Postcode are empty for an object on a street
+// without a number; Coordinates are the object's own position.
+type GeoObjectSuggestion struct {
+	Name        string
+	Group       string
+	Street      string
+	HouseNumber string
+	Postcode    string
+	District    string
+	City        string
+	Country     string
+	Coordinates Coordinates
+}

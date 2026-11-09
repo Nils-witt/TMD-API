@@ -43,6 +43,9 @@ type AddressDirectory interface {
 	// Reverse lists the house numbers nearest to c, nearest first, at
 	// most limit.
 	Reverse(ctx context.Context, c domain.Coordinates, limit int) ([]domain.ReverseAddress, error)
+	// GeoObjects lists the geo objects whose name contains q.Name, on
+	// streets in q.City and q.District when set.
+	GeoObjects(ctx context.Context, q AddressQuery) ([]domain.GeoObjectSuggestion, error)
 }
 
 const (
@@ -164,6 +167,30 @@ func (s *AddressLookupService) Districts(ctx context.Context, q AddressQuery) ([
 	})
 
 	return capped(districts, maxSuggestions), nil
+}
+
+// GeoObjects suggests geo objects for q, those whose name starts with
+// q.Name first; none while q.Name is shorter than two characters.
+func (s *AddressLookupService) GeoObjects(ctx context.Context, q AddressQuery) ([]domain.GeoObjectSuggestion, error) {
+	q = q.trimmed()
+	if len([]rune(q.Name)) < minStreetQuery {
+		return []domain.GeoObjectSuggestion{}, nil
+	}
+
+	objects, err := s.dir.GeoObjects(ctx, q)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrAddressLookupFailed, err)
+	}
+
+	slices.SortStableFunc(objects, func(a, b domain.GeoObjectSuggestion) int {
+		return cmp.Or(
+			byPrefix(a.Name, b.Name, q.Name),
+			cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)),
+			cmp.Compare(strings.ToLower(a.City), strings.ToLower(b.City)),
+		)
+	})
+
+	return capped(objects, maxSuggestions), nil
 }
 
 // Reverse finds the house number nearest to c, as an array of at most one

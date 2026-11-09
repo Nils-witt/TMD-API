@@ -238,6 +238,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 		v1.GET("/address/cities", addressH.Cities)
 		v1.GET("/address/districts", addressH.Districts)
 		v1.GET("/address/reverse", addressH.Reverse)
+		v1.GET("/address/geo-objects", addressH.GeoObjects)
 	}
 
 	authH := handler.NewAuthHandler(d.AuthConfig)

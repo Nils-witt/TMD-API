@@ -20,6 +20,7 @@ type fakeDirectory struct {
 	cities    []string
 	districts []domain.DistrictSuggestion
 	nearby    []domain.ReverseAddress
+	objects   []domain.GeoObjectSuggestion
 	err       error
 	query     *usecase.AddressQuery
 	at        *domain.Coordinates
@@ -53,6 +54,36 @@ func (f *fakeDirectory) Reverse(_ context.Context, c domain.Coordinates, limit i
 	f.at = &c
 
 	return slices.Clone(f.nearby[:min(len(f.nearby), limit)]), f.err
+}
+
+func (f *fakeDirectory) GeoObjects(_ context.Context, q usecase.AddressQuery) ([]domain.GeoObjectSuggestion, error) {
+	f.query = &q
+
+	return slices.Clone(f.objects), f.err
+}
+
+func TestAddressLookup_GeoObjectsPrefixFirst(t *testing.T) {
+	t.Parallel()
+
+	dir := &fakeDirectory{objects: []domain.GeoObjectSuggestion{
+		{Name: "Unterflurhydrant 3"},
+		{Name: "Hydrant 12"},
+	}}
+	svc := usecase.NewAddressLookupService(dir)
+
+	got, err := svc.GeoObjects(t.Context(), usecase.AddressQuery{Name: " hyd "})
+	if err != nil || len(got) != 2 || got[0].Name != "Hydrant 12" {
+		t.Fatalf("GeoObjects() = %v, %v", got, err)
+	}
+
+	if dir.query.Name != "hyd" {
+		t.Errorf("directory query = %+v, want trimmed", dir.query)
+	}
+
+	dir.query = nil
+	if got, err := svc.GeoObjects(t.Context(), usecase.AddressQuery{Name: "h"}); err != nil || got == nil || len(got) != 0 || dir.query != nil {
+		t.Errorf("GeoObjects(%q) = %v, %v; directory asked: %v", "h", got, err, dir.query != nil)
+	}
 }
 
 func TestAddressLookup_ReverseNearest(t *testing.T) {
