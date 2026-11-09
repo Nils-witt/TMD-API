@@ -145,7 +145,7 @@ Values come from environment variables. A `.env` file in the working directory i
 | `ADDRESS_TOKEN` | — | Bearer token (`asv_…` API token) for `ADDRESS_URL`; required with it, never sent to the browser |
 | `TILESERVER_URL` | — | Tile server ([tileserve-go](https://github.com/Nils-witt/Tileserve-GO)) whose maps `GET /api/v1/overlays` offers as map overlays, proxying its tiles (`https://…`; `http://` for loopback only). Unset: the overlay list is empty |
 | `TILESERVER_TOKEN` | — | API token for `TILESERVER_URL`; required with it, never sent to the browser |
-| `GOTENBERG_URL` | — | [Gotenberg](https://gotenberg.dev) server (`http(s)://host[:port]`) that converts mission exports to PDF. Unset: printing and making reports answer 503 |
+| `GOTENBERG_URL` | — | [Gotenberg](https://gotenberg.dev) 8 or 9 server (`http(s)://host[:port]`) that converts mission exports to PDF. Unset: printing and making reports answer 503 |
 | `REPORT_TIME_ZONE` | `Europe/Berlin` | IANA time zone the times of printed missions and reports are shown in |
 
 ## Development

@@ -1,4 +1,4 @@
-// Package gotenberg is the outbound adapter to a Gotenberg server, whose
+// Package gotenberg is the outbound adapter to a Gotenberg 8 or 9 server, whose
 // Chromium converts mission export pages to PDF documents.
 package gotenberg
 
