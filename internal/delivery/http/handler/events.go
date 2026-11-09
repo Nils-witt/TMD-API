@@ -1,0 +1,269 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/gin-gonic/gin"
+
+	"github.com/nils-witt/universal-go-api/internal/delivery/http/middleware"
+	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/usecase"
+)
+
+const (
+	// eventsAuthTimeout is how long a client may take to send its token.
+	eventsAuthTimeout  = 10 * time.Second
+	eventsWriteTimeout = 10 * time.Second
+	// eventsPingInterval keeps proxies from closing an idle connection and
+	// detects clients that went away.
+	eventsPingInterval = 30 * time.Second
+	// eventsReadLimit fits an access token with many group claims.
+	eventsReadLimit = 64 << 10
+)
+
+// Close codes in the private range (4000-4999), so the SPA tells them apart.
+const (
+	// statusUnauthenticated: no valid token arrived in time or the token
+	// expired. The client connects again with a fresh one.
+	statusUnauthenticated websocket.StatusCode = 4401
+)
+
+// event is a message the server sends.
+type event struct {
+	Type string `json:"type"`
+	// Types are the entity types (table names) changed, for "changed".
+	Types []string `json:"types,omitempty"`
+}
+
+// clientMessage is a message the client sends.
+type clientMessage struct {
+	Type  string `json:"type"`
+	Token string `json:"token"`
+}
+
+// EventsHandler serves GET /api/v1/events.
+type EventsHandler struct {
+	auth        middleware.Authenticator
+	proxyHeader string
+	feed        *usecase.ChangeFeed
+	origins     []string
+	shutdown    context.Context //nolint:containedctx // ends open streams on shutdown
+	log         *slog.Logger
+}
+
+// NewEventsHandler creates an EventsHandler. origins are the browser origins
+// allowed to connect besides the API's own; streams end when shutdown is done.
+func NewEventsHandler(
+	shutdown context.Context, auth middleware.Authenticator, proxyHeader string,
+	feed *usecase.ChangeFeed, origins []string, log *slog.Logger,
+) *EventsHandler {
+	return &EventsHandler{auth: auth, proxyHeader: proxyHeader, feed: feed, origins: origins, shutdown: shutdown, log: log}
+}
+
+// Serve upgrades to a WebSocket on which the server announces the entity
+// types that changed. Browsers cannot set the Authorization header on a
+// WebSocket, so a bearer client sends {"type":"auth","token":"..."} first,
+// and again after each token renewal; a client authenticated by the reverse
+// proxy's client certificate header needs none. The server answers
+// {"type":"ready"} once authenticated, then {"type":"changed","types":[...]}
+// or {"type":"resync"} (changes may have been missed: reload everything).
+func (h *EventsHandler) Serve(c *gin.Context) {
+	var principal *domain.Principal
+	if h.proxyHeader != "" {
+		if subject := c.GetHeader(h.proxyHeader); subject != "" {
+			p, err := middleware.ProxyPrincipal(c.Request.Context(), h.auth, subject)
+			if err != nil {
+				middleware.WriteProxyError(c, err)
+				return
+			}
+			principal = &p
+		}
+	}
+
+	// Before the upgrade, so nothing changed after the client connected is
+	// missed.
+	sub := h.feed.Subscribe()
+	defer sub.Close()
+
+	// The server's read and write timeouts would end the hijacked connection.
+	rc := http.NewResponseController(c.Writer)
+	_ = rc.SetReadDeadline(time.Time{})
+	_ = rc.SetWriteDeadline(time.Time{})
+
+	conn, err := websocket.Accept(c.Writer, c.Request, &websocket.AcceptOptions{OriginPatterns: h.origins})
+	if err != nil {
+		return // Accept has answered the request
+	}
+	defer func() { _ = conn.CloseNow() }()
+	conn.SetReadLimit(eventsReadLimit)
+
+	ctx, cancel := context.WithCancel(c.Request.Context())
+	defer cancel()
+	stop := context.AfterFunc(h.shutdown, cancel)
+	defer stop()
+
+	s := &eventStream{h: h, conn: conn, sub: sub, principal: principal, auths: make(chan authResult)}
+	go s.read(ctx, cancel)
+	err = s.run(ctx)
+
+	var closeErr closeError
+	switch {
+	case h.shutdown.Err() != nil:
+		_ = conn.Close(websocket.StatusGoingAway, "server shutting down")
+	case errors.As(err, &closeErr):
+		_ = conn.Close(closeErr.code, closeErr.reason)
+	case ctx.Err() != nil, websocket.CloseStatus(err) != -1:
+		// The client went away.
+	default:
+		h.log.WarnContext(ctx, "event stream", "error", err)
+		_ = conn.Close(websocket.StatusInternalError, "")
+	}
+}
+
+type authResult struct {
+	principal domain.Principal
+	err       error
+}
+
+// closeError ends a stream with a close frame.
+type closeError struct {
+	code   websocket.StatusCode
+	reason string
+}
+
+func (e closeError) Error() string { return e.reason }
+
+// eventStream writes events to one client.
+type eventStream struct {
+	h    *EventsHandler
+	conn *websocket.Conn
+	sub  *usecase.ChangeSubscription
+	// principal is nil until the client authenticated.
+	principal *domain.Principal
+	// ready: the client was told it is authenticated.
+	ready bool
+	auths chan authResult
+}
+
+// read handles the client's messages until the connection fails, then
+// cancels ctx. It must run for the pings to be answered.
+func (s *eventStream) read(ctx context.Context, cancel context.CancelFunc) {
+	defer cancel()
+	for {
+		typ, data, err := s.conn.Read(ctx)
+		if err != nil {
+			return
+		}
+		var msg clientMessage
+		if typ != websocket.MessageText || json.Unmarshal(data, &msg) != nil || msg.Type != "auth" {
+			continue // unknown messages are ignored, for compatibility
+		}
+		p, err := s.h.auth.AuthenticateBearer(ctx, msg.Token)
+		select {
+		case s.auths <- authResult{principal: p, err: err}:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+// run sends events until ctx is done, a write fails or the client must be
+// disconnected (closeError).
+func (s *eventStream) run(ctx context.Context) error {
+	ping := time.NewTicker(eventsPingInterval)
+	defer ping.Stop()
+
+	// expiry fires when the client must authenticate (again): soon after
+	// connecting, then when its token expires.
+	expiry := time.NewTimer(eventsAuthTimeout)
+	defer expiry.Stop()
+	if s.principal != nil {
+		if err := s.authenticated(ctx, *s.principal, expiry); err != nil {
+			return err
+		}
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("event stream: %w", ctx.Err())
+		case <-expiry.C:
+			return closeError{code: statusUnauthenticated, reason: "authentication required"}
+		case r := <-s.auths:
+			if r.err != nil {
+				if errors.Is(r.err, domain.ErrUnauthenticated) {
+					return closeError{code: statusUnauthenticated, reason: "invalid or expired access token"}
+				}
+				return closeError{code: websocket.StatusTryAgainLater, reason: "identity backend unavailable"}
+			}
+			if err := s.authenticated(ctx, r.principal, expiry); err != nil {
+				return err
+			}
+		case <-s.sub.Ready():
+			if !s.ready {
+				continue // pending until the client authenticated
+			}
+			if err := s.sendChanges(ctx); err != nil {
+				return err
+			}
+		case <-ping.C:
+			pctx, cancel := context.WithTimeout(ctx, eventsWriteTimeout)
+			err := s.conn.Ping(pctx)
+			cancel()
+			if err != nil {
+				return fmt.Errorf("ping: %w", err)
+			}
+		}
+	}
+}
+
+// authenticated accepts p as the client's identity until its token expires.
+// The first time it tells the client it is ready and sends what changed
+// while it authenticated.
+func (s *eventStream) authenticated(ctx context.Context, p domain.Principal, expiry *time.Timer) error {
+	s.principal = &p
+	if p.ExpiresAt.IsZero() {
+		expiry.Stop()
+	} else {
+		expiry.Reset(time.Until(p.ExpiresAt))
+	}
+	if s.ready {
+		return nil
+	}
+	s.ready = true
+	if err := s.send(ctx, event{Type: "ready"}); err != nil {
+		return err
+	}
+	return s.sendChanges(ctx)
+}
+
+func (s *eventStream) sendChanges(ctx context.Context) error {
+	types, resync := s.sub.Take()
+	switch {
+	case resync:
+		return s.send(ctx, event{Type: "resync"})
+	case len(types) > 0:
+		return s.send(ctx, event{Type: "changed", Types: types})
+	}
+	return nil
+}
+
+func (s *eventStream) send(ctx context.Context, e event) error {
+	data, err := json.Marshal(e)
+	if err != nil {
+		return fmt.Errorf("encoding %s event: %w", e.Type, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, eventsWriteTimeout)
+	defer cancel()
+	if err := s.conn.Write(ctx, websocket.MessageText, data); err != nil {
+		return fmt.Errorf("sending %s event: %w", e.Type, err)
+	}
+	return nil
+}

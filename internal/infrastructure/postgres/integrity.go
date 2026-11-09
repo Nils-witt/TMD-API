@@ -41,6 +41,7 @@ var (
 		"entity_meta":      {Result: "trigger", Hash: "d6dd4d4f42c3e847c9efac55f45813716cd7edc43a87734683831c62808872bf"},
 		"audit_row_change": {Result: "trigger", Hash: "6cec1c8b09d6e95e447d5710b2d720755600c38ac30b85f6a480d05f54b65ede"},
 		"log_immutable":    {Result: "trigger", Hash: "d0fea1da10e188c1b0ff516cfbaeb1df6142b0444e57e3cd91909db416fb3236"},
+		"audit_notify":     {Result: "trigger", Hash: "4dcfd85a6cc4c737fb1be0d182cb1ad9879de18cc2837bd469de77cea605742e"},
 	}
 
 	// extraTriggers are required in addition to the per-entity triggers.
@@ -48,6 +49,7 @@ var (
 		{Name: "user_groups_audit", Table: "user_groups", Function: "audit_row_change", Type: afterAllRow, Args: []string{"user_id"}},
 		{Name: "log_entries_immutable", Table: "log_entries", Function: "log_immutable", Type: beforeUpdateRow},
 		{Name: "log_files_immutable", Table: "log_files", Function: "log_immutable", Type: beforeUpdateRow},
+		{Name: "audit_log_notify", Table: "audit_log", Function: "audit_notify", Type: afterInsertRow},
 	}
 )
 
@@ -62,6 +64,7 @@ const (
 	beforeInsertUpdateRow = tgRow | tgBefore | tgInsert | tgUpdate
 	afterAllRow           = tgRow | tgInsert | tgDelete | tgUpdate
 	beforeUpdateRow       = tgRow | tgBefore | tgUpdate
+	afterInsertRow        = tgRow | tgInsert
 )
 
 type function struct {

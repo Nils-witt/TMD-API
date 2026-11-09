@@ -2,6 +2,7 @@
 package http
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -63,6 +64,11 @@ type Deps struct {
 	AllowedOrigins []string
 	// Build is reported by GET /api/version.
 	Build buildinfo.Info
+	// Changes announces the entity types changed on GET /api/v1/events.
+	Changes *usecase.ChangeFeed
+	// Shutdown is done when the server shuts down, ending the event streams,
+	// which http.Server.Shutdown does not wait for.
+	Shutdown context.Context //nolint:containedctx // lifetime of the event streams
 	// Address suggests addresses from an address directory. Nil leaves
 	// /api/v1/address/* unregistered, so they answer 404 and the SPA offers
 	// no suggestions.
@@ -96,6 +102,15 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	api := r.Group("/api")
 	api.GET("/health", handler.Health)
 	api.GET("/version", handler.NewVersion(d.Build))
+	if d.Changes == nil {
+		d.Changes = usecase.NewChangeFeed() // announces nothing
+	}
+	if d.Shutdown == nil {
+		d.Shutdown = context.Background()
+	}
+	// The event stream authenticates itself: browsers cannot send the
+	// Authorization header on a WebSocket.
+	api.GET("/v1/events", handler.NewEventsHandler(d.Shutdown, d.Auth, d.ProxyAuthHeader, d.Changes, d.AllowedOrigins, d.Logger).Serve)
 	v1 := api.Group("/v1", authn)
 	v1.GET("/whoami", handler.NewWhoAmIHandler(d.Identity).Get)
 

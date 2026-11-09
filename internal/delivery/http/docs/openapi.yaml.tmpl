@@ -104,6 +104,29 @@ paths:
               schema: { $ref: "#/components/schemas/Principal" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/events:
+    get:
+      tags: [api]
+      operationId: streamEvents
+      summary: Change notifications (WebSocket)
+      description: |
+        Upgrades to a WebSocket on which the server announces which entity types (table names such as `missions`, `log_entries`, `tasks`) changed, so clients reload what they show. Only the types are sent, never the entities, so a client learns nothing a read would not tell it.
+
+        Browsers cannot set the Authorization header on a WebSocket: a bearer client sends `{"type":"auth","token":"<access token>"}` as its first message within 10 seconds, and again after each token renewal. A client authenticated by the reverse proxy's client certificate header sends nothing. Origins are checked against `CORS_ALLOWED_ORIGINS`.
+
+        Server messages (JSON text frames):
+        - `{"type":"ready"}` once authenticated.
+        - `{"type":"changed","types":["missions","tasks"]}`: entities of these types changed. Changes are coalesced while the client reads slowly.
+        - `{"type":"resync"}`: changes may have been missed (the API lost its database connection); reload everything.
+
+        Close codes: 4401 when no valid token arrived in time, the token was rejected or it expired without renewal (connect again with a fresh token); 1013 when the identity backend is unavailable; 1001 when the server shuts down.
+      responses:
+        "101":
+          description: Switched to the WebSocket protocol.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: The Origin is not allowed.
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/users:
     get:
       tags: [directory]

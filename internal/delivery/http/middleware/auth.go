@@ -4,6 +4,7 @@ package middleware
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -16,6 +17,8 @@ import (
 )
 
 const principalKey = "auth.principal"
+
+var errInvalidSubject = errors.New("invalid client certificate subject")
 
 // Authenticator authenticates callers. Implementations must return an error
 // wrapping domain.ErrUnauthenticated when the caller is not allowed in; any
@@ -67,25 +70,42 @@ func Authenticate(a Authenticator, proxyHeader string) gin.HandlerFunc {
 }
 
 func authenticateProxy(c *gin.Context, a Authenticator, subjectDN string) {
-	ctx := c.Request.Context()
-	cn, err := dn.FirstCN(subjectDN)
+	p, err := ProxyPrincipal(c.Request.Context(), a, subjectDN)
 	if err != nil {
-		slog.DebugContext(ctx, "invalid client certificate subject", "error", err)
-		problem.Write(c, http.StatusUnauthorized, "invalid client certificate subject")
-		return
-	}
-	p, err := a.AuthenticateUsername(ctx, cn)
-	if err != nil {
-		if !errors.Is(err, domain.ErrUnauthenticated) {
-			backendFailure(c, err)
-			return
-		}
-		slog.DebugContext(ctx, "client certificate user rejected", "cn", cn, "error", err)
-		problem.Write(c, http.StatusUnauthorized, "unknown client certificate user")
+		WriteProxyError(c, err)
 		return
 	}
 	setPrincipal(c, p)
 	c.Next()
+}
+
+// ProxyPrincipal authenticates the user named by the first CN of subjectDN,
+// the client certificate subject forwarded by the reverse proxy. Errors wrap
+// domain.ErrUnauthenticated unless the identity backend failed.
+func ProxyPrincipal(ctx context.Context, a Authenticator, subjectDN string) (domain.Principal, error) {
+	cn, err := dn.FirstCN(subjectDN)
+	if err != nil {
+		return domain.Principal{}, fmt.Errorf("%w: %w: %w", domain.ErrUnauthenticated, errInvalidSubject, err)
+	}
+	p, err := a.AuthenticateUsername(ctx, cn)
+	if err != nil && errors.Is(err, domain.ErrUnauthenticated) {
+		return domain.Principal{}, fmt.Errorf("%w: unknown client certificate user %q: %w", domain.ErrUnauthenticated, cn, err)
+	}
+	return p, err
+}
+
+// WriteProxyError answers a request whose ProxyPrincipal failed.
+func WriteProxyError(c *gin.Context, err error) {
+	if !errors.Is(err, domain.ErrUnauthenticated) {
+		backendFailure(c, err)
+		return
+	}
+	slog.DebugContext(c.Request.Context(), "client certificate rejected", "error", err)
+	detail := "unknown client certificate user"
+	if errors.Is(err, errInvalidSubject) {
+		detail = "invalid client certificate subject"
+	}
+	problem.Write(c, http.StatusUnauthorized, detail)
 }
 
 // setPrincipal stores p for PrincipalFrom and makes its username the actor of

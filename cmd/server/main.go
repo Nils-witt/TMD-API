@@ -80,6 +80,8 @@ func run() error {
 		return err
 	}
 	users := postgres.NewUserRepository(pool)
+	changes := usecase.NewChangeFeed()
+	go postgres.ListenChanges(ctx, pool, changes, log)
 
 	blobs, err := blobfs.New(cfg.Blobs.Dir)
 	if err != nil {
@@ -211,6 +213,8 @@ func run() error {
 		AllowedOrigins: cfg.CORS.AllowedOrigins,
 		Build:          build,
 		Address:        address,
+		Changes:        changes,
+		Shutdown:       ctx,
 	})
 	if err != nil {
 		return fmt.Errorf("building router: %w", err)
