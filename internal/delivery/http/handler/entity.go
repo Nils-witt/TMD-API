@@ -40,6 +40,7 @@ func writeError(c *gin.Context, err error) {
 		{domain.ErrMissionClosed, http.StatusConflict},
 		{domain.ErrConflict, http.StatusConflict},
 		{domain.ErrNoActor, http.StatusForbidden},
+		{domain.ErrForbidden, http.StatusForbidden},
 	} {
 		if errors.Is(err, m.target) {
 			problem.Write(c, m.status, detailOf(err, m.target))

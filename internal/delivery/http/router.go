@@ -38,6 +38,8 @@ type Deps struct {
 	FileTypes         *usecase.CatalogService
 	// MapStyles manages the basemaps of the SPA's map widgets.
 	MapStyles *usecase.MapStyleService
+	// Layouts manages the SPA's dashboard layouts and per-user preferences.
+	Layouts *usecase.LayoutService
 	// Overlays proxies the maps of a tile server. Nil answers an empty,
 	// disabled overlay list.
 	Overlays handler.Overlays
@@ -161,6 +163,19 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	admin.PUT("/map-styles/:id", stylesH.Replace)
 	admin.PATCH("/map-styles/:id", stylesH.Patch)
 	admin.DELETE("/map-styles/:id", stylesH.Delete)
+
+	// Layouts: global ones readable by every caller and changeable by the
+	// admin group (checked by the use case), user ones by their owner only.
+	layoutsH := handler.NewLayoutsHandler(d.Layouts, d.Identity)
+	v1.GET("/layouts", layoutsH.List)
+	v1.POST("/layouts", layoutsH.Create)
+	v1.GET("/layouts/:id", layoutsH.Get)
+	v1.PUT("/layouts/:id", layoutsH.Replace)
+	v1.PATCH("/layouts/:id", layoutsH.Patch)
+	v1.DELETE("/layouts/:id", layoutsH.Delete)
+	v1.GET("/me/preferences", layoutsH.Preferences)
+	v1.PUT("/me/preferences", layoutsH.ReplacePreferences)
+	v1.PATCH("/me/preferences", layoutsH.PatchPreferences)
 
 	overlaysH := handler.NewOverlaysHandler(d.Overlays)
 	v1.GET("/overlays", overlaysH.List)

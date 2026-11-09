@@ -54,6 +54,11 @@ tags:
       Map styles (MapLibre basemaps) for the SPA's map widgets, and overlays
       proxied from the tile server configured by TILESERVER_URL. Map style
       changes require the admin group.
+  - name: layouts
+    description: |
+      The SPA's dashboard layouts and each caller's default layout. Global
+      layouts are seen by everyone and changed by the admin group; user
+      layouts exist only for their owner.
   - name: auth
 paths:
   /api/health:
@@ -1559,6 +1564,194 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/layouts:
+    get:
+      tags: [layouts]
+      operationId: listLayouts
+      summary: List dashboard layouts
+      description: The global layouts and the caller's own user layouts, newest first. Other users' layouts are not listed.
+      parameters:
+        - { $ref: "#/components/parameters/Before" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: A page of layouts.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LayoutList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [layouts]
+      operationId: createLayout
+      summary: Create a dashboard layout
+      description: A user layout (the default scope) is owned by the caller; a global one requires the admin group.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LayoutInput" }
+      responses:
+        "201":
+          description: The new layout.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Layout" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/layouts/{id}:
+    get:
+      tags: [layouts]
+      operationId: getLayout
+      summary: Get a dashboard layout
+      description: Another user's layout is not found.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The layout.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Layout" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      tags: [layouts]
+      operationId: replaceLayout
+      summary: Replace a dashboard layout
+      description: A global layout requires the admin group. `scope` is optional; changing it requires the admin group (a layout made global loses its owner, one made `user` becomes the caller's). `owner` may be echoed but is ignored.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LayoutReplace" }
+      responses:
+        "200":
+          description: The updated layout.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Layout" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [layouts]
+      operationId: patchLayout
+      summary: Update a dashboard layout (JSON merge patch)
+      description: A global layout requires the admin group, and so does changing `scope` (a layout made global loses its owner and becomes usable by everyone; one made `user` becomes the caller's).
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/LayoutPatch" }
+      responses:
+        "200":
+          description: The updated layout.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Layout" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [layouts]
+      operationId: deleteLayout
+      summary: Delete a dashboard layout
+      description: Soft-deletes the layout (a global one requires the admin group). Users with it as their default get the built-in layout.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "204":
+          description: Deleted.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/me/preferences:
+    get:
+      tags: [layouts]
+      operationId: getPreferences
+      summary: Get the caller's preferences
+      description: Defaults until the caller first changes them. A default layout that is deleted, or no longer visible to the caller, reads as null.
+      responses:
+        "200":
+          description: The caller's preferences.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Preferences" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      tags: [layouts]
+      operationId: replacePreferences
+      summary: Replace the caller's preferences
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/Preferences"
+                - required: [default_layout_id]
+      responses:
+        "200":
+          description: The stored preferences.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Preferences" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [layouts]
+      operationId: patchPreferences
+      summary: Update the caller's preferences (JSON merge patch)
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/Preferences" }
+      responses:
+        "200":
+          description: The stored preferences.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Preferences" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/overlays:
     get:
       tags: [maps]
@@ -2024,6 +2217,96 @@ components:
           type: string
           format: uuid
           description: Cursor for the next page (`before`); absent on the last page.
+    Layout:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, name, scope, owner, monitors, channels]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string, maxLength: 200, example: Operations }
+            scope: { $ref: "#/components/schemas/LayoutScope" }
+            owner:
+              type: [string, "null"]
+              description: Username of the owner of a user layout; null for a global one.
+            monitors: { $ref: "#/components/schemas/LayoutMonitors" }
+            channels: { $ref: "#/components/schemas/LayoutChannels" }
+    LayoutScope:
+      type: string
+      enum: [global, user]
+      description: Global layouts are seen by everyone and changed by the admin group; user layouts exist only for their owner. Only the admin group changes a layout's scope.
+    LayoutMonitors:
+      type: array
+      minItems: 1
+      maxItems: 32
+      description: The SPA's monitors, each shown in its own browser window. Only `id` (unique) and `widgets` are checked; other members are kept as sent.
+      items:
+        type: object
+        required: [id, widgets]
+        additionalProperties: true
+        properties:
+          id: { type: string, minLength: 1 }
+          name: { type: string }
+          x: { type: number }
+          y: { type: number }
+          width: { type: number }
+          height: { type: number }
+          widgets: { type: array, items: { type: object, additionalProperties: true } }
+    LayoutChannels:
+      type: array
+      maxItems: 64
+      description: Groups of monitors sharing events (e.g. the selection). Each names monitors of the layout.
+      items:
+        type: object
+        required: [monitors]
+        additionalProperties: true
+        properties:
+          id: { type: string }
+          name: { type: string }
+          color: { type: string }
+          events: { type: array, items: { type: string } }
+          monitors: { type: array, items: { type: string } }
+    LayoutInput:
+      type: object
+      required: [name, monitors]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        scope: { allOf: [{ $ref: "#/components/schemas/LayoutScope" }], default: user }
+        monitors: { $ref: "#/components/schemas/LayoutMonitors" }
+        channels: { allOf: [{ $ref: "#/components/schemas/LayoutChannels" }], default: [] }
+    LayoutReplace:
+      type: object
+      required: [name, monitors, channels]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        scope: { $ref: "#/components/schemas/LayoutScope" }
+        monitors: { $ref: "#/components/schemas/LayoutMonitors" }
+        channels: { $ref: "#/components/schemas/LayoutChannels" }
+    LayoutPatch:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        scope: { $ref: "#/components/schemas/LayoutScope" }
+        monitors: { $ref: "#/components/schemas/LayoutMonitors" }
+        channels: { $ref: "#/components/schemas/LayoutChannels" }
+    LayoutList:
+      type: object
+      required: [layouts]
+      properties:
+        layouts:
+          type: array
+          items: { $ref: "#/components/schemas/Layout" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.
+    Preferences:
+      type: object
+      properties:
+        default_layout_id:
+          type: [string, "null"]
+          format: uuid
+          description: The layout the SPA shows by default in every browser of the caller, a global one or the caller's own; null for the built-in layout.
     Overlay:
       type: object
       required: [id, name, description]

@@ -152,3 +152,22 @@ type MapStyleRepository interface {
 	Update(ctx context.Context, id string, fn func(*domain.MapStyle) error) (domain.MapStyle, error)
 	Delete(ctx context.Context, id string) error
 }
+
+// LayoutRepository persists the dashboard layouts and the per-user
+// preferences. Get returns deleted layouts as not found.
+type LayoutRepository interface {
+	// List returns a page of the global layouts and those owned by owner.
+	List(ctx context.Context, owner string, p domain.Page) ([]domain.Layout, error)
+	Get(ctx context.Context, id string) (domain.Layout, error)
+	Create(ctx context.Context, l domain.Layout) (domain.Layout, error)
+	Update(ctx context.Context, id string, fn func(*domain.Layout) error) (domain.Layout, error)
+	Delete(ctx context.Context, id string) error
+	// Preferences returns the preferences of username, the zero value if
+	// none are stored. A default layout that has been deleted, or is no
+	// longer visible to username, reads as empty.
+	Preferences(ctx context.Context, username string) (domain.Preferences, error)
+	// SetPreferences stores the preferences of username. check is called
+	// with the default layout, locked against deletion, unless it is empty;
+	// a deleted or missing one fails with domain.ErrInvalidReference.
+	SetPreferences(ctx context.Context, username string, p domain.Preferences, check func(domain.Layout) error) (domain.Preferences, error)
+}

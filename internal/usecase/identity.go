@@ -35,8 +35,13 @@ func (s *IdentityService) WhoAmI(_ context.Context, p domain.Principal) Identity
 		p.Groups = []string{}
 	}
 	perms := []string{}
-	if s.adminGroup != "" && p.InGroup(s.adminGroup) {
+	if s.IsAdmin(p) {
 		perms = append(perms, PermissionAdmin)
 	}
 	return Identity{Principal: p, Permissions: perms}
+}
+
+// IsAdmin reports whether p has the admin permission.
+func (s *IdentityService) IsAdmin(p domain.Principal) bool {
+	return s.adminGroup != "" && p.InGroup(s.adminGroup)
 }

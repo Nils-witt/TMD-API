@@ -26,6 +26,7 @@ var (
 		"users", "groups",
 		"mission_type_groups", "mission_types", "logbook_types", "file_types",
 		"missions", "log_entries", "log_files", "tasks", "map_styles",
+		"dashboard_layouts", "user_preferences",
 	}
 	// plainTables are allowed without the entity convention.
 	plainTables = []string{"audit_log", "goose_db_version", "user_groups"}

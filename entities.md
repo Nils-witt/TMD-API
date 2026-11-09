@@ -139,3 +139,27 @@ seeds the basemap.de Color (default), Gray and Black and white styles.
 
 Overlays (`/api/v1/overlays`) are not stored: they are the maps of the tile
 server configured by `TILESERVER_URL`, proxied with its token.
+
+## Dashboard
+
+### Layout (`dashboard_layout`, `layout.go`)
+A dashboard layout of the SPA. Global layouts are seen by everyone and
+changed by the admin group; user layouts exist only for their owner (others
+get 404).
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| Name | `name` | string | Not blank, ≤ 200 characters. Not unique. |
+| Scope | `scope` | `global` / `user` | `user` by default. Only the admin group creates global layouts or changes the scope. |
+| Owner | `owner` | string | Normalised username of a user layout, `null` for a global one. Follows the scope: cleared when a layout is made global, the admin's own when one is made a user layout. |
+| Monitors | `monitors` | JSON array | 1–32 objects, each with a unique string `id` and a `widgets` array; the rest is kept as sent. |
+| Channels | `channels` | JSON array | ≤ 64 objects whose `monitors` name monitors of the layout. `[]` by default. |
+
+### Preferences (`user_preferences`, `layout.go`)
+Per-user settings of the SPA, served at `/api/v1/me/preferences` for the
+caller only. Keyed by the normalised username (not `users.id`), so callers
+without a synced user have them too. The row is created on the first change.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| DefaultLayoutID | `default_layout_id` | UUID / null | A layout the user sees (global or theirs); `null` for the SPA's built-in layout. A layout that is deleted or no longer visible to the user reads as `null`. |

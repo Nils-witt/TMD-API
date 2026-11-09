@@ -161,6 +161,7 @@ func run() error {
 		LogbookTypes:      usecase.NewCatalogService(catalogs, domain.CatalogLogbookTypes),
 		FileTypes:         usecase.NewCatalogService(catalogs, domain.CatalogFileTypes),
 		MapStyles:         usecase.NewMapStyleService(postgres.NewMapStyleRepository(pool)),
+		Layouts:           usecase.NewLayoutService(postgres.NewLayoutRepository(pool)),
 		Overlays:          overlays,
 		MaxUploadBytes:    cfg.Blobs.MaxUploadBytes,
 		AdminGroup:        cfg.Authz.AdminGroup,

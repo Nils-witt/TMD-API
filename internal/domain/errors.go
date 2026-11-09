@@ -20,6 +20,9 @@ var (
 	// ErrMissionClosed means the mission is closed: neither it nor anything
 	// belonging to it can be changed.
 	ErrMissionClosed = errors.New("mission is closed")
+	// ErrForbidden means the caller sees the entity but may not change it
+	// (e.g. a global layout without the admin group).
+	ErrForbidden = errors.New("forbidden")
 )
 
 // Page selects one page of a list ordered newest first by (UUIDv7) ID.
