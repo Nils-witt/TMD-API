@@ -27,6 +27,9 @@ func TestAuditLog(t *testing.T) {
 		return es
 	}
 
+	// The migrations seed the map styles.
+	seeded := len(list(domain.AuditFilter{}))
+
 	admins := domain.Group{DN: "cn=admins", Name: "admins"}
 	alice := domain.User{DirectoryID: "a", Username: "alice", Email: "a@x", Groups: []domain.Group{admins}}
 	aliceID, err := users.Upsert(ctx, alice)
@@ -37,7 +40,7 @@ func TestAuditLog(t *testing.T) {
 
 	// Insert: user create, group create, membership create, all by alice.
 	all := list(domain.AuditFilter{})
-	if len(all) != 3 {
+	if len(all) != seeded+3 {
 		t.Fatalf("after insert: %d entries: %+v", len(all), all)
 	}
 	userEntries := list(domain.AuditFilter{EntityType: "users", EntityID: aliceID})
@@ -67,7 +70,7 @@ func TestAuditLog(t *testing.T) {
 	if _, err := users.Upsert(asActor(t, domain.SystemActor), alice); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(list(domain.AuditFilter{})); n != 3 {
+	if n := len(list(domain.AuditFilter{})); n != seeded+3 {
 		t.Errorf("no-op upsert recorded entries: %d", n)
 	}
 

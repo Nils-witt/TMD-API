@@ -49,6 +49,11 @@ tags:
       Suggestions from the address directory while an address is typed in.
       Only present when ADDRESS_URL is configured; otherwise they answer 404.
       They only help: a mission's address may hold any text.
+  - name: maps
+    description: |
+      Map styles (MapLibre basemaps) for the SPA's map widgets, and overlays
+      proxied from the tile server configured by TILESERVER_URL. Map style
+      changes require the admin group.
   - name: auth
 paths:
   /api/health:
@@ -1427,6 +1432,193 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "502": { $ref: "#/components/responses/BadGateway" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/map-styles:
+    get:
+      tags: [maps]
+      operationId: listMapStyles
+      summary: List map styles
+      description: Active map styles, newest first. Names are unique (case-insensitive) among active styles; at most one is the default.
+      parameters:
+        - { $ref: "#/components/parameters/Before" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: A page of map styles.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MapStyleList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [maps]
+      operationId: createMapStyle
+      summary: Create a map style
+      description: Requires the admin group. A new default replaces the previous one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MapStyleInput" }
+      responses:
+        "201":
+          description: The new map style.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MapStyle" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/map-styles/{id}:
+    get:
+      tags: [maps]
+      operationId: getMapStyle
+      summary: Get a map style
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The map style.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MapStyle" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      tags: [maps]
+      operationId: replaceMapStyle
+      summary: Replace a map style
+      description: Requires the admin group. Making it the default replaces the previous one.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MapStyleReplace" }
+      responses:
+        "200":
+          description: The updated map style.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MapStyle" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [maps]
+      operationId: patchMapStyle
+      summary: Update a map style (JSON merge patch)
+      description: Requires the admin group. Making it the default replaces the previous one.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/MapStylePatch" }
+      responses:
+        "200":
+          description: The updated map style.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MapStyle" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [maps]
+      operationId: deleteMapStyle
+      summary: Delete a map style
+      description: Soft-deletes the map style (requires the admin group). Map widgets naming it show the default instead.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "204":
+          description: Deleted.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/overlays:
+    get:
+      tags: [maps]
+      operationId: listOverlays
+      summary: List map overlays
+      description: The tile server's maps with a current version, sorted by name. Without a tile server `enabled` is false and the list empty.
+      responses:
+        "200":
+          description: The overlays.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Overlays" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "502": { $ref: "#/components/responses/BadGateway" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/overlays/{id}/bounds:
+    get:
+      tags: [maps]
+      operationId: getOverlayBounds
+      summary: Extent of an overlay
+      description: The bounding box and zoom levels of the tiles of the overlay's current version.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The extent.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OverlayBounds" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "502": { $ref: "#/components/responses/BadGateway" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/overlays/{id}/tiles/{z}/{x}/{y}:
+    get:
+      tags: [maps]
+      operationId: getOverlayTile
+      summary: A tile of an overlay
+      description: |
+        A raster tile of the overlay's current version, proxied from the tile
+        server with its ETag, Last-Modified and Cache-Control; If-None-Match
+        and If-Modified-Since are passed on. `y` may end in `.png`.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { name: z, in: path, required: true, schema: { type: integer, minimum: 0, maximum: 30 } }
+        - { name: x, in: path, required: true, schema: { type: integer, minimum: 0 } }
+        - { name: y, in: path, required: true, schema: { type: string, example: "10.png" } }
+      responses:
+        "200":
+          description: The tile image.
+          content:
+            image/*:
+              schema: { type: string, format: binary }
+        "304":
+          description: The client's copy is current.
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "502": { $ref: "#/components/responses/BadGateway" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /auth/config:
     get:
       tags: [auth]
@@ -1543,7 +1735,7 @@ components:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
     BadGateway:
-      description: The address directory is unreachable or answered with an error.
+      description: The address directory or tile server is unreachable or answered with an error.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
@@ -1787,6 +1979,76 @@ components:
           type: string
           format: uuid
           description: Cursor for the next page (`before`); absent on the last page.
+    MapStyle:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, name, url, is_default]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string, example: basemap.de Color }
+            url:
+              type: string
+              format: uri
+              description: The MapLibre style JSON, an absolute https URL the browser loads.
+              example: https://sgx.geodatenzentrum.de/gdz_basemapde_vektor/styles/bm_web_col.json
+            is_default: { type: boolean }
+    MapStyleInput:
+      type: object
+      required: [name, url]
+      properties:
+        name: { type: string, minLength: 1 }
+        url: { type: string, format: uri, maxLength: 2048 }
+        is_default: { type: boolean, default: false }
+    MapStyleReplace:
+      type: object
+      required: [name, url, is_default]
+      properties:
+        name: { type: string, minLength: 1 }
+        url: { type: string, format: uri, maxLength: 2048 }
+        is_default: { type: boolean }
+    MapStylePatch:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+        url: { type: string, format: uri, maxLength: 2048 }
+        is_default: { type: boolean }
+    MapStyleList:
+      type: object
+      required: [map_styles]
+      properties:
+        map_styles:
+          type: array
+          items: { $ref: "#/components/schemas/MapStyle" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.
+    Overlay:
+      type: object
+      required: [id, name, description]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+    Overlays:
+      type: object
+      required: [enabled, overlays]
+      properties:
+        enabled: { type: boolean, description: Whether a tile server is configured. }
+        overlays:
+          type: array
+          items: { $ref: "#/components/schemas/Overlay" }
+    OverlayBounds:
+      type: object
+      required: [west, south, east, north, min_zoom, max_zoom]
+      properties:
+        west: { type: number }
+        south: { type: number }
+        east: { type: number }
+        north: { type: number }
+        min_zoom: { type: integer }
+        max_zoom: { type: integer }
     MissionType:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"

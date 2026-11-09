@@ -26,6 +26,7 @@ type Config struct {
 	Authz     Authz
 	Blobs     Blobs
 	Address   Address
+	Tiles     Tiles
 }
 
 // Address configures the address directory (address-serv) that suggests
@@ -37,6 +38,17 @@ type Address struct {
 	// Token is the bearer token (an asv_… API token) for URL. It is never
 	// sent to the browser.
 	Token string `env:"ADDRESS_TOKEN"`
+}
+
+// Tiles configures the tileserve-go tile server whose maps the map widgets
+// offer as overlays, proxied by /api/v1/overlays. Both empty disables the
+// overlays.
+type Tiles struct {
+	// URL is https://host[:port]; plain http only for loopback hosts.
+	URL string `env:"TILESERVER_URL"`
+	// Token is the tile server's API token for URL. It is never sent to the
+	// browser.
+	Token string `env:"TILESERVER_TOKEN"`
 }
 
 // Blobs configures the storage of log file contents.
@@ -131,6 +143,11 @@ func Load(envFile string) (Config, error) {
 	cfg.Address.Token = strings.TrimSpace(cfg.Address.Token)
 	if (cfg.Address.URL == "") != (cfg.Address.Token == "") {
 		return Config{}, errors.New("ADDRESS_URL and ADDRESS_TOKEN must be set together")
+	}
+	cfg.Tiles.URL = strings.TrimSpace(cfg.Tiles.URL)
+	cfg.Tiles.Token = strings.TrimSpace(cfg.Tiles.Token)
+	if (cfg.Tiles.URL == "") != (cfg.Tiles.Token == "") {
+		return Config{}, errors.New("TILESERVER_URL and TILESERVER_TOKEN must be set together")
 	}
 	if cfg.OIDC.Audience == "" {
 		cfg.OIDC.Audience = cfg.OIDC.ClientID

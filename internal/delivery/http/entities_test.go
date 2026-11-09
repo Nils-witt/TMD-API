@@ -54,6 +54,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.MissionTypeGroups = usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups)
 		d.LogbookTypes = usecase.NewCatalogService(catalogs, domain.CatalogLogbookTypes)
 		d.FileTypes = usecase.NewCatalogService(catalogs, domain.CatalogFileTypes)
+		d.MapStyles = usecase.NewMapStyleService(postgres.NewMapStyleRepository(pool))
 		d.MaxUploadBytes = testMaxUpload
 	})
 	return entityEnv{testEnv: env, admin: env.provider.Token(t, env.provider.Claims()), t: t}

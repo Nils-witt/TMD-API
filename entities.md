@@ -123,3 +123,19 @@ Archiving hides a task and can be undone.
 | DoneAt / DoneBy | `done_at`, `done_by` | time / string | Toggled. `null`/`""` while the task is not done. |
 | ArchivedAt / ArchivedBy | `archived_at`, `archived_by` | time / string | Reversible. |
 | CreatedAt / UpdatedAt | — | time | |
+
+## Maps
+
+### MapStyle (`map_style`, `mapstyle.go`)
+A basemap the SPA's map widgets can show: a MapLibre style JSON. The migration
+seeds the basemap.de Color (default), Gray and Black and white styles.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | Map widgets name their style by it. |
+| Name | `name` | string | Unique (case-insensitive) among active styles. |
+| URL | `url` | string | Absolute `https://` URL without credentials, ≤ 2048 characters; loaded by the browser. |
+| IsDefault | `is_default` | bool | At most one; making a style the default clears the others. |
+
+Overlays (`/api/v1/overlays`) are not stored: they are the maps of the tile
+server configured by `TILESERVER_URL`, proxied with its token.

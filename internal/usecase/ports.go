@@ -142,3 +142,13 @@ type BlobStore interface {
 	// domain.ErrNotFound.
 	Open(ctx context.Context, digest string) (io.ReadSeekCloser, error)
 }
+
+// MapStyleRepository persists the map styles. Create and Update clear the
+// default of every other style when the stored style is the default.
+type MapStyleRepository interface {
+	List(ctx context.Context, p domain.Page) ([]domain.MapStyle, error)
+	Get(ctx context.Context, id string) (domain.MapStyle, error)
+	Create(ctx context.Context, s domain.MapStyle) (domain.MapStyle, error)
+	Update(ctx context.Context, id string, fn func(*domain.MapStyle) error) (domain.MapStyle, error)
+	Delete(ctx context.Context, id string) error
+}

@@ -36,11 +36,17 @@ type Deps struct {
 	MissionTypeGroups *usecase.CatalogService
 	LogbookTypes      *usecase.CatalogService
 	FileTypes         *usecase.CatalogService
+	// MapStyles manages the basemaps of the SPA's map widgets.
+	MapStyles *usecase.MapStyleService
+	// Overlays proxies the maps of a tile server. Nil answers an empty,
+	// disabled overlay list.
+	Overlays handler.Overlays
 	// MaxUploadBytes limits the request body of a log entry with files.
 	MaxUploadBytes int64
 	// AdminGroup is required for the admin endpoints (/api/v1/users,
 	// /api/v1/groups, /api/v1/audit-log) and for changing the catalogs
-	// (mission type groups, mission types, logbook types, file types). Empty
+	// (mission type groups, mission types, logbook types, file types) and
+	// the map styles. Empty
 	// denies them to everyone.
 	AdminGroup     string
 	AuthConfig     handler.AuthConfig
@@ -146,6 +152,20 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 		admin.PATCH(path+"/:id", h.Patch)
 		admin.DELETE(path+"/:id", h.Delete)
 	}
+
+	// Map styles: readable by every caller, changeable by the admin group.
+	stylesH := handler.NewMapStylesHandler(d.MapStyles)
+	v1.GET("/map-styles", stylesH.List)
+	v1.GET("/map-styles/:id", stylesH.Get)
+	admin.POST("/map-styles", stylesH.Create)
+	admin.PUT("/map-styles/:id", stylesH.Replace)
+	admin.PATCH("/map-styles/:id", stylesH.Patch)
+	admin.DELETE("/map-styles/:id", stylesH.Delete)
+
+	overlaysH := handler.NewOverlaysHandler(d.Overlays)
+	v1.GET("/overlays", overlaysH.List)
+	v1.GET("/overlays/:id/bounds", overlaysH.Bounds)
+	v1.GET("/overlays/:id/tiles/:z/:x/:y", overlaysH.Tile)
 
 	if d.Address != nil {
 		addressH := handler.NewAddressHandler(d.Address)

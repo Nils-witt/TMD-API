@@ -25,6 +25,7 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/ldap"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/oidc"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/tileserver"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -105,9 +106,9 @@ func run() error {
 	go usecase.NewUserSync(users, directory, cfg.LDAP.SyncInterval, log).Run(ctx)
 
 	if cfg.Authz.AdminGroup == "" {
-		log.Warn("ADMIN_GROUP is not set: /api/v1/users, /api/v1/groups, /api/v1/audit-log and catalog changes deny all requests")
+		log.Warn("ADMIN_GROUP is not set: /api/v1/users, /api/v1/groups, /api/v1/audit-log catalog and map style changes deny all requests")
 	} else {
-		log.Info("admin endpoints (users, groups, audit-log, catalog changes) require admin group", "admin_group", cfg.Authz.AdminGroup)
+		log.Info("admin endpoints (users, groups, audit-log, catalog and map style changes) require admin group", "admin_group", cfg.Authz.AdminGroup)
 	}
 
 	// A nil interface, not a nil *AddressLookupService, so the router leaves
@@ -120,6 +121,17 @@ func run() error {
 		}
 		address = usecase.NewAddressLookupService(dir)
 		log.Info("address suggestions enabled", "address_url", cfg.Address.URL)
+	}
+
+	// A nil interface, like address above.
+	var overlays handler.Overlays
+	if cfg.Tiles.URL != "" {
+		tiles, err := tileserver.New(cfg.Tiles.URL, cfg.Tiles.Token)
+		if err != nil {
+			return err
+		}
+		overlays = usecase.NewOverlayService(tiles)
+		log.Info("map overlays enabled", "tileserver_url", cfg.Tiles.URL)
 	}
 
 	docsHandler, err := docs.New(docs.Options{
@@ -148,6 +160,8 @@ func run() error {
 		MissionTypeGroups: usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups),
 		LogbookTypes:      usecase.NewCatalogService(catalogs, domain.CatalogLogbookTypes),
 		FileTypes:         usecase.NewCatalogService(catalogs, domain.CatalogFileTypes),
+		MapStyles:         usecase.NewMapStyleService(postgres.NewMapStyleRepository(pool)),
+		Overlays:          overlays,
 		MaxUploadBytes:    cfg.Blobs.MaxUploadBytes,
 		AdminGroup:        cfg.Authz.AdminGroup,
 		AuthConfig: handler.AuthConfig{
