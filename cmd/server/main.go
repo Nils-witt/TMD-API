@@ -153,6 +153,11 @@ func run() error {
 	} else {
 		log.Warn("GOTENBERG_URL is not set: printing missions and making reports answer 503")
 	}
+	if len(cfg.CORS.AllowedOrigins) > 0 {
+		log.Info("CORS enabled", "allowed_origins", cfg.CORS.AllowedOrigins)
+	} else {
+		log.Info("CORS disabled: CORS_ALLOWED_ORIGINS is not set, cross-origin requests are not allowed")
+	}
 	missions := postgres.NewMissionRepository(pool)
 	audit := postgres.NewAuditLogRepository(pool)
 	templates := postgres.NewExportTemplateRepository(pool)
