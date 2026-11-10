@@ -25,6 +25,7 @@ type fakeAddressLookup struct {
 	err   error
 	query usecase.AddressQuery
 	at    domain.Coordinates
+	limit int
 }
 
 func (f *fakeAddressLookup) Streets(_ context.Context, q usecase.AddressQuery) ([]domain.StreetSuggestion, error) {
@@ -50,9 +51,10 @@ func (f *fakeAddressLookup) Districts(_ context.Context, q usecase.AddressQuery)
 	return []domain.DistrictSuggestion{{Name: addrDistrict, City: addrCity}}, f.err
 }
 
-func (f *fakeAddressLookup) Reverse(_ context.Context, c domain.Coordinates) (domain.ReverseResult, error) {
+func (f *fakeAddressLookup) Reverse(_ context.Context, c domain.Coordinates, limit int) (domain.ReverseResult, error) {
 	f.at = c
-	if c.Lat > 90 {
+	f.limit = limit
+	if c.Lat > 90 || limit < 1 || limit > usecase.MaxReverseLimit {
 		return domain.ReverseResult{}, fmt.Errorf("%w: coordinates out of range", domain.ErrInvalid)
 	}
 	return domain.ReverseResult{
@@ -152,13 +154,19 @@ func TestAddress_Reverse(t *testing.T) {
 	if got := rec.Body.String(); got != want {
 		t.Errorf("body = %s, want %s", got, want)
 	}
-	if lookup.at != (domain.Coordinates{Lat: 50.7341, Lon: 7.0982}) {
-		t.Errorf("looked up %+v", lookup.at)
+	if lookup.at != (domain.Coordinates{Lat: 50.7341, Lon: 7.0982}) || lookup.limit != 1 {
+		t.Errorf("looked up %+v, limit %d", lookup.at, lookup.limit)
+	}
+	if rec := env.get("/api/v1/address/reverse?lat=50.7&lon=7.1&limit=5", token); rec.Code != http.StatusOK || lookup.limit != 5 {
+		t.Errorf("limit=5 = %d, limit %d", rec.Code, lookup.limit)
 	}
 	for _, target := range []string{
 		"/api/v1/address/reverse?lat=50.7",
 		"/api/v1/address/reverse?lat=x&lon=7",
 		"/api/v1/address/reverse?lat=91&lon=7",
+		"/api/v1/address/reverse?lat=50&lon=7&limit=x",
+		"/api/v1/address/reverse?lat=50&lon=7&limit=0",
+		"/api/v1/address/reverse?lat=50&lon=7&limit=21",
 	} {
 		if rec := env.get(target, token); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s = %d, want 400", target, rec.Code)

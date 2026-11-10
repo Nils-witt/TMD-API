@@ -99,7 +99,7 @@ func TestAddressLookup_ReverseNearest(t *testing.T) {
 	}
 	svc := usecase.NewAddressLookupService(dir)
 
-	got, err := svc.Reverse(t.Context(), domain.Coordinates{Lat: 50.7, Lon: 7.1})
+	got, err := svc.Reverse(t.Context(), domain.Coordinates{Lat: 50.7, Lon: 7.1}, 1)
 	if err != nil || len(got.Addresses) != 1 || got.Addresses[0].HouseNumber != "12a" ||
 		len(got.GeoObjects) != 1 || got.GeoObjects[0].Name != "Hydrant 12" {
 		t.Fatalf("Reverse() = %v, %v", got, err)
@@ -109,7 +109,7 @@ func TestAddressLookup_ReverseNearest(t *testing.T) {
 		t.Errorf("directory asked for %+v", *dir.at)
 	}
 
-	if got, err := usecase.NewAddressLookupService(&fakeDirectory{}).Reverse(t.Context(), domain.Coordinates{}); err != nil ||
+	if got, err := usecase.NewAddressLookupService(&fakeDirectory{}).Reverse(t.Context(), domain.Coordinates{}, 1); err != nil ||
 		got.Addresses == nil || len(got.Addresses) != 0 || got.GeoObjects == nil || len(got.GeoObjects) != 0 {
 		t.Errorf("Reverse() of an empty directory = %#v, %v, want []", got, err)
 	}
@@ -122,17 +122,23 @@ func TestAddressLookup_ReverseValidates(t *testing.T) {
 	svc := usecase.NewAddressLookupService(dir)
 
 	for _, c := range []domain.Coordinates{{Lat: 91}, {Lon: -181}, {Lat: math.NaN()}} {
-		if _, err := svc.Reverse(t.Context(), c); !errors.Is(err, domain.ErrInvalid) {
+		if _, err := svc.Reverse(t.Context(), c, 1); !errors.Is(err, domain.ErrInvalid) {
 			t.Errorf("Reverse(%+v) error = %v, want ErrInvalid", c, err)
 		}
 	}
 
+	for _, limit := range []int{0, usecase.MaxReverseLimit + 1} {
+		if _, err := svc.Reverse(t.Context(), domain.Coordinates{}, limit); !errors.Is(err, domain.ErrInvalid) {
+			t.Errorf("Reverse(limit %d) error = %v, want ErrInvalid", limit, err)
+		}
+	}
+
 	if dir.at != nil {
-		t.Error("the directory was asked for invalid coordinates")
+		t.Error("the directory was asked for invalid coordinates or limit")
 	}
 
 	dir.err = errors.New("down")
-	if _, err := svc.Reverse(t.Context(), domain.Coordinates{}); !errors.Is(err, usecase.ErrAddressLookupFailed) {
+	if _, err := svc.Reverse(t.Context(), domain.Coordinates{}, 1); !errors.Is(err, usecase.ErrAddressLookupFailed) {
 		t.Errorf("Reverse() error = %v, want ErrAddressLookupFailed", err)
 	}
 }

@@ -20,7 +20,7 @@ type AddressLookup interface {
 	HouseNumbers(ctx context.Context, q usecase.AddressQuery) ([]domain.HouseNumberSuggestion, error)
 	Cities(ctx context.Context, q usecase.AddressQuery) ([]string, error)
 	Districts(ctx context.Context, q usecase.AddressQuery) ([]domain.DistrictSuggestion, error)
-	Reverse(ctx context.Context, c domain.Coordinates) (domain.ReverseResult, error)
+	Reverse(ctx context.Context, c domain.Coordinates, limit int) (domain.ReverseResult, error)
 	GeoObjects(ctx context.Context, q usecase.AddressQuery) ([]domain.GeoObjectSuggestion, error)
 }
 
@@ -150,7 +150,8 @@ func geoObjectResponse(g domain.GeoObjectSuggestion) GeoObjectSuggestionResponse
 	}
 }
 
-// Reverse finds the address and the geo object nearest to ?lat= and ?lon=.
+// Reverse finds the addresses and the geo objects nearest to ?lat= and
+// ?lon=, at most ?limit= (default 1) of each.
 func (h *AddressHandler) Reverse(c *gin.Context) {
 	lat, errLat := strconv.ParseFloat(c.Query("lat"), 64)
 	lon, errLon := strconv.ParseFloat(c.Query("lon"), 64)
@@ -158,7 +159,16 @@ func (h *AddressHandler) Reverse(c *gin.Context) {
 		problem.Write(c, http.StatusBadRequest, "lat and lon must be numbers")
 		return
 	}
-	found, err := h.lookup.Reverse(c.Request.Context(), domain.Coordinates{Lat: lat, Lon: lon})
+	limit := 1
+	if v := c.Query("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			problem.Write(c, http.StatusBadRequest, "limit must be an integer")
+			return
+		}
+		limit = n
+	}
+	found, err := h.lookup.Reverse(c.Request.Context(), domain.Coordinates{Lat: lat, Lon: lon}, limit)
 	if errors.Is(err, domain.ErrInvalid) {
 		problem.Write(c, http.StatusBadRequest, err.Error())
 		return

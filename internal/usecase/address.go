@@ -193,24 +193,30 @@ func (s *AddressLookupService) GeoObjects(ctx context.Context, q AddressQuery) (
 	return capped(objects, maxSuggestions), nil
 }
 
-// Reverse finds the house number and the geo object nearest to c, each as
-// a list of at most one, empty if the directory holds none. How near they
-// must be to count as c's address or object is the caller's choice, so
-// their distances are returned. Coordinates out of range yield an error
-// wrapping domain.ErrInvalid.
-func (s *AddressLookupService) Reverse(ctx context.Context, c domain.Coordinates) (domain.ReverseResult, error) {
+// MaxReverseLimit caps how many house numbers and geo objects Reverse lists.
+const MaxReverseLimit = 20
+
+// Reverse finds the house numbers and the geo objects nearest to c, each as
+// a list of at most limit, nearest first, empty if the directory holds none.
+// How near they must be to count as c's address or object is the caller's
+// choice, so their distances are returned. Coordinates out of range or a
+// limit outside 1..MaxReverseLimit yield an error wrapping domain.ErrInvalid.
+func (s *AddressLookupService) Reverse(ctx context.Context, c domain.Coordinates, limit int) (domain.ReverseResult, error) {
 	if math.IsNaN(c.Lat) || math.IsNaN(c.Lon) || c.Lat < -90 || c.Lat > 90 || c.Lon < -180 || c.Lon > 180 {
 		return domain.ReverseResult{}, fmt.Errorf("%w: coordinates out of range", domain.ErrInvalid)
 	}
+	if limit < 1 || limit > MaxReverseLimit {
+		return domain.ReverseResult{}, fmt.Errorf("%w: limit must be between 1 and %d", domain.ErrInvalid, MaxReverseLimit)
+	}
 
-	found, err := s.dir.Reverse(ctx, c, 1)
+	found, err := s.dir.Reverse(ctx, c, limit)
 	if err != nil {
 		return domain.ReverseResult{}, fmt.Errorf("%w: %w", ErrAddressLookupFailed, err)
 	}
 
 	return domain.ReverseResult{
-		Addresses:  capped(found.Addresses, 1),
-		GeoObjects: capped(found.GeoObjects, 1),
+		Addresses:  capped(found.Addresses, limit),
+		GeoObjects: capped(found.GeoObjects, limit),
 	}, nil
 }
 
