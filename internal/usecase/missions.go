@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
 )
@@ -47,6 +48,10 @@ func (s *MissionService) List(ctx context.Context, f domain.MissionFilter) ([]do
 	f.Page = page
 	if f.Status != "" && !f.Status.Valid() {
 		return nil, "", fmt.Errorf("%w: unknown status %q", ErrInvalidFilter, f.Status)
+	}
+	f.ClosedSince = time.Time{}
+	if !f.IncludeClosed {
+		f.ClosedSince = time.Now().Add(-domain.ClosedMissionRetention)
 	}
 	missions, err := s.repo.List(ctx, f)
 	if err != nil {

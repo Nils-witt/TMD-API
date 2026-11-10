@@ -45,13 +45,21 @@ func NewMissionsHandler(missions *usecase.MissionService) *MissionsHandler {
 }
 
 // List returns a page of missions (before, limit), filtered by status and
-// (repeatable) tag.
+// (repeatable) tag. Missions closed longer than domain.ClosedMissionRetention
+// ago are omitted unless historic is set.
 func (h *MissionsHandler) List(c *gin.Context) {
 	p, ok := parsePage(c)
 	if !ok {
 		return
 	}
-	f := domain.MissionFilter{Status: domain.MissionStatus(c.Query("status")), Tags: c.QueryArray("tag"), Page: p}
+	includeClosed, ok := parseBool(c, "historic")
+	if !ok {
+		return
+	}
+	f := domain.MissionFilter{
+		Status: domain.MissionStatus(c.Query("status")), Tags: c.QueryArray("tag"),
+		IncludeClosed: includeClosed, Page: p,
+	}
 	missions, next, err := h.missions.List(c.Request.Context(), f)
 	if err != nil {
 		writeError(c, err)

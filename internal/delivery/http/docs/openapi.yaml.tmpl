@@ -776,12 +776,18 @@ paths:
       tags: [missions]
       operationId: listMissions
       summary: List missions
-      description: Active missions, newest first.
+      description: |
+        Active missions, newest first. Missions closed more than 24 hours ago
+        are omitted unless `historic` is set.
       parameters:
         - name: status
           in: query
           description: Only missions in this status.
           schema: { $ref: "#/components/schemas/MissionStatus" }
+        - name: historic
+          in: query
+          description: Also return missions closed more than 24 hours ago.
+          schema: { type: boolean, default: false }
         - name: tag
           in: query
           description: Only missions carrying all of these tags.

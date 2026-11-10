@@ -255,6 +255,8 @@ func TestMissionEndpoints(t *testing.T) {
 		t.Errorf("filtered list %v", list)
 	}
 	e.json(false, http.MethodGet, "/api/v1/missions?status=bogus", "", 400)
+	e.json(false, http.MethodGet, "/api/v1/missions?historic=true", "", 200)
+	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/missions?historic=bogus", "", 400), "historic must be a boolean")
 
 	draft := e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"Flood"}`, 201)["id"].(string)
 	e.json(false, http.MethodDelete, "/api/v1/missions/"+draft, "", 204)
@@ -264,6 +266,10 @@ func TestMissionEndpoints(t *testing.T) {
 	e.json(false, http.MethodPatch, "/api/v1/missions/"+id, `{"status":"closed"}`, 200)
 	wantDetail(t, e.json(false, http.MethodPatch, "/api/v1/missions/"+id, `{"callee":"x"}`, 409), "mission is closed")
 	e.json(false, http.MethodPost, "/api/v1/tasks", `{"mission":"`+id+`","name":"late"}`, 409)
+	// A mission closed just now is still listed by default.
+	if items := e.json(false, http.MethodGet, "/api/v1/missions?status=closed", "", 200)["missions"].([]any); len(items) != 1 {
+		t.Errorf("recently closed missions %v", items)
+	}
 }
 
 // multipartEntry builds a log entry request with one files part per file

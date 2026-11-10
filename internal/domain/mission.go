@@ -3,6 +3,7 @@ package domain
 import (
 	"fmt"
 	"slices"
+	"time"
 )
 
 // MissionStatus is the state of a mission.
@@ -86,8 +87,19 @@ type MissionFilter struct {
 	Status MissionStatus
 	// Tags selects missions carrying all of these tags.
 	Tags []string
+	// IncludeClosed also selects missions closed longer ago than
+	// ClosedMissionRetention; by default they are omitted.
+	IncludeClosed bool
+	// ClosedSince, if set, omits closed missions last updated before it. A
+	// closed mission is frozen, so its updated_at is when it was closed. The
+	// use case sets it from IncludeClosed.
+	ClosedSince time.Time
 	Page
 }
+
+// ClosedMissionRetention is how long a closed mission stays in the default
+// mission list.
+const ClosedMissionRetention = 24 * time.Hour
 
 // NormalizeTags returns tags sorted and without duplicates, never nil.
 func NormalizeTags(tags []string) []string {

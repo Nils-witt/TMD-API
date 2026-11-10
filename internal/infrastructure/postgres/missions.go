@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -77,17 +78,23 @@ func encodeCoordinates(c *domain.Coordinates) ([]byte, error) {
 	return b, nil
 }
 
-// List returns a page of active missions matching f, newest first.
+// List returns a page of active missions matching f, newest first. Closed
+// missions last updated before f.ClosedSince (if set) are omitted.
 func (r *MissionRepository) List(ctx context.Context, f domain.MissionFilter) ([]domain.Mission, error) {
 	var tags []string
 	if len(f.Tags) > 0 {
 		tags = f.Tags
 	}
+	var closedSince *time.Time
+	if !f.ClosedSince.IsZero() {
+		closedSince = &f.ClosedSince
+	}
 	rows, err := r.pool.Query(ctx, selectMissions+`
   AND ($1::text IS NULL OR m.status = $1)
   AND ($2::text[] IS NULL OR m.tags @> $2)
   AND ($3::uuid IS NULL OR m.id < $3)
-ORDER BY m.id DESC LIMIT $4`, nullIfEmpty(string(f.Status)), tags, nullIfEmpty(f.Before), f.Limit)
+  AND ($5::timestamptz IS NULL OR m.status <> 'closed' OR m.updated_at >= $5)
+ORDER BY m.id DESC LIMIT $4`, nullIfEmpty(string(f.Status)), tags, nullIfEmpty(f.Before), f.Limit, closedSince)
 	return collect(rows, err, scanMission, "missions")
 }
 

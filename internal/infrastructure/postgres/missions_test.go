@@ -19,6 +19,7 @@ type services struct {
 	groups, logbookTypes, fileTypes *usecase.CatalogService
 	types                           *usecase.MissionTypeService
 	missions                        *usecase.MissionService
+	missionRepo                     *postgres.MissionRepository
 	logbook                         *usecase.LogbookService
 	tasks                           *usecase.TaskService
 	audit                           *postgres.AuditLogRepository
@@ -39,6 +40,7 @@ func newServices(t *testing.T) services {
 		fileTypes:    usecase.NewCatalogService(catalogs, domain.CatalogFileTypes),
 		types:        usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool)),
 		missions:     usecase.NewMissionService(postgres.NewMissionRepository(pool)),
+		missionRepo:  postgres.NewMissionRepository(pool),
 		logbook:      usecase.NewLogbookService(postgres.NewLogbookRepository(pool), blobs),
 		tasks:        usecase.NewTaskService(postgres.NewTaskRepository(pool)),
 		audit:        postgres.NewAuditLogRepository(pool),
@@ -235,6 +237,39 @@ func TestMissions(t *testing.T) {
 	wantErr(t, err, domain.ErrMissionClosed)
 	_, err = s.missions.Update(ctx, m.ID, usecase.MissionPatch{Status: usecase.Set(domain.MissionClosed)})
 	wantErr(t, err, domain.ErrMissionClosed)
+
+	// Closed missions drop out of the list once closed before ClosedSince;
+	// open ones never do.
+	open := must[domain.Mission](t)(s.missions.Create(ctx, domain.Mission{OccurredEvent: "Storm"}))
+	open = must[domain.Mission](t)(s.missions.Update(ctx, open.ID, usecase.MissionPatch{Status: usecase.Set(domain.MissionOpen)}))
+	ids := func(f domain.MissionFilter) []string {
+		t.Helper()
+		f.Limit = 100
+		list, err := s.missionRepo.List(ctx, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, m := range list {
+			out = append(out, m.ID)
+		}
+		return out
+	}
+	both := []string{open.ID, m.ID}
+	if got := ids(domain.MissionFilter{}); !slices.Equal(got, both) {
+		t.Errorf("no cutoff: %v, want %v", got, both)
+	}
+	if got := ids(domain.MissionFilter{ClosedSince: m.UpdatedAt.Add(-time.Minute)}); !slices.Equal(got, both) {
+		t.Errorf("past cutoff: %v, want %v", got, both)
+	}
+	if got := ids(domain.MissionFilter{ClosedSince: m.UpdatedAt.Add(time.Minute)}); !slices.Equal(got, []string{open.ID}) {
+		t.Errorf("future cutoff: %v, want [%s]", got, open.ID)
+	}
+	// Through the use case, a mission closed just now is still listed.
+	list, _ = mustList[domain.Mission](t)(s.missions.List(ctx, domain.MissionFilter{Status: domain.MissionClosed}))
+	if len(list) != 1 || list[0].ID != m.ID {
+		t.Errorf("recently closed: %+v", list)
+	}
 
 	// The audit log records coordinates as one field.
 	entries, err := s.audit.List(ctx, domain.AuditFilter{EntityType: "missions", EntityID: m.ID, Limit: 100})
