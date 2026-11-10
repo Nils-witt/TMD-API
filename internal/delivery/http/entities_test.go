@@ -93,8 +93,8 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.MissionExport = export
 		d.Reports = usecase.NewReportService(postgres.NewReportRepository(pool), blobs, export, users, missions)
 		d.Missions = usecase.NewMissionService(missions)
-		d.Logbook = usecase.NewLogbookService(postgres.NewLogbookRepository(pool), blobs)
-		d.Tasks = usecase.NewTaskService(postgres.NewTaskRepository(pool))
+		d.Logbook = usecase.NewLogbookService(postgres.NewLogbookRepository(pool), missions, blobs)
+		d.Tasks = usecase.NewTaskService(postgres.NewTaskRepository(pool), missions)
 		d.MissionTypes = usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool))
 		d.MissionTypeGroups = usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups)
 		d.LogbookTypes = usecase.NewCatalogService(catalogs, domain.CatalogLogbookTypes)
@@ -255,7 +255,9 @@ func TestMissionEndpoints(t *testing.T) {
 		t.Errorf("filtered list %v", list)
 	}
 	e.json(false, http.MethodGet, "/api/v1/missions?status=bogus", "", 400)
-	e.json(false, http.MethodGet, "/api/v1/missions?historic=true", "", 200)
+	// historic needs missions.closed.search, which the admin group holds.
+	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/missions?historic=true", "", 403), "missions.closed.search")
+	e.json(true, http.MethodGet, "/api/v1/missions?historic=true", "", 200)
 	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/missions?historic=bogus", "", 400), "historic must be a boolean")
 
 	draft := e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"Flood"}`, 201)["id"].(string)

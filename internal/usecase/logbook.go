@@ -15,14 +15,18 @@ import (
 
 // LogbookService manages the immutable log entries of missions and the files
 // attached to them.
+//
+// Missions closed long ago and everything belonging to them need
+// domain.PermissionMissionsClosedView (else domain.ErrForbidden).
 type LogbookService struct {
-	repo  LogbookRepository
-	blobs BlobStore
+	repo     LogbookRepository
+	missions MissionRepository
+	blobs    BlobStore
 }
 
 // NewLogbookService creates a LogbookService.
-func NewLogbookService(repo LogbookRepository, blobs BlobStore) *LogbookService {
-	return &LogbookService{repo: repo, blobs: blobs}
+func NewLogbookService(repo LogbookRepository, missions MissionRepository, blobs BlobStore) *LogbookService {
+	return &LogbookService{repo: repo, missions: missions, blobs: blobs}
 }
 
 // FileUpload is a file to attach to a new log entry.
@@ -74,7 +78,7 @@ func (s *LogbookService) CreateEntry(ctx context.Context, e domain.LogEntry, upl
 		})
 	}
 
-	e, files, err := s.repo.CreateEntry(ctx, e, files, requireOpen)
+	e, files, err := s.repo.CreateEntry(ctx, e, files, openAndAccessible(ctx))
 	if err != nil {
 		return domain.LogEntry{}, nil, fmt.Errorf("creating log entry: %w", err)
 	}
@@ -90,6 +94,9 @@ func (s *LogbookService) GetEntry(ctx context.Context, id string) (domain.LogEnt
 	if err != nil {
 		return domain.LogEntry{}, fmt.Errorf("loading log entry %q: %w", id, err)
 	}
+	if err := loadAccessibleMission(ctx, s.missions, e.MissionID); err != nil {
+		return domain.LogEntry{}, err
+	}
 	return e, nil
 }
 
@@ -102,6 +109,9 @@ func (s *LogbookService) ListEntries(ctx context.Context, f domain.LogFilter) ([
 	}
 	if f.EntryID != "" {
 		return nil, "", fmt.Errorf("%w: entry filters files only", ErrInvalidFilter)
+	}
+	if err := loadAccessibleMission(ctx, s.missions, f.MissionID); err != nil {
+		return nil, "", err
 	}
 	entries, err := s.repo.ListEntries(ctx, f)
 	if err != nil {
@@ -117,7 +127,7 @@ func (s *LogbookService) RevokeEntry(ctx context.Context, id, reason string) (do
 	if err != nil {
 		return domain.LogEntry{}, err
 	}
-	e, err := s.repo.RevokeEntry(ctx, id, r, requireOpen)
+	e, err := s.repo.RevokeEntry(ctx, id, r, openAndAccessible(ctx))
 	if err != nil {
 		return domain.LogEntry{}, fmt.Errorf("revoking log entry %q: %w", id, err)
 	}
@@ -132,6 +142,9 @@ func (s *LogbookService) GetFile(ctx context.Context, id string) (domain.LogFile
 	f, err := s.repo.GetFile(ctx, id)
 	if err != nil {
 		return domain.LogFile{}, fmt.Errorf("loading log file %q: %w", id, err)
+	}
+	if err := loadAccessibleMission(ctx, s.missions, f.MissionID); err != nil {
+		return domain.LogFile{}, err
 	}
 	return f, nil
 }
@@ -160,6 +173,9 @@ func (s *LogbookService) ListFiles(ctx context.Context, f domain.LogFilter) ([]d
 	if f.EntryID != "" && !validID(f.EntryID) {
 		return nil, "", fmt.Errorf("%w: entry is not a UUID", ErrInvalidFilter)
 	}
+	if err := loadAccessibleMission(ctx, s.missions, f.MissionID); err != nil {
+		return nil, "", err
+	}
 	files, err := s.repo.ListFiles(ctx, f)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing log files: %w", err)
@@ -174,7 +190,7 @@ func (s *LogbookService) RevokeFile(ctx context.Context, id, reason string) (dom
 	if err != nil {
 		return domain.LogFile{}, err
 	}
-	f, err := s.repo.RevokeFile(ctx, id, r, requireOpen)
+	f, err := s.repo.RevokeFile(ctx, id, r, openAndAccessible(ctx))
 	if err != nil {
 		return domain.LogFile{}, fmt.Errorf("revoking log file %q: %w", id, err)
 	}

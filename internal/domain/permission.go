@@ -1,0 +1,90 @@
+package domain
+
+import (
+	"context"
+	"slices"
+)
+
+// Permissions granted to groups by the admins. The admin group holds all of
+// them; the admin permission itself is not grantable (see ADMIN_GROUP).
+const (
+	// PermissionMissionsClosedSearch allows searching and listing missions
+	// closed longer than ClosedMissionRetention ago, without their details or
+	// anything belonging to them.
+	PermissionMissionsClosedSearch = "missions.closed.search"
+	// PermissionMissionsClosedView allows full access to missions closed
+	// longer than ClosedMissionRetention ago. It implies
+	// PermissionMissionsClosedSearch.
+	PermissionMissionsClosedView = "missions.closed.view"
+)
+
+// PermissionInfo describes a grantable permission.
+type PermissionInfo struct {
+	Name        string
+	Description string
+}
+
+// GrantablePermissions lists the permissions admins can grant to groups.
+var GrantablePermissions = []PermissionInfo{
+	{
+		Name:        PermissionMissionsClosedSearch,
+		Description: "Search missions closed more than 24 hours ago, without their details and linked data.",
+	},
+	{
+		Name:        PermissionMissionsClosedView,
+		Description: "Full access to missions closed more than 24 hours ago, including their linked data. Implies " + PermissionMissionsClosedSearch + ".",
+	},
+}
+
+// IsGrantablePermission reports whether name is in GrantablePermissions.
+func IsGrantablePermission(name string) bool {
+	return slices.ContainsFunc(GrantablePermissions, func(p PermissionInfo) bool { return p.Name == name })
+}
+
+// PermissionSet is the set of permissions of a caller. The zero value grants
+// nothing.
+type PermissionSet struct {
+	names map[string]struct{}
+}
+
+// NewPermissionSet returns the set of names plus the permissions they imply.
+func NewPermissionSet(names ...string) PermissionSet {
+	s := PermissionSet{names: make(map[string]struct{}, len(names)+1)}
+	for _, n := range names {
+		s.names[n] = struct{}{}
+	}
+	if _, ok := s.names[PermissionMissionsClosedView]; ok {
+		s.names[PermissionMissionsClosedSearch] = struct{}{}
+	}
+	return s
+}
+
+// Has reports whether the set contains name.
+func (s PermissionSet) Has(name string) bool {
+	_, ok := s.names[name]
+	return ok
+}
+
+// Names returns the permissions of the set, sorted, never nil.
+func (s PermissionSet) Names() []string {
+	out := make([]string, 0, len(s.names))
+	for n := range s.names {
+		out = append(out, n)
+	}
+	slices.Sort(out)
+	return out
+}
+
+type permissionsKey struct{}
+
+// WithPermissions returns a copy of ctx carrying the caller's permissions.
+func WithPermissions(ctx context.Context, s PermissionSet) context.Context {
+	return context.WithValue(ctx, permissionsKey{}, s)
+}
+
+// PermissionsFrom returns the permissions stored by WithPermissions, or an
+// empty set.
+func PermissionsFrom(ctx context.Context) PermissionSet {
+	s, _ := ctx.Value(permissionsKey{}).(PermissionSet)
+	return s
+}

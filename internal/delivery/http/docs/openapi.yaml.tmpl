@@ -103,6 +103,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Principal" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/events:
     get:
@@ -211,6 +212,74 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/permissions:
+    get:
+      tags: [directory]
+      operationId: listPermissions
+      summary: Grantable permissions
+      description: |
+        The permissions admins can grant to groups. `admin` is not among them:
+        it is held by the admin group (ADMIN_GROUP), which also holds every
+        permission listed here.
+      responses:
+        "200":
+          description: The grantable permissions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PermissionCatalog" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/groups/{id}/permissions:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The group's ID (not its DN).
+        schema: { type: string, format: uuid }
+    get:
+      tags: [directory]
+      operationId: getGroupPermissions
+      summary: Permissions of a group
+      description: The permissions granted to the group, sorted. Members of the group hold them.
+      responses:
+        "200":
+          description: The group's permissions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GroupPermissions" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      tags: [directory]
+      operationId: replaceGroupPermissions
+      summary: Replace the permissions of a group
+      description: |
+        Makes the given permissions the group's, revoking the others.
+        Duplicates are ignored; unknown permissions fail with 400. Every grant
+        and revocation is recorded in the audit log (entity type
+        `group_permissions`). Grants follow the group across renames in LDAP.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GroupPermissions" }
+      responses:
+        "200":
+          description: The group's new permissions, sorted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GroupPermissions" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/GroupNotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/audit-log:
@@ -778,7 +847,8 @@ paths:
       summary: List missions
       description: |
         Active missions, newest first. Missions closed more than 24 hours ago
-        are omitted unless `historic` is set.
+        are omitted unless `historic` is set, which needs the permission
+        `missions.closed.search` (403 otherwise).
       parameters:
         - name: status
           in: query
@@ -786,7 +856,7 @@ paths:
           schema: { $ref: "#/components/schemas/MissionStatus" }
         - name: historic
           in: query
-          description: Also return missions closed more than 24 hours ago.
+          description: Also return missions closed more than 24 hours ago. Needs `missions.closed.search`.
           schema: { type: boolean, default: false }
         - name: tag
           in: query
@@ -806,6 +876,11 @@ paths:
               schema: { $ref: "#/components/schemas/MissionList" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403":
+          description: "`historic` is set without the permission `missions.closed.search`."
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     post:
@@ -841,7 +916,9 @@ paths:
       description: |
         Active missions of any status matching all given filters, newest first.
         Unlike the mission list, missions closed more than 24 hours ago are
-        included. Text filters match case-insensitively as substrings
+        included if the caller has the permission `missions.closed.search`;
+        without it they are left out (no error). Their details and linked
+        data still need `missions.closed.view`. Text filters match case-insensitively as substrings
         (surrounding whitespace is ignored); omitted or empty filters match
         everything. Pages are numbered from 1; `total` counts the matches on
         all pages, and a page past the last one is empty.
@@ -946,6 +1023,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Mission" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
@@ -973,6 +1051,7 @@ paths:
               schema: { $ref: "#/components/schemas/Mission" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/InvalidReference" }
@@ -1001,6 +1080,7 @@ paths:
               schema: { $ref: "#/components/schemas/Mission" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/InvalidReference" }
@@ -1020,6 +1100,7 @@ paths:
         "204":
           description: Deleted.
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "500": { $ref: "#/components/responses/InternalError" }
@@ -1050,6 +1131,7 @@ paths:
               schema: { $ref: "#/components/schemas/LogEntryList" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     post:
@@ -1098,6 +1180,7 @@ paths:
               schema: { $ref: "#/components/schemas/LogEntryCreated" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
         "413": { $ref: "#/components/responses/TooLarge" }
         "422": { $ref: "#/components/responses/InvalidReference" }
@@ -1123,6 +1206,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/LogEntry" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
@@ -1149,6 +1233,7 @@ paths:
               schema: { $ref: "#/components/schemas/LogEntry" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "500": { $ref: "#/components/responses/InternalError" }
@@ -1183,6 +1268,7 @@ paths:
               schema: { $ref: "#/components/schemas/LogFileList" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/log-files/{id}:
@@ -1200,6 +1286,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/LogFile" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
@@ -1220,6 +1307,7 @@ paths:
         "206":
           description: The requested range of the content.
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
@@ -1244,6 +1332,7 @@ paths:
               schema: { $ref: "#/components/schemas/LogFile" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "500": { $ref: "#/components/responses/InternalError" }
@@ -1270,6 +1359,7 @@ paths:
               schema: { $ref: "#/components/schemas/TaskList" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     post:
@@ -1294,6 +1384,7 @@ paths:
               schema: { $ref: "#/components/schemas/Task" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/InvalidReference" }
         "500": { $ref: "#/components/responses/InternalError" }
@@ -1312,6 +1403,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Task" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
@@ -1338,6 +1430,7 @@ paths:
               schema: { $ref: "#/components/schemas/Task" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "500": { $ref: "#/components/responses/InternalError" }
@@ -1362,6 +1455,7 @@ paths:
               schema: { $ref: "#/components/schemas/Task" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "500": { $ref: "#/components/responses/InternalError" }
@@ -1381,6 +1475,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Task" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "500": { $ref: "#/components/responses/InternalError" }
@@ -1399,6 +1494,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Task" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "500": { $ref: "#/components/responses/InternalError" }
@@ -1418,6 +1514,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Task" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "500": { $ref: "#/components/responses/InternalError" }
@@ -1436,6 +1533,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Task" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "500": { $ref: "#/components/responses/InternalError" }
@@ -2216,6 +2314,7 @@ paths:
               schema: { type: string, format: binary }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "422": { $ref: "#/components/responses/TemplateFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "502": { $ref: "#/components/responses/PDFFailed" }
@@ -2272,6 +2371,7 @@ paths:
               schema: { $ref: "#/components/schemas/Report" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "409":
           description: The mission is neither done nor closed.
           content:
@@ -2514,6 +2614,20 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+    ClosedMissionForbidden:
+      description: |
+        The mission was closed more than 24 hours ago and the caller lacks
+        the permission `missions.closed.view`: its details and everything
+        belonging to it are hidden. Checked before the mission's status, so
+        writes answer 403 rather than 409.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    GroupNotFound:
+      description: No group with this ID (or the ID is not a UUID, or the group is deleted).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
     BadGateway:
       description: The address directory or tile server is unreachable or answered with an error.
       content:
@@ -2657,10 +2771,35 @@ components:
         permissions:
           type: array
           description: |
-            What the caller may do. `admin` (member of the admin group) allows
-            the admin endpoints and changing the catalogs. Empty when no admin
-            group is configured.
-          items: { type: string, enum: [admin] }
+            What the caller may do, sorted after `admin`. `admin` (member of
+            the admin group) allows the admin endpoints and changing the
+            catalogs; the admin group also holds every grantable permission.
+            The others are granted to the caller's groups by the admins (see
+            `GET /api/v1/permissions`): `missions.closed.search` allows
+            searching and listing missions closed more than 24 hours ago,
+            `missions.closed.view` full access to them (and implies
+            `missions.closed.search`).
+          items: { type: string, enum: [admin, missions.closed.search, missions.closed.view] }
+    PermissionCatalog:
+      type: object
+      required: [permissions]
+      properties:
+        permissions:
+          type: array
+          items:
+            type: object
+            required: [name, description]
+            properties:
+              name: { type: string, enum: [missions.closed.search, missions.closed.view] }
+              description: { type: string }
+    GroupPermissions:
+      type: object
+      required: [permissions]
+      additionalProperties: false
+      properties:
+        permissions:
+          type: array
+          items: { type: string, enum: [missions.closed.search, missions.closed.view] }
     Timestamp:
       type: string
       format: date-time

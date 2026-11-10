@@ -174,6 +174,44 @@ func (g memGroups) Members(_ context.Context, id string) ([]domain.User, error) 
 	return members, nil
 }
 
+// memGrants keeps the permissions granted to the groups of a memGroups.
+type memGrants struct {
+	groups memGroups
+	mu     sync.Mutex
+	byID   map[string][]string
+}
+
+func newMemGrants(groups memGroups) *memGrants {
+	return &memGrants{groups: groups, byID: map[string][]string{}}
+}
+
+func (g *memGrants) ForGroupNames(ctx context.Context, names []string) ([]string, error) {
+	groups, _ := g.groups.List(ctx)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out []string
+	for _, gr := range groups {
+		if slices.Contains(names, gr.Name) {
+			out = append(out, g.byID[gr.ID]...)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+func (g *memGrants) ForGroup(_ context.Context, id string) ([]string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.byID[id]), nil
+}
+
+func (g *memGrants) ReplaceForGroup(_ context.Context, id string, perms []string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.byID[id] = slices.Clone(perms)
+	return nil
+}
+
 // memAudit serves fixed audit entries and records the last filter.
 type memAudit struct {
 	mu  sync.Mutex
@@ -237,12 +275,14 @@ func newEnvWithUsers(t *testing.T, admin string, users *memRepo, opts ...func(*h
 		t.Fatal(err)
 	}
 	audit := &memAudit{}
+	grants := newMemGrants(memGroups{users: users})
 	deps := httpdelivery.Deps{
 		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Auth:            usecase.NewAuthService(v, users, memDir{}),
 		ProxyAuthHeader: proxyHeader,
-		Identity:        usecase.NewIdentityService(admin),
+		Identity:        usecase.NewIdentityService(admin, grants),
 		Groups:          usecase.NewGroupService(memGroups{users: users}),
+		Permissions:     usecase.NewPermissionService(memGroups{users: users}, grants),
 		Users:           usecase.NewUserService(users),
 		Audit:           usecase.NewAuditService(audit),
 		AdminGroup:      admin,
@@ -360,7 +400,7 @@ func TestWhoAmIPermissions(t *testing.T) {
 	env := newEnv(t)
 	// jdoe's token has the admins group.
 	admin := env.get("/api/v1/whoami", env.provider.Token(t, env.provider.Claims()))
-	if got := permissions(t, admin); !slices.Equal(got, []string{"admin"}) {
+	if got := permissions(t, admin); !slices.Equal(got, []string{"admin", "missions.closed.search", "missions.closed.view"}) {
 		t.Errorf("admin permissions = %v", got)
 	}
 	// svc-backup (groups services, backup) is no admin.

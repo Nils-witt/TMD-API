@@ -49,6 +49,9 @@ func (s *MissionService) List(ctx context.Context, f domain.MissionFilter) ([]do
 	if f.Status != "" && !f.Status.Valid() {
 		return nil, "", fmt.Errorf("%w: unknown status %q", ErrInvalidFilter, f.Status)
 	}
+	if f.IncludeClosed && !domain.PermissionsFrom(ctx).Has(domain.PermissionMissionsClosedSearch) {
+		return nil, "", fmt.Errorf("%w: historic needs permission %s", domain.ErrForbidden, domain.PermissionMissionsClosedSearch)
+	}
 	f.ClosedSince = time.Time{}
 	if !f.IncludeClosed {
 		f.ClosedSince = time.Now().Add(-domain.ClosedMissionRetention)
@@ -64,10 +67,15 @@ func (s *MissionService) List(ctx context.Context, f domain.MissionFilter) ([]do
 // Search returns the page q.Page (default 1) of the missions matching q,
 // with q.PageSize (default DefaultPageLimit, at most MaxPageLimit) missions,
 // ordered by q.Sort (default created) in q.Order (default descending for
-// created, else ascending). Unlike List it includes missions closed long ago.
+// created, else ascending). Unlike List it includes missions closed long ago
+// if the caller has domain.PermissionMissionsClosedSearch.
 func (s *MissionService) Search(ctx context.Context, q domain.MissionSearch) (domain.MissionSearchPage, error) {
 	if err := normalizeSearch(&q); err != nil {
 		return domain.MissionSearchPage{}, err
+	}
+	q.ClosedSince = time.Time{}
+	if !domain.PermissionsFrom(ctx).Has(domain.PermissionMissionsClosedSearch) {
+		q.ClosedSince = time.Now().Add(-domain.ClosedMissionRetention)
 	}
 	missions, total, err := s.repo.Search(ctx, q)
 	if err != nil {
@@ -132,6 +140,9 @@ func (s *MissionService) Get(ctx context.Context, id string) (domain.Mission, er
 	if err != nil {
 		return domain.Mission{}, fmt.Errorf("loading mission %q: %w", id, err)
 	}
+	if err := requireMissionAccess(ctx, m); err != nil {
+		return domain.Mission{}, err
+	}
 	return m, nil
 }
 
@@ -156,8 +167,9 @@ func (s *MissionService) Update(ctx context.Context, id string, p MissionPatch) 
 	if err := requireID(id); err != nil {
 		return domain.Mission{}, err
 	}
+	guard := openAndAccessible(ctx)
 	m, err := s.repo.Update(ctx, id, func(m *domain.Mission) error {
-		if err := requireOpen(*m); err != nil {
+		if err := guard(*m); err != nil {
 			return err
 		}
 		if p.Status.Set {
@@ -193,6 +205,9 @@ func (s *MissionService) Delete(ctx context.Context, id string) error {
 		return err
 	}
 	err := s.repo.Delete(ctx, id, func(m domain.Mission) error {
+		if err := requireMissionAccess(ctx, m); err != nil {
+			return err
+		}
 		if m.Status != domain.MissionDraft {
 			return fmt.Errorf("%w: only draft missions can be deleted", domain.ErrConflict)
 		}

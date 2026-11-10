@@ -26,12 +26,14 @@ type Deps struct {
 	ProxyAuthHeader string
 	Identity        *usecase.IdentityService
 	Groups          *usecase.GroupService
-	Users           *usecase.UserService
-	Audit           *usecase.AuditService
-	Missions        *usecase.MissionService
-	Logbook         *usecase.LogbookService
-	Tasks           *usecase.TaskService
-	MissionTypes    *usecase.MissionTypeService
+	// Permissions manages the permissions granted to groups (admin only).
+	Permissions  *usecase.PermissionService
+	Users        *usecase.UserService
+	Audit        *usecase.AuditService
+	Missions     *usecase.MissionService
+	Logbook      *usecase.LogbookService
+	Tasks        *usecase.TaskService
+	MissionTypes *usecase.MissionTypeService
 	// MissionTypeGroups, LogbookTypes and FileTypes manage the catalogs of
 	// these kinds.
 	MissionTypeGroups *usecase.CatalogService
@@ -111,7 +113,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	// The event stream authenticates itself: browsers cannot send the
 	// Authorization header on a WebSocket.
 	api.GET("/v1/events", handler.NewEventsHandler(d.Shutdown, d.Auth, d.ProxyAuthHeader, d.Changes, d.AllowedOrigins, d.Logger).Serve)
-	v1 := api.Group("/v1", authn)
+	v1 := api.Group("/v1", authn, middleware.Permissions(d.Identity))
 	v1.GET("/whoami", handler.NewWhoAmIHandler(d.Identity).Get)
 
 	admin := v1.Group("", requireAdmin(d.AdminGroup))
@@ -124,6 +126,13 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	admin.GET("/groups", groupsH.List)
 	admin.GET("/groups/:id/members", groupsH.Members)
 	admin.GET("/audit-log", handler.NewAuditHandler(d.Audit).List)
+
+	// Permissions granted to groups, managed by the admin group. The admin
+	// group itself holds every permission.
+	permsH := handler.NewPermissionsHandler(d.Permissions)
+	admin.GET("/permissions", permsH.Catalog)
+	admin.GET("/groups/:id/permissions", permsH.Get)
+	admin.PUT("/groups/:id/permissions", permsH.Replace)
 
 	missionsH := handler.NewMissionsHandler(d.Missions)
 	v1.GET("/missions", missionsH.List)

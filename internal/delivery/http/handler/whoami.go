@@ -27,5 +27,10 @@ func (h *WhoAmIHandler) Get(c *gin.Context) {
 		problem.Write(c, http.StatusUnauthorized, "not authenticated")
 		return
 	}
-	c.JSON(http.StatusOK, h.identity.WhoAmI(c.Request.Context(), p))
+	id, err := h.identity.WhoAmI(c.Request.Context(), p)
+	if err != nil {
+		internalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, id)
 }

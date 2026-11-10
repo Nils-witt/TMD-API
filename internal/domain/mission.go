@@ -119,6 +119,10 @@ type MissionSearch struct {
 	// CreatedFrom (inclusive) and CreatedTo (exclusive) bound created_at.
 	CreatedFrom time.Time
 	CreatedTo   time.Time
+	// ClosedSince, if set, omits closed missions last updated before it, as
+	// in MissionFilter. The use case sets it for callers without
+	// PermissionMissionsClosedSearch.
+	ClosedSince time.Time
 	// Sort orders the matches, newest first among equal keys.
 	Sort  MissionSort
 	Order SortOrder
@@ -173,6 +177,19 @@ type MissionSearchPage struct {
 // ClosedMissionRetention is how long a closed mission stays in the default
 // mission list.
 const ClosedMissionRetention = 24 * time.Hour
+
+// ClosedBefore reports whether m is closed and was last updated (that is,
+// closed: a closed mission is frozen) before t.
+func (m Mission) ClosedBefore(t time.Time) bool {
+	return m.Status == MissionClosed && m.UpdatedAt.Before(t)
+}
+
+// ClosedLongAgo reports whether m was closed longer than
+// ClosedMissionRetention before now. Access to such missions needs
+// PermissionMissionsClosedSearch or PermissionMissionsClosedView.
+func (m Mission) ClosedLongAgo(now time.Time) bool {
+	return m.ClosedBefore(now.Add(-ClosedMissionRetention))
+}
 
 // NormalizeTags returns tags sorted and without duplicates, never nil.
 func NormalizeTags(tags []string) []string {

@@ -8,15 +8,18 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/domain"
 )
 
-// TaskService manages the tasks of missions. Tasks are never deleted.
+// TaskService manages the tasks of missions. Tasks are never deleted. The
+// tasks of missions closed long ago need domain.PermissionMissionsClosedView
+// (else domain.ErrForbidden).
 type TaskService struct {
-	repo TaskRepository
-	now  func() time.Time
+	repo     TaskRepository
+	missions MissionRepository
+	now      func() time.Time
 }
 
 // NewTaskService creates a TaskService.
-func NewTaskService(repo TaskRepository) *TaskService {
-	return &TaskService{repo: repo, now: time.Now}
+func NewTaskService(repo TaskRepository, missions MissionRepository) *TaskService {
+	return &TaskService{repo: repo, missions: missions, now: time.Now}
 }
 
 // TaskPatch is a change of a task's content.
@@ -40,6 +43,9 @@ func (s *TaskService) List(ctx context.Context, f domain.TaskFilter) ([]domain.T
 	if !validID(f.MissionID) {
 		return nil, "", fmt.Errorf("%w: mission is not a UUID", ErrInvalidFilter)
 	}
+	if err := loadAccessibleMission(ctx, s.missions, f.MissionID); err != nil {
+		return nil, "", err
+	}
 	tasks, err := s.repo.List(ctx, f)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing tasks: %w", err)
@@ -57,6 +63,9 @@ func (s *TaskService) Get(ctx context.Context, id string) (domain.Task, error) {
 	if err != nil {
 		return domain.Task{}, fmt.Errorf("loading task %q: %w", id, err)
 	}
+	if err := loadAccessibleMission(ctx, s.missions, t.MissionID); err != nil {
+		return domain.Task{}, err
+	}
 	return t, nil
 }
 
@@ -70,7 +79,7 @@ func (s *TaskService) Create(ctx context.Context, t domain.Task) (domain.Task, e
 	if err := validateTask(t); err != nil {
 		return domain.Task{}, err
 	}
-	t, err := s.repo.Create(ctx, t, requireOpen)
+	t, err := s.repo.Create(ctx, t, openAndAccessible(ctx))
 	if err != nil {
 		return domain.Task{}, fmt.Errorf("creating task: %w", err)
 	}
@@ -117,7 +126,7 @@ func (s *TaskService) update(ctx context.Context, id string, fn func(*domain.Tas
 	if err := requireID(id); err != nil {
 		return domain.Task{}, err
 	}
-	t, err := s.repo.Update(ctx, id, fn, requireOpen)
+	t, err := s.repo.Update(ctx, id, fn, openAndAccessible(ctx))
 	if err != nil {
 		return domain.Task{}, fmt.Errorf("updating task %q: %w", id, err)
 	}

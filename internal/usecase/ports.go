@@ -58,6 +58,21 @@ type GroupRepository interface {
 	Members(ctx context.Context, id string) ([]domain.User, error)
 }
 
+// GroupPermissionRepository persists the permissions granted to groups.
+// Writes are attributed to the actor in the context (domain.ErrNoActor
+// without one).
+type GroupPermissionRepository interface {
+	// ForGroupNames returns the distinct permissions granted to the active
+	// groups with these names (as in domain.Principal.Groups).
+	ForGroupNames(ctx context.Context, names []string) ([]string, error)
+	// ForGroup returns the permissions granted to the group with the UUID id,
+	// sorted.
+	ForGroup(ctx context.Context, groupID string) ([]string, error)
+	// ReplaceForGroup makes perms the permissions of the group with the UUID
+	// id, revoking the others.
+	ReplaceForGroup(ctx context.Context, groupID string, perms []string) error
+}
+
 // AuditLogRepository reads the audit log.
 type AuditLogRepository interface {
 	// List returns the entries matching f, newest first, at most f.Limit.

@@ -119,7 +119,8 @@ const searchConditions = `
   AND ($12::timestamptz IS NULL OR m.created_at < $12)
   AND ($13::text IS NULL OR concat_ws(E'\n', m.id::text, m.occurred_event, ` + missionTypeName + `,
         m.address_street, m.address_house_number, m.address_city, m.address_district,
-        m.address_object_name, m.callee, m.callee_phone, array_to_string(m.tags, E'\n')) ILIKE $13)`
+        m.address_object_name, m.callee, m.callee_phone, array_to_string(m.tags, E'\n')) ILIKE $13)
+  AND ($14::timestamptz IS NULL OR m.status <> 'closed' OR m.updated_at >= $14)`
 
 func searchArgs(s domain.MissionSearch) []any {
 	var from, to *time.Time
@@ -129,11 +130,15 @@ func searchArgs(s domain.MissionSearch) []any {
 	if !s.CreatedTo.IsZero() {
 		to = &s.CreatedTo
 	}
+	var closedSince *time.Time
+	if !s.ClosedSince.IsZero() {
+		closedSince = &s.ClosedSince
+	}
 	return []any{
 		nullIfEmpty(string(s.Status)), nullIfEmpty(s.TypeID), nullIfEmpty(s.TypeGroupID),
 		containsPattern(s.OccurredEvent), containsPattern(s.Street), containsPattern(s.City),
 		containsPattern(s.District), containsPattern(s.ObjectName), containsPattern(s.Callee),
-		containsPattern(s.Tag), from, to, containsPattern(s.Text),
+		containsPattern(s.Tag), from, to, containsPattern(s.Text), closedSince,
 	}
 }
 
@@ -180,7 +185,7 @@ WHERE m.deleted_at IS NULL`+searchConditions, args...).Scan(&total); err != nil 
 	}
 	// Newest first among equal keys, so pages do not overlap.
 	rows, err := tx.Query(ctx, selectMissions+searchConditions+`
-ORDER BY `+key+` `+dir+`, m.id DESC LIMIT $14 OFFSET $15`,
+ORDER BY `+key+` `+dir+`, m.id DESC LIMIT $15 OFFSET $16`,
 		append(args, s.PageSize, (s.Page-1)*s.PageSize)...)
 	missions, err := collect(rows, err, scanMission, "missions")
 	if err != nil {

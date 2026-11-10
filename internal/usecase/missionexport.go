@@ -185,6 +185,9 @@ func (s *MissionExportService) Report(ctx context.Context, missionID string) (do
 	if err != nil {
 		return domain.MissionReport{}, fmt.Errorf("loading mission %q: %w", missionID, err)
 	}
+	if err := requireMissionAccess(ctx, m); err != nil {
+		return domain.MissionReport{}, err
+	}
 	actor, _ := domain.ActorFrom(ctx)
 	r := domain.MissionReport{
 		Mission: m, ExportedAt: s.now(), ExportedBy: actor, Location: s.loc,

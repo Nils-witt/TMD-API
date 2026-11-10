@@ -142,6 +142,9 @@ func (s *ReportService) Create(ctx context.Context, missionID, templateID string
 	if err != nil {
 		return domain.Report{}, fmt.Errorf("loading mission %q: %w", missionID, err)
 	}
+	if err := requireMissionAccess(ctx, m); err != nil {
+		return domain.Report{}, err
+	}
 	if !domain.MissionFinished(m) {
 		return domain.Report{}, fmt.Errorf("%w: reports are made only of done or closed missions", domain.ErrConflict)
 	}

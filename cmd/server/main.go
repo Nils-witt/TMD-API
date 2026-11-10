@@ -161,6 +161,8 @@ func run() error {
 	missions := postgres.NewMissionRepository(pool)
 	audit := postgres.NewAuditLogRepository(pool)
 	templates := postgres.NewExportTemplateRepository(pool)
+	groups := postgres.NewGroupRepository(pool)
+	grants := postgres.NewGroupPermissionRepository(pool)
 	export := usecase.NewMissionExportService(usecase.ExportSources{
 		Missions:     missions,
 		Logbook:      postgres.NewLogbookRepository(pool),
@@ -186,13 +188,14 @@ func run() error {
 		Logger:            log,
 		Auth:              usecase.NewAuthService(verifier, users, directory),
 		ProxyAuthHeader:   cfg.ProxyAuth.Header,
-		Identity:          usecase.NewIdentityService(cfg.Authz.AdminGroup),
-		Groups:            usecase.NewGroupService(postgres.NewGroupRepository(pool)),
+		Identity:          usecase.NewIdentityService(cfg.Authz.AdminGroup, grants),
+		Groups:            usecase.NewGroupService(groups),
+		Permissions:       usecase.NewPermissionService(groups, grants),
 		Users:             usecase.NewUserService(users),
 		Audit:             usecase.NewAuditService(audit),
 		Missions:          usecase.NewMissionService(missions),
-		Logbook:           usecase.NewLogbookService(postgres.NewLogbookRepository(pool), blobs),
-		Tasks:             usecase.NewTaskService(postgres.NewTaskRepository(pool)),
+		Logbook:           usecase.NewLogbookService(postgres.NewLogbookRepository(pool), missions, blobs),
+		Tasks:             usecase.NewTaskService(postgres.NewTaskRepository(pool), missions),
 		MissionTypes:      usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool)),
 		MissionTypeGroups: usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups),
 		LogbookTypes:      usecase.NewCatalogService(catalogs, domain.CatalogLogbookTypes),

@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/nils-witt/universal-go-api/internal/domain"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/blobfs"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
@@ -23,6 +25,7 @@ type services struct {
 	logbook                         *usecase.LogbookService
 	tasks                           *usecase.TaskService
 	audit                           *postgres.AuditLogRepository
+	pool                            *pgxpool.Pool
 }
 
 func newServices(t *testing.T) services {
@@ -41,9 +44,10 @@ func newServices(t *testing.T) services {
 		types:        usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool)),
 		missions:     usecase.NewMissionService(postgres.NewMissionRepository(pool)),
 		missionRepo:  postgres.NewMissionRepository(pool),
-		logbook:      usecase.NewLogbookService(postgres.NewLogbookRepository(pool), blobs),
-		tasks:        usecase.NewTaskService(postgres.NewTaskRepository(pool)),
+		logbook:      usecase.NewLogbookService(postgres.NewLogbookRepository(pool), postgres.NewMissionRepository(pool), blobs),
+		tasks:        usecase.NewTaskService(postgres.NewTaskRepository(pool), postgres.NewMissionRepository(pool)),
 		audit:        postgres.NewAuditLogRepository(pool),
+		pool:         pool,
 	}
 }
 
@@ -387,7 +391,7 @@ func TestLogEntriesAreImmutable(t *testing.T) {
 	pool := newPool(t)
 	s := services{
 		missions: usecase.NewMissionService(postgres.NewMissionRepository(pool)),
-		logbook:  usecase.NewLogbookService(postgres.NewLogbookRepository(pool), nil),
+		logbook:  usecase.NewLogbookService(postgres.NewLogbookRepository(pool), postgres.NewMissionRepository(pool), nil),
 	}
 	ctx := asActor(t, "alice")
 	m := must[domain.Mission](t)(s.missions.Create(ctx, domain.Mission{OccurredEvent: "Fire"}))
