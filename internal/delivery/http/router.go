@@ -127,6 +127,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 
 	missionsH := handler.NewMissionsHandler(d.Missions)
 	v1.GET("/missions", missionsH.List)
+	v1.GET("/missions/search", missionsH.Search)
 	v1.POST("/missions", missionsH.Create)
 	v1.GET("/missions/:id", missionsH.Get)
 	v1.PUT("/missions/:id", missionsH.Replace)

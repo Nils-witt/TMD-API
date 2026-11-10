@@ -97,6 +97,79 @@ type MissionFilter struct {
 	Page
 }
 
+// MissionSearch selects missions of any status, closed ones of any age
+// included. Text fields match case-insensitively as substrings; empty fields
+// do not filter.
+type MissionSearch struct {
+	// Text matches the ID, event, "Group / Type" name, any address part,
+	// callee, callee phone or any tag.
+	Text          string
+	OccurredEvent string
+	Status        MissionStatus
+	TypeGroupID   string
+	TypeID        string
+	Street        string
+	City          string
+	District      string
+	ObjectName    string
+	// Callee matches the callee or the callee phone.
+	Callee string
+	// Tag matches if any tag contains it.
+	Tag string
+	// CreatedFrom (inclusive) and CreatedTo (exclusive) bound created_at.
+	CreatedFrom time.Time
+	CreatedTo   time.Time
+	// Sort orders the matches, newest first among equal keys.
+	Sort  MissionSort
+	Order SortOrder
+	// Page is 1-based; PageSize missions make up a page.
+	Page     int
+	PageSize int
+}
+
+// MissionSort is the key MissionSearch orders by.
+type MissionSort string
+
+// Mission search sort keys. Text keys compare case-insensitively; location
+// is the object name followed by street and house number, type the
+// "Group / Type" name, status the lifecycle order.
+const (
+	MissionSortCreated  MissionSort = "created"
+	MissionSortEvent    MissionSort = "event"
+	MissionSortType     MissionSort = "type"
+	MissionSortLocation MissionSort = "location"
+	MissionSortCity     MissionSort = "city"
+	MissionSortStatus   MissionSort = "status"
+)
+
+// Valid reports whether s is a known sort key.
+func (s MissionSort) Valid() bool {
+	switch s {
+	case MissionSortCreated, MissionSortEvent, MissionSortType, MissionSortLocation, MissionSortCity, MissionSortStatus:
+		return true
+	default:
+		return false
+	}
+}
+
+// SortOrder is ascending or descending.
+type SortOrder string
+
+// Sort orders.
+const (
+	SortAscending  SortOrder = "asc"
+	SortDescending SortOrder = "desc"
+)
+
+// MissionSearchPage is one page of a mission search.
+type MissionSearchPage struct {
+	Missions []Mission
+	// Total is the number of matches on all pages.
+	Total    int
+	Page     int
+	PageSize int
+}
+
 // ClosedMissionRetention is how long a closed mission stays in the default
 // mission list.
 const ClosedMissionRetention = 24 * time.Hour

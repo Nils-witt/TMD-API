@@ -117,6 +117,35 @@ func parseBool(c *gin.Context, name string) (bool, bool) {
 	return b, true
 }
 
+// parsePositiveInt reads an optional query parameter that must be an integer
+// of at least 1; 0 stands for its absence.
+func parsePositiveInt(c *gin.Context, name string) (int, bool) {
+	v := c.Query(name)
+	if v == "" {
+		return 0, true
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		problem.Write(c, http.StatusBadRequest, name+" must be a positive integer")
+		return 0, false
+	}
+	return n, true
+}
+
+// parseTime reads an optional RFC 3339 timestamp query parameter.
+func parseTime(c *gin.Context, name string) (time.Time, bool) {
+	v := c.Query(name)
+	if v == "" {
+		return time.Time{}, true
+	}
+	t, err := time.Parse(time.RFC3339Nano, v)
+	if err != nil {
+		problem.Write(c, http.StatusBadRequest, name+" must be an RFC 3339 timestamp")
+		return time.Time{}, false
+	}
+	return t, true
+}
+
 // decodeMode is how a request body is decoded.
 type decodeMode int
 

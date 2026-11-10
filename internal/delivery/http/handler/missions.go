@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -70,6 +71,57 @@ func (h *MissionsHandler) List(c *gin.Context) {
 		resp = append(resp, toMissionResponse(m))
 	}
 	writeList(c, "missions", resp, next)
+}
+
+// MissionSearchResponse is one page of a mission search.
+type MissionSearchResponse struct {
+	Missions []MissionResponse `json:"missions"`
+	Total    int               `json:"total"`
+	Page     int               `json:"page"`
+	PageSize int               `json:"page_size"`
+}
+
+// Search returns a page (page, page_size) of the missions of any status and
+// age matching the query parameters, ordered by sort and order; see
+// domain.MissionSearch.
+func (h *MissionsHandler) Search(c *gin.Context) {
+	page, ok := parsePositiveInt(c, "page")
+	if !ok {
+		return
+	}
+	size, ok := parsePositiveInt(c, "page_size")
+	if !ok {
+		return
+	}
+	from, ok := parseTime(c, "created_from")
+	if !ok {
+		return
+	}
+	to, ok := parseTime(c, "created_to")
+	if !ok {
+		return
+	}
+	q := func(name string) string { return strings.TrimSpace(c.Query(name)) }
+	s := domain.MissionSearch{
+		Text: q("q"), OccurredEvent: q("event"), Status: domain.MissionStatus(q("status")),
+		TypeGroupID: q("type_group"), TypeID: q("type"),
+		Street: q("street"), City: q("city"), District: q("district"), ObjectName: q("object"),
+		Callee: q("callee"), Tag: q("tag"), CreatedFrom: from, CreatedTo: to,
+		Sort: domain.MissionSort(q("sort")), Order: domain.SortOrder(q("order")), Page: page, PageSize: size,
+	}
+	res, err := h.missions.Search(c.Request.Context(), s)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	resp := MissionSearchResponse{
+		Missions: make([]MissionResponse, 0, len(res.Missions)),
+		Total:    res.Total, Page: res.Page, PageSize: res.PageSize,
+	}
+	for _, m := range res.Missions {
+		resp.Missions = append(resp.Missions, toMissionResponse(m))
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // Get returns the mission with the id path parameter.

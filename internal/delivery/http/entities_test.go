@@ -266,6 +266,24 @@ func TestMissionEndpoints(t *testing.T) {
 	e.json(false, http.MethodPatch, "/api/v1/missions/"+id, `{"status":"closed"}`, 200)
 	wantDetail(t, e.json(false, http.MethodPatch, "/api/v1/missions/"+id, `{"callee":"x"}`, 409), "mission is closed")
 	e.json(false, http.MethodPost, "/api/v1/tasks", `{"mission":"`+id+`","name":"late"}`, 409)
+	// Search finds closed missions and validates its parameters.
+	res := e.json(false, http.MethodGet, "/api/v1/missions/search?q=3RD+floor&status=closed"+
+		"&created_from=2000-01-01T00:00:00Z&sort=city&order=asc&page=1&page_size=10", "", 200)
+	found := res["missions"].([]any)
+	if len(found) != 1 || found[0].(map[string]any)["id"] != id || res["total"] != 1.0 || res["page"] != 1.0 || res["page_size"] != 10.0 {
+		t.Errorf("search %v", res)
+	}
+	res = e.json(false, http.MethodGet, "/api/v1/missions/search?city=bonn&page=2", "", 200)
+	if found := res["missions"].([]any); len(found) != 0 || res["total"] != 1.0 || res["page_size"] != 50.0 {
+		t.Errorf("search past the last page %v", res)
+	}
+	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/missions/search?created_to=yesterday", "", 400), "created_to must be an RFC 3339 timestamp")
+	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/missions/search?page=0", "", 400), "page must be a positive integer")
+	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/missions/search?page_size=x", "", 400), "page_size must be a positive integer")
+	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/missions/search?sort=bogus", "", 400), "unknown sort")
+	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/missions/search?order=up", "", 400), "order must be asc or desc")
+	e.json(false, http.MethodGet, "/api/v1/missions/search?status=bogus", "", 400)
+	e.json(false, http.MethodGet, "/api/v1/missions/search?type=x", "", 400)
 	// A mission closed just now is still listed by default.
 	if items := e.json(false, http.MethodGet, "/api/v1/missions?status=closed", "", 200)["missions"].([]any); len(items) != 1 {
 		t.Errorf("recently closed missions %v", items)

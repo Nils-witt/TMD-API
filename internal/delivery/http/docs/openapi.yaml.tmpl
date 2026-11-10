@@ -833,6 +833,105 @@ paths:
         "422": { $ref: "#/components/responses/InvalidReference" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/missions/search:
+    get:
+      tags: [missions]
+      operationId: searchMissions
+      summary: Search missions
+      description: |
+        Active missions of any status matching all given filters, newest first.
+        Unlike the mission list, missions closed more than 24 hours ago are
+        included. Text filters match case-insensitively as substrings
+        (surrounding whitespace is ignored); omitted or empty filters match
+        everything. Pages are numbered from 1; `total` counts the matches on
+        all pages, and a page past the last one is empty.
+      parameters:
+        - name: q
+          in: query
+          description: Matches the ID, occurred event, "Group / Type" name, any address part, callee, callee phone or any tag.
+          schema: { type: string }
+        - name: event
+          in: query
+          description: Matches the occurred event.
+          schema: { type: string }
+        - name: status
+          in: query
+          description: Only missions in this status.
+          schema: { $ref: "#/components/schemas/MissionStatus" }
+        - name: type_group
+          in: query
+          description: Only missions whose type belongs to this mission type group.
+          schema: { type: string, format: uuid }
+        - name: type
+          in: query
+          description: Only missions of this mission type.
+          schema: { type: string, format: uuid }
+        - name: street
+          in: query
+          description: Matches the street.
+          schema: { type: string }
+        - name: city
+          in: query
+          description: Matches the city.
+          schema: { type: string }
+        - name: district
+          in: query
+          description: Matches the district.
+          schema: { type: string }
+        - name: object
+          in: query
+          description: Matches the object name.
+          schema: { type: string }
+        - name: callee
+          in: query
+          description: Matches the callee or the callee phone.
+          schema: { type: string }
+        - name: tag
+          in: query
+          description: Matches if any tag contains it.
+          schema: { type: string }
+        - name: created_from
+          in: query
+          description: Only missions created at or after this time (RFC 3339).
+          schema: { type: string, format: date-time }
+        - name: created_to
+          in: query
+          description: Only missions created before this time (RFC 3339); must be after `created_from`.
+          schema: { type: string, format: date-time }
+        - name: sort
+          in: query
+          description: |
+            The key to order by: `created`, the occurred `event`, the `type`
+            ("Group / Type"), the `location` (object name, then street and
+            house number), the `city` or the `status` (in lifecycle order).
+            Text keys compare case-insensitively; equal keys are ordered newest
+            first.
+          schema:
+            type: string
+            enum: [created, event, type, location, city, status]
+            default: created
+        - name: order
+          in: query
+          description: The direction; descending for `created`, else ascending by default.
+          schema: { type: string, enum: [asc, desc] }
+        - name: page
+          in: query
+          description: The page to return.
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          description: Missions per page; larger values are capped to 200.
+          schema: { type: integer, minimum: 1, default: 50 }
+      responses:
+        "200":
+          description: A page of matching missions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MissionSearchPage" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/missions/{id}:
     get:
       tags: [missions]
@@ -3019,6 +3118,22 @@ components:
           type: string
           format: uuid
           description: Cursor for the next page (`before`); absent on the last page.
+    MissionSearchPage:
+      type: object
+      required: [missions, total, page, page_size]
+      properties:
+        missions:
+          type: array
+          items: { $ref: "#/components/schemas/Mission" }
+        total:
+          type: integer
+          description: The number of matching missions on all pages.
+        page:
+          type: integer
+          description: The page returned, from 1.
+        page_size:
+          type: integer
+          description: The page size applied (after the default and cap).
     Revocation:
       type: object
       required: [revoked_at, revoke_reason, revoked_by]

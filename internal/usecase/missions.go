@@ -61,6 +61,68 @@ func (s *MissionService) List(ctx context.Context, f domain.MissionFilter) ([]do
 	return missions, next, nil
 }
 
+// Search returns the page q.Page (default 1) of the missions matching q,
+// with q.PageSize (default DefaultPageLimit, at most MaxPageLimit) missions,
+// ordered by q.Sort (default created) in q.Order (default descending for
+// created, else ascending). Unlike List it includes missions closed long ago.
+func (s *MissionService) Search(ctx context.Context, q domain.MissionSearch) (domain.MissionSearchPage, error) {
+	if err := normalizeSearch(&q); err != nil {
+		return domain.MissionSearchPage{}, err
+	}
+	missions, total, err := s.repo.Search(ctx, q)
+	if err != nil {
+		return domain.MissionSearchPage{}, fmt.Errorf("searching missions: %w", err)
+	}
+	if missions == nil {
+		missions = []domain.Mission{}
+	}
+	return domain.MissionSearchPage{Missions: missions, Total: total, Page: q.Page, PageSize: q.PageSize}, nil
+}
+
+func normalizeSearch(q *domain.MissionSearch) error {
+	switch {
+	case q.Page < 0:
+		return fmt.Errorf("%w: page must be at least 1", ErrInvalidFilter)
+	case q.Page == 0:
+		q.Page = 1
+	}
+	switch {
+	case q.PageSize < 0:
+		return fmt.Errorf("%w: negative page_size", ErrInvalidFilter)
+	case q.PageSize == 0:
+		q.PageSize = DefaultPageLimit
+	case q.PageSize > MaxPageLimit:
+		q.PageSize = MaxPageLimit
+	}
+	if q.Sort == "" {
+		q.Sort = domain.MissionSortCreated
+	}
+	if !q.Sort.Valid() {
+		return fmt.Errorf("%w: unknown sort %q", ErrInvalidFilter, q.Sort)
+	}
+	switch q.Order {
+	case "":
+		q.Order = domain.SortAscending
+		if q.Sort == domain.MissionSortCreated {
+			q.Order = domain.SortDescending
+		}
+	case domain.SortAscending, domain.SortDescending:
+	default:
+		return fmt.Errorf("%w: order must be asc or desc", ErrInvalidFilter)
+	}
+	switch {
+	case q.Status != "" && !q.Status.Valid():
+		return fmt.Errorf("%w: unknown status %q", ErrInvalidFilter, q.Status)
+	case q.TypeGroupID != "" && !validID(q.TypeGroupID):
+		return fmt.Errorf("%w: type_group is not a UUID", ErrInvalidFilter)
+	case q.TypeID != "" && !validID(q.TypeID):
+		return fmt.Errorf("%w: type is not a UUID", ErrInvalidFilter)
+	case !q.CreatedFrom.IsZero() && !q.CreatedTo.IsZero() && !q.CreatedFrom.Before(q.CreatedTo):
+		return fmt.Errorf("%w: created_from must be before created_to", ErrInvalidFilter)
+	}
+	return nil
+}
+
 // Get returns the mission with the UUID id.
 func (s *MissionService) Get(ctx context.Context, id string) (domain.Mission, error) {
 	if err := requireID(id); err != nil {

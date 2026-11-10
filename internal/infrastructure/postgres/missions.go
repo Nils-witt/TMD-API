@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -97,6 +98,109 @@ func (r *MissionRepository) List(ctx context.Context, f domain.MissionFilter) ([
 ORDER BY m.id DESC LIMIT $4`, nullIfEmpty(string(f.Status)), tags, nullIfEmpty(f.Before), f.Limit, closedSince)
 	return collect(rows, err, scanMission, "missions")
 }
+
+// missionTypeName is the "Group / Type" name of m's type, NULL without one.
+const missionTypeName = `coalesce((SELECT g.name FROM mission_type_groups g WHERE g.id = mt.group_id) || ' / ' || mt.name, mt.name)`
+
+// searchConditions are the MissionSearch filters on selectMissions' rows,
+// with the arguments of searchArgs.
+const searchConditions = `
+  AND ($1::text IS NULL OR m.status = $1)
+  AND ($2::uuid IS NULL OR m.mission_type = $2)
+  AND ($3::uuid IS NULL OR mt.group_id = $3)
+  AND ($4::text IS NULL OR m.occurred_event ILIKE $4)
+  AND ($5::text IS NULL OR m.address_street ILIKE $5)
+  AND ($6::text IS NULL OR m.address_city ILIKE $6)
+  AND ($7::text IS NULL OR m.address_district ILIKE $7)
+  AND ($8::text IS NULL OR m.address_object_name ILIKE $8)
+  AND ($9::text IS NULL OR m.callee ILIKE $9 OR m.callee_phone ILIKE $9)
+  AND ($10::text IS NULL OR EXISTS (SELECT 1 FROM unnest(m.tags) t WHERE t ILIKE $10))
+  AND ($11::timestamptz IS NULL OR m.created_at >= $11)
+  AND ($12::timestamptz IS NULL OR m.created_at < $12)
+  AND ($13::text IS NULL OR concat_ws(E'\n', m.id::text, m.occurred_event, ` + missionTypeName + `,
+        m.address_street, m.address_house_number, m.address_city, m.address_district,
+        m.address_object_name, m.callee, m.callee_phone, array_to_string(m.tags, E'\n')) ILIKE $13)`
+
+func searchArgs(s domain.MissionSearch) []any {
+	var from, to *time.Time
+	if !s.CreatedFrom.IsZero() {
+		from = &s.CreatedFrom
+	}
+	if !s.CreatedTo.IsZero() {
+		to = &s.CreatedTo
+	}
+	return []any{
+		nullIfEmpty(string(s.Status)), nullIfEmpty(s.TypeID), nullIfEmpty(s.TypeGroupID),
+		containsPattern(s.OccurredEvent), containsPattern(s.Street), containsPattern(s.City),
+		containsPattern(s.District), containsPattern(s.ObjectName), containsPattern(s.Callee),
+		containsPattern(s.Tag), from, to, containsPattern(s.Text),
+	}
+}
+
+// missionSortKeys are the ORDER BY expressions of the sort keys.
+var missionSortKeys = map[domain.MissionSort]string{
+	domain.MissionSortCreated: "m.created_at",
+	domain.MissionSortEvent:   "lower(m.occurred_event)",
+	domain.MissionSortType:    "lower(coalesce(" + missionTypeName + ", ''))",
+	domain.MissionSortLocation: `lower(concat_ws(', ', nullif(m.address_object_name, ''),
+    nullif(btrim(m.address_street || ' ' || m.address_house_number), '')))`,
+	domain.MissionSortCity:   "lower(m.address_city)",
+	domain.MissionSortStatus: "array_position(ARRAY['draft', 'open', 'in-progress', 'done', 'closed'], m.status)",
+}
+
+// Search returns the page s.Page of the active missions matching s and the
+// number of all matches, both from one snapshot. Text filters are
+// case-insensitive substring matches (ILIKE); without an index they scan every
+// mission, which is fine at the expected volume.
+func (r *MissionRepository) Search(ctx context.Context, s domain.MissionSearch) ([]domain.Mission, int, error) {
+	key, ok := missionSortKeys[s.Sort]
+	if !ok {
+		return nil, 0, fmt.Errorf("unknown mission sort %q", s.Sort)
+	}
+	dir := "ASC"
+	if s.Order == domain.SortDescending {
+		dir = "DESC"
+	}
+	args := searchArgs(s)
+	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, 0, fmt.Errorf("searching missions: %w", err)
+	}
+	// Read-only: rolling back merely ends the snapshot.
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var total int
+	if err := tx.QueryRow(ctx, `
+SELECT count(*) FROM missions m LEFT JOIN mission_types mt ON mt.id = m.mission_type
+WHERE m.deleted_at IS NULL`+searchConditions, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("counting missions: %w", err)
+	}
+	if total == 0 {
+		return nil, 0, nil
+	}
+	// Newest first among equal keys, so pages do not overlap.
+	rows, err := tx.Query(ctx, selectMissions+searchConditions+`
+ORDER BY `+key+` `+dir+`, m.id DESC LIMIT $14 OFFSET $15`,
+		append(args, s.PageSize, (s.Page-1)*s.PageSize)...)
+	missions, err := collect(rows, err, scanMission, "missions")
+	if err != nil {
+		return nil, 0, err
+	}
+	return missions, total, nil
+}
+
+// containsPattern returns an ILIKE pattern matching values that contain s
+// literally, or nil for an empty s.
+func containsPattern(s string) *string {
+	if s == "" {
+		return nil
+	}
+	p := "%" + likeEscaper.Replace(s) + "%"
+	return &p
+}
+
+// likeEscaper escapes the LIKE wildcards with LIKE's default escape character.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // Get returns the active mission with the UUID id.
 func (r *MissionRepository) Get(ctx context.Context, id string) (domain.Mission, error) {

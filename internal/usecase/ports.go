@@ -107,6 +107,9 @@ type MissionTypeRepository interface {
 // MissionRepository persists missions.
 type MissionRepository interface {
 	List(ctx context.Context, f domain.MissionFilter) ([]domain.Mission, error)
+	// Search returns the page s.Page of the active missions matching s, in
+	// s.Sort order, and the number of matches on all pages.
+	Search(ctx context.Context, s domain.MissionSearch) ([]domain.Mission, int, error)
 	Get(ctx context.Context, id string) (domain.Mission, error)
 	Create(ctx context.Context, m domain.Mission) (domain.Mission, error)
 	Update(ctx context.Context, id string, fn func(*domain.Mission) error) (domain.Mission, error)

@@ -470,3 +470,118 @@ func TestTasks(t *testing.T) {
 		t.Errorf("task audit entries: %d %v", len(entries), err)
 	}
 }
+
+func TestMissionSearch(t *testing.T) {
+	t.Parallel()
+	s := newServices(t)
+	ctx := asActor(t, "alice")
+
+	fire := must[domain.CatalogEntry](t)(s.groups.Create(ctx, "Fire"))
+	rescue := must[domain.CatalogEntry](t)(s.groups.Create(ctx, "Rescue"))
+	building := must[domain.MissionType](t)(s.types.Create(ctx, domain.MissionType{Name: "Building", GroupID: fire.ID}))
+	water := must[domain.MissionType](t)(s.types.Create(ctx, domain.MissionType{Name: "Water", GroupID: rescue.ID}))
+
+	blaze := must[domain.Mission](t)(s.missions.Create(ctx, domain.Mission{
+		OccurredEvent: "Blaze in Town Hall", TypeID: building.ID, Tags: []string{"Press", "night"},
+		Address: domain.Address{
+			Street: "Marktplatz", HouseNumber: "2", City: "Bonn", District: "Zentrum", ObjectName: "Altes Rathaus",
+		},
+		Callee: "Jane Doe", CalleePhone: "0228 100_1",
+	}))
+	blaze = must[domain.Mission](t)(s.missions.Update(ctx, blaze.ID, usecase.MissionPatch{Status: usecase.Set(domain.MissionClosed)}))
+	flood := must[domain.Mission](t)(s.missions.Create(ctx, domain.Mission{
+		OccurredEvent: "Flooded cellar", TypeID: water.ID,
+		Address: domain.Address{Street: "Rheinweg", City: "Köln", District: "Deutz"},
+		Callee:  "John 50%",
+	}))
+	storm := must[domain.Mission](t)(s.missions.Create(ctx, domain.Mission{OccurredEvent: "Storm damage"}))
+
+	ids := func(ms []domain.Mission) []string {
+		out := []string{}
+		for _, m := range ms {
+			out = append(out, m.ID)
+		}
+		return out
+	}
+	search := func(q domain.MissionSearch) domain.MissionSearchPage {
+		t.Helper()
+		return must[domain.MissionSearchPage](t)(s.missions.Search(ctx, q))
+	}
+	all := []string{storm.ID, flood.ID, blaze.ID}
+	day := blaze.CreatedAt.Truncate(time.Second)
+	for name, tc := range map[string]struct {
+		q    domain.MissionSearch
+		want []string
+	}{
+		"everything":       {domain.MissionSearch{}, all},
+		"text event":       {domain.MissionSearch{Text: "town HALL"}, []string{blaze.ID}},
+		"text type name":   {domain.MissionSearch{Text: "fire / build"}, []string{blaze.ID}},
+		"text tag":         {domain.MissionSearch{Text: "press"}, []string{blaze.ID}},
+		"text id":          {domain.MissionSearch{Text: flood.ID}, []string{flood.ID}},
+		"text no span":     {domain.MissionSearch{Text: "rathaus\nmarkt"}, []string{}},
+		"event":            {domain.MissionSearch{OccurredEvent: "flood"}, []string{flood.ID}},
+		"status closed":    {domain.MissionSearch{Status: domain.MissionClosed}, []string{blaze.ID}},
+		"status draft":     {domain.MissionSearch{Status: domain.MissionDraft}, []string{storm.ID, flood.ID}},
+		"type group":       {domain.MissionSearch{TypeGroupID: rescue.ID}, []string{flood.ID}},
+		"type":             {domain.MissionSearch{TypeID: building.ID}, []string{blaze.ID}},
+		"street":           {domain.MissionSearch{Street: "markt"}, []string{blaze.ID}},
+		"city umlaut":      {domain.MissionSearch{City: "KÖLN"}, []string{flood.ID}},
+		"district":         {domain.MissionSearch{District: "deu"}, []string{flood.ID}},
+		"object":           {domain.MissionSearch{ObjectName: "rathaus"}, []string{blaze.ID}},
+		"callee phone":     {domain.MissionSearch{Callee: "0228"}, []string{blaze.ID}},
+		"wildcards":        {domain.MissionSearch{Callee: "0%"}, []string{flood.ID}},
+		"underscore":       {domain.MissionSearch{Callee: "100_"}, []string{blaze.ID}},
+		"tag substring":    {domain.MissionSearch{Tag: "nig"}, []string{blaze.ID}},
+		"combined":         {domain.MissionSearch{City: "bonn", Tag: "press", Status: domain.MissionDraft}, []string{}},
+		"created from":     {domain.MissionSearch{CreatedFrom: day}, all},
+		"created to":       {domain.MissionSearch{CreatedTo: day}, []string{}},
+		"created in range": {domain.MissionSearch{CreatedFrom: day, CreatedTo: day.Add(time.Hour)}, all},
+		"sort type":        {domain.MissionSearch{Sort: domain.MissionSortType}, []string{storm.ID, blaze.ID, flood.ID}},
+		"sort type desc":   {domain.MissionSearch{Sort: domain.MissionSortType, Order: domain.SortDescending}, []string{flood.ID, blaze.ID, storm.ID}},
+		"sort event":       {domain.MissionSearch{Sort: domain.MissionSortEvent}, []string{blaze.ID, flood.ID, storm.ID}},
+		"sort city":        {domain.MissionSearch{Sort: domain.MissionSortCity}, []string{storm.ID, blaze.ID, flood.ID}},
+		"sort location":    {domain.MissionSearch{Sort: domain.MissionSortLocation}, []string{storm.ID, blaze.ID, flood.ID}},
+		// Equal keys (storm and flood are drafts) stay newest first.
+		"sort status":       {domain.MissionSearch{Sort: domain.MissionSortStatus}, []string{storm.ID, flood.ID, blaze.ID}},
+		"sort created asc":  {domain.MissionSearch{Order: domain.SortAscending}, []string{blaze.ID, flood.ID, storm.ID}},
+		"sort created desc": {domain.MissionSearch{Sort: domain.MissionSortCreated}, all},
+	} {
+		got := search(tc.q)
+		if !slices.Equal(ids(got.Missions), tc.want) || got.Total != len(tc.want) {
+			t.Errorf("%s: %v (total %d), want %v", name, ids(got.Missions), got.Total, tc.want)
+		}
+	}
+
+	// Pages: the total counts every match; a page past the end is empty.
+	for page, want := range map[int][]string{1: {storm.ID, flood.ID}, 2: {blaze.ID}, 3: {}} {
+		got := search(domain.MissionSearch{Page: page, PageSize: 2})
+		if !slices.Equal(ids(got.Missions), want) || got.Total != 3 || got.Page != page || got.PageSize != 2 {
+			t.Errorf("page %d: %v total %d page %d size %d, want %v", page, ids(got.Missions), got.Total, got.Page, got.PageSize, want)
+		}
+	}
+	if got := search(domain.MissionSearch{}); got.Page != 1 || got.PageSize != usecase.DefaultPageLimit {
+		t.Errorf("defaults: page %d size %d", got.Page, got.PageSize)
+	}
+	if got := search(domain.MissionSearch{PageSize: 10_000}); got.PageSize != usecase.MaxPageLimit {
+		t.Errorf("capped page size %d", got.PageSize)
+	}
+
+	// Unlike List, the search ignores the closed missions' retention.
+	if list, err := s.missionRepo.List(ctx, domain.MissionFilter{ClosedSince: time.Now().Add(time.Hour), Page: domain.Page{Limit: 10}}); err != nil || len(list) != 2 {
+		t.Errorf("list with retention: %d, %v", len(list), err)
+	}
+
+	for _, q := range []domain.MissionSearch{
+		{Status: "bogus"},
+		{TypeID: "x"},
+		{TypeGroupID: "x"},
+		{CreatedFrom: day, CreatedTo: day},
+		{Page: -1},
+		{PageSize: -1},
+		{Sort: "bogus"},
+		{Order: "sideways"},
+	} {
+		_, err := s.missions.Search(ctx, q)
+		wantErr(t, err, usecase.ErrInvalidFilter)
+	}
+}
