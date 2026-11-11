@@ -111,9 +111,9 @@ func run() error {
 	go usecase.NewUserSync(users, directory, cfg.LDAP.SyncInterval, log).Run(ctx)
 
 	if cfg.Authz.AdminGroup == "" {
-		log.Warn("ADMIN_GROUP is not set: /api/v1/audit-log, group permissions, catalog, map style and export template changes deny all requests")
+		log.Warn("ADMIN_GROUP is not set: /api/v1/audit-log, group permissions, catalog, map style, export template and workflow changes deny all requests")
 	} else {
-		log.Info("admin endpoints (audit-log, group permissions, catalog, map style and export template changes) require admin group", "admin_group", cfg.Authz.AdminGroup)
+		log.Info("admin endpoints (audit-log, group permissions, catalog, map style, export template and workflow changes) require admin group", "admin_group", cfg.Authz.AdminGroup)
 	}
 
 	// A nil interface, not a nil *AddressLookupService, so the router leaves
@@ -173,6 +173,14 @@ func run() error {
 		Users:        users,
 	}, templates, renderer, pdf, audit, cfg.Reports.Location)
 
+	missionsSvc := usecase.NewMissionService(missions)
+	logbookSvc := usecase.NewLogbookService(postgres.NewLogbookRepository(pool), missions, blobs)
+	tasksSvc := usecase.NewTaskService(postgres.NewTaskRepository(pool), missions)
+	workflows := postgres.NewWorkflowRepository(pool)
+	engine := usecase.NewWorkflowEngine(workflows, workflows, missions, postgres.NewTaskRepository(pool),
+		usecase.WorkflowServices{Missions: missionsSvc, Logbook: logbookSvc, Tasks: tasksSvc}, changes, log)
+	go engine.Run(ctx)
+
 	docsHandler, err := docs.New(docs.Options{
 		AuthorizationURL: ep.AuthorizationEndpoint,
 		TokenURL:         ep.TokenEndpoint,
@@ -193,9 +201,9 @@ func run() error {
 		Permissions:       usecase.NewPermissionService(groups, grants),
 		Users:             usecase.NewUserService(users),
 		Audit:             usecase.NewAuditService(audit),
-		Missions:          usecase.NewMissionService(missions),
-		Logbook:           usecase.NewLogbookService(postgres.NewLogbookRepository(pool), missions, blobs),
-		Tasks:             usecase.NewTaskService(postgres.NewTaskRepository(pool), missions),
+		Missions:          missionsSvc,
+		Logbook:           logbookSvc,
+		Tasks:             tasksSvc,
 		MissionTypes:      usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool)),
 		MissionTypeGroups: usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups),
 		LogbookTypes:      usecase.NewCatalogService(catalogs, domain.CatalogLogbookTypes),
@@ -206,6 +214,7 @@ func run() error {
 		ExportTemplates:   usecase.NewExportTemplateService(templates, renderer),
 		MissionExport:     export,
 		Reports:           usecase.NewReportService(postgres.NewReportRepository(pool), blobs, export, users, missions),
+		Workflows:         usecase.NewWorkflowService(workflows),
 		Overlays:          overlays,
 		MaxUploadBytes:    cfg.Blobs.MaxUploadBytes,
 		AdminGroup:        cfg.Authz.AdminGroup,

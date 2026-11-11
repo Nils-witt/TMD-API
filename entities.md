@@ -202,6 +202,49 @@ seeds the basemap.de Color (default), Gray and Black and white styles.
 Overlays (`/api/v1/overlays`) are not stored: they are the maps of the tile
 server configured by `TILESERVER_URL`, proxied with its token.
 
+## Automation
+
+### Workflow (`workflow`, `workflow*.go`)
+A no-code rule the API runs on its own (`usecase.WorkflowEngine`), ported from
+missioncontroller without its unit nodes. Admin group only.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| Name | `name` | string | Unique (case-insensitive) among active workflows, ≤ 200 characters. |
+| Enabled | `enabled` | bool | A new workflow is enabled unless `enabled` is false. |
+| Graph | `graph` | WorkflowGraph JSON | Validated on every write and stored with its node parameters in their canonical form, defaults included. |
+
+`WorkflowGraph {nodes, edges}`:
+- `{id, kind, params, position{x,y}}` nodes, exactly one of them a trigger.
+  Nodes the trigger does not reach are kept as drafts and never run.
+- `{from, port, to}` edges. A port has at most one edge, no edge enters the
+  trigger, and the graph has no cycles.
+
+Node kinds (`GET /api/v1/workflows/catalog`):
+- **Triggers:** `mission_created`, `mission_status_changed`, `task_created`,
+  `task_done`, `task_undone`, `task_due`
+- **Filters** (ports `true`/`false`): `compare`, `mission_status`,
+  `mission_has_tag`
+- **Actions** (ports `next`/`error`): `set_mission_status`, `update_mission`,
+  `add_mission_tag`, `remove_mission_tag`, `load_mission`, `add_log_entry`,
+  `create_task`, `set_variable`
+
+A run carries a context (`workflow`, `trigger`, `steps.<node id>`,
+`vars.<name>`) that parameters read through refs and `{{path}}` templates.
+Actions go through the mission, logbook and task use cases, as the actor
+`workflow:<name>` holding every permission, so they leave audit entries like
+users' changes. A log entry's sender is `Workflow <name>`.
+
+The engine reads the `missions` and `tasks` entries of the audit log in id
+order once they are 2 s old, and keeps its place in `workflow_cursor` (a plain
+table, not an entity), so a restart neither misses nor repeats a change. On
+its first start it begins at the newest entry. A task is due when its
+`scheduled_at`, set to a future time, comes while it is neither done nor
+archived and its mission is not closed. Times that pass while the API is not
+running are skipped. A run is not retried; runs that start one another stop
+after 8.
+
 ## Dashboard
 
 ### Layout (`dashboard_layout`, `layout.go`)

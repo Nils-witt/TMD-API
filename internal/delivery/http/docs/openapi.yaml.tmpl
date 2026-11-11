@@ -64,6 +64,13 @@ tags:
       Export templates (pongo2 sources, changed by the admin group), printing
       a mission as PDF with one, and mission reports: stored PDFs of done or
       closed missions, signed once. PDFs need GOTENBERG_URL.
+  - name: workflows
+    description: |
+      No-code rules the API runs on its own (admin group only): when the
+      trigger of a workflow's graph happens (a mission created or its status
+      changed, a task created, done, not done or due), its filters decide
+      where the run goes on and its actions change missions, add log entries
+      and create tasks, recorded as made by the actor `workflow:<name>`.
   - name: auth
 paths:
   /api/health:
@@ -1864,6 +1871,151 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/workflows:
+    get:
+      tags: [workflows]
+      operationId: listWorkflows
+      summary: List workflows
+      description: Requires the admin group. Active workflows, newest first. Names are unique (case-insensitive) among active workflows.
+      parameters:
+        - { $ref: "#/components/parameters/Before" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: A page of workflows.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkflowList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [workflows]
+      operationId: createWorkflow
+      summary: Create a workflow
+      description: Requires the admin group. The graph is validated and returned with its node parameters in their canonical form, defaults included.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorkflowInput" }
+      responses:
+        "201":
+          description: The new workflow.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Workflow" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/workflows/catalog:
+    get:
+      tags: [workflows]
+      operationId: getWorkflowCatalog
+      summary: The node kinds of workflows
+      description: Requires the admin group. The triggers, filters and actions workflows are built from, with their parameters, and the operators of compare filters.
+      responses:
+        "200":
+          description: The catalog.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkflowCatalog" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+  /api/v1/workflows/{id}:
+    get:
+      tags: [workflows]
+      operationId: getWorkflow
+      summary: Get a workflow
+      description: Requires the admin group.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The workflow.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Workflow" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      tags: [workflows]
+      operationId: replaceWorkflow
+      summary: Replace a workflow
+      description: Requires the admin group.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorkflowReplace" }
+      responses:
+        "200":
+          description: The updated workflow.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Workflow" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [workflows]
+      operationId: patchWorkflow
+      summary: Update a workflow (JSON merge patch)
+      description: Requires the admin group.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/WorkflowPatch" }
+      responses:
+        "200":
+          description: The updated workflow.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Workflow" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [workflows]
+      operationId: deleteWorkflow
+      summary: Delete a workflow
+      description: Soft-deletes the workflow (requires the admin group). It no longer runs.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "204":
+          description: Deleted.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/map-settings:
     get:
       tags: [maps]
@@ -3052,6 +3204,113 @@ components:
         name: { type: string, minLength: 1 }
         url: { type: string, format: uri, maxLength: 2048 }
         is_default: { type: boolean }
+    WorkflowGraph:
+      type: object
+      description: >-
+        Exactly one node is a trigger. An edge leaves a node at one of its ports (a trigger's and an
+        action's `next`, a filter's `true` and `false`, an action's `error`) and enters another; a port
+        has at most one edge, no edge enters the trigger and the edges form no cycle. Nodes the trigger
+        does not lead to are kept as drafts and never run.
+      required: [nodes, edges]
+      properties:
+        nodes:
+          type: array
+          maxItems: 200
+          items:
+            type: object
+            required: [id, kind, position]
+            properties:
+              id: { type: string, pattern: "^[A-Za-z0-9_-]{1,64}$" }
+              kind: { type: string, description: A kind of the catalog. }
+              params: { type: object, additionalProperties: true, description: The parameters of the kind. }
+              position:
+                type: object
+                required: [x, y]
+                properties:
+                  x: { type: number }
+                  y: { type: number }
+        edges:
+          type: array
+          items:
+            type: object
+            required: [from, port, to]
+            properties:
+              from: { type: string }
+              port: { type: string, enum: [next, "true", "false", error] }
+              to: { type: string }
+    Workflow:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, name, enabled, graph]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string, example: Follow-up when done }
+            enabled: { type: boolean }
+            graph: { $ref: "#/components/schemas/WorkflowGraph" }
+    WorkflowInput:
+      type: object
+      required: [name, graph]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        enabled: { type: boolean, default: true }
+        graph: { $ref: "#/components/schemas/WorkflowGraph" }
+    WorkflowReplace:
+      type: object
+      required: [name, enabled, graph]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        enabled: { type: boolean }
+        graph: { $ref: "#/components/schemas/WorkflowGraph" }
+    WorkflowPatch:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        enabled: { type: boolean }
+        graph: { $ref: "#/components/schemas/WorkflowGraph" }
+    WorkflowList:
+      type: object
+      required: [workflows]
+      properties:
+        workflows:
+          type: array
+          items: { $ref: "#/components/schemas/Workflow" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.
+    WorkflowCatalog:
+      type: object
+      required: [nodes, compare_ops]
+      properties:
+        nodes:
+          type: array
+          items:
+            type: object
+            required: [kind, category, label, description, ports, params]
+            properties:
+              kind: { type: string, example: mission_status_changed }
+              category: { type: string, enum: [trigger, filter, action] }
+              label: { type: string }
+              description: { type: string }
+              ports: { type: array, items: { type: string } }
+              params:
+                type: array
+                items:
+                  type: object
+                  required: [name, label, type]
+                  properties:
+                    name: { type: string }
+                    label: { type: string }
+                    type:
+                      type: string
+                      enum: [text, template, bool, value, mission_status, mission_statuses, logbook_type, compare_op, name, number]
+                    required: { type: boolean }
+                    default: {}
+                    help: { type: string }
+              seeds: { type: array, items: { type: string }, description: The context paths a trigger seeds. }
+              output: { type: array, items: { type: string }, description: "The paths of an action's output, below steps.<node id>." }
+        compare_ops: { type: array, items: { type: string } }
     MapStyleList:
       type: object
       required: [map_styles]

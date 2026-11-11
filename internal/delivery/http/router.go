@@ -51,6 +51,8 @@ type Deps struct {
 	MissionExport   *usecase.MissionExportService
 	// Reports manages the stored mission reports and their signed PDFs.
 	Reports *usecase.ReportService
+	// Workflows manages the workflows the API runs on its own (admin only).
+	Workflows *usecase.WorkflowService
 	// Overlays proxies the maps of a tile server. Nil answers an empty,
 	// disabled overlay list.
 	Overlays handler.Overlays
@@ -60,8 +62,8 @@ type Deps struct {
 	// AdminGroup is required for the admin endpoints (/api/v1/audit-log,
 	// group permissions), for seeing every group, for changing the catalogs (mission type groups,
 	// mission types, logbook types, file types), the map styles, the map
-	// settings and the export templates, and for seeing every report. Empty denies them to
-	// everyone.
+	// settings, the export templates and the workflows, and for seeing every
+	// report. Empty denies them to everyone.
 	AdminGroup     string
 	AuthConfig     handler.AuthConfig
 	Docs           *docs.Handler
@@ -232,6 +234,16 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	admin.PATCH("/export-templates/:id", templatesH.Patch)
 	admin.DELETE("/export-templates/:id", templatesH.Delete)
 	v1.POST("/missions/:id/intermediate-report", templatesH.IntermediateReport)
+
+	// Workflows: read and changed by the admin group only.
+	workflowsH := handler.NewWorkflowsHandler(d.Workflows)
+	admin.GET("/workflows", workflowsH.List)
+	admin.GET("/workflows/catalog", workflowsH.Catalog)
+	admin.GET("/workflows/:id", workflowsH.Get)
+	admin.POST("/workflows", workflowsH.Create)
+	admin.PUT("/workflows/:id", workflowsH.Replace)
+	admin.PATCH("/workflows/:id", workflowsH.Patch)
+	admin.DELETE("/workflows/:id", workflowsH.Delete)
 
 	// Reports are never deleted and their content never changes: no PATCH or
 	// DELETE. Callers see the reports they created, sign or that are shared

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -40,7 +41,10 @@ type entityEnv struct {
 	admin string
 	pdf   *fakePDF
 	audit *postgres.AuditLogRepository
-	t     *testing.T
+	// engine runs the workflows when its Scan and HandleDue are called; it
+	// reads changes at once.
+	engine *usecase.WorkflowEngine
+	t      *testing.T
 }
 
 // fakePDF is a PDF converter that records the pages it converts.
@@ -82,6 +86,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var engine *usecase.WorkflowEngine
 	env := newEnvWithUsers(t, adminGroup, users, func(d *httpdelivery.Deps) {
 		missions := postgres.NewMissionRepository(pool)
 		templates := postgres.NewExportTemplateRepository(pool)
@@ -102,9 +107,15 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.MapStyles = usecase.NewMapStyleService(postgres.NewMapStyleRepository(pool))
 		d.MapSettings = usecase.NewMapSettingsService(postgres.NewMapSettingsRepository(pool))
 		d.Layouts = usecase.NewLayoutService(postgres.NewLayoutRepository(pool))
+		workflows := postgres.NewWorkflowRepository(pool)
+		d.Workflows = usecase.NewWorkflowService(workflows)
+		engine = usecase.NewWorkflowEngine(workflows, workflows, missions, postgres.NewTaskRepository(pool),
+			usecase.WorkflowServices{Missions: d.Missions, Logbook: d.Logbook, Tasks: d.Tasks},
+			usecase.NewChangeFeed(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+		engine.SetClock(time.Now, 0)
 		d.MaxUploadBytes = testMaxUpload
 	})
-	return entityEnv{testEnv: env, admin: env.provider.Token(t, env.provider.Claims()), pdf: pdf, audit: audit, t: t}
+	return entityEnv{testEnv: env, admin: env.provider.Token(t, env.provider.Claims()), pdf: pdf, audit: audit, engine: engine, t: t}
 }
 
 // do sends a request as the admin (asAdmin) or as svc-backup.
