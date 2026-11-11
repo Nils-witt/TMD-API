@@ -27,6 +27,7 @@ type Config struct {
 	Blobs     Blobs
 	Address   Address
 	Tiles     Tiles
+	Backup    Backup
 	Reports   Reports
 }
 
@@ -62,6 +63,20 @@ type Tiles struct {
 	// Token is the tile server's API token for URL. It is never sent to the
 	// browser.
 	Token string `env:"TILESERVER_TOKEN"`
+}
+
+// Backup configures the go-backup-tool instance whose job and target states
+// the SPA's menu bar shows, proxied by /api/v1/backup-status. URL and Token
+// empty disables it.
+type Backup struct {
+	// URL is https://host[:port]; plain http only for loopback hosts.
+	URL string `env:"BACKUP_STATUS_URL"`
+	// Token is a go-backup-tool dashboard API token (with the view
+	// permission) for URL. It is never sent to the browser.
+	Token string `env:"BACKUP_STATUS_TOKEN"`
+	// Jobs are the names of the jobs shown, in this order. Empty shows every
+	// job.
+	Jobs []string `env:"BACKUP_STATUS_JOBS" envSeparator:","`
 }
 
 // Blobs configures the storage of log file contents.
@@ -161,6 +176,12 @@ func Load(envFile string) (Config, error) {
 	cfg.Tiles.Token = strings.TrimSpace(cfg.Tiles.Token)
 	if (cfg.Tiles.URL == "") != (cfg.Tiles.Token == "") {
 		return Config{}, errors.New("TILESERVER_URL and TILESERVER_TOKEN must be set together")
+	}
+	cfg.Backup.URL = strings.TrimSpace(cfg.Backup.URL)
+	cfg.Backup.Token = strings.TrimSpace(cfg.Backup.Token)
+	cfg.Backup.Jobs = trimList(cfg.Backup.Jobs)
+	if (cfg.Backup.URL == "") != (cfg.Backup.Token == "") {
+		return Config{}, errors.New("BACKUP_STATUS_URL and BACKUP_STATUS_TOKEN must be set together")
 	}
 	cfg.Reports.GotenbergURL = strings.TrimSpace(cfg.Reports.GotenbergURL)
 	if cfg.Reports.Location, err = time.LoadLocation(strings.TrimSpace(cfg.Reports.TimeZone)); err != nil {

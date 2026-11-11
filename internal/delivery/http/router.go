@@ -56,6 +56,9 @@ type Deps struct {
 	// Overlays proxies the maps of a tile server. Nil answers an empty,
 	// disabled overlay list.
 	Overlays handler.Overlays
+	// BackupStatus reads the jobs of a go-backup-tool instance. Nil answers
+	// an empty, disabled status.
+	BackupStatus handler.BackupStatus
 	// MaxUploadBytes limits the request body of a log entry with files and of
 	// a signed report.
 	MaxUploadBytes int64
@@ -262,6 +265,8 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/overlays", overlaysH.List)
 	v1.GET("/overlays/:id/bounds", overlaysH.Bounds)
 	v1.GET("/overlays/:id/tiles/:z/:x/:y", overlaysH.Tile)
+
+	v1.GET("/backup-status", handler.NewBackupStatusHandler(d.BackupStatus).Get)
 
 	if d.Address != nil {
 		addressH := handler.NewAddressHandler(d.Address)

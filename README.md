@@ -145,6 +145,9 @@ Values come from environment variables. A `.env` file in the working directory i
 | `ADDRESS_TOKEN` | — | Bearer token (`asv_…` API token) for `ADDRESS_URL`; required with it, never sent to the browser |
 | `TILESERVER_URL` | — | Tile server ([tileserve-go](https://github.com/Nils-witt/Tileserve-GO)) whose maps `GET /api/v1/overlays` offers as map overlays, proxying its tiles (`https://…`; `http://` for loopback only). Unset: the overlay list is empty |
 | `TILESERVER_TOKEN` | — | API token for `TILESERVER_URL`; required with it, never sent to the browser |
+| `BACKUP_STATUS_URL` | — | [go-backup-tool](https://github.com/Nils-witt/go-backup-tool) instance whose job and target states `GET /api/v1/backup-status` returns, for the SPA's menu bar (`https://…`; `http://` for loopback only). Unset: the status is empty and disabled |
+| `BACKUP_STATUS_TOKEN` | — | go-backup-tool dashboard API token (`view` permission) for `BACKUP_STATUS_URL`; required with it, never sent to the browser |
+| `BACKUP_STATUS_JOBS` | all jobs | Comma-separated names of the jobs shown, in this order |
 | `GOTENBERG_URL` | — | [Gotenberg](https://gotenberg.dev) 8 or 9 server (`http(s)://host[:port]`) that converts mission exports to PDF. Unset: intermediate and final reports answer 503 |
 | `REPORT_TIME_ZONE` | `Europe/Berlin` | IANA time zone the times of intermediate and final reports are shown in |
 

@@ -54,6 +54,10 @@ tags:
       Map styles (MapLibre basemaps) for the SPA's map widgets, and overlays
       proxied from the tile server configured by TILESERVER_URL. Map style
       changes require the admin group.
+  - name: backup
+    description: |
+      The job and target states of the go-backup-tool instance configured by
+      BACKUP_STATUS_URL, limited to the jobs in BACKUP_STATUS_JOBS.
   - name: layouts
     description: |
       The SPA's dashboard layouts and each caller's default layout. Global
@@ -2265,6 +2269,25 @@ paths:
         "422": { $ref: "#/components/responses/InvalidReference" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/backup-status:
+    get:
+      tags: [backup]
+      operationId: getBackupStatus
+      summary: Backup job states
+      description: |
+        The jobs of the go-backup-tool instance (BACKUP_STATUS_URL) named in
+        BACKUP_STATUS_JOBS, in that order (every job when unset), each with
+        the state of its last run on each target, read live from
+        go-backup-tool's `GET /api/status`. Without a backup server `enabled`
+        is false and the list empty.
+      responses:
+        "200":
+          description: The job states.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "502": { $ref: "#/components/responses/BadGateway" }
   /api/v1/overlays:
     get:
       tags: [maps]
@@ -3455,6 +3478,44 @@ components:
         id: { type: string, format: uuid }
         name: { type: string }
         description: { type: string }
+    BackupState:
+      type: string
+      enum: [idle, running, ok, incomplete, failed]
+      description: "idle: never run. running: running now. ok: the last run succeeded. incomplete (jobs only): the last run reached some targets, not all. failed: the last run failed."
+    BackupTarget:
+      type: object
+      required: [server, bucket, kind, state]
+      properties:
+        server: { type: string }
+        bucket: { type: string }
+        kind: { type: string, description: "local or remote" }
+        state: { $ref: "#/components/schemas/BackupState" }
+        error: { type: string, description: The last run's error; omitted without one. }
+    BackupJob:
+      type: object
+      required: [name, kind, state, last_start, last_end, next_run, targets]
+      properties:
+        name: { type: string }
+        kind: { type: string, enum: [backup, on-change] }
+        state: { $ref: "#/components/schemas/BackupState" }
+        error: { type: string }
+        interval: { type: string }
+        size: { type: string, description: The encrypted size of the last successful run. }
+        last_start: { allOf: [{ $ref: "#/components/schemas/Timestamp" }], nullable: true }
+        last_end: { allOf: [{ $ref: "#/components/schemas/Timestamp" }], nullable: true }
+        next_run: { allOf: [{ $ref: "#/components/schemas/Timestamp" }], nullable: true, description: Null when not scheduled. }
+        targets:
+          type: array
+          items: { $ref: "#/components/schemas/BackupTarget" }
+    BackupStatus:
+      type: object
+      required: [enabled, checked_at, jobs]
+      properties:
+        enabled: { type: boolean, description: Whether a backup server is configured. }
+        checked_at: { allOf: [{ $ref: "#/components/schemas/Timestamp" }], nullable: true, description: When go-backup-tool was asked; null when disabled. }
+        jobs:
+          type: array
+          items: { $ref: "#/components/schemas/BackupJob" }
     Overlays:
       type: object
       required: [enabled, overlays]

@@ -22,6 +22,7 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/handler"
 	"github.com/nils-witt/universal-go-api/internal/domain"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/addressdir"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/backupstatus"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/blobfs"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/gotenberg"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/ldap"
@@ -139,6 +140,17 @@ func run() error {
 		log.Info("map overlays enabled", "tileserver_url", cfg.Tiles.URL)
 	}
 
+	// A nil interface, like address above.
+	var backup handler.BackupStatus
+	if cfg.Backup.URL != "" {
+		bc, err := backupstatus.New(cfg.Backup.URL, cfg.Backup.Token)
+		if err != nil {
+			return err
+		}
+		backup = usecase.NewBackupStatusService(bc, cfg.Backup.Jobs)
+		log.Info("backup status enabled", "backup_status_url", cfg.Backup.URL, "jobs", cfg.Backup.Jobs)
+	}
+
 	renderer, err := pongo2tpl.New()
 	if err != nil {
 		return err
@@ -216,6 +228,7 @@ func run() error {
 		Reports:           usecase.NewReportService(postgres.NewReportRepository(pool), blobs, export, users, missions),
 		Workflows:         usecase.NewWorkflowService(workflows),
 		Overlays:          overlays,
+		BackupStatus:      backup,
 		MaxUploadBytes:    cfg.Blobs.MaxUploadBytes,
 		AdminGroup:        cfg.Authz.AdminGroup,
 		AuthConfig: handler.AuthConfig{
