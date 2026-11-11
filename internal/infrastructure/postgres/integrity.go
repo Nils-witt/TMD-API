@@ -27,10 +27,10 @@ var (
 		"mission_type_groups", "mission_types", "logbook_types", "file_types",
 		"missions", "log_entries", "log_files", "tasks", "map_styles",
 		"dashboard_layouts", "user_preferences", "export_templates", "reports",
-		"group_permissions", "map_settings", "workflows",
+		"group_permissions", "map_settings", "workflows", "backup_instances",
 	}
 	// plainTables are allowed without the entity convention.
-	plainTables = []string{"audit_log", "goose_db_version", "user_groups", "workflow_cursor"}
+	plainTables = []string{"audit_log", "backup_instance_tokens", "goose_db_version", "user_groups", "workflow_cursor"}
 
 	// functions lists each required function (all take no arguments) with
 	// its result type and the SHA-256 of its body (see functionHash). When a

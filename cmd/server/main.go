@@ -140,16 +140,10 @@ func run() error {
 		log.Info("map overlays enabled", "tileserver_url", cfg.Tiles.URL)
 	}
 
-	// A nil interface, like address above.
-	var backup handler.BackupStatus
-	if cfg.Backup.URL != "" {
-		bc, err := backupstatus.New(cfg.Backup.URL, cfg.Backup.Token)
-		if err != nil {
-			return err
-		}
-		backup = usecase.NewBackupStatusService(bc, cfg.Backup.Jobs)
-		log.Info("backup status enabled", "backup_status_url", cfg.Backup.URL, "jobs", cfg.Backup.Jobs)
-	}
+	backupInstances := postgres.NewBackupInstanceRepository(pool)
+	backup := usecase.NewBackupStatusService(backupInstances, func(url, token string) (usecase.BackupStatusSource, error) {
+		return backupstatus.New(url, token)
+	})
 
 	renderer, err := pongo2tpl.New()
 	if err != nil {
@@ -229,6 +223,7 @@ func run() error {
 		Workflows:         usecase.NewWorkflowService(workflows),
 		Overlays:          overlays,
 		BackupStatus:      backup,
+		BackupInstances:   usecase.NewBackupInstanceService(backupInstances),
 		MaxUploadBytes:    cfg.Blobs.MaxUploadBytes,
 		AdminGroup:        cfg.Authz.AdminGroup,
 		AuthConfig: handler.AuthConfig{

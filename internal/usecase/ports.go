@@ -178,6 +178,19 @@ type MapStyleRepository interface {
 	Delete(ctx context.Context, id string) error
 }
 
+// BackupInstanceRepository persists the go-backup-tool instances with their
+// API tokens. List returns every active instance by name; Create stores token,
+// Update replaces it unless token is nil. Tokens returns the token of each
+// active instance by id.
+type BackupInstanceRepository interface {
+	List(ctx context.Context) ([]domain.BackupInstance, error)
+	Get(ctx context.Context, id string) (domain.BackupInstance, error)
+	Create(ctx context.Context, b domain.BackupInstance, token string) (domain.BackupInstance, error)
+	Update(ctx context.Context, id string, fn func(*domain.BackupInstance) error, token *string) (domain.BackupInstance, error)
+	Delete(ctx context.Context, id string) error
+	Tokens(ctx context.Context) (map[string]string, error)
+}
+
 // MapSettingsRepository persists the map settings, a single record.
 type MapSettingsRepository interface {
 	// Get returns the settings, the zero value if none are stored.

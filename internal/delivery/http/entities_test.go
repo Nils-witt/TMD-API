@@ -107,6 +107,9 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.MapStyles = usecase.NewMapStyleService(postgres.NewMapStyleRepository(pool))
 		d.MapSettings = usecase.NewMapSettingsService(postgres.NewMapSettingsRepository(pool))
 		d.Layouts = usecase.NewLayoutService(postgres.NewLayoutRepository(pool))
+		backups := postgres.NewBackupInstanceRepository(pool)
+		d.BackupInstances = usecase.NewBackupInstanceService(backups)
+		d.BackupStatus = usecase.NewBackupStatusService(backups, fakeBackupClient)
 		workflows := postgres.NewWorkflowRepository(pool)
 		d.Workflows = usecase.NewWorkflowService(workflows)
 		engine = usecase.NewWorkflowEngine(workflows, workflows, missions, postgres.NewTaskRepository(pool),

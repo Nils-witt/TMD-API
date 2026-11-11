@@ -56,8 +56,8 @@ tags:
       changes require the admin group.
   - name: backup
     description: |
-      The job and target states of the go-backup-tool instance configured by
-      BACKUP_STATUS_URL, limited to the jobs in BACKUP_STATUS_JOBS.
+      The go-backup-tool instances, configured by the admin group, and the
+      job and target states of each one's shown jobs.
   - name: layouts
     description: |
       The SPA's dashboard layouts and each caller's default layout. Global
@@ -2275,11 +2275,12 @@ paths:
       operationId: getBackupStatus
       summary: Backup job states
       description: |
-        The jobs of the go-backup-tool instance (BACKUP_STATUS_URL) named in
-        BACKUP_STATUS_JOBS, in that order (every job when unset), each with
-        the state of its last run on each target, read live from
-        go-backup-tool's `GET /api/status`. Without a backup server `enabled`
-        is false and the list empty.
+        Every go-backup-tool instance (see /api/v1/backup-instances), by
+        name, with the jobs it shows (its `jobs`, in that order; every job
+        when empty), each with the state of its last run on each target, read
+        live and at once from each instance's `GET /api/status`. An instance
+        that cannot be read has `error` and no jobs; the cause is only logged.
+        Without an instance `enabled` is false and the list empty.
       responses:
         "200":
           description: The job states.
@@ -2287,7 +2288,107 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/BackupStatus" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "502": { $ref: "#/components/responses/BadGateway" }
+        "500": { $ref: "#/components/responses/InternalError" }
+  /api/v1/backup-instances:
+    get:
+      tags: [backup]
+      operationId: listBackupInstances
+      summary: List backup instances
+      description: Requires the admin group. Every active instance by name, unpaged. Tokens are never returned.
+      responses:
+        "200":
+          description: The instances.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupInstanceList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [backup]
+      operationId: createBackupInstance
+      summary: Create a backup instance
+      description: Requires the admin group. The token is stored apart from the instance and not recorded in the audit log.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BackupInstanceInput" }
+      responses:
+        "201":
+          description: The new instance.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupInstance" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/backup-instances/{id}:
+    get:
+      tags: [backup]
+      operationId: getBackupInstance
+      summary: Get a backup instance
+      description: Requires the admin group.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The instance.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupInstance" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [backup]
+      operationId: patchBackupInstance
+      summary: Update a backup instance (JSON merge patch)
+      description: Requires the admin group. A `token` replaces the stored one; without it the token is kept.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/BackupInstancePatch" }
+      responses:
+        "200":
+          description: The updated instance.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BackupInstance" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [backup]
+      operationId: deleteBackupInstance
+      summary: Delete a backup instance
+      description: Requires the admin group. Its token is deleted with it.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/overlays:
     get:
       tags: [maps]
@@ -3507,15 +3608,65 @@ components:
         targets:
           type: array
           items: { $ref: "#/components/schemas/BackupTarget" }
-    BackupStatus:
+    BackupInstanceStatus:
       type: object
-      required: [enabled, checked_at, jobs]
+      required: [id, name, jobs]
       properties:
-        enabled: { type: boolean, description: Whether a backup server is configured. }
-        checked_at: { allOf: [{ $ref: "#/components/schemas/Timestamp" }], nullable: true, description: When go-backup-tool was asked; null when disabled. }
+        id: { type: string, format: uuid }
+        name: { type: string }
+        error: { type: string, description: Set when the instance could not be read; then jobs is empty. }
         jobs:
           type: array
           items: { $ref: "#/components/schemas/BackupJob" }
+    BackupStatus:
+      type: object
+      required: [enabled, checked_at, instances]
+      properties:
+        enabled: { type: boolean, description: Whether an instance is configured. }
+        checked_at: { allOf: [{ $ref: "#/components/schemas/Timestamp" }], nullable: true, description: When the instances were asked; null when disabled. }
+        instances:
+          type: array
+          items: { $ref: "#/components/schemas/BackupInstanceStatus" }
+    BackupInstance:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, name, url, jobs, has_token]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string, example: NAS }
+            url:
+              type: string
+              format: uri
+              description: The go-backup-tool instance, https://host[:port][/path]; plain http only for localhost, 127.0.0.1 and [::1].
+              example: https://backup.example.org
+            jobs:
+              type: array
+              items: { type: string }
+              description: The names of the shown jobs, in this order; empty shows every job.
+            has_token: { type: boolean, description: Whether an API token is stored. The token itself is never returned. }
+    BackupInstanceInput:
+      type: object
+      required: [name, url, token]
+      properties:
+        name: { type: string, minLength: 1 }
+        url: { type: string, format: uri, maxLength: 2048 }
+        token: { type: string, minLength: 1, maxLength: 4096, writeOnly: true, description: A go-backup-tool dashboard API token with the view permission. }
+        jobs: { type: array, items: { type: string }, maxItems: 100 }
+    BackupInstancePatch:
+      type: object
+      properties:
+        name: { type: string, minLength: 1 }
+        url: { type: string, format: uri, maxLength: 2048 }
+        token: { type: string, minLength: 1, maxLength: 4096, writeOnly: true }
+        jobs: { type: array, items: { type: string }, maxItems: 100 }
+    BackupInstanceList:
+      type: object
+      required: [backup_instances]
+      properties:
+        backup_instances:
+          type: array
+          items: { $ref: "#/components/schemas/BackupInstance" }
     Overlays:
       type: object
       required: [enabled, overlays]

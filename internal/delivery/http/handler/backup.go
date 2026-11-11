@@ -9,14 +9,13 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/problem"
 	"github.com/nils-witt/universal-go-api/internal/domain"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
-// BackupStatus provides the state of a go-backup-tool instance's jobs.
+// BackupStatus provides the state of the go-backup-tool instances' jobs.
 type BackupStatus interface {
-	Status(ctx context.Context) ([]domain.BackupJob, error)
+	Status(ctx context.Context) ([]usecase.BackupInstanceStatus, error)
 }
 
 // BackupTargetResponse is a target of a BackupJobResponse.
@@ -43,17 +42,26 @@ type BackupJobResponse struct {
 	Targets   []BackupTargetResponse `json:"targets"`
 }
 
-// BackupStatusResponse is GET /api/v1/backup-status: whether a backup server
-// is configured, its shown jobs, and when they were read.
-type BackupStatusResponse struct {
-	Enabled   bool                `json:"enabled"`
-	CheckedAt *string             `json:"checked_at"`
-	Jobs      []BackupJobResponse `json:"jobs"`
+// BackupInstanceStatusResponse is an instance of GET /api/v1/backup-status
+// with its shown jobs, or an error when it could not be read.
+type BackupInstanceStatusResponse struct {
+	ID    string              `json:"id"`
+	Name  string              `json:"name"`
+	Error string              `json:"error,omitempty"`
+	Jobs  []BackupJobResponse `json:"jobs"`
 }
 
-// BackupStatusHandler serves GET /api/v1/backup-status, proxied from
-// go-backup-tool so its token stays on the server. Without a backup server
-// (nil status) it answers an empty, disabled status.
+// BackupStatusResponse is GET /api/v1/backup-status: whether an instance is
+// configured, each one's shown jobs, and when they were read.
+type BackupStatusResponse struct {
+	Enabled   bool                           `json:"enabled"`
+	CheckedAt *string                        `json:"checked_at"`
+	Instances []BackupInstanceStatusResponse `json:"instances"`
+}
+
+// BackupStatusHandler serves GET /api/v1/backup-status, proxied from the
+// go-backup-tool instances so their tokens stay on the server. Without any
+// (nil status, or none configured) it answers an empty, disabled status.
 type BackupStatusHandler struct {
 	status BackupStatus
 	now    func() time.Time
@@ -64,19 +72,39 @@ func NewBackupStatusHandler(status BackupStatus) *BackupStatusHandler {
 	return &BackupStatusHandler{status: status, now: time.Now}
 }
 
-// Get returns the state of the shown jobs.
+// Get returns the state of the shown jobs of every instance.
 func (h *BackupStatusHandler) Get(c *gin.Context) {
 	if h.status == nil {
-		c.JSON(http.StatusOK, BackupStatusResponse{Jobs: []BackupJobResponse{}})
+		c.JSON(http.StatusOK, BackupStatusResponse{Instances: []BackupInstanceStatusResponse{}})
 		return
 	}
-	jobs, err := h.status.Status(c.Request.Context())
+	statuses, err := h.status.Status(c.Request.Context())
 	if err != nil {
 		writeBackupError(c, err)
 		return
 	}
 	checked := formatTime(h.now())
-	out := BackupStatusResponse{Enabled: true, CheckedAt: &checked, Jobs: make([]BackupJobResponse, len(jobs))}
+	out := BackupStatusResponse{
+		Enabled: len(statuses) > 0, Instances: make([]BackupInstanceStatusResponse, len(statuses)),
+	}
+	if out.Enabled {
+		out.CheckedAt = &checked
+	}
+	for i, st := range statuses {
+		r := BackupInstanceStatusResponse{ID: st.Instance.ID, Name: st.Instance.Name, Jobs: toBackupJobResponses(st.Jobs)}
+		if st.Err != nil {
+			// The cause, which may name the backup server, stays in the log.
+			slog.WarnContext(c.Request.Context(), "backup status request failed",
+				"instance", st.Instance.Name, "error", st.Err)
+			r.Error = usecase.ErrBackupUnavailable.Error()
+		}
+		out.Instances[i] = r
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+func toBackupJobResponses(jobs []domain.BackupJob) []BackupJobResponse {
+	out := make([]BackupJobResponse, len(jobs))
 	for i, j := range jobs {
 		targets := make([]BackupTargetResponse, len(j.Targets))
 		for k, t := range j.Targets {
@@ -84,14 +112,14 @@ func (h *BackupStatusHandler) Get(c *gin.Context) {
 				Server: t.Server, Bucket: t.Bucket, Kind: t.Kind, State: string(t.State), Error: t.Error,
 			}
 		}
-		out.Jobs[i] = BackupJobResponse{
+		out[i] = BackupJobResponse{
 			Name: j.Name, Kind: j.Kind, State: string(j.State), Error: j.Error,
 			Interval: j.Interval, Size: j.Size,
 			LastStart: formatOptionalTime(j.LastStart), LastEnd: formatOptionalTime(j.LastEnd),
 			NextRun: formatOptionalTime(j.NextRun), Targets: targets,
 		}
 	}
-	c.JSON(http.StatusOK, out)
+	return out
 }
 
 func formatOptionalTime(t *time.Time) *string {
@@ -103,14 +131,9 @@ func formatOptionalTime(t *time.Time) *string {
 }
 
 func writeBackupError(c *gin.Context, err error) {
-	switch {
-	case errors.Is(err, usecase.ErrBackupUnavailable):
-		// The cause, which may name the backup server, stays in the log.
-		slog.WarnContext(c.Request.Context(), "backup status request failed", "error", err)
-		problem.Write(c, http.StatusBadGateway, usecase.ErrBackupUnavailable.Error())
-	case errors.Is(err, context.Canceled):
+	if errors.Is(err, context.Canceled) {
 		c.Abort()
-	default:
-		internalError(c, err)
+		return
 	}
+	internalError(c, err)
 }

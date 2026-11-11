@@ -31,3 +31,17 @@ type BackupTarget struct {
 	State  BackupState
 	Error  string
 }
+
+// BackupInstance is a go-backup-tool instance the SPA's menu bar shows: its
+// API at URL (https, or http on a loopback host), the shown Jobs in order
+// (none = every job). Names are unique case-insensitively among the active
+// instances. The API token is kept apart and never leaves the server;
+// HasToken tells whether one is stored.
+type BackupInstance struct {
+	ID       string
+	Name     string
+	URL      string
+	Jobs     []string
+	HasToken bool
+	Meta
+}
