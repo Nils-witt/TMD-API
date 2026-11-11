@@ -41,6 +41,8 @@ type Deps struct {
 	FileTypes         *usecase.CatalogService
 	// MapStyles manages the basemaps of the SPA's map widgets.
 	MapStyles *usecase.MapStyleService
+	// MapSettings manages the defaults of the SPA's maps.
+	MapSettings *usecase.MapSettingsService
 	// Layouts manages the SPA's dashboard layouts and per-user preferences.
 	Layouts *usecase.LayoutService
 	// ExportTemplates manages the templates missions are printed with, and
@@ -57,8 +59,8 @@ type Deps struct {
 	MaxUploadBytes int64
 	// AdminGroup is required for the admin endpoints (/api/v1/audit-log,
 	// group permissions), for seeing every group, for changing the catalogs (mission type groups,
-	// mission types, logbook types, file types), the map styles and the
-	// export templates, and for seeing every report. Empty denies them to
+	// mission types, logbook types, file types), the map styles, the map
+	// settings and the export templates, and for seeing every report. Empty denies them to
 	// everyone.
 	AdminGroup     string
 	AuthConfig     handler.AuthConfig
@@ -199,6 +201,12 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	admin.PUT("/map-styles/:id", stylesH.Replace)
 	admin.PATCH("/map-styles/:id", stylesH.Patch)
 	admin.DELETE("/map-styles/:id", stylesH.Delete)
+
+	// Map settings: readable by every caller, changeable by the admin group.
+	mapSettingsH := handler.NewMapSettingsHandler(d.MapSettings)
+	v1.GET("/map-settings", mapSettingsH.Get)
+	admin.PUT("/map-settings", mapSettingsH.Replace)
+	admin.PATCH("/map-settings", mapSettingsH.Patch)
 
 	// Layouts: global ones readable by every caller and changeable by the
 	// admin group (checked by the use case), user ones by their owner only.

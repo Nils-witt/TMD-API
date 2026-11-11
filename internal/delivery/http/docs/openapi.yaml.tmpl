@@ -1864,6 +1864,63 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/map-settings:
+    get:
+      tags: [maps]
+      operationId: getMapSettings
+      summary: Get the map settings
+      description: The defaults every map of the SPA starts with. Before the first change the list is empty and the metadata absent. The default basemap is the map style with `is_default`.
+      responses:
+        "200":
+          description: The map settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MapSettings" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      tags: [maps]
+      operationId: replaceMapSettings
+      summary: Replace the map settings
+      description: Requires the admin group. Overlay IDs are trimmed and deduplicated; they are not checked against the tile server.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MapSettingsReplace" }
+      responses:
+        "200":
+          description: The updated map settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MapSettings" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [maps]
+      operationId: patchMapSettings
+      summary: Update the map settings (JSON merge patch)
+      description: Requires the admin group.
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/MapSettingsPatch" }
+      responses:
+        "200":
+          description: The updated map settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MapSettings" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/layouts:
     get:
       tags: [layouts]
@@ -3006,6 +3063,33 @@ components:
           type: string
           format: uuid
           description: Cursor for the next page (`before`); absent on the last page.
+    MapSettings:
+      type: object
+      required: [default_overlays]
+      properties:
+        default_overlays:
+          type: array
+          description: IDs of the overlays (`/api/v1/overlays`) switched on by default. IDs the tile server no longer has are kept; the SPA skips them.
+          items: { type: string }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        created_by: { type: string }
+        updated_at: { $ref: "#/components/schemas/Timestamp" }
+        updated_by: { type: string }
+    MapSettingsReplace:
+      type: object
+      required: [default_overlays]
+      properties:
+        default_overlays:
+          type: array
+          maxItems: 64
+          items: { type: string, minLength: 1, maxLength: 256 }
+    MapSettingsPatch:
+      type: object
+      properties:
+        default_overlays:
+          type: array
+          maxItems: 64
+          items: { type: string, minLength: 1, maxLength: 256 }
     Layout:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"

@@ -201,6 +201,7 @@ func run() error {
 		LogbookTypes:      usecase.NewCatalogService(catalogs, domain.CatalogLogbookTypes),
 		FileTypes:         usecase.NewCatalogService(catalogs, domain.CatalogFileTypes),
 		MapStyles:         usecase.NewMapStyleService(postgres.NewMapStyleRepository(pool)),
+		MapSettings:       usecase.NewMapSettingsService(postgres.NewMapSettingsRepository(pool)),
 		Layouts:           usecase.NewLayoutService(postgres.NewLayoutRepository(pool)),
 		ExportTemplates:   usecase.NewExportTemplateService(templates, renderer),
 		MissionExport:     export,

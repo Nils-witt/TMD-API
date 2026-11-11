@@ -178,6 +178,15 @@ type MapStyleRepository interface {
 	Delete(ctx context.Context, id string) error
 }
 
+// MapSettingsRepository persists the map settings, a single record.
+type MapSettingsRepository interface {
+	// Get returns the settings, the zero value if none are stored.
+	Get(ctx context.Context) (domain.MapSettings, error)
+	// Update changes the settings as fn decides, creating the record on the
+	// first change.
+	Update(ctx context.Context, fn func(*domain.MapSettings) error) (domain.MapSettings, error)
+}
+
 // LayoutRepository persists the dashboard layouts and the per-user
 // preferences. Get returns deleted layouts as not found.
 type LayoutRepository interface {
