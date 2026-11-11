@@ -55,8 +55,8 @@ type Deps struct {
 	// MaxUploadBytes limits the request body of a log entry with files and of
 	// a signed report.
 	MaxUploadBytes int64
-	// AdminGroup is required for the admin endpoints (/api/v1/groups,
-	// /api/v1/audit-log), for changing the catalogs (mission type groups,
+	// AdminGroup is required for the admin endpoints (/api/v1/audit-log,
+	// group permissions), for seeing every group, for changing the catalogs (mission type groups,
 	// mission types, logbook types, file types), the map styles and the
 	// export templates, and for seeing every report. Empty denies them to
 	// everyone.
@@ -122,9 +122,11 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	usersH := handler.NewUsersHandler(d.Users)
 	v1.GET("/users", usersH.List)
 	v1.GET("/users/:id", usersH.Get)
-	groupsH := handler.NewGroupsHandler(d.Groups)
-	admin.GET("/groups", groupsH.List)
-	admin.GET("/groups/:id/members", groupsH.Members)
+	// Groups: callers see the groups they are a member of, the admin group
+	// every group (checked by the use case).
+	groupsH := handler.NewGroupsHandler(d.Groups, d.Identity)
+	v1.GET("/groups", groupsH.List)
+	v1.GET("/groups/:id/members", groupsH.Members)
 	admin.GET("/audit-log", handler.NewAuditHandler(d.Audit).List)
 
 	// Permissions granted to groups, managed by the admin group. The admin

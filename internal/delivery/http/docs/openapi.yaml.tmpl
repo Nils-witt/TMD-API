@@ -8,7 +8,7 @@ info:
     configured OpenID provider, sent as `Authorization: Bearer <token>`.
     The token's `preferred_username` must exist in the LDAP directory.
 
-    The admin endpoints (`/api/v1/groups`, `/api/v1/audit-log`) and all
+    The admin endpoints (`/api/v1/audit-log`, group permissions) and all
     changes to the catalogs (mission type groups, mission types, logbook
     types, file types), map styles and export templates additionally
     require membership in the configured admin group (`ADMIN_GROUP`); if
@@ -33,7 +33,7 @@ servers:
 tags:
   - name: api
   - name: directory
-    description: Stored users and groups. Users are readable by every caller; groups require the admin group.
+    description: Stored users and groups. Users are readable by every caller. Groups are visible to their members; the admin group sees every group.
   - name: audit
     description: Change history of all entities. Requires the admin group.
   - name: missions
@@ -173,7 +173,10 @@ paths:
       tags: [directory]
       operationId: listGroups
       summary: Directory groups
-      description: All stored LDAP groups that have at least one member, ordered by name.
+      description: |
+        The stored LDAP groups that have at least one member, ordered by name.
+        Callers see only the groups they are a member of; the admin group
+        sees every group.
       responses:
         "200":
           description: The groups.
@@ -181,7 +184,6 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/GroupList" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/groups/{id}/members:
@@ -192,7 +194,8 @@ paths:
       description: |
         The group and all its stored members (enabled and disabled), ordered
         by username. Memberships reflect the last login or LDAP sync of each
-        user.
+        user. Callers see only the groups they are a member of; the admin
+        group sees every group.
       parameters:
         - name: id
           in: path
@@ -206,9 +209,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/GroupMembers" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
         "404":
-          description: No group with this ID (or the ID is not a UUID, or the group is deleted).
+          description: No group with this ID that the caller sees (or the ID is not a UUID, or the group is deleted).
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }

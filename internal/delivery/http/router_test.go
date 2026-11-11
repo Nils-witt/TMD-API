@@ -557,9 +557,60 @@ func TestUsers(t *testing.T) {
 	}
 }
 
+func TestGroupVisibility(t *testing.T) {
+	t.Parallel()
+	env := newEnv(t)
+	token := env.provider.Token(t, env.provider.Claims())
+	// Import jdoe (group users) and svc-backup (groups services, backup).
+	if rec := env.get("/api/v1/whoami", token); rec.Code != http.StatusOK {
+		t.Fatalf("import jdoe: %d %s", rec.Code, rec.Body)
+	}
+	cert := []string{proxyHeader, "CN=svc-backup"}
+
+	// svc-backup is no admin: it sees only its own groups.
+	rec := env.get("/api/v1/groups", "", cert...)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("non-admin list: %d %s", rec.Code, rec.Body)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"id":"`+backupID+`"`) || !strings.Contains(body, `"id":"`+servicesID+`"`) || strings.Contains(body, usersID) {
+		t.Errorf("non-admin list = %s; want backup and services only", body)
+	}
+	if rec := env.get("/api/v1/groups/"+backupID+"/members", "", cert...); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), svcID) {
+		t.Errorf("non-admin own group members: %d %s", rec.Code, rec.Body)
+	}
+	if rec := env.get("/api/v1/groups/"+usersID+"/members", "", cert...); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "group not found") {
+		t.Errorf("non-admin foreign group members: %d %s", rec.Code, rec.Body)
+	}
+
+	// The admin sees every group, including those it is not a member of.
+	rec = env.get("/api/v1/groups", token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin list: %d %s", rec.Code, rec.Body)
+	}
+	for _, id := range []string{backupID, servicesID, usersID} {
+		if !strings.Contains(rec.Body.String(), `"id":"`+id+`"`) {
+			t.Errorf("admin list lacks %s: %s", id, rec.Body)
+		}
+	}
+	if rec := env.get("/api/v1/groups/"+backupID+"/members", token); rec.Code != http.StatusOK {
+		t.Errorf("admin foreign group members: %d %s", rec.Code, rec.Body)
+	}
+
+	// Without ADMIN_GROUP nobody is admin: everyone sees only their own groups.
+	closed := newEnvWithAdminGroup(t, "")
+	if rec := closed.get("/api/v1/whoami", "", cert...); rec.Code != http.StatusOK {
+		t.Fatalf("import svc-backup: %d %s", rec.Code, rec.Body)
+	}
+	ctoken := closed.provider.Token(t, closed.provider.Claims())
+	if rec := closed.get("/api/v1/groups/"+backupID+"/members", ctoken); rec.Code != http.StatusNotFound {
+		t.Errorf("no admin group, foreign group members: %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestDirectoryAccessControl(t *testing.T) {
 	t.Parallel()
-	paths := []string{"/api/v1/groups", "/api/v1/groups/" + usersID + "/members", "/api/v1/audit-log"}
+	paths := []string{"/api/v1/audit-log", "/api/v1/groups/" + usersID + "/permissions"}
 
 	env := newEnv(t)
 	// Users are readable by every caller, so report creators can name the
@@ -585,7 +636,7 @@ func TestDirectoryAccessControl(t *testing.T) {
 		}
 	}
 	// Authentication still runs first.
-	if rec := closed.get("/api/v1/groups", ""); rec.Code != http.StatusUnauthorized {
+	if rec := closed.get("/api/v1/audit-log", ""); rec.Code != http.StatusUnauthorized {
 		t.Errorf("unauthenticated with no admin group: %d", rec.Code)
 	}
 	// Other endpoints are unaffected.

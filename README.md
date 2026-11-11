@@ -4,7 +4,7 @@ A small Go API built with gin and organized as clean architecture. It accepts OA
 
 | Path | Purpose |
 |---|---|
-| `/api/...` | API endpoints (`GET /api/health` is public; `GET /api/v1/whoami` needs a token; `GET /api/v1/users` and `/api/v1/users/{id}` need only a token; the admin endpoints `/api/v1/groups`, `/api/v1/groups/{id}/members` and `/api/v1/audit-log` also need membership in `ADMIN_GROUP`. The mission endpoints are described under [Missions](#missions), intermediate and final reports under [Reports](#reports). Every `{id}` is the entity's UUID) |
+| `/api/...` | API endpoints (`GET /api/health` is public; `GET /api/v1/whoami` needs a token; `GET /api/v1/users` and `/api/v1/users/{id}` need only a token; `/api/v1/groups` and `/api/v1/groups/{id}/members` show callers only the groups they are a member of (others answer 404), the admin group every group; the admin endpoint `/api/v1/audit-log` and group permissions also need membership in `ADMIN_GROUP`. The mission endpoints are described under [Missions](#missions), intermediate and final reports under [Reports](#reports). Every `{id}` is the entity's UUID) |
 | `/auth/...` | Auth helpers for the SPA: `GET /auth/config` (public OIDC client settings) and `GET /auth/me` (claims of the validated token) |
 | `/docs/` | Swagger UI, with the spec at `/docs/openapi.yaml`. "Authorize" logs in through Authentik using PKCE |
 
@@ -138,7 +138,7 @@ Values come from environment variables. A `.env` file in the working directory i
 | `LDAP_ID_ATTR` | `entryUUID` | Stable unique user ID attribute |
 | `LDAP_USERNAME_ATTR` | `cn` | Username attribute (matched against `preferred_username` and the certificate CN) |
 | `LDAP_SYNC_INTERVAL` | `15m` | How often stored users are refreshed from LDAP |
-| `ADMIN_GROUP` | empty (admin endpoints closed) | Group name whose members may use `/api/v1/groups` and `/api/v1/audit-log`, change the catalogs, map styles and export templates, and see every report. Matched against `Principal.Groups` (token `groups` claim, or LDAP groups for certificate callers). Empty = 403 for everyone |
+| `ADMIN_GROUP` | empty (admin endpoints closed) | Group name whose members may use `/api/v1/audit-log` and group permissions, see every group, change the catalogs, map styles and export templates, and see every report. Matched against `Principal.Groups` (token `groups` claim, or LDAP groups for certificate callers). Empty = 403 for everyone |
 | `BLOB_DIR` | `./data/blobs` (image: `/data/blobs`) | Directory for log file contents. Created if missing |
 | `MAX_UPLOAD_BYTES` | `52428800` (50 MiB) | Maximum request body when creating a log entry with files or uploading a signed report |
 | `ADDRESS_URL` | — | Address directory ([address-serv](https://address.nilswitt.dev/docs)) behind `GET /api/v1/address/{streets,house-numbers,cities,districts,geo-objects}`, which suggest addresses (and named objects, with their address) in the SPA's forms, and `GET /api/v1/address/reverse?lat=&lon=[&limit=]`, the addresses and geo objects nearest to a coordinate (1 of each by default, at most 20) (`https://…`; `http://` for loopback only). Unset: those routes answer 404 and the SPA offers no suggestions |

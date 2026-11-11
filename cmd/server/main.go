@@ -111,9 +111,9 @@ func run() error {
 	go usecase.NewUserSync(users, directory, cfg.LDAP.SyncInterval, log).Run(ctx)
 
 	if cfg.Authz.AdminGroup == "" {
-		log.Warn("ADMIN_GROUP is not set: /api/v1/groups, /api/v1/audit-log, catalog, map style and export template changes deny all requests")
+		log.Warn("ADMIN_GROUP is not set: /api/v1/audit-log, group permissions, catalog, map style and export template changes deny all requests")
 	} else {
-		log.Info("admin endpoints (groups, audit-log, catalog, map style and export template changes) require admin group", "admin_group", cfg.Authz.AdminGroup)
+		log.Info("admin endpoints (audit-log, group permissions, catalog, map style and export template changes) require admin group", "admin_group", cfg.Authz.AdminGroup)
 	}
 
 	// A nil interface, not a nil *AddressLookupService, so the router leaves
