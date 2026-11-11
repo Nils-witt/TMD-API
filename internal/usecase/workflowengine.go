@@ -27,6 +27,10 @@ const (
 	workflowAuditBatch = 500
 	// workflowRetry is how long the engine waits after a failed read.
 	workflowRetry = 10 * time.Second
+	// workflowDueCatchUp is how far back the engine, when it starts, handles
+	// the tasks that became due while no instance ran it: enough to cover
+	// another instance taking over, not a cluster that was down.
+	workflowDueCatchUp = time.Minute
 )
 
 // workflowEntityTypes are the tables whose changes start workflows.
@@ -49,41 +53,40 @@ var workflowEntityTypes = []string{"missions", "tasks"}
 //
 // A run whose action fails is logged, not retried. Workflows starting each
 // other in a loop stop after maxWorkflowCascade runs.
+//
+// In a cluster one instance at a time runs the engine (see RunExclusive). The
+// cursor only moves from where it was read (AdvanceCursor), and the cascade
+// depths and the due time handled are kept in WorkflowEngineState, so the
+// instance taking over carries on where the one before stopped.
 type WorkflowEngine struct {
 	workflows WorkflowRepository
 	store     WorkflowEngineStore
 	missions  MissionRepository
 	tasks     TaskRepository
 	svc       WorkflowServices
+	state     WorkflowEngineState
 	changes   *ChangeFeed
 	log       *slog.Logger
 	now       func() time.Time
 	settle    time.Duration
 
+	// cursor is the last audit entry handled, as read from or written to
+	// the store; empty until read.
 	cursor string
-	// dueChecked is the time up to which due tasks were handled.
+	// dueChecked is the time up to which due tasks were handled; zero until
+	// read from state.
 	dueChecked time.Time
-	// caused are the entities ("<table>/<id>") the workflows changed, with
-	// the cascade depth of the run changing them.
-	caused map[string]workflowCause
-}
-
-// workflowCause is a change made by a workflow run at the cascade depth
-// depth, at at.
-type workflowCause struct {
-	depth int
-	at    time.Time
 }
 
 // NewWorkflowEngine returns the engine running the workflows of workflows,
-// learning of changes from changes and acting through svc.
+// learning of changes from changes, sharing its state through state and
+// acting through svc.
 func NewWorkflowEngine(workflows WorkflowRepository, store WorkflowEngineStore, missions MissionRepository,
-	tasks TaskRepository, svc WorkflowServices, changes *ChangeFeed, log *slog.Logger,
+	tasks TaskRepository, svc WorkflowServices, state WorkflowEngineState, changes *ChangeFeed, log *slog.Logger,
 ) *WorkflowEngine {
 	return &WorkflowEngine{
-		workflows: workflows, store: store, missions: missions, tasks: tasks, svc: svc,
+		workflows: workflows, store: store, missions: missions, tasks: tasks, svc: svc, state: state,
 		changes: changes, log: log, now: time.Now, settle: defaultWorkflowSettle,
-		caused: map[string]workflowCause{},
 	}
 }
 
@@ -94,13 +97,13 @@ func (e *WorkflowEngine) SetClock(now func() time.Time, settle time.Duration) {
 }
 
 // Run runs the workflows until ctx is done. It is meant to run in its own
-// goroutine.
+// goroutine, by one instance of a cluster at a time.
 func (e *WorkflowEngine) Run(ctx context.Context) {
 	sub := e.changes.Subscribe()
 	defer sub.Close()
 
-	// Times that pass while the engine is not running are skipped.
-	e.dueChecked = e.now()
+	// Another instance may have run the engine since: read its place anew.
+	e.cursor, e.dueChecked = "", time.Time{}
 	// The first scan catches up with the changes made while it was not
 	// running.
 	scan := time.NewTimer(0)
@@ -155,13 +158,12 @@ func (e *WorkflowEngine) Scan(ctx context.Context) error {
 			if cursor == "" {
 				cursor = uuidAt(time.Unix(0, 0))
 			}
-			if err := e.store.SetCursor(ctx, cursor); err != nil {
+			if cursor, err = e.store.InitCursor(ctx, cursor); err != nil {
 				return err
 			}
 		}
 		e.cursor = cursor
 	}
-	e.forgetCauses()
 
 	before := uuidAt(e.now().Add(-e.settle))
 	runner := e.newRunner()
@@ -178,10 +180,13 @@ func (e *WorkflowEngine) Scan(ctx context.Context) error {
 				return err
 			}
 		}
-		e.cursor = entries[len(entries)-1].ID
-		if err := e.store.SetCursor(ctx, e.cursor); err != nil {
+		next := entries[len(entries)-1].ID
+		if err := e.store.AdvanceCursor(ctx, e.cursor, next); err != nil {
+			// Read the cursor anew on the next scan.
+			e.cursor = ""
 			return err
 		}
+		e.cursor = next
 		if len(entries) < workflowAuditBatch {
 			return nil
 		}
@@ -192,6 +197,18 @@ func (e *WorkflowEngine) Scan(ctx context.Context) error {
 // returns when the next one becomes due, nil if none will.
 func (e *WorkflowEngine) HandleDue(ctx context.Context) (*time.Time, error) {
 	now := e.now()
+	if e.dueChecked.IsZero() {
+		// Carry on where the instance before stopped, but skip the times
+		// that passed while no instance ran the engine.
+		checked, ok, err := e.state.DueChecked(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("reading the due time handled: %w", err)
+		}
+		if from := now.Add(-workflowDueCatchUp); !ok || checked.Before(from) {
+			checked = from
+		}
+		e.dueChecked = checked
+	}
 	tasks, err := e.store.DueTasks(ctx, e.dueChecked, now)
 	if err != nil {
 		return nil, err
@@ -208,6 +225,9 @@ func (e *WorkflowEngine) HandleDue(ctx context.Context) (*time.Time, error) {
 		}
 	}
 	e.dueChecked = now
+	if err := e.state.SetDueChecked(ctx, now); err != nil {
+		return nil, fmt.Errorf("recording the due time handled: %w", err)
+	}
 	return e.store.NextDue(ctx, now)
 }
 
@@ -217,8 +237,12 @@ func (e *WorkflowEngine) handleEntry(ctx context.Context, runner *workflowRunner
 	depth := 0
 	if strings.HasPrefix(entry.Actor, WorkflowActorPrefix) {
 		depth = 1
-		if c, ok := e.caused[entry.EntityType+"/"+entry.EntityID]; ok {
-			depth = c.depth
+		d, ok, err := e.state.Cause(ctx, entry.EntityType+"/"+entry.EntityID)
+		if err != nil {
+			return fmt.Errorf("reading the cause of a change: %w", err)
+		}
+		if ok {
+			depth = d
 		}
 	}
 	ev, ok, err := e.eventOf(ctx, entry)
@@ -282,16 +306,6 @@ func (e *WorkflowEngine) eventOf(ctx context.Context, entry domain.AuditEntry) (
 	}
 }
 
-// forgetCauses drops the causes older than workflowCauseTTL.
-func (e *WorkflowEngine) forgetCauses() {
-	now := e.now()
-	for k, c := range e.caused {
-		if now.Sub(c.at) > workflowCauseTTL {
-			delete(e.caused, k)
-		}
-	}
-}
-
 // workflowRunner runs the enabled workflows, loaded once, on events.
 type workflowRunner struct {
 	e         *WorkflowEngine
@@ -340,7 +354,10 @@ func (r *workflowRunner) run(ctx context.Context, ev domain.WorkflowEvent, depth
 func (e *WorkflowEngine) runWorkflow(ctx context.Context, w *domain.Workflow, ev domain.WorkflowEvent, depth int) {
 	now := e.now()
 	fx := &workflowEffects{svc: e.svc, name: w.Name, changed: func(table, id string) {
-		e.caused[table+"/"+id] = workflowCause{depth: depth, at: now}
+		if err := e.state.SetCause(context.WithoutCancel(ctx), table+"/"+id, depth, workflowCauseTTL); err != nil {
+			// The change then counts as the first of a cascade.
+			e.log.Warn("workflows: recording the cause of a change", "entity", table+"/"+id, "error", err)
+		}
 	}}
 	run := w.Run(ctx, ev, fx, now)
 	attrs := []any{"workflow", w.ID, "name", w.Name, "trigger", ev.Kind, "steps", len(run.Steps), "depth", depth}

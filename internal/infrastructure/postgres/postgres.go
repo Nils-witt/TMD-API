@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/lock"
 )
 
 //go:embed migrations/*.sql
@@ -38,10 +39,17 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 }
 
 // withProvider runs fn with a goose provider for the embedded migrations.
+// The provider holds a PostgreSQL advisory lock while it migrates, so
+// instances starting together apply the migrations one after the other.
 func withProvider(pool *pgxpool.Pool, fn func(*goose.Provider) error) error {
 	db := stdlib.OpenDBFromPool(pool)
 	defer db.Close()
-	provider, err := goose.NewProvider(goose.DialectPostgres, db, mustSub(migrations, "migrations"))
+	locker, err := lock.NewPostgresSessionLocker()
+	if err != nil {
+		return fmt.Errorf("creating migration locker: %w", err)
+	}
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, mustSub(migrations, "migrations"),
+		goose.WithSessionLocker(locker))
 	if err != nil {
 		return fmt.Errorf("creating migration provider: %w", err)
 	}

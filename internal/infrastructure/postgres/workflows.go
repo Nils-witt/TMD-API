@@ -130,13 +130,37 @@ func (r *WorkflowRepository) Cursor(ctx context.Context) (string, error) {
 	return id, nil
 }
 
-// SetCursor records id as the last audit entry the engine handled. The
-// cursor is engine state, not an audited entity: it needs no actor.
-func (r *WorkflowRepository) SetCursor(ctx context.Context, id string) error {
-	if _, err := r.pool.Exec(ctx, `
-INSERT INTO workflow_cursor (last_audit_id) VALUES ($1::uuid)
-ON CONFLICT (singleton) DO UPDATE SET last_audit_id = excluded.last_audit_id`, id); err != nil {
+// InitCursor records id as the last audit entry the engine handled unless a
+// cursor is recorded already, and returns the cursor recorded. The cursor is
+// engine state, not an audited entity: it needs no actor.
+func (r *WorkflowRepository) InitCursor(ctx context.Context, id string) (string, error) {
+	var cursor string
+	if err := r.pool.QueryRow(ctx, `
+WITH ins AS (
+    INSERT INTO workflow_cursor (last_audit_id) VALUES ($1::uuid)
+    ON CONFLICT (singleton) DO NOTHING
+    RETURNING last_audit_id
+)
+SELECT last_audit_id::text FROM ins
+UNION ALL
+SELECT last_audit_id::text FROM workflow_cursor
+LIMIT 1`, id).Scan(&cursor); err != nil {
+		return "", fmt.Errorf("initializing workflow cursor: %w", err)
+	}
+	return cursor, nil
+}
+
+// AdvanceCursor moves the cursor from from to to. It fails with
+// usecase.ErrWorkflowCursorMoved if the cursor is not at from, so an instance
+// that lost the engine's lease without noticing cannot move it back.
+func (r *WorkflowRepository) AdvanceCursor(ctx context.Context, from, to string) error {
+	tag, err := r.pool.Exec(ctx,
+		`UPDATE workflow_cursor SET last_audit_id = $2::uuid WHERE last_audit_id = $1::uuid`, from, to)
+	if err != nil {
 		return fmt.Errorf("writing workflow cursor: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return usecase.ErrWorkflowCursorMoved
 	}
 	return nil
 }

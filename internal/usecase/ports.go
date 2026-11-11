@@ -148,6 +148,8 @@ type LogbookRepository interface {
 	// RevokeFile revokes the active file with r (r.At is set by the
 	// repository).
 	RevokeFile(ctx context.Context, id string, r domain.Revocation, guard MissionGuard) (domain.LogFile, error)
+	// PinFile pins the active file for by, or unpins it when by is empty.
+	PinFile(ctx context.Context, id, by string, guard MissionGuard) (domain.LogFile, error)
 }
 
 // TaskRepository persists tasks. Tasks are never deleted.

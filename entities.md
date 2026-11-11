@@ -79,7 +79,7 @@ A type of logbook entry, e.g. "Radio", "Dispatch", "Status Update"
 ### LogFile (`log_file`, `logfile.go`)
 
 A file attached to a log entry. It is written together with its entry, it
-is immutable, and it can only be revoked. The file content is a **blob**
+is immutable, and it can only be revoked or pinned to its mission. The file content is a **blob**
 addressed by `Digest` (the lowercase hex SHA-256), synced separately from
 the fields.
 
@@ -94,6 +94,7 @@ the fields.
 | MediaType | `media_type` | string | MIME type. |
 | Size | `size` | int64 | |
 | Digest | `digest` | Digest | → blob. |
+| Pinned | `pinned_at`, `pinned_by` | time, string | Optional. Pinned to the mission for every user (migration `00016`). |
 | CreatedBy | `created_by` | string | Optional. |
 | CreatedAt / DeletedAt | — | time | `DeletedAt` is the revocation time. |
 

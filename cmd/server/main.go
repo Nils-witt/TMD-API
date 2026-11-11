@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 	_ "time/tzdata" // REPORT_TIME_ZONE loads without the host's time zone data.
@@ -29,6 +30,7 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/oidc"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/pongo2tpl"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/rediscluster"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/tileserver"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
@@ -49,7 +51,8 @@ func run() error {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
 	slog.SetDefault(log)
 	build := buildinfo.Get()
-	log.Info("starting", "version", build.Version, "commit", build.Commit, "build_time", build.BuildTime)
+	log.Info("starting", "version", build.Version, "commit", build.Commit, "build_time", build.BuildTime,
+		"instance", cfg.Cluster.InstanceID)
 	if os.Getenv(gin.EnvGinMode) == "" {
 		gin.SetMode(gin.ReleaseMode)
 	}
@@ -80,9 +83,35 @@ func run() error {
 	if err := postgres.Verify(ctx, pool); err != nil {
 		return err
 	}
+
+	redisClient, err := rediscluster.Open(ctx, cfg.Cluster.RedisURL)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = redisClient.Close() }()
+	prefix, instance, leaseTTL := cfg.Cluster.KeyPrefix, cfg.Cluster.InstanceID, cfg.Cluster.LeaseTTL
+	leases := rediscluster.NewLeaseManager(redisClient, prefix, instance, leaseTTL)
+	registry := rediscluster.NewRegistry(redisClient, prefix, leaseTTL)
+
+	// The background jobs outlive the signal: they run until the HTTP server
+	// has shut down, then are stopped and awaited before Redis and the pool
+	// close (deferred above, so they run after this).
+	bgCtx, stopBackground := context.WithCancel(context.WithoutCancel(ctx))
+	var background sync.WaitGroup
+	defer func() {
+		stopBackground()
+		background.Wait()
+	}()
+	background.Go(func() {
+		usecase.RunHeartbeat(bgCtx, registry, usecase.InstanceInfo{
+			ID: instance, Hostname: hostname(), Version: build.Version, StartedAt: time.Now().UTC(),
+		}, leaseTTL/3, time.Now, log)
+	})
+
 	users := postgres.NewUserRepository(pool)
 	changes := usecase.NewChangeFeed()
-	go postgres.ListenChanges(ctx, pool, changes, log)
+	listener := postgres.NewChangeListener(pool, changes, log)
+	background.Go(func() { listener.Run(bgCtx) })
 
 	blobs, err := blobfs.New(cfg.Blobs.Dir)
 	if err != nil {
@@ -109,7 +138,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	go usecase.NewUserSync(users, directory, cfg.LDAP.SyncInterval, log).Run(ctx)
+	userSync := usecase.NewUserSync(users, directory, cfg.LDAP.SyncInterval, log)
+	background.Go(func() {
+		usecase.RunExclusive(bgCtx, leases, usecase.LeaseUserSync, leaseTTL/3, log, userSync.Run)
+	})
 
 	if cfg.Authz.AdminGroup == "" {
 		log.Warn("ADMIN_GROUP is not set: /api/v1/audit-log, group permissions, catalog, map style, export template and workflow changes deny all requests")
@@ -184,8 +216,29 @@ func run() error {
 	tasksSvc := usecase.NewTaskService(postgres.NewTaskRepository(pool), missions)
 	workflows := postgres.NewWorkflowRepository(pool)
 	engine := usecase.NewWorkflowEngine(workflows, workflows, missions, postgres.NewTaskRepository(pool),
-		usecase.WorkflowServices{Missions: missionsSvc, Logbook: logbookSvc, Tasks: tasksSvc}, changes, log)
-	go engine.Run(ctx)
+		usecase.WorkflowServices{Missions: missionsSvc, Logbook: logbookSvc, Tasks: tasksSvc},
+		rediscluster.NewWorkflowState(redisClient, prefix), changes, log)
+	background.Go(func() {
+		usecase.RunExclusive(bgCtx, leases, usecase.LeaseWorkflowEngine, leaseTTL/3, log, engine.Run)
+	})
+
+	// Redis is no readiness check: requests do not need it, and every
+	// instance failing it at once would take the whole cluster out of the
+	// load balancer. Without Redis the cluster jobs pause (their leases are
+	// lost) until it is back.
+	ready := handler.NewReadiness(instance,
+		handler.ReadinessCheck{Name: "database", Check: pool.Ping},
+		handler.ReadinessCheck{Name: "change listener", Check: func(context.Context) error {
+			if !listener.Connected() {
+				return errors.New("not listening")
+			}
+			return nil
+		}},
+	)
+	// The event streams end when the server shuts down, after draining, so
+	// their clients reconnect to another instance.
+	streamsCtx, endStreams := context.WithCancel(context.Background())
+	defer endStreams()
 
 	docsHandler, err := docs.New(docs.Options{
 		AuthorizationURL: ep.AuthorizationEndpoint,
@@ -241,7 +294,10 @@ func run() error {
 		Build:          build,
 		Address:        address,
 		Changes:        changes,
-		Shutdown:       ctx,
+		Shutdown:       streamsCtx,
+		Ready:          ready,
+		Cluster:        usecase.NewClusterService(instance, registry, leases),
+		TrustedProxies: cfg.TrustedProxies,
 	})
 	if err != nil {
 		return fmt.Errorf("building router: %w", err)
@@ -271,11 +327,24 @@ func run() error {
 	case <-ctx.Done():
 	}
 
+	// Answer not ready while still serving, so load balancers move the
+	// traffic to the other instances before the listener closes.
+	log.Info("draining", "delay", cfg.Cluster.DrainDelay)
+	ready.Drain()
+	time.Sleep(cfg.Cluster.DrainDelay)
+
 	log.Info("shutting down")
+	endStreams()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("graceful shutdown: %w", err)
 	}
 	return nil
+}
+
+// hostname returns the host name, empty if unknown.
+func hostname() string {
+	h, _ := os.Hostname()
+	return h
 }

@@ -3,6 +3,8 @@
 package config
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -28,6 +30,30 @@ type Config struct {
 	Address   Address
 	Tiles     Tiles
 	Reports   Reports
+	Cluster   Cluster
+	// TrustedProxies are the addresses or CIDRs of the reverse proxies (load
+	// balancers) whose X-Forwarded-For is trusted for the client address.
+	// Empty trusts none.
+	TrustedProxies []string `env:"TRUSTED_PROXIES" envSeparator:","`
+}
+
+// Cluster configures how instances of the API running side by side, on the
+// same database, coordinate through Redis.
+type Cluster struct {
+	// RedisURL is redis://[user:pass@]host:port[/db] or rediss://… for TLS.
+	RedisURL string `env:"REDIS_URL,required,notEmpty"`
+	// KeyPrefix starts every Redis key, so clusters can share a server.
+	KeyPrefix string `env:"REDIS_KEY_PREFIX" envDefault:"universalgoapi:"`
+	// InstanceID names this instance in the cluster. Defaults to the host
+	// name and a random suffix.
+	InstanceID string `env:"INSTANCE_ID"`
+	// LeaseTTL is how long a lease of a cluster job (workflow engine, LDAP
+	// sync) outlives an instance that stopped renewing it: the time until
+	// another instance takes the job over.
+	LeaseTTL time.Duration `env:"LEASE_TTL" envDefault:"15s"`
+	// DrainDelay is how long a stopping instance answers /api/ready with 503
+	// while still serving, so load balancers stop sending it requests.
+	DrainDelay time.Duration `env:"SHUTDOWN_DRAIN_DELAY" envDefault:"5s"`
 }
 
 // Reports configures printing missions and mission reports.
@@ -178,7 +204,36 @@ func Load(envFile string) (Config, error) {
 	if cfg.Blobs.MaxUploadBytes <= 0 {
 		return Config{}, errors.New("MAX_UPLOAD_BYTES must be positive")
 	}
+	if err := loadCluster(&cfg); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
+}
+
+// loadCluster validates the cluster settings and fills in the instance id.
+func loadCluster(cfg *Config) error {
+	c := &cfg.Cluster
+	c.RedisURL = strings.TrimSpace(c.RedisURL)
+	if !strings.HasPrefix(c.RedisURL, "redis://") && !strings.HasPrefix(c.RedisURL, "rediss://") {
+		return errors.New("REDIS_URL must start with redis:// or rediss://")
+	}
+	if c.LeaseTTL < 3*time.Second {
+		return errors.New("LEASE_TTL must be at least 3s")
+	}
+	if c.DrainDelay < 0 {
+		return errors.New("SHUTDOWN_DRAIN_DELAY must not be negative")
+	}
+	if c.InstanceID = strings.TrimSpace(c.InstanceID); c.InstanceID == "" {
+		host, err := os.Hostname()
+		if err != nil || host == "" {
+			host = "instance"
+		}
+		suffix := make([]byte, 3)
+		_, _ = rand.Read(suffix)
+		c.InstanceID = host + "-" + hex.EncodeToString(suffix)
+	}
+	cfg.TrustedProxies = trimList(cfg.TrustedProxies)
+	return nil
 }
 
 // trimList trims whitespace around each item and drops empty items.

@@ -81,6 +81,14 @@ type Deps struct {
 	// Shutdown is done when the server shuts down, ending the event streams,
 	// which http.Server.Shutdown does not wait for.
 	Shutdown context.Context //nolint:containedctx // lifetime of the event streams
+	// Ready answers GET /api/ready. Nil answers ready always.
+	Ready *handler.Readiness
+	// Cluster reports the instances of the cluster on GET /api/v1/cluster
+	// (admin only). Nil leaves the route out.
+	Cluster handler.ClusterStatus
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For is
+	// trusted. Empty trusts none.
+	TrustedProxies []string
 	// Address suggests addresses from an address directory. Nil leaves
 	// /api/v1/address/* unregistered, so they answer 404 and the SPA offers
 	// no suggestions.
@@ -95,7 +103,11 @@ type Deps struct {
 func NewRouter(d Deps) (*gin.Engine, error) {
 	r := gin.New()
 	// Do not trust X-Forwarded-For unless proxies are configured explicitly.
-	if err := r.SetTrustedProxies(nil); err != nil {
+	var proxies []string
+	if len(d.TrustedProxies) > 0 {
+		proxies = d.TrustedProxies
+	}
+	if err := r.SetTrustedProxies(proxies); err != nil {
 		return nil, fmt.Errorf("setting trusted proxies: %w", err)
 	}
 	r.HandleMethodNotAllowed = true
@@ -114,6 +126,10 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	api := r.Group("/api")
 	api.GET("/health", handler.Health)
 	api.GET("/version", handler.NewVersion(d.Build))
+	if d.Ready == nil {
+		d.Ready = handler.NewReadiness("")
+	}
+	api.GET("/ready", d.Ready.Serve)
 	if d.Changes == nil {
 		d.Changes = usecase.NewChangeFeed() // announces nothing
 	}
@@ -166,6 +182,8 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/log-files/:id", logbookH.GetFile)
 	v1.GET("/log-files/:id/content", logbookH.FileContent)
 	v1.POST("/log-files/:id/revoke", logbookH.RevokeFile)
+	v1.PUT("/log-files/:id/pin", logbookH.PinFile)
+	v1.DELETE("/log-files/:id/pin", logbookH.PinFile)
 
 	// Tasks are never deleted: no DELETE, archiving instead.
 	tasksH := handler.NewTasksHandler(d.Tasks)
@@ -277,6 +295,10 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 		admin.POST("/backup-instances", backupH.Create)
 		admin.PATCH("/backup-instances/:id", backupH.Patch)
 		admin.DELETE("/backup-instances/:id", backupH.Delete)
+	}
+
+	if d.Cluster != nil {
+		admin.GET("/cluster", handler.NewClusterHandler(d.Cluster).Get)
 	}
 
 	if d.Address != nil {

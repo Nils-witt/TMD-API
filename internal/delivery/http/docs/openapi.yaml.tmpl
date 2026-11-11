@@ -102,6 +102,46 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Version" }
+  /api/ready:
+    get:
+      tags: [api]
+      operationId: getReady
+      summary: Readiness check
+      description: |
+        Whether a load balancer should send this instance requests: the
+        database answers and the instance listens for entity changes. A
+        stopping instance answers 503 for SHUTDOWN_DRAIN_DELAY while it still
+        serves. Redis is not checked: requests do not need it.
+      security: []
+      responses:
+        "200":
+          description: The instance is ready.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ready" }
+        "503":
+          description: The instance is shutting down or a dependency is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /api/v1/cluster:
+    get:
+      tags: [api]
+      operationId: getCluster
+      summary: Cluster status
+      description: |
+        Requires the admin group. The instances running side by side (known
+        from their heartbeats in Redis) and which one holds the lease of each
+        cluster job (workflow-engine, ldap-user-sync).
+      responses:
+        "200":
+          description: The cluster as the answering instance sees it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClusterStatus" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
   /api/v1/whoami:
     get:
       tags: [api]
@@ -1348,6 +1388,45 @@ paths:
         "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/log-files/{id}/pin:
+    put:
+      tags: [logbook]
+      operationId: pinLogFile
+      summary: Pin a log file to its mission
+      description: Pinned files are shown first, to every user. Pinning a pinned file keeps its pin. The mission must not be closed.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The pinned file.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LogFile" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [logbook]
+      operationId: unpinLogFile
+      summary: Unpin a log file
+      description: Unpinning a file that is not pinned changes nothing. The mission must not be closed.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The unpinned file.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LogFile" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/tasks:
@@ -3064,6 +3143,34 @@ components:
       required: [status]
       properties:
         status: { type: string, example: ok }
+    Ready:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, example: ready }
+        instance: { type: string, description: INSTANCE_ID of the answering instance., example: api-1 }
+    ClusterInstance:
+      type: object
+      required: [id, hostname, version, started_at, last_seen]
+      properties:
+        id: { type: string, example: api-1 }
+        hostname: { type: string }
+        version: { type: string, example: v1.4.0 }
+        started_at: { type: string, format: date-time }
+        last_seen: { type: string, format: date-time, description: Time of its latest heartbeat. }
+    ClusterStatus:
+      type: object
+      required: [self, instances, leases]
+      properties:
+        self: { type: string, description: Id of the answering instance., example: api-1 }
+        instances:
+          type: array
+          items: { $ref: "#/components/schemas/ClusterInstance" }
+        leases:
+          type: object
+          description: Instance id holding each held lease, by lease name.
+          additionalProperties: { type: string }
+          example: { workflow-engine: api-1, ldap-user-sync: api-2 }
     Version:
       type: object
       required: [version, commit, commit_time, build_time, modified, go_version]
@@ -3900,7 +4007,7 @@ components:
         - $ref: "#/components/schemas/EntityMeta"
         - $ref: "#/components/schemas/Revocation"
         - type: object
-          required: [id, mission, entry, name, content_text, type, media_type, size, digest]
+          required: [id, mission, entry, name, content_text, type, media_type, size, digest, pinned_at, pinned_by]
           properties:
             id: { type: string, format: uuid }
             mission: { type: string, format: uuid }
@@ -3911,6 +4018,8 @@ components:
             media_type: { type: string, example: image/jpeg }
             size: { type: integer, format: int64 }
             digest: { type: string, pattern: "^[0-9a-f]{64}$", description: Lowercase hex SHA-256 of the content. }
+            pinned_at: { type: [string, "null"], format: date-time, description: When the file was pinned to its mission; null if it is not pinned. }
+            pinned_by: { type: [string, "null"], description: Who pinned the file; null if it is not pinned. }
     LogFileList:
       type: object
       required: [log_files]

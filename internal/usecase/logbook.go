@@ -197,6 +197,27 @@ func (s *LogbookService) RevokeFile(ctx context.Context, id, reason string) (dom
 	return f, nil
 }
 
+// PinFile pins the log file with the UUID id to its mission for every user,
+// or unpins it.
+func (s *LogbookService) PinFile(ctx context.Context, id string, pinned bool) (domain.LogFile, error) {
+	if err := requireID(id); err != nil {
+		return domain.LogFile{}, err
+	}
+	by := ""
+	if pinned {
+		actor, err := actorOf(ctx)
+		if err != nil {
+			return domain.LogFile{}, err
+		}
+		by = actor
+	}
+	f, err := s.repo.PinFile(ctx, id, by, openAndAccessible(ctx))
+	if err != nil {
+		return domain.LogFile{}, fmt.Errorf("pinning log file %q: %w", id, err)
+	}
+	return f, nil
+}
+
 func validateLogEntry(e domain.LogEntry) error {
 	if err := checkRequiredRef("mission", e.MissionID); err != nil {
 		return err

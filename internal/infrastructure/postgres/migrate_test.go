@@ -61,3 +61,25 @@ INSERT INTO user_groups VALUES ('dir-a', 'cn=admins');`); err != nil {
 		t.Errorf("users after down migration: %d, %v", n, err)
 	}
 }
+
+// TestMigrateConcurrently checks that instances starting together on an empty
+// database all migrate it without error (the advisory session lock serializes
+// them) and leave a schema that passes Verify.
+func TestMigrateConcurrently(t *testing.T) {
+	t.Parallel()
+	pool := newEmptyPool(t)
+	ctx := t.Context()
+	const instances = 3
+	errs := make(chan error, instances)
+	for range instances {
+		go func() { errs <- postgres.Migrate(ctx, pool) }()
+	}
+	for range instances {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := postgres.Verify(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+}

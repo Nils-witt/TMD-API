@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -29,19 +30,45 @@ type ChangeSink interface {
 // and passes each announced entity type to sink until ctx is done. A lost
 // connection is re-established with exponential backoff.
 func ListenChanges(ctx context.Context, pool *pgxpool.Pool, sink ChangeSink, log *slog.Logger) {
+	NewChangeListener(pool, sink, log).Run(ctx)
+}
+
+// ChangeListener listens on the changes channel (see ListenChanges) and
+// reports whether it is connected.
+type ChangeListener struct {
+	pool      *pgxpool.Pool
+	sink      ChangeSink
+	log       *slog.Logger
+	connected atomic.Bool
+}
+
+// NewChangeListener returns a ChangeListener passing the entity types
+// announced to sink.
+func NewChangeListener(pool *pgxpool.Pool, sink ChangeSink, log *slog.Logger) *ChangeListener {
+	return &ChangeListener{pool: pool, sink: sink, log: log}
+}
+
+// Connected reports whether the listener is listening now.
+func (l *ChangeListener) Connected() bool { return l.connected.Load() }
+
+// Run listens until ctx is done. It is meant to run in its own goroutine.
+func (l *ChangeListener) Run(ctx context.Context) {
+	defer l.connected.Store(false)
 	delay := listenRetryMin
 	for connected := false; ctx.Err() == nil; {
-		err := listen(ctx, pool, func() {
+		err := listen(ctx, l.pool, func() {
 			if connected {
-				sink.Resync()
+				l.sink.Resync()
 			}
 			connected = true
+			l.connected.Store(true)
 			delay = listenRetryMin
-		}, sink.Publish)
+		}, l.sink.Publish)
+		l.connected.Store(false)
 		if ctx.Err() != nil {
 			return
 		}
-		log.Warn("listening for entity changes", "error", err, "retry_in", delay)
+		l.log.Warn("listening for entity changes", "error", err, "retry_in", delay)
 		select {
 		case <-ctx.Done():
 			return

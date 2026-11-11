@@ -44,7 +44,15 @@ type LogFile struct {
 	Digest string
 	// Revoked is nil while the file is active.
 	Revoked *Revocation
+	// Pinned is nil unless the file is pinned to its mission.
+	Pinned *Pin
 	Meta
+}
+
+// Pin records when and by whom a log file was pinned to its mission.
+type Pin struct {
+	At time.Time
+	By string
 }
 
 // LogFilter selects log entries or files of a mission.

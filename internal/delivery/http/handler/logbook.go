@@ -42,6 +42,9 @@ type LogFileResponse struct {
 	MediaType   string `json:"media_type"`
 	Size        int64  `json:"size"`
 	Digest      string `json:"digest"`
+	// PinnedAt and PinnedBy are null unless the file is pinned.
+	PinnedAt *string `json:"pinned_at"`
+	PinnedBy *string `json:"pinned_by"`
 	RevocationResponse
 	MetaResponse
 }
@@ -310,6 +313,17 @@ func (h *LogbookHandler) RevokeFile(c *gin.Context) {
 	c.JSON(http.StatusOK, toLogFileResponse(f))
 }
 
+// PinFile pins the log file with the id path parameter (PUT) or unpins it
+// (DELETE).
+func (h *LogbookHandler) PinFile(c *gin.Context) {
+	f, err := h.logbook.PinFile(c.Request.Context(), c.Param("id"), c.Request.Method == http.MethodPut)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toLogFileResponse(f))
+}
+
 func parseLogFilter(c *gin.Context) (domain.LogFilter, bool) {
 	p, ok := parsePage(c)
 	if !ok {
@@ -331,9 +345,14 @@ func toLogEntryResponse(e domain.LogEntry) LogEntryResponse {
 }
 
 func toLogFileResponse(f domain.LogFile) LogFileResponse {
-	return LogFileResponse{
+	r := LogFileResponse{
 		ID: f.ID, Mission: f.MissionID, Entry: f.EntryID, Name: f.Name, ContentText: f.ContentText,
 		Type: f.TypeID, MediaType: f.MediaType, Size: f.Size, Digest: f.Digest,
 		RevocationResponse: toRevocationResponse(f.Revoked), MetaResponse: toMetaResponse(f.Meta),
 	}
+	if f.Pinned != nil {
+		at := formatTime(f.Pinned.At)
+		r.PinnedAt, r.PinnedBy = &at, &f.Pinned.By
+	}
+	return r
 }

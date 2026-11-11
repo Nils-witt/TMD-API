@@ -114,7 +114,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.Workflows = usecase.NewWorkflowService(workflows)
 		engine = usecase.NewWorkflowEngine(workflows, workflows, missions, postgres.NewTaskRepository(pool),
 			usecase.WorkflowServices{Missions: d.Missions, Logbook: d.Logbook, Tasks: d.Tasks},
-			usecase.NewChangeFeed(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+			usecase.NewMemoryWorkflowState(time.Now), usecase.NewChangeFeed(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 		engine.SetClock(time.Now, 0)
 		d.MaxUploadBytes = testMaxUpload
 	})
@@ -384,6 +384,27 @@ func TestLogbookAndTaskEndpoints(t *testing.T) {
 		e.json(true, method, "/api/v1/log-entries/"+free["id"].(string), `{}`, 405)
 		e.json(true, method, "/api/v1/log-files/"+fileID, `{}`, 405)
 	}
+
+	// Pinning is the only change of a file besides its revocation.
+	if file["pinned_at"] != nil || file["pinned_by"] != nil {
+		t.Errorf("new file pinned %v", file)
+	}
+	pinned := e.json(false, http.MethodPut, "/api/v1/log-files/"+fileID+"/pin", "", 200)
+	if pinned["pinned_by"] != "svc-backup" || !timestampRE.MatchString(pinned["pinned_at"].(string)) || pinned["digest"] != file["digest"] {
+		t.Errorf("pinned %v", pinned)
+	}
+	if again := e.json(false, http.MethodPut, "/api/v1/log-files/"+fileID+"/pin", "", 200); again["pinned_at"] != pinned["pinned_at"] {
+		t.Errorf("pinned again %v, want the first pin kept", again)
+	}
+	if v := e.json(false, http.MethodGet, "/api/v1/log-files?mission="+mission, "", 200); v["log_files"].([]any)[0].(map[string]any)["pinned_by"] != "svc-backup" {
+		t.Errorf("listed %v", v)
+	}
+	if v := e.json(false, http.MethodDelete, "/api/v1/log-files/"+fileID+"/pin", "", 200); v["pinned_at"] != nil || v["pinned_by"] != nil {
+		t.Errorf("unpinned %v", v)
+	}
+	e.json(false, http.MethodDelete, "/api/v1/log-files/"+fileID+"/pin", "", 200)
+	e.json(false, http.MethodPut, "/api/v1/log-files/"+missingID+"/pin", "", 404)
+	e.json(false, http.MethodPut, "/api/v1/log-files/"+fileID+"/pin", "", 200)
 
 	// Revoking the entry revokes its file.
 	e.json(false, http.MethodPost, "/api/v1/log-entries/"+entry["id"].(string)+"/revoke", `{}`, 400)

@@ -41,7 +41,7 @@ var (
 		"audit_actor":      {Result: "text", Hash: "0f063ac304170c6c1c24462250371d3fc73fe8d5889f96cf16fde1a78696866d"},
 		"entity_meta":      {Result: "trigger", Hash: "d6dd4d4f42c3e847c9efac55f45813716cd7edc43a87734683831c62808872bf"},
 		"audit_row_change": {Result: "trigger", Hash: "6cec1c8b09d6e95e447d5710b2d720755600c38ac30b85f6a480d05f54b65ede"},
-		"log_immutable":    {Result: "trigger", Hash: "d0fea1da10e188c1b0ff516cfbaeb1df6142b0444e57e3cd91909db416fb3236"},
+		"log_immutable":    {Result: "trigger", Hash: "e9babe391c7295fc48dc0acbfb701d32d8b9ffeb98d6a48239d6b3e91331c960"},
 		"audit_notify":     {Result: "trigger", Hash: "4dcfd85a6cc4c737fb1be0d182cb1ad9879de18cc2837bd469de77cea605742e"},
 	}
 

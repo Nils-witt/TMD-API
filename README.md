@@ -72,7 +72,7 @@ The entities of `entities.md` live in migration `00004`. Each table is named aft
 |---|---|
 | Missions | `GET/POST /api/v1/missions` (filters `status`, repeatable `tag`; closed more than 24 h ago only with `historic=true`), `GET /api/v1/missions/search` (every status and age; case-insensitive substring filters `q` (any field), `event`, `street`, `city`, `district`, `object`, `callee` (name or phone), `tag`; exact `status`, `type`, `type_group`; `created_from`/`created_to` RFC 3339, to exclusive; `sort` (`created`, `event`, `type`, `location`, `city`, `status`) and `order` (`asc`/`desc`); numbered pages `page`/`page_size` with `total` in the response), `GET/PUT/PATCH/DELETE /api/v1/missions/{id}` |
 | Log entries | `GET /api/v1/log-entries?mission=` (`include_revoked`), `POST /api/v1/log-entries`, `GET /api/v1/log-entries/{id}`, `POST /api/v1/log-entries/{id}/revoke` |
-| Log files | `GET /api/v1/log-files?mission=` (`entry`, `include_revoked`), `GET /api/v1/log-files/{id}`, `GET /api/v1/log-files/{id}/content`, `POST /api/v1/log-files/{id}/revoke` |
+| Log files | `GET /api/v1/log-files?mission=` (`entry`, `include_revoked`), `GET /api/v1/log-files/{id}`, `GET /api/v1/log-files/{id}/content`, `POST /api/v1/log-files/{id}/revoke`, `PUT`/`DELETE /api/v1/log-files/{id}/pin` (pin to the mission for every user) |
 | Tasks | `GET /api/v1/tasks?mission=`, `POST /api/v1/tasks`, `GET/PUT/PATCH /api/v1/tasks/{id}`, `POST/DELETE /api/v1/tasks/{id}/done`, `POST/DELETE /api/v1/tasks/{id}/archive` |
 | Catalogs | `GET/POST /api/v1/{mission-type-groups,mission-types,logbook-types,file-types}`, `GET/PUT/PATCH/DELETE …/{id}` |
 
@@ -147,6 +147,31 @@ Values come from environment variables. A `.env` file in the working directory i
 | `TILESERVER_TOKEN` | — | API token for `TILESERVER_URL`; required with it, never sent to the browser |
 | `GOTENBERG_URL` | — | [Gotenberg](https://gotenberg.dev) 8 or 9 server (`http(s)://host[:port]`) that converts mission exports to PDF. Unset: intermediate and final reports answer 503 |
 | `REPORT_TIME_ZONE` | `Europe/Berlin` | IANA time zone the times of intermediate and final reports are shown in |
+| `REDIS_URL` | — (required) | `redis://[user:pass@]host:port[/db]` or `rediss://…`. Coordinates the instances, see [High availability](#high-availability) |
+| `REDIS_KEY_PREFIX` | `universalgoapi:` | Prefix of every Redis key, so clusters can share one Redis |
+| `INSTANCE_ID` | host name + random suffix | Name of this instance in the cluster (logs, `GET /api/v1/cluster`) |
+| `LEASE_TTL` | `15s` | Time until another instance takes over a cluster job (workflow engine, LDAP sync) from an instance that died. At least `3s` |
+| `SHUTDOWN_DRAIN_DELAY` | `5s` | How long a stopping instance answers `GET /api/ready` with 503 while still serving, before it closes its listener |
+| `TRUSTED_PROXIES` | empty (none) | Comma-separated IPs/CIDRs of load balancers whose `X-Forwarded-For` sets the client address |
+
+## High availability
+
+Two or more instances can run side by side on the same PostgreSQL cluster. All of them are equal (master-master): each serves reads and writes, and no request needs a particular instance, so the load balancer needs no sticky sessions. [`compose.yaml`](compose.yaml) runs two instances behind nginx ([`deploy/nginx.conf`](deploy/nginx.conf)).
+
+- **Requests** carry no server-side session: tokens are verified against the JWKS, and permissions and data are read from the database on each request. Writes use database transactions.
+- **Change events** (`/api/v1/events`) reach every instance through PostgreSQL `LISTEN/NOTIFY`, fired from the audit trigger on commit. A WebSocket client connected to any instance sees every change.
+- **Cluster jobs** (the workflow engine and the LDAP sync) must run once per cluster, not once per instance. Each one is guarded by a lease in Redis. The instance holding the lease runs the job and renews the lease. When that instance stops, it releases the lease and another instance takes the job over at once. When it dies, the takeover happens within `LEASE_TTL`. The workflow engine's cursor only moves from where the engine read it (compare-and-set in PostgreSQL), so an instance that lost its lease without noticing cannot move the cursor back. The cascade depths and the due time handled are kept in Redis, so the next instance carries on where the last one stopped.
+- **Migrations** run under a PostgreSQL advisory lock, so instances can start at the same time.
+- **Readiness:** `GET /api/ready` answers 200 while the database answers and the instance listens for changes. On SIGTERM it answers 503 for `SHUTDOWN_DRAIN_DELAY` while still serving. Point the load balancer's active health check at it. `GET /api/health` is liveness only. Redis is not checked: if it is down, requests are still served and the cluster jobs pause until it is back.
+- **Status:** `GET /api/v1/cluster` (admin group) lists the instances alive and the lease holders.
+
+Requirements:
+
+- `BLOB_DIR` must be **shared storage** mounted by every instance (NFS, CephFS, …). Otherwise a file uploaded through one instance is missing on the others. Blobs are written to a temp file and renamed, so concurrent writes are safe.
+- `DATABASE_URL` must reach the **primary** directly, or through a session-mode pooler. `LISTEN` does not work through PgBouncer transaction mode or on replicas.
+- The load balancer must pass WebSocket upgrades for `/api/v1/events` and allow long idle times. Set `TRUSTED_PROXIES` to its address.
+
+Upgrades: an instance refuses to start on a database migrated by a newer version. Roll out by starting the new version's instances first, then stopping the old ones. Old instances keep running until they are replaced, but cannot be restarted.
 
 ## Development
 
@@ -154,11 +179,12 @@ Values come from environment variables. A `.env` file in the working directory i
 cp .env.example .env   # then fill in OIDC_*, DATABASE_URL and LDAP_*
 docker run -d --name pg -e POSTGRES_USER=app -e POSTGRES_PASSWORD=app -p 5432:5432 postgres:17-alpine
 make run               # go run ./cmd/server
-make test              # tests with -race (PostgreSQL tests need Docker, skipped otherwise)
+make test              # tests with -race (PostgreSQL/Redis tests need Docker, skipped otherwise)
 make lint              # golangci-lint v2
 make vuln              # govulncheck
 make docker            # build container image
-docker compose up --build  # API + PostgreSQL (reads OIDC_*/LDAP_* from .env)
+docker run -d --name redis -p 6379:6379 redis:7-alpine
+docker compose up --build  # 2 API instances + nginx + PostgreSQL + Redis (reads OIDC_*/LDAP_* from .env)
 make swagger-ui        # re-vendor the pinned swagger-ui-dist release
 make hooks             # enable the git pre-commit hook (once per clone)
 ```
@@ -187,6 +213,7 @@ internal/infrastructure/oidc/   TokenVerifier implementation (go-oidc, JWKS)
 internal/infrastructure/ldap/   UserDirectory implementation (go-ldap)
 internal/infrastructure/postgres/ repositories (pgx) + goose migrations; pgtest/ starts test containers
 internal/infrastructure/blobfs/ BlobStore implementation (content-addressed files)
+internal/infrastructure/rediscluster/ cluster coordination in Redis (leases, instance registry, workflow engine state)
 internal/infrastructure/addressdir/ AddressDirectory implementation (address-serv HTTPS client)
 internal/delivery/http/         gin router, middleware, handlers, problem details
 internal/delivery/http/docs/    OpenAPI template + embedded Swagger UI

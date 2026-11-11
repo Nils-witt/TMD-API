@@ -21,16 +21,18 @@ func clearEnv(t *testing.T) {
 		"DATABASE_URL", "PROXY_AUTH_HEADER", "LDAP_URL", "LDAP_STARTTLS", "LDAP_TLS_INSECURE_SKIP_VERIFY", "LDAP_CA_CERT_FILE", "LDAP_BIND_DN",
 		"LDAP_BIND_PASSWORD", "LDAP_BASE_DN", "LDAP_USER_FILTER", "LDAP_ID_ATTR",
 		"LDAP_USERNAME_ATTR", "LDAP_SYNC_INTERVAL", "ADMIN_GROUP", "ADDRESS_URL", "ADDRESS_TOKEN",
+		"REDIS_URL", "REDIS_KEY_PREFIX", "INSTANCE_ID", "LEASE_TTL", "SHUTDOWN_DRAIN_DELAY", "TRUSTED_PROXIES",
 	} {
 		t.Setenv(k, "")
 		os.Unsetenv(k)
 	}
 }
 
-// setBackends sets the required database and LDAP variables.
+// setBackends sets the required database, Redis and LDAP variables.
 func setBackends(t *testing.T) {
 	t.Helper()
 	t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/app")
+	t.Setenv("REDIS_URL", "redis://localhost:6379/0")
 	t.Setenv("LDAP_URL", "ldap://ldap.example.com:389")
 	t.Setenv("LDAP_BIND_DN", "cn=svc,ou=users,dc=ldap,dc=goauthentik,dc=io")
 	t.Setenv("LDAP_BIND_PASSWORD", "secret")
@@ -73,7 +75,7 @@ func TestLoad_Defaults(t *testing.T) {
 }
 
 func TestLoad_BackendsRequired(t *testing.T) {
-	for _, missing := range []string{"DATABASE_URL", "LDAP_URL", "LDAP_BIND_DN", "LDAP_BIND_PASSWORD", "LDAP_BASE_DN"} {
+	for _, missing := range []string{"DATABASE_URL", "REDIS_URL", "LDAP_URL", "LDAP_BIND_DN", "LDAP_BIND_PASSWORD", "LDAP_BASE_DN"} {
 		t.Run(missing, func(t *testing.T) {
 			clearEnv(t)
 			setBackends(t)
@@ -217,5 +219,64 @@ func TestLoad_AddressNeedsBoth(t *testing.T) {
 		if _, err := config.Load(""); err == nil {
 			t.Errorf("Load() with ADDRESS_URL=%q ADDRESS_TOKEN=%q succeeded", tc.url, tc.token)
 		}
+	}
+}
+
+func TestLoad_ClusterDefaults(t *testing.T) {
+	clearEnv(t)
+	setBackends(t)
+	t.Setenv("OIDC_ISSUER", "https://auth.example.com/")
+	t.Setenv("OIDC_CLIENT_ID", "client")
+
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := cfg.Cluster
+	if c.KeyPrefix != "universalgoapi:" || c.LeaseTTL != 15*time.Second || c.DrainDelay != 5*time.Second || c.InstanceID == "" {
+		t.Errorf("cluster defaults: %+v", c)
+	}
+	if len(cfg.TrustedProxies) != 0 {
+		t.Errorf("trusted proxies: %v", cfg.TrustedProxies)
+	}
+}
+
+func TestLoad_Cluster(t *testing.T) {
+	clearEnv(t)
+	setBackends(t)
+	t.Setenv("OIDC_ISSUER", "https://auth.example.com/")
+	t.Setenv("OIDC_CLIENT_ID", "client")
+	t.Setenv("INSTANCE_ID", " api-1 ")
+	t.Setenv("LEASE_TTL", "30s")
+	t.Setenv("TRUSTED_PROXIES", " 10.0.0.0/8, ,172.16.0.1")
+
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Cluster.InstanceID != "api-1" || cfg.Cluster.LeaseTTL != 30*time.Second {
+		t.Errorf("cluster: %+v", cfg.Cluster)
+	}
+	if !slices.Equal(cfg.TrustedProxies, []string{"10.0.0.0/8", "172.16.0.1"}) {
+		t.Errorf("trusted proxies: %v", cfg.TrustedProxies)
+	}
+}
+
+func TestLoad_ClusterInvalid(t *testing.T) {
+	for name, kv := range map[string][2]string{
+		"redis scheme": {"REDIS_URL", "http://localhost:6379"},
+		"lease ttl":    {"LEASE_TTL", "1s"},
+		"drain delay":  {"SHUTDOWN_DRAIN_DELAY", "-1s"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			clearEnv(t)
+			setBackends(t)
+			t.Setenv("OIDC_ISSUER", "https://auth.example.com/")
+			t.Setenv("OIDC_CLIENT_ID", "client")
+			t.Setenv(kv[0], kv[1])
+			if _, err := config.Load(""); err == nil {
+				t.Fatalf("%s=%s accepted", kv[0], kv[1])
+			}
+		})
 	}
 }

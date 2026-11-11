@@ -39,6 +39,7 @@ const selectFiles = `
 SELECT f.id::text, f.mission::text, f.entry::text, f.name, f.content_text, f.type::text,
        f.media_type, f.size, f.digest,
        f.deleted_at, coalesce(f.revoke_reason, ''), coalesce(f.revoked_by, ''),
+       f.pinned_at, coalesce(f.pinned_by, ''),
        f.created_at, f.created_by, f.updated_at, f.updated_by
 FROM log_files f JOIN missions m ON m.id = f.mission AND m.deleted_at IS NULL
 WHERE TRUE`
@@ -69,15 +70,20 @@ func scanFile(row pgx.Row) (domain.LogFile, error) {
 		f          domain.LogFile
 		revokedAt  *time.Time
 		reason, by string
+		pinnedAt   *time.Time
+		pinnedBy   string
 	)
 	dest := []any{
 		&f.ID, &f.MissionID, &f.EntryID, &f.Name, &f.ContentText, &f.TypeID,
-		&f.MediaType, &f.Size, &f.Digest, &revokedAt, &reason, &by,
+		&f.MediaType, &f.Size, &f.Digest, &revokedAt, &reason, &by, &pinnedAt, &pinnedBy,
 	}
 	if err := row.Scan(append(dest, metaDest(&f.Meta)...)...); err != nil {
 		return domain.LogFile{}, fmt.Errorf("scanning log file: %w", err)
 	}
 	f.Revoked = revocationOf(revokedAt, reason, by)
+	if pinnedAt != nil {
+		f.Pinned = &domain.Pin{At: *pinnedAt, By: pinnedBy}
+	}
 	return f, nil
 }
 
@@ -216,6 +222,39 @@ WHERE id = $1::uuid AND deleted_at IS NULL`, id, rev.Reason, rev.By)
 		}
 		if tag.RowsAffected() == 0 { // revoked concurrently
 			return fmt.Errorf("%w: log file %q", domain.ErrNotFound, id)
+		}
+		out, err = scanOne(tx.QueryRow(ctx, selectFiles+` AND f.id = $1::uuid`, id), scanFile, "log file", id)
+		return err
+	})
+	return out, err
+}
+
+// PinFile pins (by set) or unpins (by empty) the active file with the UUID id
+// after guard approved the mission. Pinning a pinned file keeps its pin.
+func (r *LogbookRepository) PinFile(ctx context.Context, id, by string, guard usecase.MissionGuard) (domain.LogFile, error) {
+	var out domain.LogFile
+	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
+		f, err := scanOne(tx.QueryRow(ctx, selectFiles+` AND f.deleted_at IS NULL AND f.id = $1::uuid`, id), scanFile, "log file", id)
+		if err != nil {
+			return err
+		}
+		if err := lockMission(ctx, tx, f.MissionID, guard); err != nil {
+			return err
+		}
+		// An unchanged pin is no update, so it is neither audited nor announced.
+		tag, err := tx.Exec(ctx, `
+UPDATE log_files
+SET pinned_at = CASE WHEN $2 = '' THEN NULL ELSE now() END, pinned_by = nullif($2, '')
+WHERE id = $1::uuid AND deleted_at IS NULL AND (pinned_by IS NULL) <> ($2 = '')`, id, by)
+		if err != nil {
+			return mapWriteErr(err)
+		}
+		if tag.RowsAffected() == 0 {
+			if f.Pinned == nil && by == "" || f.Pinned != nil && by != "" {
+				out = f
+				return nil
+			}
+			return fmt.Errorf("%w: log file %q", domain.ErrNotFound, id) // revoked concurrently
 		}
 		out, err = scanOne(tx.QueryRow(ctx, selectFiles+` AND f.id = $1::uuid`, id), scanFile, "log file", id)
 		return err
