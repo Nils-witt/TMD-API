@@ -23,8 +23,9 @@ type CatalogEntry struct {
 // MissionTypeGroup. Names are unique case-insensitively among the active types
 // of a group.
 type MissionType struct {
-	ID      string
-	Name    string
-	GroupID string
+	ID          string
+	Name        string
+	GroupID     string
+	Description string
 	Meta
 }

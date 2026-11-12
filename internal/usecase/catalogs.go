@@ -105,8 +105,9 @@ func NewMissionTypeService(repo MissionTypeRepository) *MissionTypeService {
 
 // MissionTypePatch is a change of a mission type.
 type MissionTypePatch struct {
-	Name    Field[string]
-	GroupID Field[string]
+	Name        Field[string]
+	GroupID     Field[string]
+	Description Field[string]
 }
 
 // List returns a page of mission types, newest first, and the cursor of the
@@ -141,7 +142,7 @@ func (s *MissionTypeService) Create(ctx context.Context, t domain.MissionType) (
 	if err := validateMissionType(t); err != nil {
 		return domain.MissionType{}, err
 	}
-	t, err := s.repo.Create(ctx, domain.MissionType{Name: t.Name, GroupID: t.GroupID})
+	t, err := s.repo.Create(ctx, domain.MissionType{Name: t.Name, GroupID: t.GroupID, Description: t.Description})
 	if err != nil {
 		return domain.MissionType{}, fmt.Errorf("creating mission type: %w", err)
 	}
@@ -156,6 +157,7 @@ func (s *MissionTypeService) Update(ctx context.Context, id string, p MissionTyp
 	t, err := s.repo.Update(ctx, id, func(t *domain.MissionType) error {
 		p.Name.apply(&t.Name)
 		p.GroupID.apply(&t.GroupID)
+		p.Description.apply(&t.Description)
 		return validateMissionType(*t)
 	})
 	if err != nil {

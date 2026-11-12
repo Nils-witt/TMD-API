@@ -113,9 +113,10 @@ func toCatalogEntryResponse(e domain.CatalogEntry) CatalogEntryResponse {
 
 // MissionTypeResponse is the JSON representation of a mission type.
 type MissionTypeResponse struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	GroupID string `json:"group_id"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	GroupID     string `json:"group_id"`
+	Description string `json:"description"`
 	MetaResponse
 }
 
@@ -165,10 +166,11 @@ func (h *MissionTypesHandler) Create(c *gin.Context) {
 	}
 	name := requiredField[string](d, "name")
 	group := requiredField[string](d, "group_id")
+	description := field[string](d, "description")
 	if !d.finish(c) {
 		return
 	}
-	t, err := h.types.Create(c.Request.Context(), domain.MissionType{Name: name.Value, GroupID: group.Value})
+	t, err := h.types.Create(c.Request.Context(), domain.MissionType{Name: name.Value, GroupID: group.Value, Description: description.Value})
 	if err != nil {
 		writeError(c, err)
 		return
@@ -187,7 +189,11 @@ func (h *MissionTypesHandler) update(c *gin.Context, mode decodeMode) {
 	if d == nil {
 		return
 	}
-	p := usecase.MissionTypePatch{Name: field[string](d, "name"), GroupID: field[string](d, "group_id")}
+	p := usecase.MissionTypePatch{
+		Name:        field[string](d, "name"),
+		GroupID:     field[string](d, "group_id"),
+		Description: field[string](d, "description"),
+	}
 	if !d.finish(c) {
 		return
 	}
@@ -209,5 +215,5 @@ func (h *MissionTypesHandler) Delete(c *gin.Context) {
 }
 
 func toMissionTypeResponse(t domain.MissionType) MissionTypeResponse {
-	return MissionTypeResponse{ID: t.ID, Name: t.Name, GroupID: t.GroupID, MetaResponse: toMetaResponse(t.Meta)}
+	return MissionTypeResponse{ID: t.ID, Name: t.Name, GroupID: t.GroupID, Description: t.Description, MetaResponse: toMetaResponse(t.Meta)}
 }

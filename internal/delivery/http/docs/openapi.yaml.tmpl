@@ -3796,22 +3796,25 @@ components:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [id, name, group_id]
+          required: [id, name, group_id, description]
           properties:
             id: { type: string, format: uuid }
             name: { type: string, example: Traffic Accident }
             group_id: { type: string, format: uuid, description: The mission type group. }
+            description: { type: string, description: When to pick the type; empty if none. }
     MissionTypeInput:
       type: object
       required: [name, group_id]
       properties:
         name: { type: string, minLength: 1 }
         group_id: { type: string, format: uuid }
+        description: { type: string, description: Required by PUT; empty if omitted on create. }
     MissionTypePatch:
       type: object
       properties:
         name: { type: string, minLength: 1 }
         group_id: { type: string, format: uuid }
+        description: { type: string }
     MissionTypeList:
       type: object
       required: [mission_types]

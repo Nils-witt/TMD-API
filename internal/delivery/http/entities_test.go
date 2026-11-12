@@ -210,10 +210,17 @@ func TestCatalogEndpoints(t *testing.T) {
 	// Mission types reference an active group.
 	wantDetail(t, e.json(true, http.MethodPost, "/api/v1/mission-types", `{"name":"Building","group_id":"`+missingID+`"}`, 422), "group_id")
 	mt := e.json(true, http.MethodPost, "/api/v1/mission-types", `{"name":"Building","group_id":"`+id+`"}`, 201)
-	if mt["group_id"] != id {
+	if mt["group_id"] != id || mt["description"] != "" {
 		t.Errorf("mission type %v", mt)
 	}
-	e.json(false, http.MethodGet, "/api/v1/mission-types/"+mt["id"].(string), "", 200)
+	mtPath := "/api/v1/mission-types/" + mt["id"].(string)
+	if v := e.json(true, http.MethodPatch, mtPath, `{"description":"Fire in a building"}`, 200); v["description"] != "Fire in a building" || v["name"] != "Building" {
+		t.Errorf("patched mission type %v", v)
+	}
+	if v := e.json(false, http.MethodGet, mtPath, "", 200); v["description"] != "Fire in a building" {
+		t.Errorf("mission type %v", v)
+	}
+	wantDetail(t, e.json(true, http.MethodPut, mtPath, `{"name":"Building","group_id":"`+id+`"}`, 400), "description is required")
 
 	for _, path := range []string{"/api/v1/logbook-types", "/api/v1/file-types"} {
 		e.json(false, http.MethodPost, path, `{"name":"Radio"}`, 403)
