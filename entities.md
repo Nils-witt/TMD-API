@@ -38,6 +38,7 @@ A type of mission, e.g. "Fire", "Rescue", "Traffic Accident".
 | ID | entity ID | UUIDv7 | |
 | Name | `name` | string | The name of the mission type. |
 | GroupID | `group_id` | UUID | → MissionTypeGroup. |
+| Description | `description` | string | When to pick the type; empty if none. |
 
 **Relations:**
 - ← Mission (via `Type`).
