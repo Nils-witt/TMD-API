@@ -102,6 +102,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.Tasks = usecase.NewTaskService(postgres.NewTaskRepository(pool), missions)
 		missionUnits := postgres.NewMissionUnitRepository(pool)
 		d.MissionUnits = usecase.NewMissionUnitService(missionUnits, missions, fakeUnits{})
+		d.UnitScopes = usecase.NewUnitScopeService(postgres.NewUnitScopeRepository(pool), fakeUnits{})
 		d.MissionTypes = usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool))
 		d.MissionTypeGroups = usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups)
 		d.LogbookTypes = usecase.NewCatalogService(catalogs, domain.CatalogLogbookTypes)
@@ -504,5 +505,26 @@ func TestMissionUnitEndpoints(t *testing.T) {
 	e.json(false, http.MethodPatch, "/api/v1/missions/"+b, `{"status":"closed"}`, 200)
 	if v := e.json(false, http.MethodGet, "/api/v1/mission-units?active=true", "", 200); len(v["mission_units"].([]any)) != 0 {
 		t.Errorf("closing did not release: %v", v)
+	}
+}
+
+func TestUnitScopeEndpoints(t *testing.T) {
+	t.Parallel()
+	e := newEntityEnv(t)
+	scope := e.json(true, http.MethodPost, "/api/v1/scopes", `{"name":"Festival"}`, 201)["id"].(string)
+
+	v := e.json(false, http.MethodPut, "/api/v1/unit-scopes/u1", `{"scope":"`+scope+`"}`, 200)
+	if v["unit_id"] != "u1" || v["scope"] != scope || v["created_by"] != "svc-backup" {
+		t.Fatalf("set %v", v)
+	}
+	e.json(false, http.MethodPut, "/api/v1/unit-scopes/nope", `{"scope":"`+scope+`"}`, 404)
+	e.json(false, http.MethodPut, "/api/v1/unit-scopes/u1", `{"scope":"`+missingID+`"}`, 422)
+	e.json(false, http.MethodPut, "/api/v1/unit-scopes/u1", `{}`, 400)
+	if v := e.json(false, http.MethodGet, "/api/v1/unit-scopes", "", 200); len(v["unit_scopes"].([]any)) != 1 {
+		t.Errorf("list %v", v)
+	}
+	e.json(false, http.MethodPut, "/api/v1/unit-scopes/u1", `{"scope":null}`, 204)
+	if v := e.json(false, http.MethodGet, "/api/v1/unit-scopes", "", 200); len(v["unit_scopes"].([]any)) != 0 {
+		t.Errorf("after clearing %v", v)
 	}
 }

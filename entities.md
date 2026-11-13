@@ -160,6 +160,19 @@ history. Closing a mission releases its units (trigger
 | UnitName / UnitCallSign / UnitFunction | `unit_name`, `unit_call_sign`, `unit_function` | string | Snapshot from the assignment; the function is the tactical name's function code. |
 | ReleasedAt / ReleasedBy | `released_at`, `released_by` | timestamp \| null, string | Null and empty while assigned. |
 
+### UnitScope (`unit_scopes`, `unitscope.go`)
+
+The mission scope a unit of the units server belongs to. A unit has **at most
+one** (a partial unique index on `unit_id`). Without a row, it is in the
+implicit Global scope: moving it there soft-deletes the row. Rows whose scope
+was deleted are not listed, so those units count as Global.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| UnitID | `unit_id` | string | The unit's ID on the units server; ≤ 200 characters. |
+| ScopeID | `scope` | UUID | → Scope; must be active when set. |
+
 ### ExportTemplate (`export_template`, `report.go`)
 A template the admin group writes to render a mission as PDF: the pongo2
 (Jinja-like) source of the body of an HTML page. The migration seeds

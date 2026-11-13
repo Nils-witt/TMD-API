@@ -167,6 +167,17 @@ type MissionUnitRepository interface {
 	Release(ctx context.Context, id, by string, guard MissionGuard) (domain.MissionUnit, error)
 }
 
+// UnitScopeRepository persists the scopes of the units server's units.
+type UnitScopeRepository interface {
+	List(ctx context.Context, p domain.Page) ([]domain.UnitScope, error)
+	// Set puts the unit into the scope, which must be active (else
+	// domain.ErrInvalidReference).
+	Set(ctx context.Context, unitID, scopeID string) (domain.UnitScope, error)
+	// Clear moves the unit to the Global scope; domain.ErrNotFound if it is
+	// there already.
+	Clear(ctx context.Context, unitID string) error
+}
+
 // TaskRepository persists tasks. Tasks are never deleted.
 type TaskRepository interface {
 	List(ctx context.Context, f domain.TaskFilter) ([]domain.Task, error)

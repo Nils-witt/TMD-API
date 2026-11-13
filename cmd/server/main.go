@@ -289,6 +289,7 @@ func run() error {
 		Logbook:           logbookSvc,
 		Tasks:             tasksSvc,
 		MissionUnits:      missionUnitsSvc,
+		UnitScopes:        usecase.NewUnitScopeService(postgres.NewUnitScopeRepository(pool), unitLookup),
 		MissionTypes:      usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool)),
 		MissionTypeGroups: usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups),
 		LogbookTypes:      usecase.NewCatalogService(catalogs, domain.CatalogLogbookTypes),

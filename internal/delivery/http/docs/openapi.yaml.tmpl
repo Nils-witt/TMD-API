@@ -44,6 +44,8 @@ tags:
     description: Things to be done within a mission. Never deleted; archived instead.
   - name: mission-units
     description: Units of the units server assigned to missions, at most one mission per unit at a time. Never deleted; released instead, and closing a mission releases its units.
+  - name: unit-scopes
+    description: The mission scope each unit of the units server belongs to, at most one per unit; a unit without one is in the Global scope. Every caller may change them.
   - name: catalogs
     description: Mission type groups, mission types, logbook types and file types. Changes require the admin group.
   - name: address
@@ -1868,6 +1870,60 @@ paths:
         "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/unit-scopes:
+    get:
+      tags: [unit-scopes]
+      operationId: listUnitScopes
+      summary: List the units' scopes
+      description: Newest first. Units in the Global scope, and those whose scope was deleted, are not listed.
+      parameters:
+        - { $ref: "#/components/parameters/Before" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: A page of unit scopes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UnitScopeList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/unit-scopes/{unit_id}:
+    put:
+      tags: [unit-scopes]
+      operationId: setUnitScope
+      summary: Set a unit's scope
+      description: >-
+        Puts the unit into the scope, replacing the one it had, or with `scope: null` into the Global scope (204,
+        also if it was there already). With a units server, setting a scope needs a unit it knows (404); the scope
+        must exist (422).
+      parameters:
+        - name: unit_id
+          in: path
+          required: true
+          description: The unit's ID on the units server.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UnitScopeUpdate" }
+      responses:
+        "200":
+          description: The unit's scope.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UnitScope" }
+        "204":
+          description: The unit is in the Global scope.
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/address/streets:
@@ -4509,6 +4565,35 @@ components:
         mission_units:
           type: array
           items: { $ref: "#/components/schemas/MissionUnit" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.
+    UnitScope:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, unit_id, scope]
+          properties:
+            id: { type: string, format: uuid }
+            unit_id: { type: string, description: The unit's ID on the units server. }
+            scope: { type: string, format: uuid }
+    UnitScopeUpdate:
+      type: object
+      required: [scope]
+      properties:
+        scope:
+          description: The scope, or null for the Global scope.
+          oneOf:
+            - { type: string, format: uuid }
+            - type: "null"
+    UnitScopeList:
+      type: object
+      required: [unit_scopes]
+      properties:
+        unit_scopes:
+          type: array
+          items: { $ref: "#/components/schemas/UnitScope" }
         next_before:
           type: string
           format: uuid

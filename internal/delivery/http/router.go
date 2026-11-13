@@ -35,6 +35,8 @@ type Deps struct {
 	Tasks       *usecase.TaskService
 	// MissionUnits assigns the units of the units server to missions.
 	MissionUnits *usecase.MissionUnitService
+	// UnitScopes puts the units of the units server into mission scopes.
+	UnitScopes   *usecase.UnitScopeService
 	MissionTypes *usecase.MissionTypeService
 	// MissionTypeGroups, LogbookTypes, FileTypes and Scopes (mission scopes)
 	// manage the catalogs of these kinds.
@@ -208,6 +210,10 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.POST("/mission-units", missionUnitsH.Create)
 	v1.GET("/mission-units/:id", missionUnitsH.Get)
 	v1.POST("/mission-units/:id/release", missionUnitsH.Release)
+
+	unitScopesH := handler.NewUnitScopesHandler(d.UnitScopes)
+	v1.GET("/unit-scopes", unitScopesH.List)
+	v1.PUT("/unit-scopes/:unit_id", unitScopesH.Put)
 
 	// Catalogs: readable by every caller, changeable by the admin group.
 	typesH := handler.NewMissionTypesHandler(d.MissionTypes)
