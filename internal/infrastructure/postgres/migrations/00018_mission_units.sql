@@ -2,7 +2,7 @@
 -- Units of the units server assigned to missions. A unit is on at most one
 -- mission at a time (mission_units_active_unit); releasing it keeps the row
 -- as history, so assignments are never deleted. unit_name and
--- unit_call_sign, unit_function are a snapshot from the assignment: the units live on the
+-- unit_call_sign are a snapshot from the assignment: the units live on the
 -- units server and may change or disappear.
 CREATE TABLE mission_units (
     id             uuid PRIMARY KEY DEFAULT gen_uuid_v7(),
@@ -10,7 +10,6 @@ CREATE TABLE mission_units (
     unit_id        text NOT NULL CHECK (btrim(unit_id) <> '' AND char_length(unit_id) <= 200),
     unit_name      text NOT NULL DEFAULT '' CHECK (char_length(unit_name) <= 500),
     unit_call_sign text NOT NULL DEFAULT '' CHECK (char_length(unit_call_sign) <= 500),
-    unit_function  text NOT NULL DEFAULT '' CHECK (char_length(unit_function) <= 100),
     released_at    timestamptz,
     released_by    text NOT NULL DEFAULT '',
     created_by     text NOT NULL,
