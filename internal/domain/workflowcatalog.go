@@ -78,6 +78,9 @@ type WorkflowEffects interface {
 	// CreateTask creates a task in the mission, scheduled at scheduledAt
 	// (nil for none).
 	CreateTask(ctx context.Context, missionID, name, description string, scheduledAt *time.Time) (Task, error)
+	// ReleaseUnit releases the unit with the units server's ID unitID from
+	// the mission it is assigned to.
+	ReleaseUnit(ctx context.Context, unitID string) (MissionUnit, error)
 }
 
 // WorkflowNodeCategory is what a node is: a trigger, filter or action.
@@ -132,6 +135,8 @@ const (
 	// them.
 	ParamMissionStatus   WorkflowParamType = "mission_status"
 	ParamMissionStatuses WorkflowParamType = "mission_statuses"
+	// ParamFMSStatuses is a list of FMS status codes, 0 to 9.
+	ParamFMSStatuses WorkflowParamType = "fms_statuses"
 	// ParamLogbookType is the UUID of a logbook type; empty for free text.
 	ParamLogbookType WorkflowParamType = "logbook_type"
 	// ParamCompareOp is a WorkflowCompareOp.
@@ -192,7 +197,8 @@ func decodeNode[T WorkflowNode](newNode func() T) func(json.RawMessage) (Workflo
 
 // workflowNodeTypes is the catalog, in the order the editor lists it.
 var workflowNodeTypes = slices.Concat(
-	workflowTriggerTypes, workflowTaskTriggerTypes, workflowFilterTypes, workflowActionTypes,
+	workflowTriggerTypes, workflowTaskTriggerTypes, workflowUnitTriggerTypes, workflowFilterTypes,
+	workflowActionTypes, workflowUnitActionTypes,
 )
 
 // WorkflowNodeTypes returns the catalog of node kinds: triggers, then

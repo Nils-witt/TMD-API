@@ -34,12 +34,27 @@ const (
 )
 
 // workflowEntityTypes are the tables whose changes start workflows.
-var workflowEntityTypes = []string{"missions", "tasks"}
+var workflowEntityTypes = []string{"missions", "tasks", "mission_units"}
 
-// WorkflowEngine runs the workflows. It turns the changes of missions and
-// tasks, read from the audit log, into events (see domain.WorkflowEvent): a
-// mission created or its status changed, a task created, marked done or not
-// done. A task's scheduled time coming is an event too. Every enabled
+// workflowUnitPage is how many assignments of a mission the engine reads at
+// once, to tell whether a release was the last.
+const workflowUnitPage = 500
+
+// WorkflowUnitFeed is the units server's feed the engine learns of FMS status
+// changes from (UnitFeed).
+type WorkflowUnitFeed interface {
+	UnitLookup
+	SubscribeStatusChanges() *UnitStatusSubscription
+}
+
+// WorkflowEngine runs the workflows. It turns the changes of missions, tasks
+// and the assignments of units, read from the audit log, into events (see
+// domain.WorkflowEvent): a mission created or its status changed, a task
+// created, marked done or not done, a unit assigned or the last one of a
+// mission released. A task's scheduled time coming is an event too, and so is
+// an FMS status change the units feed (SetUnitFeed) records while the engine
+// runs: those are in memory only, so changes while no instance runs it are
+// missed. Every enabled
 // workflow whose trigger matches an event runs (see domain.Workflow.Run),
 // acting through the use cases as the actor "workflow:<name>".
 //
@@ -63,6 +78,8 @@ type WorkflowEngine struct {
 	store     WorkflowEngineStore
 	missions  MissionRepository
 	tasks     TaskRepository
+	units     MissionUnitRepository
+	feed      WorkflowUnitFeed
 	svc       WorkflowServices
 	state     WorkflowEngineState
 	changes   *ChangeFeed
@@ -82,12 +99,19 @@ type WorkflowEngine struct {
 // learning of changes from changes, sharing its state through state and
 // acting through svc.
 func NewWorkflowEngine(workflows WorkflowRepository, store WorkflowEngineStore, missions MissionRepository,
-	tasks TaskRepository, svc WorkflowServices, state WorkflowEngineState, changes *ChangeFeed, log *slog.Logger,
+	tasks TaskRepository, units MissionUnitRepository, svc WorkflowServices, state WorkflowEngineState, changes *ChangeFeed, log *slog.Logger,
 ) *WorkflowEngine {
 	return &WorkflowEngine{
-		workflows: workflows, store: store, missions: missions, tasks: tasks, svc: svc, state: state,
+		workflows: workflows, store: store, missions: missions, tasks: tasks, units: units, svc: svc, state: state,
 		changes: changes, log: log, now: time.Now, settle: defaultWorkflowSettle,
 	}
+}
+
+// SetUnitFeed makes the engine run the workflows started by FMS status
+// changes of feed's units. Without it, none are. It is meant for setup,
+// before Run.
+func (e *WorkflowEngine) SetUnitFeed(feed WorkflowUnitFeed) {
+	e.feed = feed
 }
 
 // SetClock replaces the engine's clock and how old an audit entry must be
@@ -101,6 +125,13 @@ func (e *WorkflowEngine) SetClock(now func() time.Time, settle time.Duration) {
 func (e *WorkflowEngine) Run(ctx context.Context) {
 	sub := e.changes.Subscribe()
 	defer sub.Close()
+	// Nil without a feed, which never delivers.
+	var unitChanges <-chan domain.UnitStatusChange
+	if e.feed != nil {
+		us := e.feed.SubscribeStatusChanges()
+		defer us.Close()
+		unitChanges = us.C()
+	}
 
 	// Another instance may have run the engine since: read its place anew.
 	e.cursor, e.dueChecked = "", time.Time{}
@@ -129,6 +160,11 @@ func (e *WorkflowEngine) Run(ctx context.Context) {
 			}
 			// Task changes move the next due time.
 			due.Reset(0)
+		case c := <-unitChanges:
+			// Not retried: the change is gone from the feed's stream.
+			if err := e.HandleUnitStatus(ctx, c); err != nil {
+				e.log.Error("workflows: handling a unit status change", "unit", c.UnitID, "error", err)
+			}
 		case <-due.C:
 			next, err := e.HandleDue(ctx)
 			if err != nil {
@@ -231,6 +267,34 @@ func (e *WorkflowEngine) HandleDue(ctx context.Context) (*time.Time, error) {
 	return e.store.NextDue(ctx, now)
 }
 
+// HandleUnitStatus runs the workflows matching the FMS status change c,
+// with the mission the unit is assigned to now, if any.
+func (e *WorkflowEngine) HandleUnitStatus(ctx context.Context, c domain.UnitStatusChange) error {
+	var unit *domain.Unit
+	if e.feed != nil {
+		if u, ok := e.feed.Unit(c.UnitID); ok {
+			unit = &u
+		}
+	}
+	var assignment *domain.MissionUnit
+	var mission *domain.Mission
+	a, err := e.units.ActiveForUnit(ctx, c.UnitID)
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+	case err != nil:
+		return fmt.Errorf("loading the assignment of unit %q: %w", c.UnitID, err)
+	default:
+		m, err := e.missions.Get(ctx, a.MissionID)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return fmt.Errorf("loading the mission of unit %q: %w", c.UnitID, err)
+		}
+		if err == nil {
+			assignment, mission = &a, &m
+		}
+	}
+	return e.newRunner().run(ctx, domain.UnitStatusEvent(c, unit, assignment, mission), 0)
+}
+
 // handleEntry runs the workflows matching the events of the audit entry.
 // An entity gone since is skipped.
 func (e *WorkflowEngine) handleEntry(ctx context.Context, runner *workflowRunner, entry domain.AuditEntry) error {
@@ -301,8 +365,69 @@ func (e *WorkflowEngine) eventOf(ctx context.Context, entry domain.AuditEntry) (
 			return gone(err)
 		}
 		return domain.TaskEvent(kind, t, m), true, nil
+	case "mission_units":
+		kind := ""
+		if entry.Action == domain.AuditCreate {
+			kind = domain.TriggerUnitAssigned
+		} else if released, ok := entry.Changes["released_at"]; ok && entry.Action == domain.AuditUpdate &&
+			released.Old == nil && released.New != nil {
+			kind = domain.TriggerLastUnitReleased
+		}
+		if kind == "" {
+			return domain.WorkflowEvent{}, false, nil
+		}
+		a, err := e.units.Get(ctx, entry.EntityID)
+		if err != nil {
+			return gone(err)
+		}
+		if kind == domain.TriggerLastUnitReleased {
+			last, err := e.lastRelease(ctx, a)
+			if err != nil || !last {
+				return domain.WorkflowEvent{}, false, err
+			}
+		}
+		m, err := e.missions.Get(ctx, a.MissionID)
+		if err != nil {
+			return gone(err)
+		}
+		var unit *domain.Unit
+		if e.feed != nil {
+			if u, ok := e.feed.Unit(a.UnitID); ok {
+				unit = &u
+			}
+		}
+		return domain.UnitAssignmentEvent(kind, a, unit, m), true, nil
 	default:
 		return domain.WorkflowEvent{}, false, nil
+	}
+}
+
+// lastRelease reports whether the released assignment a left its mission
+// without units, being the one released last: closing a mission releases
+// all of them at once, which should start a workflow once.
+func (e *WorkflowEngine) lastRelease(ctx context.Context, a domain.MissionUnit) (bool, error) {
+	if a.ReleasedAt == nil {
+		return false, nil
+	}
+	f := domain.MissionUnitFilter{MissionID: a.MissionID, Page: domain.Page{Limit: workflowUnitPage}}
+	for {
+		list, err := e.units.List(ctx, f)
+		if err != nil {
+			return false, fmt.Errorf("listing the units of mission %q: %w", a.MissionID, err)
+		}
+		for _, o := range list {
+			if o.ReleasedAt == nil {
+				return false, nil
+			}
+			// Equal times (released together) go by id.
+			if o.ID != a.ID && (o.ReleasedAt.After(*a.ReleasedAt) || (o.ReleasedAt.Equal(*a.ReleasedAt) && o.ID > a.ID)) {
+				return false, nil
+			}
+		}
+		if len(list) < workflowUnitPage {
+			return true, nil
+		}
+		f.Before = list[len(list)-1].ID
 	}
 }
 

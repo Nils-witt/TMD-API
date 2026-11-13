@@ -159,12 +159,13 @@ func TestWorkflow_Matches(t *testing.T) {
 
 var errFake = errors.New("fake")
 
-// fakeEffects keeps missions in memory and records the log entries and
-// tasks.
+// fakeEffects keeps missions in memory and records the log entries, tasks
+// and the units released.
 type fakeEffects struct {
 	missions map[string]*domain.Mission
 	logs     []string
 	tasks    []domain.Task
+	released []string
 	// fail, if set, fails every mission change.
 	fail error
 }
@@ -212,6 +213,120 @@ func (f *fakeEffects) CreateTask(_ context.Context, missionID, name, description
 	t := domain.Task{ID: fmt.Sprintf("task-%d", len(f.tasks)), MissionID: missionID, Name: name, Description: description, ScheduledAt: at}
 	f.tasks = append(f.tasks, t)
 	return t, nil
+}
+
+func (f *fakeEffects) ReleaseUnit(_ context.Context, unitID string) (domain.MissionUnit, error) {
+	if unitID != "u1" {
+		return domain.MissionUnit{}, fmt.Errorf("unit %q: %w", unitID, domain.ErrNotFound)
+	}
+	f.released = append(f.released, unitID)
+	at := workflowNow
+	return domain.MissionUnit{ID: "assignment-1", MissionID: missionA, UnitID: unitID, ReleasedAt: &at, ReleasedBy: "workflow:test"}, nil
+}
+
+func TestUnitWorkflows(t *testing.T) {
+	t.Parallel()
+	statusGraph := func(params *domain.UnitStatusChangedTrigger) *domain.Workflow {
+		return compile(t, domain.WorkflowGraph{
+			Nodes: []domain.WorkflowGraphNode{
+				node(t, "trigger", domain.TriggerUnitStatusChanged, params),
+				node(t, "release", domain.ActionReleaseUnit, map[string]any{}),
+			},
+			Edges: []domain.WorkflowEdge{edge("trigger", "next", "release")},
+		})
+	}
+	three, four := 3, 4
+	mission := domain.Mission{ID: missionA, OccurredEvent: "Fire", Status: domain.MissionInProgress}
+	assignment := domain.MissionUnit{ID: "assignment-1", MissionID: missionA, UnitID: "u1", UnitName: "RTW 1"}
+	unit := &domain.Unit{ID: "u1", Name: "RTW 1", CallSign: "RK 1", Status: &domain.UnitStatus{Code: 4}}
+	change := domain.UnitStatusChange{UnitID: "u1", From: &three, To: &four, At: workflowNow}
+	onMission := domain.UnitStatusEvent(change, unit, &assignment, &mission)
+	nowhere := domain.UnitStatusEvent(change, unit, nil, nil)
+	unknownFrom := domain.UnitStatusEvent(domain.UnitStatusChange{UnitID: "u1", To: &four, At: workflowNow}, nil, nil, nil)
+
+	for name, tc := range map[string]struct {
+		params *domain.UnitStatusChangedTrigger
+		ev     domain.WorkflowEvent
+		want   bool
+	}{
+		"any":                     {&domain.UnitStatusChangedTrigger{}, nowhere, true},
+		"to 4":                    {&domain.UnitStatusChangedTrigger{ToStatuses: []int{4, 4}}, nowhere, true},
+		"to 3":                    {&domain.UnitStatusChangedTrigger{ToStatuses: []int{3}}, nowhere, false},
+		"from 3":                  {&domain.UnitStatusChangedTrigger{FromStatuses: []int{3}}, nowhere, true},
+		"from 3, unknown":         {&domain.UnitStatusChangedTrigger{FromStatuses: []int{3}}, unknownFrom, false},
+		"assigned only, nowhere":  {&domain.UnitStatusChangedTrigger{AssignedOnly: true}, nowhere, false},
+		"assigned only, assigned": {&domain.UnitStatusChangedTrigger{AssignedOnly: true}, onMission, true},
+		"other kind":              {&domain.UnitStatusChangedTrigger{}, domain.MissionCreatedEvent(mission), false},
+	} {
+		if got := statusGraph(tc.params).Matches(tc.ev); got != tc.want {
+			t.Errorf("%s: Matches = %v, want %v", name, got, tc.want)
+		}
+	}
+
+	fx := newFakeEffects()
+	run := statusGraph(&domain.UnitStatusChangedTrigger{}).Run(t.Context(), onMission, fx, workflowNow)
+	if run.Err != nil || !slices.Equal(fx.released, []string{"u1"}) {
+		t.Fatalf("run %+v, released %v", run, fx.released)
+	}
+	for path, want := range map[string]any{
+		"trigger.unit.call_sign": "RK 1", "trigger.unit.status": 4.0, "trigger.from": 3.0, "trigger.to": 4.0,
+		"trigger.mission.occurred_event": "Fire", "trigger.assignment.unit_name": "RTW 1",
+		"steps.release.released": true, "steps.release.unit_id": "u1",
+	} {
+		if got, _ := run.Context.Get(path); got != want {
+			t.Errorf("%s = %v, want %v", path, got, want)
+		}
+	}
+	// Without a mission, the context has none; the unit is known by the change.
+	run = statusGraph(&domain.UnitStatusChangedTrigger{}).Run(t.Context(), unknownFrom, newFakeEffects(), workflowNow)
+	if _, ok := run.Context.Get("trigger.mission"); ok {
+		t.Error("trigger.mission set for a unit on no mission")
+	}
+	if got, _ := run.Context.Get("trigger.from"); got != nil {
+		t.Errorf("trigger.from = %v, want null", got)
+	}
+
+	// The assignment triggers; the unit falls back to the assignment's.
+	assigned := compile(t, domain.WorkflowGraph{Nodes: []domain.WorkflowGraphNode{
+		node(t, "trigger", domain.TriggerUnitAssigned, nil),
+	}})
+	ev := domain.UnitAssignmentEvent(domain.TriggerUnitAssigned, assignment, nil, mission)
+	if !assigned.Matches(ev) || assigned.Matches(domain.UnitAssignmentEvent(domain.TriggerLastUnitReleased, assignment, nil, mission)) {
+		t.Error("unit_assigned matches the wrong events")
+	}
+	if got, _ := assigned.Run(t.Context(), ev, newFakeEffects(), workflowNow).Context.Get("trigger.unit.name"); got != "RTW 1" {
+		t.Errorf("trigger.unit.name = %v", got)
+	}
+
+	// A fixed unit replaces the default ref.
+	fixed := compile(t, domain.WorkflowGraph{
+		Nodes: []domain.WorkflowGraphNode{
+			node(t, "trigger", domain.TriggerUnitStatusChanged, nil),
+			node(t, "release", domain.ActionReleaseUnit, map[string]any{"unit": map[string]any{"value": "u2"}}),
+		},
+		Edges: []domain.WorkflowEdge{edge("trigger", "next", "release")},
+	})
+	if run := fixed.Run(t.Context(), onMission, newFakeEffects(), workflowNow); run.Err == nil ||
+		!strings.Contains(run.Err.Error(), `"u2"`) {
+		t.Errorf("fixed unit: %v, want u2 released", run.Err)
+	}
+
+	// A mission trigger has no unit to release by default.
+	err := domain.CompileWorkflow(&domain.Workflow{Name: "x", Graph: domain.WorkflowGraph{
+		Nodes: []domain.WorkflowGraphNode{
+			node(t, "trigger", domain.TriggerMissionCreated, nil),
+			node(t, "release", domain.ActionReleaseUnit, nil),
+		},
+		Edges: []domain.WorkflowEdge{edge("trigger", "next", "release")},
+	}})
+	if !errors.Is(err, domain.ErrInvalidWorkflow) {
+		t.Errorf("release_unit after mission_created: %v", err)
+	}
+	if err := domain.CompileWorkflow(&domain.Workflow{Name: "x", Graph: domain.WorkflowGraph{Nodes: []domain.WorkflowGraphNode{
+		node(t, "trigger", domain.TriggerUnitStatusChanged, map[string]any{"to_statuses": []int{10}}),
+	}}}); !errors.Is(err, domain.ErrInvalidWorkflow) {
+		t.Errorf("FMS status 10: %v", err)
+	}
 }
 
 // branchingWorkflow, on a mission created: if it has the tag BMA, logs
@@ -368,8 +483,8 @@ func TestWorkflowNodeTypes(t *testing.T) {
 			t.Errorf("%s: params nil, encodes as null", nt.Kind)
 		}
 	}
-	if categories[domain.WorkflowCategoryTrigger] != 6 || categories[domain.WorkflowCategoryFilter] != 3 ||
-		categories[domain.WorkflowCategoryAction] != 8 {
+	if categories[domain.WorkflowCategoryTrigger] != 9 || categories[domain.WorkflowCategoryFilter] != 3 ||
+		categories[domain.WorkflowCategoryAction] != 9 {
 		t.Errorf("categories = %v", categories)
 	}
 }

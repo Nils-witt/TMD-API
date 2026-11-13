@@ -100,7 +100,8 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.Missions = usecase.NewMissionService(missions)
 		d.Logbook = usecase.NewLogbookService(postgres.NewLogbookRepository(pool), missions, blobs)
 		d.Tasks = usecase.NewTaskService(postgres.NewTaskRepository(pool), missions)
-		d.MissionUnits = usecase.NewMissionUnitService(postgres.NewMissionUnitRepository(pool), missions, fakeUnits{})
+		missionUnits := postgres.NewMissionUnitRepository(pool)
+		d.MissionUnits = usecase.NewMissionUnitService(missionUnits, missions, fakeUnits{})
 		d.MissionTypes = usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool))
 		d.MissionTypeGroups = usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups)
 		d.LogbookTypes = usecase.NewCatalogService(catalogs, domain.CatalogLogbookTypes)
@@ -113,8 +114,8 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.BackupStatus = usecase.NewBackupStatusService(backups, fakeBackupClient)
 		workflows := postgres.NewWorkflowRepository(pool)
 		d.Workflows = usecase.NewWorkflowService(workflows)
-		engine = usecase.NewWorkflowEngine(workflows, workflows, missions, postgres.NewTaskRepository(pool),
-			usecase.WorkflowServices{Missions: d.Missions, Logbook: d.Logbook, Tasks: d.Tasks},
+		engine = usecase.NewWorkflowEngine(workflows, workflows, missions, postgres.NewTaskRepository(pool), missionUnits,
+			usecase.WorkflowServices{Missions: d.Missions, Logbook: d.Logbook, Tasks: d.Tasks, MissionUnits: d.MissionUnits},
 			usecase.NewMemoryWorkflowState(time.Now), usecase.NewChangeFeed(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 		engine.SetClock(time.Now, 0)
 		d.MaxUploadBytes = testMaxUpload

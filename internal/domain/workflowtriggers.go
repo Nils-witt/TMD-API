@@ -30,7 +30,7 @@ type WorkflowEvent struct {
 	// Kind is the trigger kind the event is.
 	Kind string
 	// Mission is the mission the event is about: the one created, whose
-	// status changed, or the task's.
+	// status changed, the task's, or the unit's.
 	Mission *Mission
 	// Task is the task created, marked done or not done, or due, for the
 	// task triggers.
@@ -38,6 +38,16 @@ type WorkflowEvent struct {
 	// FromMission and ToMission are the mission's status before and after
 	// the change, for TriggerMissionStatusChanged.
 	FromMission, ToMission MissionStatus
+	// Unit is the unit the event is about, for the unit triggers; Assignment
+	// its assignment to Mission, nil for TriggerUnitStatusChanged while the
+	// unit is on no mission (Mission is nil then too).
+	Unit       *Unit
+	Assignment *MissionUnit
+	// FromUnit and ToUnit are the unit's FMS status before and after the
+	// change (nil = unknown), reported at UnitAt, for
+	// TriggerUnitStatusChanged.
+	FromUnit, ToUnit *int
+	UnitAt           time.Time
 }
 
 // MissionCreatedEvent returns the creation of m.

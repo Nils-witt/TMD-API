@@ -54,6 +54,59 @@ type UnitFeed struct {
 	connected bool
 	// history is sorted by At, oldest first.
 	history []domain.UnitStatusChange
+	// seeded is set once the first list was loaded: the statuses it seeds
+	// the history with are no changes to announce.
+	seeded bool
+
+	subsMu sync.Mutex
+	subs   map[*UnitStatusSubscription]struct{}
+}
+
+// unitStatusBuffer is how many status changes a subscription holds that its
+// reader has not taken yet; more are dropped.
+const unitStatusBuffer = 256
+
+// UnitStatusSubscription receives the FMS status changes a UnitFeed records
+// after it subscribed, the statuses of its first list excepted.
+type UnitStatusSubscription struct {
+	feed *UnitFeed
+	ch   chan domain.UnitStatusChange
+}
+
+// C delivers the changes, in the order they were received.
+func (s *UnitStatusSubscription) C() <-chan domain.UnitStatusChange { return s.ch }
+
+// Close ends the subscription.
+func (s *UnitStatusSubscription) Close() {
+	s.feed.subsMu.Lock()
+	delete(s.feed.subs, s)
+	s.feed.subsMu.Unlock()
+}
+
+// SubscribeStatusChanges returns a subscription to the status changes
+// recorded from now on.
+func (f *UnitFeed) SubscribeStatusChanges() *UnitStatusSubscription {
+	s := &UnitStatusSubscription{feed: f, ch: make(chan domain.UnitStatusChange, unitStatusBuffer)}
+	f.subsMu.Lock()
+	if f.subs == nil {
+		f.subs = map[*UnitStatusSubscription]struct{}{}
+	}
+	f.subs[s] = struct{}{}
+	f.subsMu.Unlock()
+	return s
+}
+
+// announce hands c to every subscription without blocking the feed.
+func (f *UnitFeed) announce(c domain.UnitStatusChange) {
+	f.subsMu.Lock()
+	defer f.subsMu.Unlock()
+	for s := range f.subs {
+		select {
+		case s.ch <- c:
+		default:
+			f.log.Warn("units: dropped a status change for a slow subscriber", "unit", c.UnitID)
+		}
+	}
 }
 
 // NewUnitFeed returns a feed of src that announces its changes on changes.
@@ -131,7 +184,7 @@ func (f *UnitFeed) load(units []domain.Unit) {
 			f.record(u, before, received)
 		}
 	}
-	f.units, f.connected = next, true
+	f.units, f.connected, f.seeded = next, true, true
 	f.mu.Unlock()
 	f.changes.Publish(UnitsChangeType)
 }
@@ -196,6 +249,9 @@ func (f *UnitFeed) record(u domain.Unit, before *domain.UnitStatus, received tim
 		return -1
 	})
 	f.history = slices.Insert(f.history, i, c)
+	if f.seeded {
+		f.announce(c)
+	}
 	if over := len(f.history) - MaxUnitStatusChanges; over > 0 {
 		f.history = slices.Delete(f.history, 0, over)
 	}

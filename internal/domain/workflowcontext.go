@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -188,6 +189,21 @@ type WorkflowValue struct {
 	Value    any     `json:"value,omitempty"`
 	Ref      string  `json:"ref,omitempty"`
 	Template *string `json:"template,omitempty"`
+}
+
+// UnmarshalJSON replaces v as a whole: decoded over a node's default (a
+// ref), a literal or template given must not keep the default's ref.
+// Unknown fields are an error, as for the node around it.
+func (v *WorkflowValue) UnmarshalJSON(raw []byte) error {
+	type plain WorkflowValue
+	var p plain
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil {
+		return fmt.Errorf("%w: %w", ErrWorkflowValue, err)
+	}
+	*v = WorkflowValue(p)
+	return nil
 }
 
 // RefValue returns the value at the context path ref.

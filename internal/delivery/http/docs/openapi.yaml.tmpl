@@ -79,9 +79,11 @@ tags:
     description: |
       No-code rules the API runs on its own (admin group only): when the
       trigger of a workflow's graph happens (a mission created or its status
-      changed, a task created, done, not done or due), its filters decide
-      where the run goes on and its actions change missions, add log entries
-      and create tasks, recorded as made by the actor `workflow:<name>`.
+      changed, a task created, done, not done or due, a unit assigned to a
+      mission, the last unit of a mission released, a unit's FMS status
+      changed), its filters decide where the run goes on and its actions
+      change missions, add log entries, create tasks and release units,
+      recorded as made by the actor `workflow:<name>`.
   - name: auth
 paths:
   /api/health:
@@ -3681,7 +3683,7 @@ components:
                     label: { type: string }
                     type:
                       type: string
-                      enum: [text, template, bool, value, mission_status, mission_statuses, logbook_type, compare_op, name, number]
+                      enum: [text, template, bool, value, mission_status, mission_statuses, fms_statuses, logbook_type, compare_op, name, number]
                     required: { type: boolean }
                     default: {}
                     help: { type: string }

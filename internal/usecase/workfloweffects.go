@@ -30,12 +30,18 @@ type WorkflowTasks interface {
 	Create(ctx context.Context, t domain.Task) (domain.Task, error)
 }
 
+// WorkflowMissionUnits releases units for workflows (MissionUnitService).
+type WorkflowMissionUnits interface {
+	ReleaseUnit(ctx context.Context, unitID string) (domain.MissionUnit, error)
+}
+
 // WorkflowServices are what workflows act through: the same use cases users
 // write through, so validation and the closed-mission rules apply alike.
 type WorkflowServices struct {
-	Missions WorkflowMissions
-	Logbook  WorkflowLogbook
-	Tasks    WorkflowTasks
+	Missions     WorkflowMissions
+	Logbook      WorkflowLogbook
+	Tasks        WorkflowTasks
+	MissionUnits WorkflowMissionUnits
 }
 
 // workflowEffects implements domain.WorkflowEffects for one run of the
@@ -109,4 +115,13 @@ func (f *workflowEffects) CreateTask(ctx context.Context, missionID, name, descr
 	}
 	f.changed("tasks", t.ID)
 	return t, nil
+}
+
+func (f *workflowEffects) ReleaseUnit(ctx context.Context, unitID string) (domain.MissionUnit, error) {
+	mu, err := f.svc.MissionUnits.ReleaseUnit(workflowContext(ctx, f.name), unitID)
+	if err != nil {
+		return domain.MissionUnit{}, err
+	}
+	f.changed("mission_units", mu.ID)
+	return mu, nil
 }

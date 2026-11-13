@@ -136,3 +136,17 @@ func (s *MissionUnitService) Release(ctx context.Context, id string) (domain.Mis
 	}
 	return u, nil
 }
+
+// ReleaseUnit ends the current assignment of the unit with the units
+// server's ID unitID, by the caller. A unit on no mission is
+// domain.ErrNotFound.
+func (s *MissionUnitService) ReleaseUnit(ctx context.Context, unitID string) (domain.MissionUnit, error) {
+	if unitID == "" {
+		return domain.MissionUnit{}, fmt.Errorf("%w: unit_id is required", domain.ErrInvalid)
+	}
+	cur, err := s.repo.ActiveForUnit(ctx, unitID)
+	if err != nil {
+		return domain.MissionUnit{}, fmt.Errorf("unit %q is not assigned to a mission: %w", unitID, err)
+	}
+	return s.Release(ctx, cur.ID)
+}

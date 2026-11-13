@@ -178,6 +178,7 @@ func run() error {
 	var units handler.Units
 	// Nil without a units server, so units cannot be assigned.
 	var unitLookup usecase.UnitLookup
+	var unitFeed *usecase.UnitFeed
 	if cfg.Units.URL != "" {
 		src, err := unitserver.New(cfg.Units.URL, cfg.Units.Token)
 		if err != nil {
@@ -187,6 +188,7 @@ func run() error {
 		background.Go(func() { feed.Run(bgCtx) })
 		units = feed
 		unitLookup = feed
+		unitFeed = feed
 		log.Info("units enabled", "units_url", cfg.Units.URL)
 	}
 
@@ -233,9 +235,14 @@ func run() error {
 	logbookSvc := usecase.NewLogbookService(postgres.NewLogbookRepository(pool), missions, blobs)
 	tasksSvc := usecase.NewTaskService(postgres.NewTaskRepository(pool), missions)
 	workflows := postgres.NewWorkflowRepository(pool)
-	engine := usecase.NewWorkflowEngine(workflows, workflows, missions, postgres.NewTaskRepository(pool),
-		usecase.WorkflowServices{Missions: missionsSvc, Logbook: logbookSvc, Tasks: tasksSvc},
+	missionUnitRepo := postgres.NewMissionUnitRepository(pool)
+	missionUnitsSvc := usecase.NewMissionUnitService(missionUnitRepo, missions, unitLookup)
+	engine := usecase.NewWorkflowEngine(workflows, workflows, missions, postgres.NewTaskRepository(pool), missionUnitRepo,
+		usecase.WorkflowServices{Missions: missionsSvc, Logbook: logbookSvc, Tasks: tasksSvc, MissionUnits: missionUnitsSvc},
 		rediscluster.NewWorkflowState(redisClient, prefix), changes, log)
+	if unitFeed != nil {
+		engine.SetUnitFeed(unitFeed)
+	}
 	background.Go(func() {
 		usecase.RunExclusive(bgCtx, leases, usecase.LeaseWorkflowEngine, leaseTTL/3, log, engine.Run)
 	})
@@ -281,7 +288,7 @@ func run() error {
 		Missions:          missionsSvc,
 		Logbook:           logbookSvc,
 		Tasks:             tasksSvc,
-		MissionUnits:      usecase.NewMissionUnitService(postgres.NewMissionUnitRepository(pool), missions, unitLookup),
+		MissionUnits:      missionUnitsSvc,
 		MissionTypes:      usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool)),
 		MissionTypeGroups: usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups),
 		LogbookTypes:      usecase.NewCatalogService(catalogs, domain.CatalogLogbookTypes),

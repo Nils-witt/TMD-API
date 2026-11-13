@@ -29,6 +29,10 @@ func (fakeUnits) StatusChanges(limit int) []domain.UnitStatusChange {
 func (fakeUnits) Connected() bool { return true }
 
 func (f fakeUnits) Unit(id string) (domain.Unit, bool) {
+	// Assignable, but not listed, so the listing tests see one unit.
+	if id == "u2" {
+		return domain.Unit{ID: "u2", Name: "RTW 2", CallSign: "RK 2"}, true
+	}
 	for _, u := range f.Units() {
 		if u.ID == id {
 			return u, true

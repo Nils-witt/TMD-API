@@ -3,6 +3,7 @@ package http_test
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +28,7 @@ func TestWorkflowEndpoints(t *testing.T) {
 	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/workflows/catalog", "", 403), "missing required group")
 
 	catalog := e.json(true, http.MethodGet, "/api/v1/workflows/catalog", "", 200)
-	if nodes, _ := catalog["nodes"].([]any); len(nodes) != 17 || len(catalog["compare_ops"].([]any)) == 0 {
+	if nodes, _ := catalog["nodes"].([]any); len(nodes) != 21 || len(catalog["compare_ops"].([]any)) == 0 {
 		t.Fatalf("catalog %v", catalog)
 	}
 
@@ -168,5 +169,95 @@ func TestWorkflowEngine_TaskDue(t *testing.T) {
 	// It is due once.
 	if _, err := e.engine.HandleDue(ctx); err != nil || count() != 1 {
 		t.Errorf("due again: %v, %d entries", err, count())
+	}
+}
+
+func TestWorkflowEngine_Units(t *testing.T) {
+	t.Parallel()
+	e := newEntityEnv(t)
+	ctx := t.Context()
+	scan := func() {
+		t.Helper()
+		time.Sleep(5 * time.Millisecond) // settle 0 reads up to the current millisecond
+		if err := e.engine.Scan(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scan()
+
+	logOn := func(name, trigger, params, text string) string {
+		return `{"name":"` + name + `","graph":{"nodes":[
+ {"id":"trigger","kind":"` + trigger + `","params":` + params + `,"position":{"x":0,"y":0}},
+ {"id":"log","kind":"add_log_entry","params":{"text":"` + text + `"},"position":{"x":0,"y":100}}
+],"edges":[{"from":"trigger","port":"next","to":"log"}]}}`
+	}
+	e.json(true, http.MethodPost, "/api/v1/workflows", logOn("Assigned", "unit_assigned", "{}",
+		"Assigned {{trigger.unit.call_sign}} ({{trigger.assignment.unit_id}})"), 201)
+	e.json(true, http.MethodPost, "/api/v1/workflows", logOn("Last released", "last_unit_released", "{}",
+		"All released, last {{trigger.unit.name}}"), 201)
+	// On scene (4) releases the unit.
+	e.json(true, http.MethodPost, "/api/v1/workflows", `{"name":"Release on 4","graph":{"nodes":[
+ {"id":"trigger","kind":"unit_status_changed","params":{"to_statuses":[4],"assigned_only":true},"position":{"x":0,"y":0}},
+ {"id":"release","kind":"release_unit","position":{"x":0,"y":100}}
+],"edges":[{"from":"trigger","port":"next","to":"release"}]}}`, 201)
+	// An unknown FMS status is invalid.
+	e.json(true, http.MethodPost, "/api/v1/workflows", logOn("Bad", "unit_status_changed", `{"to_statuses":[10]}`, "x"), 400)
+
+	texts := func(mission string) []string {
+		var out []string
+		for _, entry := range e.json(false, http.MethodGet, "/api/v1/log-entries?mission="+mission, "", 200)["log_entries"].([]any) {
+			out = append(out, entry.(map[string]any)["text"].(string))
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	mission := e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"Fire"}`, 201)["id"].(string)
+	e.json(false, http.MethodPost, "/api/v1/mission-units", `{"mission":"`+mission+`","unit_id":"u1"}`, 201)
+	u2 := e.json(false, http.MethodPost, "/api/v1/mission-units", `{"mission":"`+mission+`","unit_id":"u2"}`, 201)["id"].(string)
+	scan()
+	if got, want := texts(mission), []string{"Assigned RK 1 (u1)", "Assigned RK 2 (u2)"}; !slices.Equal(got, want) {
+		t.Fatalf("after assigning: %q, want %q", got, want)
+	}
+
+	// Releasing one of two is not the last.
+	e.json(false, http.MethodPost, "/api/v1/mission-units/"+u2+"/release", "", 200)
+	scan()
+	if n := len(texts(mission)); n != 2 {
+		t.Fatalf("%d entries after releasing one of two", n)
+	}
+
+	// A status change of a unit on no mission does not match assigned_only.
+	from, onScene := 3, 4
+	if err := e.engine.HandleUnitStatus(ctx, domain.UnitStatusChange{UnitID: "u2", From: &from, To: &onScene, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	// u1 going on scene is released by the workflow, the last unit.
+	if err := e.engine.HandleUnitStatus(ctx, domain.UnitStatusChange{UnitID: "u1", From: &from, To: &onScene, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	if v := e.json(false, http.MethodGet, "/api/v1/mission-units?active=true", "", 200); len(v["mission_units"].([]any)) != 0 {
+		t.Fatalf("not released: %v", v)
+	}
+	scan()
+	if got := texts(mission); len(got) != 3 || got[0] != "All released, last RTW 1" {
+		t.Fatalf("after the last release: %q", got)
+	}
+
+	// Closing a mission releases its units at once: one run. A closed
+	// mission takes no log entries, so this one notes it elsewhere.
+	notes := e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"Notes"}`, 201)["id"].(string)
+	e.json(true, http.MethodPost, "/api/v1/workflows", `{"name":"Note release","graph":{"nodes":[
+ {"id":"trigger","kind":"last_unit_released","position":{"x":0,"y":0}},
+ {"id":"log","kind":"add_log_entry","params":{"mission":{"value":"`+notes+`"},"text":"Released {{trigger.mission.occurred_event}}"},"position":{"x":0,"y":100}}
+],"edges":[{"from":"trigger","port":"next","to":"log"}]}}`, 201)
+	closing := e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"Flood"}`, 201)["id"].(string)
+	e.json(false, http.MethodPost, "/api/v1/mission-units", `{"mission":"`+closing+`","unit_id":"u1"}`, 201)
+	e.json(false, http.MethodPost, "/api/v1/mission-units", `{"mission":"`+closing+`","unit_id":"u2"}`, 201)
+	scan()
+	e.json(false, http.MethodPatch, "/api/v1/missions/"+closing, `{"status":"closed"}`, 200)
+	scan()
+	if got, want := texts(notes), []string{"Released Flood"}; !slices.Equal(got, want) {
+		t.Errorf("closing: %q, want %q", got, want)
 	}
 }
