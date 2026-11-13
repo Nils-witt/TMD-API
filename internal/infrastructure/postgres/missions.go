@@ -124,7 +124,8 @@ const searchConditions = `
   AND ($14::timestamptz IS NULL OR m.status <> 'closed' OR m.updated_at >= $14)
   AND ($15::text IS NULL OR EXISTS (SELECT 1 FROM mission_units mu
         WHERE mu.mission = m.id AND mu.deleted_at IS NULL
-          AND (mu.unit_name ILIKE $15 OR mu.unit_call_sign ILIKE $15 OR mu.unit_id ILIKE $15)))`
+          AND (mu.unit_name ILIKE $15 OR mu.unit_call_sign ILIKE $15 OR mu.unit_id ILIKE $15)))
+  AND ($16::text IS NULL OR ($16 = '` + domain.MissionScopeGlobal + `' AND m.scope IS NULL) OR m.scope::text = $16)`
 
 func searchArgs(s domain.MissionSearch) []any {
 	var from, to *time.Time
@@ -143,6 +144,7 @@ func searchArgs(s domain.MissionSearch) []any {
 		containsPattern(s.OccurredEvent), containsPattern(s.Street), containsPattern(s.City),
 		containsPattern(s.District), containsPattern(s.ObjectName), containsPattern(s.Callee),
 		containsPattern(s.Tag), from, to, containsPattern(s.Text), closedSince, containsPattern(s.Unit),
+		nullIfEmpty(strings.ToLower(s.Scope)),
 	}
 }
 
@@ -189,7 +191,7 @@ WHERE m.deleted_at IS NULL`+searchConditions, args...).Scan(&total); err != nil 
 	}
 	// Newest first among equal keys, so pages do not overlap.
 	rows, err := tx.Query(ctx, selectMissions+searchConditions+`
-ORDER BY `+key+` `+dir+`, m.id DESC LIMIT $16 OFFSET $17`,
+ORDER BY `+key+` `+dir+`, m.id DESC LIMIT $17 OFFSET $18`,
 		append(args, s.PageSize, (s.Page-1)*s.PageSize)...)
 	missions, err := collect(rows, err, scanMission, "missions")
 	if err != nil {

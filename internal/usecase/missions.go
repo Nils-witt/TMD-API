@@ -126,6 +126,8 @@ func normalizeSearch(q *domain.MissionSearch) error {
 		return fmt.Errorf("%w: type_group is not a UUID", ErrInvalidFilter)
 	case q.TypeID != "" && !validID(q.TypeID):
 		return fmt.Errorf("%w: type is not a UUID", ErrInvalidFilter)
+	case q.Scope != "" && q.Scope != domain.MissionScopeGlobal && !validID(q.Scope):
+		return fmt.Errorf("%w: scope is neither a UUID nor %q", ErrInvalidFilter, domain.MissionScopeGlobal)
 	case !q.CreatedFrom.IsZero() && !q.CreatedTo.IsZero() && !q.CreatedFrom.Before(q.CreatedTo):
 		return fmt.Errorf("%w: created_from must be before created_to", ErrInvalidFilter)
 	}

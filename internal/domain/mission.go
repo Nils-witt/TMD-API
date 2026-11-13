@@ -122,6 +122,9 @@ type MissionSearch struct {
 	// Unit matches if the name, call sign or ID of a unit ever assigned to
 	// the mission (released ones included) contains it.
 	Unit string
+	// Scope is a scope's ID, or MissionScopeGlobal for the missions without
+	// one; empty matches every scope.
+	Scope string
 	// CreatedFrom (inclusive) and CreatedTo (exclusive) bound created_at.
 	CreatedFrom time.Time
 	CreatedTo   time.Time
@@ -136,6 +139,9 @@ type MissionSearch struct {
 	Page     int
 	PageSize int
 }
+
+// MissionScopeGlobal is MissionSearch.Scope for the implicit Global scope.
+const MissionScopeGlobal = "global"
 
 // MissionSort is the key MissionSearch orders by.
 type MissionSort string

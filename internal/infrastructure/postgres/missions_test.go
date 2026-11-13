@@ -167,6 +167,19 @@ func TestMissionScopes(t *testing.T) {
 	if got := must[domain.Mission](t)(s.missions.Get(ctx, scoped.ID)); got.ScopeID != site.ID {
 		t.Errorf("scope %q, want %q", got.ScopeID, site.ID)
 	}
+	for _, c := range []struct{ scope, want string }{
+		{domain.MissionScopeGlobal, m.ID}, {site.ID, scoped.ID},
+	} {
+		page := must[domain.MissionSearchPage](t)(s.missions.Search(ctx, domain.MissionSearch{Scope: c.scope}))
+		if len(page.Missions) != 1 || page.Missions[0].ID != c.want {
+			t.Errorf("search scope %q: %+v", c.scope, page.Missions)
+		}
+	}
+	if page := must[domain.MissionSearchPage](t)(s.missions.Search(ctx, domain.MissionSearch{})); page.Total != 2 {
+		t.Errorf("search all scopes: %d", page.Total)
+	}
+	_, err = s.missions.Search(ctx, domain.MissionSearch{Scope: "nope"})
+	wantErr(t, err, usecase.ErrInvalidFilter)
 	if err := s.scopes.Delete(ctx, site.ID); err != nil {
 		t.Fatal(err)
 	}

@@ -1160,6 +1160,10 @@ paths:
           in: query
           description: Matches if the name, call sign or ID of a unit ever assigned to the mission (released ones included) contains it.
           schema: { type: string }
+        - name: scope
+          in: query
+          description: Only the missions of this mission scope (its ID), or `global` for those without one (the implicit Global scope).
+          schema: { type: string }
         - name: created_from
           in: query
           description: Only missions created at or after this time (RFC 3339).
