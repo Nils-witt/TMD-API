@@ -1029,6 +1029,10 @@ paths:
           in: query
           description: Matches if any tag contains it.
           schema: { type: string }
+        - name: unit
+          in: query
+          description: Matches if the name, call sign or ID of a unit ever assigned to the mission (released ones included) contains it.
+          schema: { type: string }
         - name: created_from
           in: query
           description: Only missions created at or after this time (RFC 3339).

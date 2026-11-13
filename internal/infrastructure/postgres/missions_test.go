@@ -492,6 +492,12 @@ func TestMissionSearch(t *testing.T) {
 		},
 		Callee: "Jane Doe", CalleePhone: "0228 100_1",
 	}))
+	units := usecase.NewMissionUnitService(postgres.NewMissionUnitRepository(s.pool), s.missionRepo, fakeUnits{
+		"u1": {ID: "u1", Name: "RTW 1", CallSign: "Rotkreuz 83-1"},
+		"u2": {ID: "u2", Name: "KTW 2", CallSign: "Rotkreuz 85-2"},
+	})
+	// Closing blaze releases u1; released units still match.
+	must[domain.MissionUnit](t)(units.Assign(ctx, blaze.ID, "u1"))
 	blaze = must[domain.Mission](t)(s.missions.Update(ctx, blaze.ID, usecase.MissionPatch{Status: usecase.Set(domain.MissionClosed)}))
 	flood := must[domain.Mission](t)(s.missions.Create(ctx, domain.Mission{
 		OccurredEvent: "Flooded cellar", TypeID: water.ID,
@@ -499,6 +505,7 @@ func TestMissionSearch(t *testing.T) {
 		Callee:  "John 50%",
 	}))
 	storm := must[domain.Mission](t)(s.missions.Create(ctx, domain.Mission{OccurredEvent: "Storm damage"}))
+	must[domain.MissionUnit](t)(units.Assign(ctx, flood.ID, "u2"))
 
 	ids := func(ms []domain.Mission) []string {
 		out := []string{}
@@ -536,6 +543,10 @@ func TestMissionSearch(t *testing.T) {
 		"wildcards":        {domain.MissionSearch{Callee: "0%"}, []string{flood.ID}},
 		"underscore":       {domain.MissionSearch{Callee: "100_"}, []string{blaze.ID}},
 		"tag substring":    {domain.MissionSearch{Tag: "nig"}, []string{blaze.ID}},
+		"unit released":    {domain.MissionSearch{Unit: "rtw"}, []string{blaze.ID}},
+		"unit call sign":   {domain.MissionSearch{Unit: "kreuz 8"}, []string{flood.ID, blaze.ID}},
+		"unit id":          {domain.MissionSearch{Unit: "u2"}, []string{flood.ID}},
+		"unit none":        {domain.MissionSearch{Unit: "HLF"}, []string{}},
 		"combined":         {domain.MissionSearch{City: "bonn", Tag: "press", Status: domain.MissionDraft}, []string{}},
 		"created from":     {domain.MissionSearch{CreatedFrom: day}, all},
 		"created to":       {domain.MissionSearch{CreatedTo: day}, []string{}},

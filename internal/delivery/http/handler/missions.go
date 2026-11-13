@@ -106,7 +106,7 @@ func (h *MissionsHandler) Search(c *gin.Context) {
 		Text: q("q"), OccurredEvent: q("event"), Status: domain.MissionStatus(q("status")),
 		TypeGroupID: q("type_group"), TypeID: q("type"),
 		Street: q("street"), City: q("city"), District: q("district"), ObjectName: q("object"),
-		Callee: q("callee"), Tag: q("tag"), CreatedFrom: from, CreatedTo: to,
+		Callee: q("callee"), Tag: q("tag"), Unit: q("unit"), CreatedFrom: from, CreatedTo: to,
 		Sort: domain.MissionSort(q("sort")), Order: domain.SortOrder(q("order")), Page: page, PageSize: size,
 	}
 	res, err := h.missions.Search(c.Request.Context(), s)

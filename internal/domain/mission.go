@@ -116,6 +116,9 @@ type MissionSearch struct {
 	Callee string
 	// Tag matches if any tag contains it.
 	Tag string
+	// Unit matches if the name, call sign or ID of a unit ever assigned to
+	// the mission (released ones included) contains it.
+	Unit string
 	// CreatedFrom (inclusive) and CreatedTo (exclusive) bound created_at.
 	CreatedFrom time.Time
 	CreatedTo   time.Time
