@@ -241,6 +241,14 @@ func (f *UnitFeed) Units() []domain.Unit {
 	return out
 }
 
+// Unit returns the unit with the id, if the feed knows it.
+func (f *UnitFeed) Unit(id string) (domain.Unit, bool) {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	u, ok := f.units[id]
+	return u, ok
+}
+
 // StatusChanges returns up to limit status changes, newest first.
 func (f *UnitFeed) StatusChanges(limit int) []domain.UnitStatusChange {
 	f.mu.RLock()

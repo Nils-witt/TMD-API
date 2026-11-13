@@ -27,12 +27,14 @@ type Deps struct {
 	Identity        *usecase.IdentityService
 	Groups          *usecase.GroupService
 	// Permissions manages the permissions granted to groups (admin only).
-	Permissions  *usecase.PermissionService
-	Users        *usecase.UserService
-	Audit        *usecase.AuditService
-	Missions     *usecase.MissionService
-	Logbook      *usecase.LogbookService
-	Tasks        *usecase.TaskService
+	Permissions *usecase.PermissionService
+	Users       *usecase.UserService
+	Audit       *usecase.AuditService
+	Missions    *usecase.MissionService
+	Logbook     *usecase.LogbookService
+	Tasks       *usecase.TaskService
+	// MissionUnits assigns the units of the units server to missions.
+	MissionUnits *usecase.MissionUnitService
 	MissionTypes *usecase.MissionTypeService
 	// MissionTypeGroups, LogbookTypes and FileTypes manage the catalogs of
 	// these kinds.
@@ -199,6 +201,12 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.DELETE("/tasks/:id/done", tasksH.UnmarkDone)
 	v1.POST("/tasks/:id/archive", tasksH.Archive)
 	v1.DELETE("/tasks/:id/archive", tasksH.Unarchive)
+
+	missionUnitsH := handler.NewMissionUnitsHandler(d.MissionUnits)
+	v1.GET("/mission-units", missionUnitsH.List)
+	v1.POST("/mission-units", missionUnitsH.Create)
+	v1.GET("/mission-units/:id", missionUnitsH.Get)
+	v1.POST("/mission-units/:id/release", missionUnitsH.Release)
 
 	// Catalogs: readable by every caller, changeable by the admin group.
 	typesH := handler.NewMissionTypesHandler(d.MissionTypes)

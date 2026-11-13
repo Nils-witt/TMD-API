@@ -28,6 +28,15 @@ func (fakeUnits) StatusChanges(limit int) []domain.UnitStatusChange {
 
 func (fakeUnits) Connected() bool { return true }
 
+func (f fakeUnits) Unit(id string) (domain.Unit, bool) {
+	for _, u := range f.Units() {
+		if u.ID == id {
+			return u, true
+		}
+	}
+	return domain.Unit{}, false
+}
+
 func TestUnits_Disabled(t *testing.T) {
 	t.Parallel()
 	env := newEnv(t)

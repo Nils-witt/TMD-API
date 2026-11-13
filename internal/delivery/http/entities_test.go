@@ -100,6 +100,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.Missions = usecase.NewMissionService(missions)
 		d.Logbook = usecase.NewLogbookService(postgres.NewLogbookRepository(pool), missions, blobs)
 		d.Tasks = usecase.NewTaskService(postgres.NewTaskRepository(pool), missions)
+		d.MissionUnits = usecase.NewMissionUnitService(postgres.NewMissionUnitRepository(pool), missions, fakeUnits{})
 		d.MissionTypes = usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool))
 		d.MissionTypeGroups = usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups)
 		d.LogbookTypes = usecase.NewCatalogService(catalogs, domain.CatalogLogbookTypes)
@@ -460,4 +461,41 @@ func TestLogbookAndTaskEndpoints(t *testing.T) {
 	e.json(false, http.MethodPost, "/api/v1/tasks/"+taskID+"/done", "", 409)
 	e.json(false, http.MethodPost, "/api/v1/log-entries/"+free["id"].(string)+"/revoke", `{"reason":"x"}`, 409)
 	e.json(false, http.MethodPost, "/api/v1/log-entries", `{"mission":"`+mission+`","text":"late"}`, 409)
+}
+
+func TestMissionUnitEndpoints(t *testing.T) {
+	t.Parallel()
+	e := newEntityEnv(t)
+	a := e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"Fire"}`, 201)["id"].(string)
+	b := e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"Flood"}`, 201)["id"].(string)
+
+	mu := e.json(false, http.MethodPost, "/api/v1/mission-units", `{"mission":"`+a+`","unit_id":"u1"}`, 201)
+	if mu["unit_name"] != "RTW 1" || mu["unit_call_sign"] != "RK 1" || mu["released_at"] != nil || mu["released_by"] != "" || mu["mission"] != a {
+		t.Fatalf("assigned %v", mu)
+	}
+	wantDetail(t, e.json(false, http.MethodPost, "/api/v1/mission-units", `{"mission":"`+b+`","unit_id":"u1"}`, 409), `assigned to mission "Fire"`)
+	e.json(false, http.MethodPost, "/api/v1/mission-units", `{"mission":"`+b+`","unit_id":"nope"}`, 422)
+	e.json(false, http.MethodPost, "/api/v1/mission-units", `{"mission":"`+b+`"}`, 400)
+	e.json(false, http.MethodGet, "/api/v1/mission-units", "", 400)
+	e.json(false, http.MethodGet, "/api/v1/mission-units?active=maybe", "", 400)
+	if v := e.json(false, http.MethodGet, "/api/v1/mission-units?active=true", "", 200); len(v["mission_units"].([]any)) != 1 {
+		t.Errorf("active %v", v)
+	}
+
+	id := mu["id"].(string)
+	if v := e.json(false, http.MethodPost, "/api/v1/mission-units/"+id+"/release", "", 200); v["released_by"] != "svc-backup" || v["released_at"] == nil {
+		t.Errorf("released %v", v)
+	}
+	e.json(false, http.MethodPost, "/api/v1/mission-units/"+id+"/release", "", 409)
+	e.json(false, http.MethodPost, "/api/v1/mission-units", `{"mission":"`+b+`","unit_id":"u1"}`, 201)
+	if v := e.json(false, http.MethodGet, "/api/v1/mission-units?mission="+a, "", 200); len(v["mission_units"].([]any)) != 1 {
+		t.Errorf("history %v", v)
+	}
+	e.json(false, http.MethodGet, "/api/v1/mission-units/"+id, "", 200)
+	e.json(false, http.MethodGet, "/api/v1/mission-units/"+missingID, "", 404)
+
+	e.json(false, http.MethodPatch, "/api/v1/missions/"+b, `{"status":"closed"}`, 200)
+	if v := e.json(false, http.MethodGet, "/api/v1/mission-units?active=true", "", 200); len(v["mission_units"].([]any)) != 0 {
+		t.Errorf("closing did not release: %v", v)
+	}
 }

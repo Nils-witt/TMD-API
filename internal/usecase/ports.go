@@ -152,6 +152,21 @@ type LogbookRepository interface {
 	PinFile(ctx context.Context, id, by string, guard MissionGuard) (domain.LogFile, error)
 }
 
+// MissionUnitRepository persists the assignments of units to missions.
+type MissionUnitRepository interface {
+	List(ctx context.Context, f domain.MissionUnitFilter) ([]domain.MissionUnit, error)
+	Get(ctx context.Context, id string) (domain.MissionUnit, error)
+	// ActiveForUnit returns the unit's current assignment, or
+	// domain.ErrNotFound.
+	ActiveForUnit(ctx context.Context, unitID string) (domain.MissionUnit, error)
+	// Create inserts the assignment after guard approved its mission; it
+	// fails with domain.ErrConflict while the unit is on a mission.
+	Create(ctx context.Context, mu domain.MissionUnit, guard MissionGuard) (domain.MissionUnit, error)
+	// Release releases the assignment for by after guard approved its
+	// mission; domain.ErrConflict if it is released already.
+	Release(ctx context.Context, id, by string, guard MissionGuard) (domain.MissionUnit, error)
+}
+
 // TaskRepository persists tasks. Tasks are never deleted.
 type TaskRepository interface {
 	List(ctx context.Context, f domain.TaskFilter) ([]domain.Task, error)

@@ -21,7 +21,7 @@ Rules:
 
 **Relations:**
 - → MissionType and MissionSubType, optional (via `Type`).
-- ← LogEntry, LogFile, Task (via their mission field).
+- ← LogEntry, LogFile, Task, MissionUnit (via their mission field).
 
 ### MissionTypeGroup (`mission_type_group`, `missiontypegroup.go`)
 A group of mission types, e.g. "Fire", "Rescue"
@@ -127,6 +127,23 @@ Archiving hides a task and can be undone.
 | CreatedAt / UpdatedAt | — | time | |
 
 ## Reports
+
+
+### MissionUnit (`mission_units`, `missionunit.go`)
+
+A unit of the units server assigned to a mission. A unit is on **at most one
+mission at a time** (a partial unique index on `unit_id` of the current
+assignments). Assignments are **never deleted**: releasing one keeps it as
+history. Closing a mission releases its units (trigger
+`missions_release_units`).
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| MissionID | `mission` | UUID | → Mission. |
+| UnitID | `unit_id` | string | The unit's ID on the units server. |
+| UnitName / UnitCallSign | `unit_name`, `unit_call_sign` | string | Snapshot from the assignment. |
+| ReleasedAt / ReleasedBy | `released_at`, `released_by` | timestamp \| null, string | Null and empty while assigned. |
 
 ### ExportTemplate (`export_template`, `report.go`)
 A template the admin group writes to render a mission as PDF: the pongo2

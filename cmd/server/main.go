@@ -176,6 +176,8 @@ func run() error {
 	// A nil interface, like address above. Every instance follows the units
 	// server itself: the units and their status changes are kept in memory.
 	var units handler.Units
+	// Nil without a units server, so units cannot be assigned.
+	var unitLookup usecase.UnitLookup
 	if cfg.Units.URL != "" {
 		src, err := unitserver.New(cfg.Units.URL, cfg.Units.Token)
 		if err != nil {
@@ -184,6 +186,7 @@ func run() error {
 		feed := usecase.NewUnitFeed(src, changes, log)
 		background.Go(func() { feed.Run(bgCtx) })
 		units = feed
+		unitLookup = feed
 		log.Info("units enabled", "units_url", cfg.Units.URL)
 	}
 
@@ -278,6 +281,7 @@ func run() error {
 		Missions:          missionsSvc,
 		Logbook:           logbookSvc,
 		Tasks:             tasksSvc,
+		MissionUnits:      usecase.NewMissionUnitService(postgres.NewMissionUnitRepository(pool), missions, unitLookup),
 		MissionTypes:      usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool)),
 		MissionTypeGroups: usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups),
 		LogbookTypes:      usecase.NewCatalogService(catalogs, domain.CatalogLogbookTypes),

@@ -42,6 +42,8 @@ tags:
     description: Immutable log entries of missions and their files. They can only be revoked.
   - name: tasks
     description: Things to be done within a mission. Never deleted; archived instead.
+  - name: mission-units
+    description: Units of the units server assigned to missions, at most one mission per unit at a time. Never deleted; released instead, and closing a mission releases its units.
   - name: catalogs
     description: Mission type groups, mission types, logbook types and file types. Changes require the admin group.
   - name: address
@@ -1629,6 +1631,102 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Task" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/mission-units:
+    get:
+      tags: [mission-units]
+      operationId: listMissionUnits
+      summary: List unit assignments
+      description: Newest first. Either a mission's assignments, released ones included, or with `active=true` the current assignment of every unit on a mission.
+      parameters:
+        - name: mission
+          in: query
+          description: The mission. Required unless `active` is true.
+          schema: { type: string, format: uuid }
+        - name: active
+          in: query
+          description: Only current (not released) assignments; without `mission`, those of every mission.
+          schema: { type: boolean, default: false }
+        - { $ref: "#/components/parameters/Before" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: A page of assignments.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MissionUnitList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [mission-units]
+      operationId: assignMissionUnit
+      summary: Assign a unit to a mission
+      description: >-
+        The unit must be known to the API's units server (422) and not be on a mission, this one or another (409);
+        release it there first. The mission must not be closed (409). The unit's name and call sign are stored
+        with the assignment.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MissionUnitCreate" }
+      responses:
+        "201":
+          description: The new assignment.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MissionUnit" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/mission-units/{id}:
+    get:
+      tags: [mission-units]
+      operationId: getMissionUnit
+      summary: Get a unit assignment
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The assignment.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MissionUnit" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/mission-units/{id}/release:
+    post:
+      tags: [mission-units]
+      operationId: releaseMissionUnit
+      summary: Release a unit from its mission
+      description: Sets `released_at` and `released_by` (the caller). An assignment that is released already answers 409, as does a closed mission.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The released assignment.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MissionUnit" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -4188,6 +4286,39 @@ components:
         tasks:
           type: array
           items: { $ref: "#/components/schemas/Task" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.
+    MissionUnit:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, mission, unit_id, unit_name, unit_call_sign, released_at, released_by]
+          properties:
+            id: { type: string, format: uuid }
+            mission: { type: string, format: uuid }
+            unit_id: { type: string, description: The unit's ID on the units server. }
+            unit_name: { type: string, description: The unit's name when it was assigned. }
+            unit_call_sign: { type: string, description: The unit's call sign when it was assigned; empty if it had none. }
+            released_at:
+              oneOf:
+                - $ref: "#/components/schemas/Timestamp"
+                - type: "null"
+            released_by: { type: string, description: Empty while the unit is assigned. }
+    MissionUnitCreate:
+      type: object
+      required: [mission, unit_id]
+      properties:
+        mission: { type: string, format: uuid }
+        unit_id: { type: string, minLength: 1 }
+    MissionUnitList:
+      type: object
+      required: [mission_units]
+      properties:
+        mission_units:
+          type: array
+          items: { $ref: "#/components/schemas/MissionUnit" }
         next_before:
           type: string
           format: uuid
