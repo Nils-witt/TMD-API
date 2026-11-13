@@ -23,8 +23,21 @@ type Unit struct {
 	// (0, 5, 9) never are its status: they are Requests.
 	Status *UnitStatus
 	// Requests are the unit's latest report of each request code, by code.
-	Requests  []UnitStatusRequest
+	Requests []UnitStatusRequest
+	// Position is the unit's last known position; nil when unknown.
+	Position  *UnitPosition
 	UpdatedAt time.Time
+}
+
+// UnitPosition is where a unit was last reported, in WGS 84 degrees.
+type UnitPosition struct {
+	Lat, Lon float64
+	// Accuracy is the horizontal accuracy radius in meters, Course degrees
+	// clockwise from true north; nil when unknown.
+	Accuracy *float64
+	Course   *float64
+	// At is when it was measured; nil when unknown.
+	At *time.Time
 }
 
 // UnitStatusRequest is a unit's latest report of an FMS status that asks for

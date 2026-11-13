@@ -40,8 +40,20 @@ type UnitResponse struct {
 	Status   *UnitStatusResponse `json:"status"`
 	// Requests are the unit's latest FMS 0, 5 and 9 reports, by code. They
 	// leave Status as it was and wait to be acknowledged.
-	Requests  []UnitStatusRequestResponse `json:"requests"`
-	UpdatedAt string                      `json:"updated_at"`
+	Requests []UnitStatusRequestResponse `json:"requests"`
+	// Position is null when unknown.
+	Position  *UnitPositionResponse `json:"position"`
+	UpdatedAt string                `json:"updated_at"`
+}
+
+// UnitPositionResponse is a unit's last known position; accuracy (meters),
+// course (degrees from true north) and at are null when unknown.
+type UnitPositionResponse struct {
+	Lat      float64  `json:"lat"`
+	Lon      float64  `json:"lon"`
+	Accuracy *float64 `json:"accuracy"`
+	Course   *float64 `json:"course"`
+	At       *string  `json:"at"`
 }
 
 // UnitStatusRequestResponse is a unit's latest report of a request code;
@@ -116,6 +128,14 @@ func (h *UnitsHandler) List(c *gin.Context) {
 				rr.AcknowledgedAt, rr.AcknowledgedBy = &at, &by
 			}
 			r.Requests[j] = rr
+		}
+		if p := u.Position; p != nil {
+			pr := &UnitPositionResponse{Lat: p.Lat, Lon: p.Lon, Accuracy: p.Accuracy, Course: p.Course}
+			if p.At != nil {
+				at := formatTime(*p.At)
+				pr.At = &at
+			}
+			r.Position = pr
 		}
 		out.Units[i] = r
 	}

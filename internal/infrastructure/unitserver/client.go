@@ -95,8 +95,18 @@ type unitJSON struct {
 	} `json:"status"`
 	TacticalName *tacticalNameJSON `json:"tacticalName"`
 	// Requests are absent from servers from before requests existed.
-	Requests  []requestJSON `json:"requests"`
+	Requests []requestJSON `json:"requests"`
+	// Position is null when unknown.
+	Position  *positionJSON `json:"position"`
 	UpdatedAt time.Time     `json:"updatedAt"`
+}
+
+type positionJSON struct {
+	Lat       float64    `json:"lat"`
+	Lon       float64    `json:"lon"`
+	Accuracy  *float64   `json:"accuracy"`
+	Course    *float64   `json:"course"`
+	Timestamp *time.Time `json:"timestamp"`
 }
 
 type requestJSON struct {
@@ -151,6 +161,9 @@ func (u *unitJSON) domain() domain.Unit {
 			req.AcknowledgedBy = *r.AcknowledgedBy
 		}
 		out.Requests = append(out.Requests, req)
+	}
+	if p := u.Position; p != nil {
+		out.Position = &domain.UnitPosition{Lat: p.Lat, Lon: p.Lon, Accuracy: p.Accuracy, Course: p.Course, At: p.Timestamp}
 	}
 	return out
 }

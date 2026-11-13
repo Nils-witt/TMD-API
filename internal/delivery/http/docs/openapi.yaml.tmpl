@@ -4111,7 +4111,7 @@ components:
       description: "FMS status: 1 available on radio, 2 available at station, 3 assignment accepted, 4 on scene, 5 request to talk, 6 not available, 7 patient loaded, 8 at destination, 9 foreign registration, 0 urgent request to talk."
     Unit:
       type: object
-      required: [id, name, call_sign, function, status, requests, updated_at]
+      required: [id, name, call_sign, function, status, requests, position, updated_at]
       properties:
         id: { type: string, format: uuid }
         name: { type: string, example: RTW 1 }
@@ -4140,6 +4140,17 @@ components:
               at: { allOf: [{ $ref: "#/components/schemas/Timestamp" }], description: When the unit reported it. }
               acknowledged_at: { allOf: [{ $ref: "#/components/schemas/Timestamp" }], nullable: true, description: Null while pending. }
               acknowledged_by: { type: string, nullable: true, description: The units server's username of whoever acknowledged it; null while pending. }
+        position:
+          type: object
+          nullable: true
+          description: The unit's last known position (WGS 84); null when unknown.
+          required: [lat, lon, accuracy, course, at]
+          properties:
+            lat: { type: number, format: double, example: 50.7374 }
+            lon: { type: number, format: double, example: 7.0982 }
+            accuracy: { type: number, nullable: true, description: Horizontal accuracy radius in meters; null when unknown. }
+            course: { type: number, nullable: true, description: Degrees clockwise from true north; null when unknown. }
+            at: { allOf: [{ $ref: "#/components/schemas/Timestamp" }], nullable: true, description: When it was measured; null when unknown. }
         updated_at: { $ref: "#/components/schemas/Timestamp" }
     UnitList:
       type: object
