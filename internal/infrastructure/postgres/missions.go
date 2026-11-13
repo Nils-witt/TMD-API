@@ -33,6 +33,7 @@ SELECT m.id::text, m.occurred_event, m.status, m.tags,
        coalesce(m.mission_type::text, ''), coalesce(mt.group_id::text, ''),
        m.address_street, m.address_house_number, m.address_city, m.address_district,
        m.address_object_name, m.address_coordinates, m.callee, m.callee_phone,
+       coalesce(m.scope::text, ''),
        m.created_at, m.created_by, m.updated_at, m.updated_by
 FROM missions m LEFT JOIN mission_types mt ON mt.id = m.mission_type
 WHERE m.deleted_at IS NULL`
@@ -52,7 +53,7 @@ func scanMission(row pgx.Row) (domain.Mission, error) {
 	dest := []any{
 		&m.ID, &m.OccurredEvent, &status, &m.Tags, &m.TypeID, &m.TypeGroupID,
 		&m.Address.Street, &m.Address.HouseNumber, &m.Address.City, &m.Address.District,
-		&m.Address.ObjectName, &coords, &m.Callee, &m.CalleePhone,
+		&m.Address.ObjectName, &coords, &m.Callee, &m.CalleePhone, &m.ScopeID,
 	}
 	if err := row.Scan(append(dest, metaDest(&m.Meta)...)...); err != nil {
 		return domain.Mission{}, fmt.Errorf("scanning mission: %w", err)
@@ -215,7 +216,7 @@ func (r *MissionRepository) Get(ctx context.Context, id string) (domain.Mission,
 	return scanOne(r.pool.QueryRow(ctx, selectMissions+` AND m.id = $1::uuid`, id), scanMission, "mission", id)
 }
 
-// Create inserts m. Its mission type, if any, must be active.
+// Create inserts m. Its mission type and scope, if any, must be active.
 func (r *MissionRepository) Create(ctx context.Context, m domain.Mission) (domain.Mission, error) {
 	coords, err := encodeCoordinates(m.Address.Coordinates)
 	if err != nil {
@@ -228,16 +229,21 @@ func (r *MissionRepository) Create(ctx context.Context, m domain.Mission) (domai
 				return err
 			}
 		}
+		if m.ScopeID != "" {
+			if err := requireActive(ctx, tx, "scopes", "scope", m.ScopeID); err != nil {
+				return err
+			}
+		}
 		var id string
 		if err := tx.QueryRow(ctx, `
 INSERT INTO missions (occurred_event, status, tags, mission_type,
     address_street, address_house_number, address_city, address_district,
-    address_object_name, address_coordinates, callee, callee_phone)
-VALUES ($1, $2, $3, $4::uuid, $5, $6, $7, $8, $9, $10, $11, $12)
+    address_object_name, address_coordinates, callee, callee_phone, scope)
+VALUES ($1, $2, $3, $4::uuid, $5, $6, $7, $8, $9, $10, $11, $12, $13::uuid)
 RETURNING id::text`,
 			m.OccurredEvent, string(m.Status), m.Tags, nullIfEmpty(m.TypeID),
 			m.Address.Street, m.Address.HouseNumber, m.Address.City, m.Address.District,
-			m.Address.ObjectName, coords, m.Callee, m.CalleePhone,
+			m.Address.ObjectName, coords, m.Callee, m.CalleePhone, nullIfEmpty(m.ScopeID),
 		).Scan(&id); err != nil {
 			return mapWriteErr(err)
 		}
@@ -249,7 +255,7 @@ RETURNING id::text`,
 }
 
 // Update changes the active mission with the UUID id as fn decides. A new
-// mission type must be active.
+// mission type or scope must be active.
 func (r *MissionRepository) Update(ctx context.Context, id string, fn func(*domain.Mission) error) (domain.Mission, error) {
 	var out domain.Mission
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
@@ -257,12 +263,17 @@ func (r *MissionRepository) Update(ctx context.Context, id string, fn func(*doma
 		if err != nil {
 			return err
 		}
-		oldType := m.TypeID
+		oldType, oldScope := m.TypeID, m.ScopeID
 		if err := fn(&m); err != nil {
 			return err
 		}
 		if m.TypeID != oldType && m.TypeID != "" {
 			if err := requireActive(ctx, tx, "mission_types", "mission_type", m.TypeID); err != nil {
+				return err
+			}
+		}
+		if m.ScopeID != oldScope && m.ScopeID != "" {
+			if err := requireActive(ctx, tx, "scopes", "scope", m.ScopeID); err != nil {
 				return err
 			}
 		}
@@ -273,11 +284,12 @@ func (r *MissionRepository) Update(ctx context.Context, id string, fn func(*doma
 		if _, err := tx.Exec(ctx, `
 UPDATE missions SET occurred_event = $2, status = $3, tags = $4, mission_type = $5::uuid,
     address_street = $6, address_house_number = $7, address_city = $8, address_district = $9,
-    address_object_name = $10, address_coordinates = $11, callee = $12, callee_phone = $13
+    address_object_name = $10, address_coordinates = $11, callee = $12, callee_phone = $13,
+    scope = $14::uuid
 WHERE id = $1::uuid`,
 			id, m.OccurredEvent, string(m.Status), m.Tags, nullIfEmpty(m.TypeID),
 			m.Address.Street, m.Address.HouseNumber, m.Address.City, m.Address.District,
-			m.Address.ObjectName, coords, m.Callee, m.CalleePhone,
+			m.Address.ObjectName, coords, m.Callee, m.CalleePhone, nullIfEmpty(m.ScopeID),
 		); err != nil {
 			return mapWriteErr(err)
 		}

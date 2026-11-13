@@ -18,14 +18,14 @@ import (
 
 // services wires the mission use cases to the PostgreSQL repositories.
 type services struct {
-	groups, logbookTypes, fileTypes *usecase.CatalogService
-	types                           *usecase.MissionTypeService
-	missions                        *usecase.MissionService
-	missionRepo                     *postgres.MissionRepository
-	logbook                         *usecase.LogbookService
-	tasks                           *usecase.TaskService
-	audit                           *postgres.AuditLogRepository
-	pool                            *pgxpool.Pool
+	groups, logbookTypes, fileTypes, scopes *usecase.CatalogService
+	types                                   *usecase.MissionTypeService
+	missions                                *usecase.MissionService
+	missionRepo                             *postgres.MissionRepository
+	logbook                                 *usecase.LogbookService
+	tasks                                   *usecase.TaskService
+	audit                                   *postgres.AuditLogRepository
+	pool                                    *pgxpool.Pool
 }
 
 func newServices(t *testing.T) services {
@@ -41,6 +41,7 @@ func newServices(t *testing.T) services {
 		groups:       usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups),
 		logbookTypes: usecase.NewCatalogService(catalogs, domain.CatalogLogbookTypes),
 		fileTypes:    usecase.NewCatalogService(catalogs, domain.CatalogFileTypes),
+		scopes:       usecase.NewCatalogService(catalogs, domain.CatalogScopes),
 		types:        usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool)),
 		missions:     usecase.NewMissionService(postgres.NewMissionRepository(pool)),
 		missionRepo:  postgres.NewMissionRepository(pool),
@@ -146,6 +147,35 @@ func mustList[T any](t *testing.T) func([]T, string, error) ([]T, string) {
 		}
 		return items, next
 	}
+}
+
+// TestMissionScopes checks the mission scope reference.
+func TestMissionScopes(t *testing.T) {
+	t.Parallel()
+	s := newServices(t)
+	ctx := asActor(t, "alice")
+
+	// Scopes: none is Global; a new reference must be active, a deleted one is kept.
+	m := must[domain.Mission](t)(s.missions.Create(ctx, domain.Mission{OccurredEvent: "Fire"}))
+	if m.ScopeID != "" {
+		t.Errorf("default scope %q", m.ScopeID)
+	}
+	site := must[domain.CatalogEntry](t)(s.scopes.Create(ctx, "Festival"))
+	_, err := s.missions.Create(ctx, domain.Mission{OccurredEvent: "x", ScopeID: missingID})
+	wantErr(t, err, domain.ErrInvalidReference)
+	scoped := must[domain.Mission](t)(s.missions.Create(ctx, domain.Mission{OccurredEvent: "Injury", ScopeID: site.ID}))
+	if got := must[domain.Mission](t)(s.missions.Get(ctx, scoped.ID)); got.ScopeID != site.ID {
+		t.Errorf("scope %q, want %q", got.ScopeID, site.ID)
+	}
+	if err := s.scopes.Delete(ctx, site.ID); err != nil {
+		t.Fatal(err)
+	}
+	scoped = must[domain.Mission](t)(s.missions.Update(ctx, scoped.ID, usecase.MissionPatch{Callee: usecase.Set("Jane")}))
+	if scoped.ScopeID != site.ID {
+		t.Errorf("kept scope %q", scoped.ScopeID)
+	}
+	_, err = s.missions.Update(ctx, m.ID, usecase.MissionPatch{ScopeID: usecase.Set(site.ID)})
+	wantErr(t, err, domain.ErrInvalidReference)
 }
 
 func TestMissions(t *testing.T) {

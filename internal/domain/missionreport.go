@@ -63,7 +63,8 @@ var missionStatusLabels = map[MissionStatus]string{
 // Context returns the template variables of the report:
 //
 //   - mission: id, event, status, status_label, tags, type and type_group
-//     (id, name; nil for none), address (street, house_number, city,
+//     (id, name; nil for none), scope (id, name; nil for the Global scope),
+//     address (street, house_number, city,
 //     district, object_name, latitude, longitude, text), callee,
 //     callee_phone, created_by, created_at, updated_by, updated_at;
 //   - entries, oldest first: id, number (its position in the logbook,
@@ -124,6 +125,7 @@ func (r MissionReport) mission() map[string]any {
 		"tags":             slices.Clone(m.Tags),
 		reportKeyType:      r.typeRef(m.TypeID),
 		"type_group":       r.typeRef(m.TypeGroupID),
+		"scope":            r.typeRef(m.ScopeID),
 		"address":          address(m.Address),
 		"callee":           m.Callee,
 		"callee_phone":     m.CalleePhone,

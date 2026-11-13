@@ -28,6 +28,7 @@ type MissionPatch struct {
 	TagsAdd            []string
 	TagsRemove         []string
 	TypeID             Field[string]
+	ScopeID            Field[string]
 	AddressStreet      Field[string]
 	AddressHouseNumber Field[string]
 	AddressCity        Field[string]
@@ -182,6 +183,7 @@ func (s *MissionService) Update(ctx context.Context, id string, p MissionPatch) 
 		p.Tags.apply(&m.Tags)
 		m.Tags = domain.ApplyTagChanges(m.Tags, p.TagsAdd, p.TagsRemove)
 		p.TypeID.apply(&m.TypeID)
+		p.ScopeID.apply(&m.ScopeID)
 		p.AddressStreet.apply(&m.Address.Street)
 		p.AddressHouseNumber.apply(&m.Address.HouseNumber)
 		p.AddressCity.apply(&m.Address.City)
@@ -232,6 +234,9 @@ func validateMission(m domain.Mission) error {
 		}
 	}
 	if err := checkRef("mission_type", m.TypeID); err != nil {
+		return err
+	}
+	if err := checkRef("scope", m.ScopeID); err != nil {
 		return err
 	}
 	if c := m.Address.Coordinates; c != nil {

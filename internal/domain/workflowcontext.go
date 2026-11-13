@@ -394,7 +394,7 @@ const (
 // workflow context.
 var missionContextPaths = []string{
 	ctxKeyID, ctxKeyOccurred, ctxKeyStatus, ctxKeyCallee, ctxKeyCalleePhone, "tags",
-	"type_id", "type_group_id", "address.street", "address.house_number", "address.city",
+	"type_id", "type_group_id", "scope_id", "address.street", "address.house_number", "address.city",
 	"address.district", "address.object_name", "address.lat", "address.lon",
 	ctxKeyCreatedBy, ctxKeyCreatedAt, "updated_at",
 }
@@ -415,7 +415,7 @@ func MissionContext(m Mission) map[string]any {
 	return map[string]any{
 		ctxKeyID: m.ID, ctxKeyOccurred: m.OccurredEvent, ctxKeyStatus: string(m.Status),
 		ctxKeyCallee: m.Callee, ctxKeyCalleePhone: m.CalleePhone, "tags": tags,
-		"type_id": m.TypeID, "type_group_id": m.TypeGroupID, "address": address,
+		"type_id": m.TypeID, "type_group_id": m.TypeGroupID, "scope_id": m.ScopeID, "address": address,
 		ctxKeyCreatedBy: m.CreatedBy, ctxKeyCreatedAt: formatContextTime(m.CreatedAt),
 		"updated_at": formatContextTime(m.UpdatedAt),
 	}

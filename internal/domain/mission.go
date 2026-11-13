@@ -75,7 +75,10 @@ type Mission struct {
 	TypeID string
 	// TypeGroupID is the MissionTypeGroup of TypeID (read-only, derived).
 	TypeGroupID string
-	Address     Address
+	// ScopeID is the mission scope (CatalogScopes), empty for the implicit
+	// Global scope.
+	ScopeID string
+	Address Address
 	// Callee and CalleePhone identify the person who called the mission in.
 	Callee      string
 	CalleePhone string

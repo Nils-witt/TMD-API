@@ -306,7 +306,7 @@ func (s *MissionExportService) loadTasks(ctx context.Context, r *domain.MissionR
 // loadTypeNames loads the names of the active catalog entries; a deleted one
 // is shown by its ID.
 func (s *MissionExportService) loadTypeNames(ctx context.Context, r *domain.MissionReport) error {
-	for _, kind := range []domain.CatalogKind{domain.CatalogMissionTypeGroups, domain.CatalogLogbookTypes, domain.CatalogFileTypes} {
+	for _, kind := range []domain.CatalogKind{domain.CatalogMissionTypeGroups, domain.CatalogLogbookTypes, domain.CatalogFileTypes, domain.CatalogScopes} {
 		entries, err := listAll(ctx, func(ctx context.Context, p domain.Page) ([]domain.CatalogEntry, error) {
 			return s.src.Catalogs.List(ctx, kind, p)
 		}, func(e domain.CatalogEntry) string { return e.ID })

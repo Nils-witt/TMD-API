@@ -293,6 +293,7 @@ func run() error {
 		MissionTypeGroups: usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups),
 		LogbookTypes:      usecase.NewCatalogService(catalogs, domain.CatalogLogbookTypes),
 		FileTypes:         usecase.NewCatalogService(catalogs, domain.CatalogFileTypes),
+		Scopes:            usecase.NewCatalogService(catalogs, domain.CatalogScopes),
 		MapStyles:         usecase.NewMapStyleService(postgres.NewMapStyleRepository(pool)),
 		MapSettings:       usecase.NewMapSettingsService(postgres.NewMapSettingsRepository(pool)),
 		Layouts:           usecase.NewLayoutService(postgres.NewLayoutRepository(pool)),

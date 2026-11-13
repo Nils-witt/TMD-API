@@ -359,7 +359,7 @@ paths:
         - name: entity_type
           in: query
           description: Only entries for this entity type (table name).
-          schema: { type: string, enum: [users, groups, user_groups, missions, mission_type_groups, mission_types, logbook_types, file_types, log_entries, log_files, tasks] }
+          schema: { type: string, enum: [users, groups, user_groups, missions, mission_type_groups, mission_types, logbook_types, file_types, scopes, log_entries, log_files, tasks] }
         - name: entity_id
           in: query
           description: Only entries for this entity.
@@ -762,6 +762,133 @@ paths:
       operationId: deleteFileType
       summary: Delete a file type
       description: Soft-deletes the file type (requires the admin group). Existing references to it are kept, new ones are rejected.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "204":
+          description: Deleted.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/scopes:
+    get:
+      tags: [catalogs]
+      operationId: listScopes
+      summary: List mission scopes
+      description: Active mission scopes, newest first. A mission belongs to one scope, or to the implicit Global scope (`scope` null), which is not listed. Names are unique (case-insensitive) among active scopes. Not to be confused with the `scope` of a dashboard layout.
+      parameters:
+        - { $ref: "#/components/parameters/Before" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: A page of mission scopes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ScopeList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [catalogs]
+      operationId: createScope
+      summary: Create a mission scope
+      description: Requires the admin group.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CatalogEntryInput" }
+      responses:
+        "201":
+          description: The new mission scope.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CatalogEntry" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/scopes/{id}:
+    get:
+      tags: [catalogs]
+      operationId: getScope
+      summary: Get a mission scope
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The mission scope.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CatalogEntry" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      tags: [catalogs]
+      operationId: replaceScope
+      summary: Replace a mission scope
+      description: Requires the admin group.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CatalogEntryInput" }
+      responses:
+        "200":
+          description: The updated mission scope.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CatalogEntry" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [catalogs]
+      operationId: patchScope
+      summary: Update a mission scope (JSON merge patch)
+      description: Requires the admin group.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/CatalogEntryPatch" }
+      responses:
+        "200":
+          description: The updated mission scope.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CatalogEntry" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [catalogs]
+      operationId: deleteScope
+      summary: Delete a mission scope
+      description: Soft-deletes the mission scope (requires the admin group). Missions keep referring to it; new references are rejected.
       parameters:
         - { $ref: "#/components/parameters/ID" }
       responses:
@@ -3573,6 +3700,17 @@ components:
           type: string
           format: uuid
           description: Cursor for the next page (`before`); absent on the last page.
+    ScopeList:
+      type: object
+      required: [scopes]
+      properties:
+        scopes:
+          type: array
+          items: { $ref: "#/components/schemas/CatalogEntry" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.
     MapStyle:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
@@ -4094,6 +4232,10 @@ components:
         address_coordinates: { $ref: "#/components/schemas/Coordinates" }
         callee: { type: string, description: The person who called the mission in. }
         callee_phone: { type: string }
+        scope:
+          type: [string, "null"]
+          format: uuid
+          description: The mission scope (`/api/v1/scopes`); null is the implicit Global scope.
     Mission:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
@@ -4101,7 +4243,7 @@ components:
         - type: object
           required: [id, occurred_event, status, tags, mission_type, mission_type_group,
                      address_street, address_house_number, address_city, address_district,
-                     address_object_name, address_coordinates, callee, callee_phone]
+                     address_object_name, address_coordinates, callee, callee_phone, scope]
           properties:
             id: { type: string, format: uuid }
             occurred_event: { type: string, example: Fire on 3rd floor }
@@ -4130,7 +4272,7 @@ components:
         - type: object
           required: [occurred_event, status, tags, mission_type, address_street, address_house_number,
                      address_city, address_district, address_object_name, address_coordinates,
-                     callee, callee_phone]
+                     callee, callee_phone, scope]
           properties:
             occurred_event: { type: string, minLength: 1 }
             status: { $ref: "#/components/schemas/MissionStatus" }

@@ -27,7 +27,7 @@ func NewCatalogRepository(pool *pgxpool.Pool) *CatalogRepository {
 // catalogTable returns the table of kind; only known kinds reach SQL.
 func catalogTable(kind domain.CatalogKind) (string, error) {
 	switch kind {
-	case domain.CatalogMissionTypeGroups, domain.CatalogLogbookTypes, domain.CatalogFileTypes:
+	case domain.CatalogMissionTypeGroups, domain.CatalogLogbookTypes, domain.CatalogFileTypes, domain.CatalogScopes:
 		return string(kind), nil
 	default:
 		return "", fmt.Errorf("unknown catalog %q", kind)

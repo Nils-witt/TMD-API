@@ -66,7 +66,7 @@ Authentik setup: create an **LDAP Provider** plus outpost, and a service account
 
 ## Missions
 
-The entities of `entities.md` live in migration `00004`. Each table is named after its entity in plural form (`missions`, `mission_type_groups`, `mission_types`, `logbook_types`, `file_types`, `log_entries`, `log_files`, `tasks`). Every authenticated caller may use them. Changes to the catalogs (mission type groups, mission types, logbook types, file types) also need `ADMIN_GROUP`.
+The entities of `entities.md` live in migration `00004`. Each table is named after its entity in plural form (`missions`, `mission_type_groups`, `mission_types`, `logbook_types`, `file_types`, `scopes` (migration `00020`), `log_entries`, `log_files`, `tasks`). Every authenticated caller may use them. Changes to the catalogs (mission type groups, mission types, logbook types, file types, mission scopes) also need `ADMIN_GROUP`.
 
 | Resource | Routes |
 |---|---|
@@ -74,7 +74,7 @@ The entities of `entities.md` live in migration `00004`. Each table is named aft
 | Log entries | `GET /api/v1/log-entries?mission=` (`include_revoked`), `POST /api/v1/log-entries`, `GET /api/v1/log-entries/{id}`, `POST /api/v1/log-entries/{id}/revoke` |
 | Log files | `GET /api/v1/log-files?mission=` (`entry`, `include_revoked`), `GET /api/v1/log-files/{id}`, `GET /api/v1/log-files/{id}/content`, `POST /api/v1/log-files/{id}/revoke`, `PUT`/`DELETE /api/v1/log-files/{id}/pin` (pin to the mission for every user) |
 | Tasks | `GET /api/v1/tasks?mission=`, `POST /api/v1/tasks`, `GET/PUT/PATCH /api/v1/tasks/{id}`, `POST/DELETE /api/v1/tasks/{id}/done`, `POST/DELETE /api/v1/tasks/{id}/archive` |
-| Catalogs | `GET/POST /api/v1/{mission-type-groups,mission-types,logbook-types,file-types}`, `GET/PUT/PATCH/DELETE …/{id}` |
+| Catalogs | `GET/POST /api/v1/{mission-type-groups,mission-types,logbook-types,file-types,scopes}`, `GET/PUT/PATCH/DELETE …/{id}` |
 
 The rules:
 

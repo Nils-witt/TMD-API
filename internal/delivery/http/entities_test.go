@@ -106,6 +106,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.MissionTypeGroups = usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups)
 		d.LogbookTypes = usecase.NewCatalogService(catalogs, domain.CatalogLogbookTypes)
 		d.FileTypes = usecase.NewCatalogService(catalogs, domain.CatalogFileTypes)
+		d.Scopes = usecase.NewCatalogService(catalogs, domain.CatalogScopes)
 		d.MapStyles = usecase.NewMapStyleService(postgres.NewMapStyleRepository(pool))
 		d.MapSettings = usecase.NewMapSettingsService(postgres.NewMapSettingsRepository(pool))
 		d.Layouts = usecase.NewLayoutService(postgres.NewLayoutRepository(pool))
@@ -224,7 +225,7 @@ func TestCatalogEndpoints(t *testing.T) {
 	}
 	wantDetail(t, e.json(true, http.MethodPut, mtPath, `{"name":"Building","group_id":"`+id+`"}`, 400), "description is required")
 
-	for _, path := range []string{"/api/v1/logbook-types", "/api/v1/file-types"} {
+	for _, path := range []string{"/api/v1/logbook-types", "/api/v1/file-types", "/api/v1/scopes"} {
 		e.json(false, http.MethodPost, path, `{"name":"Radio"}`, 403)
 		v := e.json(true, http.MethodPost, path, `{"name":"Radio"}`, 201)
 		e.json(true, http.MethodDelete, path+"/"+v["id"].(string), "", 204)
@@ -245,12 +246,17 @@ func TestMissionEndpoints(t *testing.T) {
 	wantDetail(t, e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"x","status":"open"}`, 400), `unknown field "status"`)
 	wantDetail(t, e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":" "}`, 400), "occurred_event must not be blank")
 	e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"x","mission_type":"`+missingID+`"}`, 422)
+	e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"x","scope":"`+missingID+`"}`, 422)
+	scope := e.json(true, http.MethodPost, "/api/v1/scopes", `{"name":"Festival"}`, 201)["id"].(string)
+	if v := e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"x","scope":"`+scope+`"}`, 201); v["scope"] != scope {
+		t.Errorf("scoped mission %v", v)
+	}
 
 	m := e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"Fire on 3rd floor","tags":["b","a"],
 		"mission_type":"`+mtype+`","address_city":"Bonn","address_coordinates":{"lat":50.7,"lon":7.1}}`, 201)
 	id := m["id"].(string)
 	if m["status"] != "draft" || m["mission_type_group"] != group || m["created_by"] != "svc-backup" ||
-		m["address_city"] != "Bonn" || m["callee"] != "" {
+		m["address_city"] != "Bonn" || m["callee"] != "" || m["scope"] != nil {
 		t.Fatalf("created %v", m)
 	}
 	if c := m["address_coordinates"].(map[string]any); c["lat"] != 50.7 || c["lon"] != 7.1 {

@@ -36,11 +36,12 @@ type Deps struct {
 	// MissionUnits assigns the units of the units server to missions.
 	MissionUnits *usecase.MissionUnitService
 	MissionTypes *usecase.MissionTypeService
-	// MissionTypeGroups, LogbookTypes and FileTypes manage the catalogs of
-	// these kinds.
+	// MissionTypeGroups, LogbookTypes, FileTypes and Scopes (mission scopes)
+	// manage the catalogs of these kinds.
 	MissionTypeGroups *usecase.CatalogService
 	LogbookTypes      *usecase.CatalogService
 	FileTypes         *usecase.CatalogService
+	Scopes            *usecase.CatalogService
 	// MapStyles manages the basemaps of the SPA's map widgets.
 	MapStyles *usecase.MapStyleService
 	// MapSettings manages the defaults of the SPA's maps.
@@ -72,7 +73,7 @@ type Deps struct {
 	MaxUploadBytes int64
 	// AdminGroup is required for the admin endpoints (/api/v1/audit-log,
 	// group permissions), for seeing every group, for changing the catalogs (mission type groups,
-	// mission types, logbook types, file types), the map styles, the map
+	// mission types, logbook types, file types, scopes), the map styles, the map
 	// settings, the export templates and the workflows, and for seeing every
 	// report. Empty denies them to everyone.
 	AdminGroup     string
@@ -220,6 +221,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 		"/mission-type-groups": d.MissionTypeGroups,
 		"/logbook-types":       d.LogbookTypes,
 		"/file-types":          d.FileTypes,
+		"/scopes":              d.Scopes,
 	} {
 		h := handler.NewCatalogHandler(svc, "/api/v1"+path)
 		v1.GET(path, h.List)

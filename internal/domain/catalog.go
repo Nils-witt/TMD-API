@@ -8,6 +8,9 @@ const (
 	CatalogMissionTypeGroups CatalogKind = "mission_type_groups"
 	CatalogLogbookTypes      CatalogKind = "logbook_types"
 	CatalogFileTypes         CatalogKind = "file_types"
+	// CatalogScopes are mission scopes; a mission without one is in the
+	// implicit Global scope.
+	CatalogScopes CatalogKind = "scopes"
 )
 
 // CatalogEntry is an entry of a name-only catalog: a MissionTypeGroup (e.g.

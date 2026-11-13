@@ -14,6 +14,7 @@ An incident that is being handled. Any node can write it.
 | Address.Street / HouseNumber / City / District / ObjectName | `address_street`, `address_house_number`, `address_city`, `address_district`, `address_object_name` | string | All optional. `ObjectName` is a building or site name. |
 | Address.Coordinates | `address_coordinates` | `{"lat","lon"}` \| null | WGS 84, synced as one value. |
 | Callee / CalleePhone | `callee`, `callee_phone` | string | The person who called the mission in. |
+| ScopeID | `scope` | UUID \| null | → Scope. Null is the implicit Global scope. The SPA sets it on creation from the scope the user selected. |
 
 Rules:
 - Any status other than `closed` can be set from any other status.
@@ -21,6 +22,7 @@ Rules:
 
 **Relations:**
 - → MissionType and MissionSubType, optional (via `Type`).
+- → Scope, optional (via `ScopeID`).
 - ← LogEntry, LogFile, Task, MissionUnit (via their mission field).
 
 ### MissionTypeGroup (`mission_type_group`, `missiontypegroup.go`)
@@ -29,6 +31,19 @@ A group of mission types, e.g. "Fire", "Rescue"
 |---|---|---|---|
 | ID | entity ID | UUIDv7 | |
 | Name | `name` | string | The name of the mission type group. unique. |
+
+### Scope (`scope`, `catalog.go`)
+A mission scope, e.g. a site or an event that missions are handled for. A
+mission without one is in the implicit Global scope, which has no row. Not
+to be confused with the `scope` of a DashboardLayout. Table `scopes`, changed
+by the admin group.
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| Name | `name` | string | Unique case-insensitively among active scopes. |
+
+**Relations:**
+- ← Mission (via `ScopeID`).
 
 ### MissionType (`mission_type`, `missiontype.go`)
 A type of mission, e.g. "Fire", "Rescue", "Traffic Accident".
@@ -161,7 +176,8 @@ The template variables (`MissionReport.Context`, `missionreport.go`); times
 are shown in `REPORT_TIME_ZONE`, users by their display name:
 
 - `mission`: `id`, `event`, `status`, `status_label`, `tags`, `type` and
-  `type_group` (`id`, `name`; null for none), `address` (`street`,
+  `type_group` (`id`, `name`; null for none), `scope` (`id`, `name`; null
+  for the Global scope), `address` (`street`,
   `house_number`, `city`, `district`, `object_name`, `latitude`,
   `longitude`, `text`), `callee`, `callee_phone`, `created_by`,
   `created_at`, `updated_by`, `updated_at`;

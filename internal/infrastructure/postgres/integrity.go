@@ -24,7 +24,7 @@ var (
 	// audit_row_change().
 	entityTables = []string{
 		"users", "groups",
-		"mission_type_groups", "mission_types", "logbook_types", "file_types",
+		"mission_type_groups", "mission_types", "logbook_types", "file_types", "scopes",
 		"missions", "log_entries", "log_files", "tasks", "map_styles",
 		"dashboard_layouts", "user_preferences", "export_templates", "reports",
 		"group_permissions", "map_settings", "workflows", "backup_instances",

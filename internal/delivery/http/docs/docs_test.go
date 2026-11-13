@@ -54,7 +54,7 @@ func TestSpecIsValidYAML(t *testing.T) {
 		"/api/health", "/api/v1/whoami", "/auth/config", "/auth/me",
 		"/api/v1/missions", "/api/v1/missions/{id}", "/api/v1/log-entries", "/api/v1/log-entries/{id}/revoke",
 		"/api/v1/log-files/{id}/content", "/api/v1/tasks/{id}/done", "/api/v1/tasks/{id}/archive",
-		"/api/v1/mission-type-groups/{id}", "/api/v1/mission-types/{id}", "/api/v1/logbook-types", "/api/v1/file-types/{id}",
+		"/api/v1/mission-type-groups/{id}", "/api/v1/mission-types/{id}", "/api/v1/logbook-types", "/api/v1/file-types/{id}", "/api/v1/scopes", "/api/v1/scopes/{id}",
 		"/api/v1/export-templates", "/api/v1/export-templates/preview", "/api/v1/missions/{id}/intermediate-report", "/api/v1/reports", "/api/v1/reports/{id}/signed", "/api/v1/backup-status",
 	} {
 		if _, ok := spec.Paths[p]; !ok {

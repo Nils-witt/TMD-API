@@ -32,6 +32,8 @@ type MissionResponse struct {
 	AddressCoordinates *CoordinatesJSON `json:"address_coordinates"`
 	Callee             string           `json:"callee"`
 	CalleePhone        string           `json:"callee_phone"`
+	// Scope is the mission scope; null is the implicit Global scope.
+	Scope *string `json:"scope"`
 	MetaResponse
 }
 
@@ -149,6 +151,7 @@ func (h *MissionsHandler) Create(c *gin.Context) {
 	m.OccurredEvent = event.Value
 	m.Tags = p.Tags.Value
 	m.TypeID = p.TypeID.Value
+	m.ScopeID = p.ScopeID.Value
 	m.Address = domain.Address{
 		Street: p.AddressStreet.Value, HouseNumber: p.AddressHouseNumber.Value, City: p.AddressCity.Value,
 		District: p.AddressDistrict.Value, ObjectName: p.AddressObjectName.Value, Coordinates: p.AddressCoordinates.Value,
@@ -223,6 +226,7 @@ func decodeMissionFields(d *bodyDecoder) usecase.MissionPatch {
 		p.Tags = field[[]string](d, "tags")
 	}
 	p.TypeID = nullableID(field[*string](d, "mission_type"))
+	p.ScopeID = nullableID(field[*string](d, "scope"))
 	p.AddressStreet = field[string](d, "address_street")
 	p.AddressHouseNumber = field[string](d, "address_house_number")
 	p.AddressCity = field[string](d, "address_city")
@@ -255,6 +259,6 @@ func toMissionResponse(m domain.Mission) MissionResponse {
 		AddressStreet: m.Address.Street, AddressHouseNumber: m.Address.HouseNumber,
 		AddressCity: m.Address.City, AddressDistrict: m.Address.District,
 		AddressObjectName: m.Address.ObjectName, AddressCoordinates: coords,
-		Callee: m.Callee, CalleePhone: m.CalleePhone, MetaResponse: toMetaResponse(m.Meta),
+		Callee: m.Callee, CalleePhone: m.CalleePhone, Scope: optionalID(m.ScopeID), MetaResponse: toMetaResponse(m.Meta),
 	}
 }
