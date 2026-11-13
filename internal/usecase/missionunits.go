@@ -94,6 +94,7 @@ func (s *MissionUnitService) Assign(ctx context.Context, missionID, unitID strin
 	}
 	mu, err := s.repo.Create(ctx, domain.MissionUnit{
 		MissionID: missionID, UnitID: unit.ID, UnitName: unit.Name, UnitCallSign: unit.CallSign,
+		UnitFunction: unit.Function,
 	}, openAndAccessible(ctx))
 	if err != nil {
 		return domain.MissionUnit{}, fmt.Errorf("assigning unit %q: %w", unitID, err)

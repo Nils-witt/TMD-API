@@ -17,6 +17,7 @@ type MissionUnitResponse struct {
 	UnitID       string  `json:"unit_id"`
 	UnitName     string  `json:"unit_name"`
 	UnitCallSign string  `json:"unit_call_sign"`
+	UnitFunction string  `json:"unit_function"`
 	ReleasedAt   *string `json:"released_at"`
 	ReleasedBy   string  `json:"released_by"`
 	MetaResponse
@@ -99,6 +100,7 @@ func (h *MissionUnitsHandler) write(c *gin.Context, u domain.MissionUnit, err er
 func toMissionUnitResponse(u domain.MissionUnit) MissionUnitResponse {
 	return MissionUnitResponse{
 		ID: u.ID, Mission: u.MissionID, UnitID: u.UnitID, UnitName: u.UnitName, UnitCallSign: u.UnitCallSign,
-		ReleasedAt: optionalTime(u.ReleasedAt), ReleasedBy: u.ReleasedBy, MetaResponse: toMetaResponse(u.Meta),
+		UnitFunction: u.UnitFunction,
+		ReleasedAt:   optionalTime(u.ReleasedAt), ReleasedBy: u.ReleasedBy, MetaResponse: toMetaResponse(u.Meta),
 	}
 }

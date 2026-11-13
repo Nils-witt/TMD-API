@@ -73,10 +73,10 @@ func TestClient(t *testing.T) {
 		t.Fatalf("units = %+v", units)
 	}
 	u := units[0]
-	if u.CallSign != "Rotkreuz Musterstadt 12/83-1" || u.Status == nil || u.Status.Code != 3 {
+	if u.CallSign != "Rotkreuz Musterstadt 12/83-1" || u.Function != "83" || u.Status == nil || u.Status.Code != 3 {
 		t.Errorf("unit = %+v", u)
 	}
-	if units[1].Status != nil || units[1].CallSign != "" {
+	if units[1].Status != nil || units[1].CallSign != "" || units[1].Function != "" {
 		t.Errorf("unit without status = %+v", units[1])
 	}
 

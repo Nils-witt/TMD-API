@@ -14,6 +14,7 @@ type MissionUnit struct {
 	// when the units server no longer knows it.
 	UnitName     string
 	UnitCallSign string
+	UnitFunction string
 	// ReleasedAt and ReleasedBy are nil and empty while the unit is assigned.
 	ReleasedAt *time.Time
 	ReleasedBy string

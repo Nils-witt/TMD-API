@@ -16,6 +16,9 @@ type Unit struct {
 	// CallSign is the tactical name as spoken, e.g. "Rotkreuz Musterstadt
 	// 12/83-1"; empty when the unit has none.
 	CallSign string
+	// Function is the function code of the tactical name, e.g. "83" in
+	// "12/83-1"; empty when the unit has none.
+	Function string
 	// Status is nil when the unit's status is unknown.
 	Status    *UnitStatus
 	UpdatedAt time.Time

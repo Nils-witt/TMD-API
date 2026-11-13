@@ -32,6 +32,7 @@ type UnitResponse struct {
 	ID        string              `json:"id"`
 	Name      string              `json:"name"`
 	CallSign  string              `json:"call_sign"`
+	Function  string              `json:"function"`
 	Status    *UnitStatusResponse `json:"status"`
 	UpdatedAt string              `json:"updated_at"`
 }
@@ -85,7 +86,7 @@ func (h *UnitsHandler) List(c *gin.Context) {
 	units := h.units.Units()
 	out := UnitsResponse{Enabled: true, Connected: h.units.Connected(), Units: make([]UnitResponse, len(units))}
 	for i, u := range units {
-		r := UnitResponse{ID: u.ID, Name: u.Name, CallSign: u.CallSign, UpdatedAt: formatTime(u.UpdatedAt)}
+		r := UnitResponse{ID: u.ID, Name: u.Name, CallSign: u.CallSign, Function: u.Function, UpdatedAt: formatTime(u.UpdatedAt)}
 		if u.Status != nil {
 			r.Status = &UnitStatusResponse{Code: u.Status.Code, At: formatTime(u.Status.At)}
 		}

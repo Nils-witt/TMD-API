@@ -27,7 +27,7 @@ func NewMissionUnitRepository(pool *pgxpool.Pool) *MissionUnitRepository {
 }
 
 const selectMissionUnits = `
-SELECT u.id::text, u.mission::text, u.unit_id, u.unit_name, u.unit_call_sign,
+SELECT u.id::text, u.mission::text, u.unit_id, u.unit_name, u.unit_call_sign, u.unit_function,
        u.released_at, u.released_by,
        u.created_at, u.created_by, u.updated_at, u.updated_by
 FROM mission_units u JOIN missions m ON m.id = u.mission AND m.deleted_at IS NULL
@@ -38,7 +38,7 @@ const activeUnitIndex = "mission_units_active_unit"
 
 func scanMissionUnit(row pgx.Row) (domain.MissionUnit, error) {
 	var u domain.MissionUnit
-	dest := []any{&u.ID, &u.MissionID, &u.UnitID, &u.UnitName, &u.UnitCallSign, &u.ReleasedAt, &u.ReleasedBy}
+	dest := []any{&u.ID, &u.MissionID, &u.UnitID, &u.UnitName, &u.UnitCallSign, &u.UnitFunction, &u.ReleasedAt, &u.ReleasedBy}
 	if err := row.Scan(append(dest, metaDest(&u.Meta)...)...); err != nil {
 		return domain.MissionUnit{}, fmt.Errorf("scanning mission unit: %w", err)
 	}
@@ -76,8 +76,9 @@ func (r *MissionUnitRepository) Create(ctx context.Context, mu domain.MissionUni
 		}
 		var id string
 		if err := tx.QueryRow(ctx, `
-INSERT INTO mission_units (mission, unit_id, unit_name, unit_call_sign) VALUES ($1::uuid, $2, $3, $4) RETURNING id::text`,
-			mu.MissionID, mu.UnitID, mu.UnitName, mu.UnitCallSign).Scan(&id); err != nil {
+INSERT INTO mission_units (mission, unit_id, unit_name, unit_call_sign, unit_function)
+VALUES ($1::uuid, $2, $3, $4, $5) RETURNING id::text`,
+			mu.MissionID, mu.UnitID, mu.UnitName, mu.UnitCallSign, mu.UnitFunction).Scan(&id); err != nil {
 			return mapMissionUnitErr(err)
 		}
 		var err error

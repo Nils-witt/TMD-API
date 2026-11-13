@@ -470,7 +470,7 @@ func TestMissionUnitEndpoints(t *testing.T) {
 	b := e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"Flood"}`, 201)["id"].(string)
 
 	mu := e.json(false, http.MethodPost, "/api/v1/mission-units", `{"mission":"`+a+`","unit_id":"u1"}`, 201)
-	if mu["unit_name"] != "RTW 1" || mu["unit_call_sign"] != "RK 1" || mu["released_at"] != nil || mu["released_by"] != "" || mu["mission"] != a {
+	if mu["unit_name"] != "RTW 1" || mu["unit_call_sign"] != "RK 1" || mu["unit_function"] != "83" || mu["released_at"] != nil || mu["released_by"] != "" || mu["mission"] != a {
 		t.Fatalf("assigned %v", mu)
 	}
 	wantDetail(t, e.json(false, http.MethodPost, "/api/v1/mission-units", `{"mission":"`+b+`","unit_id":"u1"}`, 409), `assigned to mission "Fire"`)

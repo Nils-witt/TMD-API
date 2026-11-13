@@ -19,7 +19,7 @@ func TestMissionUnits(t *testing.T) {
 	t.Parallel()
 	s := newServices(t)
 	units := fakeUnits{
-		"u1": {ID: "u1", Name: "RTW 1", CallSign: "Rotkreuz 83-1"},
+		"u1": {ID: "u1", Name: "RTW 1", CallSign: "Rotkreuz 83-1", Function: "83"},
 		"u2": {ID: "u2", Name: "KTW 2"},
 	}
 	svc := usecase.NewMissionUnitService(postgres.NewMissionUnitRepository(s.pool), s.missionRepo, units)
@@ -33,7 +33,7 @@ func TestMissionUnits(t *testing.T) {
 	wantErr(t, err, domain.ErrInvalid)
 
 	mu := must[domain.MissionUnit](t)(svc.Assign(ctx, a.ID, "u1"))
-	if mu.MissionID != a.ID || mu.UnitName != "RTW 1" || mu.UnitCallSign != "Rotkreuz 83-1" || mu.ReleasedAt != nil || mu.CreatedBy != "alice" {
+	if mu.MissionID != a.ID || mu.UnitName != "RTW 1" || mu.UnitCallSign != "Rotkreuz 83-1" || mu.UnitFunction != "83" || mu.ReleasedAt != nil || mu.CreatedBy != "alice" {
 		t.Fatalf("assigned %+v", mu)
 	}
 	_, err = svc.Assign(ctx, b.ID, "u1")

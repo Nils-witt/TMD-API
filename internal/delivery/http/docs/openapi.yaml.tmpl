@@ -3887,11 +3887,12 @@ components:
       description: "FMS status: 1 available on radio, 2 available at station, 3 assignment accepted, 4 on scene, 5 request to talk, 6 not available, 7 patient loaded, 8 at destination, 9 foreign registration, 0 urgent request to talk."
     Unit:
       type: object
-      required: [id, name, call_sign, status, updated_at]
+      required: [id, name, call_sign, function, status, updated_at]
       properties:
         id: { type: string, format: uuid }
         name: { type: string, example: RTW 1 }
         call_sign: { type: string, description: The tactical name as spoken; empty when the unit has none., example: Rotkreuz Musterstadt 12/83-1 }
+        function: { type: string, description: The function code of the tactical name; empty when the unit has none., example: "83" }
         status:
           type: object
           nullable: true
@@ -4294,13 +4295,14 @@ components:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [id, mission, unit_id, unit_name, unit_call_sign, released_at, released_by]
+          required: [id, mission, unit_id, unit_name, unit_call_sign, unit_function, released_at, released_by]
           properties:
             id: { type: string, format: uuid }
             mission: { type: string, format: uuid }
             unit_id: { type: string, description: The unit's ID on the units server. }
             unit_name: { type: string, description: The unit's name when it was assigned. }
             unit_call_sign: { type: string, description: The unit's call sign when it was assigned; empty if it had none. }
+            unit_function: { type: string, description: The function code of the unit's tactical name when it was assigned; empty if it had none. }
             released_at:
               oneOf:
                 - $ref: "#/components/schemas/Timestamp"

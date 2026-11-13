@@ -142,7 +142,7 @@ history. Closing a mission releases its units (trigger
 | ID | entity ID | UUIDv7 | |
 | MissionID | `mission` | UUID | → Mission. |
 | UnitID | `unit_id` | string | The unit's ID on the units server. |
-| UnitName / UnitCallSign | `unit_name`, `unit_call_sign` | string | Snapshot from the assignment. |
+| UnitName / UnitCallSign / UnitFunction | `unit_name`, `unit_call_sign`, `unit_function` | string | Snapshot from the assignment; the function is the tactical name's function code. |
 | ReleasedAt / ReleasedBy | `released_at`, `released_by` | timestamp \| null, string | Null and empty while assigned. |
 
 ### ExportTemplate (`export_template`, `report.go`)

@@ -128,6 +128,9 @@ func joinNonEmpty(sep string, parts ...string) string {
 
 func (u *unitJSON) domain() domain.Unit {
 	out := domain.Unit{ID: u.ID, Name: u.Name, CallSign: u.TacticalName.callSign(), UpdatedAt: u.UpdatedAt}
+	if u.TacticalName != nil {
+		out.Function = strings.TrimSpace(u.TacticalName.Function)
+	}
 	// A server from before statuses existed sends none.
 	if st := u.Status; st != nil && st.Code != nil && st.Timestamp != nil {
 		out.Status = &domain.UnitStatus{Code: *st.Code, At: *st.Timestamp}
