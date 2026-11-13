@@ -302,6 +302,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	unitsH := handler.NewUnitsHandler(d.Units)
 	v1.GET("/units", unitsH.List)
 	v1.GET("/units/status-changes", unitsH.StatusChanges)
+	v1.POST("/units/:id/requests/:code/acknowledge", unitsH.Acknowledge)
 	if d.BackupInstances != nil {
 		backupH := handler.NewBackupInstancesHandler(d.BackupInstances)
 		admin.GET("/backup-instances", backupH.List)

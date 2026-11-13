@@ -48,7 +48,7 @@ func UnitStatusEvent(c UnitStatusChange, unit *Unit, assignment *MissionUnit, mi
 	}
 	return WorkflowEvent{
 		Kind: TriggerUnitStatusChanged, Unit: &u, Assignment: assignment, Mission: mission,
-		FromUnit: c.From, ToUnit: c.To, UnitAt: c.At,
+		FromUnit: c.From, ToUnit: c.To, UnitAt: c.At, UnitRequest: c.Request,
 	}
 }
 
@@ -170,7 +170,7 @@ func (*UnitStatusChangedTrigger) Seed(ev WorkflowEvent) map[string]any {
 	}
 	seed := map[string]any{
 		ctxKeyUnit: UnitContext(*ev.Unit), "from": code(ev.FromUnit), "to": code(ev.ToUnit),
-		"at": formatContextTime(ev.UnitAt),
+		"at": formatContextTime(ev.UnitAt), "request": ev.UnitRequest,
 	}
 	if ev.Mission != nil {
 		seed[ctxKeyMission] = MissionContext(*ev.Mission)
@@ -268,7 +268,9 @@ var workflowUnitTriggerTypes = withPorts(WorkflowCategoryTrigger,
 		Kind: TriggerUnitStatusChanged, Label: "Unit status changed",
 		Description: "The FMS status of a unit of the units server changes. trigger.mission and trigger.assignment " +
 			"are set only while the unit is assigned to a mission. Changes while the API is not connected to the " +
-			"units server are seen on reconnecting; those while no instance runs workflows are missed.",
+			"units server are seen on reconnecting; those while no instance runs workflows are missed. The " +
+			"request statuses 0, 5 and 9 start it too, with trigger.request true: the unit's status stays " +
+			"trigger.from, and the request waits to be acknowledged.",
 		Params: []WorkflowParamSpec{
 			{Name: "from_statuses", Label: "From statuses", Type: ParamFMSStatuses, Help: anyFMSStatusHelp},
 			{Name: "to_statuses", Label: "To statuses", Type: ParamFMSStatuses, Help: anyFMSStatusHelp},
@@ -277,7 +279,7 @@ var workflowUnitTriggerTypes = withPorts(WorkflowCategoryTrigger,
 				Help: "Only units assigned to a mission; needed to refer to trigger.mission safely.",
 			},
 		},
-		Seeds:  slices.Concat(unitSeeds, []string{"trigger.from", "trigger.to", "trigger.at"}, assignmentSeeds, missionSeeds),
+		Seeds:  slices.Concat(unitSeeds, []string{"trigger.from", "trigger.to", "trigger.at", "trigger.request"}, assignmentSeeds, missionSeeds),
 		decode: decodeNode(func() *UnitStatusChangedTrigger { return &UnitStatusChangedTrigger{} }),
 	},
 )

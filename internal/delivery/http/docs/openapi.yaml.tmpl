@@ -2516,6 +2516,26 @@ paths:
               schema: { $ref: "#/components/schemas/UnitStatusChangeList" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v1/units/{id}/requests/{code}/acknowledge:
+    post:
+      tags: [units]
+      operationId: acknowledgeUnitRequest
+      summary: Acknowledge a unit's status request
+      description: |
+        Every user. Acknowledges the unit's pending request of `code` (0, 5
+        or 9) at the units server, which records it under the API's own
+        account there (for a unit it mirrors from another instance, at that
+        instance). The change arrives through the units server's event
+        stream and is announced as `units` on /api/v1/events.
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: code, in: path, required: true, schema: { type: integer, enum: [0, 5, 9] } }
+      responses:
+        "204": { description: Acknowledged. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "502": { $ref: "#/components/responses/BadGateway" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/backup-instances:
     get:
       tags: [backup]
@@ -3889,7 +3909,7 @@ components:
       description: "FMS status: 1 available on radio, 2 available at station, 3 assignment accepted, 4 on scene, 5 request to talk, 6 not available, 7 patient loaded, 8 at destination, 9 foreign registration, 0 urgent request to talk."
     Unit:
       type: object
-      required: [id, name, call_sign, function, status, updated_at]
+      required: [id, name, call_sign, function, status, requests, updated_at]
       properties:
         id: { type: string, format: uuid }
         name: { type: string, example: RTW 1 }
@@ -3903,6 +3923,21 @@ components:
           properties:
             code: { $ref: "#/components/schemas/FMSStatus" }
             at: { allOf: [{ $ref: "#/components/schemas/Timestamp" }], description: When the unit reported it. }
+        requests:
+          type: array
+          description: |
+            The unit's latest report of each request code (0 urgent request
+            to talk, 5 request to talk, 9 foreign registration), by code.
+            They never change `status`; each waits to be acknowledged, and a
+            new report of its code replaces it, pending again.
+          items:
+            type: object
+            required: [code, at, acknowledged_at, acknowledged_by]
+            properties:
+              code: { type: integer, enum: [0, 5, 9] }
+              at: { allOf: [{ $ref: "#/components/schemas/Timestamp" }], description: When the unit reported it. }
+              acknowledged_at: { allOf: [{ $ref: "#/components/schemas/Timestamp" }], nullable: true, description: Null while pending. }
+              acknowledged_by: { type: string, nullable: true, description: The units server's username of whoever acknowledged it; null while pending. }
         updated_at: { $ref: "#/components/schemas/Timestamp" }
     UnitList:
       type: object
@@ -3915,7 +3950,7 @@ components:
           items: { $ref: "#/components/schemas/Unit" }
     UnitStatusChange:
       type: object
-      required: [unit_id, name, call_sign, from, to, at, received_at]
+      required: [unit_id, name, call_sign, from, to, at, received_at, request]
       properties:
         unit_id: { type: string, format: uuid }
         name: { type: string }
@@ -3924,6 +3959,7 @@ components:
         to: { allOf: [{ $ref: "#/components/schemas/FMSStatus" }], nullable: true, description: The new status; null when cleared. }
         at: { allOf: [{ $ref: "#/components/schemas/Timestamp" }], description: When the unit reported it (when it was cleared, when the API learned of it). }
         received_at: { allOf: [{ $ref: "#/components/schemas/Timestamp" }], description: When the API learned of it. }
+        request: { type: boolean, description: "A report of a request code (`to`: 0, 5 or 9): the unit's status stays `from`." }
     UnitStatusChangeList:
       type: object
       required: [enabled, connected, changes]

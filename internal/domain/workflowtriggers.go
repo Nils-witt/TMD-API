@@ -48,6 +48,9 @@ type WorkflowEvent struct {
 	// TriggerUnitStatusChanged.
 	FromUnit, ToUnit *int
 	UnitAt           time.Time
+	// UnitRequest marks a report of a request code (0, 5, 9) as ToUnit,
+	// for TriggerUnitStatusChanged: the unit's status stays FromUnit.
+	UnitRequest bool
 }
 
 // MissionCreatedEvent returns the creation of m.

@@ -17,6 +17,8 @@ const token = "secret-token"
 
 const unitJSON = `{"id":"u1","name":"RTW 1","status":{"code":3,"timestamp":"2026-11-13T12:00:00Z"},
 	"tacticalName":{"organisation":"Rotkreuz","regionalAssociation":"Musterstadt","localAssociation":"12","function":"83","number":"1"},
+	"requests":[{"code":5,"timestamp":"2026-11-13T12:00:02Z","acknowledgedAt":null,"acknowledgedBy":null},
+		{"code":9,"timestamp":"2026-11-13T12:00:03Z","acknowledgedAt":"2026-11-13T12:01:00Z","acknowledgedBy":"universam"}],
 	"updatedAt":"2026-11-13T12:00:01Z","position":null}`
 
 func newServer(t *testing.T) *httptest.Server {
@@ -33,6 +35,18 @@ func newServer(t *testing.T) *httptest.Server {
 	}
 	mux.HandleFunc("GET /api/units", authed(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(`[` + unitJSON + `,{"id":"u2","name":"Old","updatedAt":"2026-11-13T11:00:00Z"}]`))
+	}))
+	mux.HandleFunc("POST /api/units/{id}/status-requests/{code}/acknowledge", authed(func(w http.ResponseWriter, r *http.Request) {
+		switch r.PathValue("id") + "/" + r.PathValue("code") {
+		case "u1/5":
+			_, _ = w.Write([]byte(unitJSON))
+		case "mirrored/5":
+			w.WriteHeader(http.StatusAccepted)
+		case "u1/9":
+			http.Error(w, `{"error":"the unit has no status request of this code"}`, http.StatusNotFound)
+		default:
+			http.Error(w, "boom", http.StatusInternalServerError)
+		}
 	}))
 	mux.HandleFunc("GET /api/units/events", authed(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
@@ -76,8 +90,24 @@ func TestClient(t *testing.T) {
 	if u.CallSign != "Rotkreuz Musterstadt 12/83-1" || u.Function != "83" || u.Status == nil || u.Status.Code != 3 {
 		t.Errorf("unit = %+v", u)
 	}
-	if units[1].Status != nil || units[1].CallSign != "" || units[1].Function != "" {
+	if units[1].Status != nil || units[1].CallSign != "" || units[1].Function != "" || units[1].Requests != nil {
 		t.Errorf("unit without status = %+v", units[1])
+	}
+	if r := u.Requests; len(r) != 2 || r[0].Code != 5 || !r[0].Pending() || r[1].Pending() || r[1].AcknowledgedBy != "universam" {
+		t.Errorf("requests = %+v", r)
+	}
+
+	for _, id := range []string{"u1", "mirrored"} {
+		if err := c.Acknowledge(t.Context(), id, 5); err != nil {
+			t.Errorf("acknowledge %s: %v", id, err)
+		}
+	}
+	if err := c.Acknowledge(t.Context(), "u1", 9); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("acknowledge without request: %v, want ErrNotFound", err)
+	}
+	var statusErr *unitserver.StatusError
+	if err := c.Acknowledge(t.Context(), "u1", 0); !errors.As(err, &statusErr) || statusErr.Status != 500 || errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("failed acknowledgement: %v", err)
 	}
 
 	stream, err := c.Subscribe(t.Context())

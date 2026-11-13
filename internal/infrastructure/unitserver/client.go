@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -93,7 +94,16 @@ type unitJSON struct {
 		Timestamp *time.Time `json:"timestamp"`
 	} `json:"status"`
 	TacticalName *tacticalNameJSON `json:"tacticalName"`
-	UpdatedAt    time.Time         `json:"updatedAt"`
+	// Requests are absent from servers from before requests existed.
+	Requests  []requestJSON `json:"requests"`
+	UpdatedAt time.Time     `json:"updatedAt"`
+}
+
+type requestJSON struct {
+	Code           int        `json:"code"`
+	Timestamp      time.Time  `json:"timestamp"`
+	AcknowledgedAt *time.Time `json:"acknowledgedAt"`
+	AcknowledgedBy *string    `json:"acknowledgedBy"`
 }
 
 type tacticalNameJSON struct {
@@ -135,6 +145,13 @@ func (u *unitJSON) domain() domain.Unit {
 	if st := u.Status; st != nil && st.Code != nil && st.Timestamp != nil {
 		out.Status = &domain.UnitStatus{Code: *st.Code, At: *st.Timestamp}
 	}
+	for _, r := range u.Requests {
+		req := domain.UnitStatusRequest{Code: r.Code, At: r.Timestamp, AcknowledgedAt: r.AcknowledgedAt}
+		if r.AcknowledgedBy != nil {
+			req.AcknowledgedBy = *r.AcknowledgedBy
+		}
+		out.Requests = append(out.Requests, req)
+	}
 	return out
 }
 
@@ -164,6 +181,35 @@ func (c *Client) List(ctx context.Context) ([]domain.Unit, error) {
 		out[i] = units[i].domain()
 	}
 	return out, nil
+}
+
+// Acknowledge implements usecase.UnitSource: POST
+// /api/units/{id}/status-requests/{code}/acknowledge, recorded at the units
+// server under the API's own account. 202 means it forwarded it to the
+// instance it mirrors the unit from.
+func (c *Client) Acknowledge(ctx context.Context, id string, code int) error {
+	u := c.base.JoinPath("api", "units", id, "status-requests", strconv.Itoa(code), "acknowledge")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), nil)
+	if err != nil {
+		return fmt.Errorf("build request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("acknowledge status request: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 == 2 {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxJSONBytes))
+		return nil
+	}
+	msg, _ := io.ReadAll(io.LimitReader(resp.Body, maxMessageBytes))
+	statusErr := &StatusError{Status: resp.StatusCode, Message: strings.TrimSpace(string(msg))}
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("%w: %w", domain.ErrNotFound, statusErr)
+	}
+	return statusErr
 }
 
 // Subscribe implements usecase.UnitSource: it opens the units server's event

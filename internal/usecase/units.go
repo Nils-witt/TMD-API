@@ -2,6 +2,8 @@ package usecase
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -15,6 +17,9 @@ import (
 // status changes do, or the connection to the units server comes or goes.
 // It is not a table: the units live in memory only.
 const UnitsChangeType = "units"
+
+// ErrUnitsUnavailable means the API is not connected to the units server.
+var ErrUnitsUnavailable = errors.New("not connected to the units server")
 
 // MaxUnitStatusChanges is how many status changes a UnitFeed keeps.
 const MaxUnitStatusChanges = 500
@@ -37,6 +42,9 @@ type UnitSource interface {
 	List(ctx context.Context) ([]domain.Unit, error)
 	// Subscribe opens the event stream.
 	Subscribe(ctx context.Context) (UnitStream, error)
+	// Acknowledge acknowledges the unit's pending request of code;
+	// domain.ErrNotFound if it has none.
+	Acknowledge(ctx context.Context, id string, code int) error
 }
 
 // UnitFeed follows a units server: it keeps its units and the latest FMS
@@ -183,6 +191,7 @@ func (f *UnitFeed) load(units []domain.Unit) {
 		if !sameStatusCode(before, u.Status) {
 			f.record(u, before, received)
 		}
+		f.recordRequests(f.units[u.ID], u, received)
 	}
 	f.units, f.connected, f.seeded = next, true, true
 	f.mu.Unlock()
@@ -215,6 +224,7 @@ func (f *UnitFeed) apply(ev domain.UnitEvent) {
 		if !sameStatusCode(before, u.Status) {
 			f.record(u, before, f.now().UTC())
 		}
+		f.recordRequests(prev, u, f.now().UTC())
 	default:
 		f.mu.Unlock()
 		return
@@ -230,9 +240,8 @@ func (f *UnitFeed) disconnected() {
 	f.changes.Publish(UnitsChangeType)
 }
 
-// record adds the change of u's status from before, keeping the history
-// sorted by when it was reported and at most MaxUnitStatusChanges long.
-// f.mu must be held.
+// record adds the change of u's status from before (see insert). f.mu must
+// be held.
 func (f *UnitFeed) record(u domain.Unit, before *domain.UnitStatus, received time.Time) {
 	c := domain.UnitStatusChange{
 		UnitID: u.ID, Name: u.Name, CallSign: u.CallSign,
@@ -241,6 +250,31 @@ func (f *UnitFeed) record(u domain.Unit, before *domain.UnitStatus, received tim
 	if u.Status != nil {
 		c.At = u.Status.At.UTC()
 	}
+	f.insert(c)
+}
+
+// recordRequests adds a change for every pending request of u that prev (the
+// unit as held before; zero if new) did not have with the same time: from
+// u's status, which it keeps, to the request's code. f.mu must be held.
+func (f *UnitFeed) recordRequests(prev, u domain.Unit, received time.Time) {
+	for _, r := range u.Requests {
+		if !r.Pending() || slices.ContainsFunc(prev.Requests, func(p domain.UnitStatusRequest) bool {
+			return p.Code == r.Code && p.At.Equal(r.At)
+		}) {
+			continue
+		}
+		code := r.Code
+		f.insert(domain.UnitStatusChange{
+			UnitID: u.ID, Name: u.Name, CallSign: u.CallSign,
+			From: statusCode(u.Status), To: &code, At: r.At.UTC(), ReceivedAt: received, Request: true,
+		})
+	}
+}
+
+// insert adds c, keeping the history sorted by when it was reported and at
+// most MaxUnitStatusChanges long, and announces it once seeded. f.mu must be
+// held.
+func (f *UnitFeed) insert(c domain.UnitStatusChange) {
 	// Changes almost always arrive in order, so this is usually an append.
 	i, _ := slices.BinarySearchFunc(f.history, c.At, func(h domain.UnitStatusChange, at time.Time) int {
 		if h.At.After(at) {
@@ -315,6 +349,19 @@ func (f *UnitFeed) StatusChanges(limit int) []domain.UnitStatusChange {
 		out[i] = f.history[len(f.history)-1-i]
 	}
 	return out
+}
+
+// Acknowledge acknowledges the unit's pending request of code at the units
+// server; its update event then brings the change here. domain.ErrNotFound
+// if the unit has no such request, ErrUnitsUnavailable while disconnected.
+func (f *UnitFeed) Acknowledge(ctx context.Context, id string, code int) error {
+	if !domain.IsUnitRequestCode(code) {
+		return fmt.Errorf("%w: FMS status %d is no request", domain.ErrNotFound, code)
+	}
+	if !f.Connected() {
+		return ErrUnitsUnavailable
+	}
+	return f.src.Acknowledge(ctx, id, code)
 }
 
 // Connected reports whether the event stream is up.

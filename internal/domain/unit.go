@@ -19,10 +19,34 @@ type Unit struct {
 	// Function is the function code of the tactical name, e.g. "83" in
 	// "12/83-1"; empty when the unit has none.
 	Function string
-	// Status is nil when the unit's status is unknown.
-	Status    *UnitStatus
+	// Status is nil when the unit's status is unknown. The request codes
+	// (0, 5, 9) never are its status: they are Requests.
+	Status *UnitStatus
+	// Requests are the unit's latest report of each request code, by code.
+	Requests  []UnitStatusRequest
 	UpdatedAt time.Time
 }
+
+// UnitStatusRequest is a unit's latest report of an FMS status that asks for
+// attention (0 urgent request to talk, 5 request to talk, 9 foreign
+// registration) and leaves its status as it was. It waits until someone
+// acknowledges it; a new report of the code replaces it, pending again.
+type UnitStatusRequest struct {
+	Code int
+	At   time.Time
+	// AcknowledgedAt is nil while the request is pending.
+	AcknowledgedAt *time.Time
+	// AcknowledgedBy is the units server's username of whoever acknowledged
+	// it; for acknowledgements made here, the API's own account there.
+	AcknowledgedBy string
+}
+
+// Pending reports whether r waits to be acknowledged.
+func (r UnitStatusRequest) Pending() bool { return r.AcknowledgedAt == nil }
+
+// IsUnitRequestCode reports whether code is an FMS status the units server
+// records as a request instead of as the unit's status.
+func IsUnitRequestCode(code int) bool { return code == 0 || code == 5 || code == 9 }
 
 // UnitStatus is an FMS status as reported at At.
 type UnitStatus struct {
@@ -52,6 +76,8 @@ type UnitEvent struct {
 // UnitStatusChange records that a unit's FMS status changed from From to To
 // (nil = unknown). At is when the unit reported it, ReceivedAt when the API
 // learned of it; they differ for changes made while it was disconnected.
+// Request marks a report of a request code (To): the unit's status stays
+// From.
 type UnitStatusChange struct {
 	UnitID     string
 	Name       string
@@ -60,4 +86,5 @@ type UnitStatusChange struct {
 	To         *int
 	At         time.Time
 	ReceivedAt time.Time
+	Request    bool
 }

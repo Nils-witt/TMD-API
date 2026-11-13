@@ -1,7 +1,12 @@
 package http_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -13,14 +18,39 @@ type fakeUnits struct{}
 
 func (fakeUnits) Units() []domain.Unit {
 	at := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
-	return []domain.Unit{{ID: "u1", Name: "RTW 1", CallSign: "RK 1", Function: "83", Status: &domain.UnitStatus{Code: 3, At: at}, UpdatedAt: at}}
+	acked := at.Add(time.Minute)
+	return []domain.Unit{{
+		ID: "u1", Name: "RTW 1", CallSign: "RK 1", Function: "83", Status: &domain.UnitStatus{Code: 3, At: at},
+		Requests:  []domain.UnitStatusRequest{{Code: 0, At: at}, {Code: 5, At: at, AcknowledgedAt: &acked, AcknowledgedBy: "universam"}},
+		UpdatedAt: at,
+	}}
+}
+
+// Acknowledge knows u1's 0 and 5 only.
+func (fakeUnits) Acknowledge(_ context.Context, id string, code int) error {
+	switch {
+	case id == "u1" && (code == 0 || code == 5):
+		return nil
+	case id == "down":
+		return errors.New("units server down")
+	default:
+		return fmt.Errorf("%w: no such request", domain.ErrNotFound)
+	}
+}
+
+func postAs(env testEnv, target string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, target, nil)
+	req.Header.Set(proxyHeader, "CN=svc-backup,O=Example")
+	rec := httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	return rec
 }
 
 func (fakeUnits) StatusChanges(limit int) []domain.UnitStatusChange {
 	at := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
 	from, to := 2, 3
 	out := []domain.UnitStatusChange{
-		{UnitID: "u1", Name: "RTW 1", CallSign: "RK 1", From: &from, To: &to, At: at, ReceivedAt: at},
+		{UnitID: "u1", Name: "RTW 1", CallSign: "RK 1", From: &from, To: &to, At: at, ReceivedAt: at, Request: true},
 		{UnitID: "u1", Name: "RTW 1", CallSign: "RK 1", To: &from, At: at.Add(-time.Hour), ReceivedAt: at},
 	}
 	return out[:min(limit, len(out))]
@@ -56,7 +86,7 @@ func TestUnits(t *testing.T) {
 	t.Parallel()
 	env := newEnvWithAdminGroup(t, adminGroup, func(d *httpdelivery.Deps) { d.Units = fakeUnits{} })
 	rec := getAs(env, "/api/v1/units")
-	if want := `{"enabled":true,"connected":true,"units":[{"id":"u1","name":"RTW 1","call_sign":"RK 1","function":"83","status":{"code":3,"at":"2026-11-13T12:00:00.000Z"},"updated_at":"2026-11-13T12:00:00.000Z"}]}`; rec.Code != 200 || rec.Body.String() != want {
+	if want := `{"enabled":true,"connected":true,"units":[{"id":"u1","name":"RTW 1","call_sign":"RK 1","function":"83","status":{"code":3,"at":"2026-11-13T12:00:00.000Z"},"requests":[{"code":0,"at":"2026-11-13T12:00:00.000Z","acknowledged_at":null,"acknowledged_by":null},{"code":5,"at":"2026-11-13T12:00:00.000Z","acknowledged_at":"2026-11-13T12:01:00.000Z","acknowledged_by":"universam"}],"updated_at":"2026-11-13T12:00:00.000Z"}]}`; rec.Code != 200 || rec.Body.String() != want {
 		t.Errorf("units = %d %s", rec.Code, rec.Body)
 	}
 
@@ -65,12 +95,30 @@ func TestUnits(t *testing.T) {
 		Changes []map[string]any `json:"changes"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil || rec.Code != 200 || len(v.Changes) != 1 ||
-		v.Changes[0]["from"] != 2.0 || v.Changes[0]["to"] != 3.0 || v.Changes[0]["call_sign"] != "RK 1" {
+		v.Changes[0]["from"] != 2.0 || v.Changes[0]["to"] != 3.0 || v.Changes[0]["call_sign"] != "RK 1" || v.Changes[0]["request"] != true {
 		t.Errorf("changes = %d %s", rec.Code, rec.Body)
 	}
 	for _, limit := range []string{"0", "501", "x"} {
 		if rec := getAs(env, "/api/v1/units/status-changes?limit="+limit); rec.Code != 400 {
 			t.Errorf("limit %s: %d", limit, rec.Code)
+		}
+	}
+}
+
+func TestUnits_Acknowledge(t *testing.T) {
+	t.Parallel()
+	if rec := postAs(newEnv(t), "/api/v1/units/u1/requests/5/acknowledge"); rec.Code != 503 {
+		t.Errorf("disabled: %d %s", rec.Code, rec.Body)
+	}
+	env := newEnvWithAdminGroup(t, adminGroup, func(d *httpdelivery.Deps) { d.Units = fakeUnits{} })
+	for path, want := range map[string]int{
+		"/api/v1/units/u1/requests/5/acknowledge":   204,
+		"/api/v1/units/u1/requests/9/acknowledge":   404,
+		"/api/v1/units/u1/requests/x/acknowledge":   404,
+		"/api/v1/units/down/requests/5/acknowledge": 502,
+	} {
+		if rec := postAs(env, path); rec.Code != want {
+			t.Errorf("%s: %d %s, want %d", path, rec.Code, rec.Body, want)
 		}
 	}
 }

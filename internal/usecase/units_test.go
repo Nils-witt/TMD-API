@@ -3,6 +3,7 @@ package usecase_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"sync"
@@ -29,6 +30,7 @@ func code(c int) *int { return &c }
 // events sent on its channel until it is closed.
 type fakeUnitSource struct {
 	mu      sync.Mutex
+	acked   []string
 	lists   [][]domain.Unit
 	streams []chan domain.UnitEvent
 	conns   int
@@ -67,6 +69,13 @@ func (f *fakeUnitSource) List(context.Context) ([]domain.Unit, error) {
 	f.mu.Unlock()
 	f.opened <- i
 	return f.lists[i], nil
+}
+
+func (f *fakeUnitSource) Acknowledge(_ context.Context, id string, code int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.acked = append(f.acked, fmt.Sprintf("%s/%d", id, code))
+	return nil
 }
 
 func newFakeUnitSource(lists ...[]domain.Unit) *fakeUnitSource {
@@ -192,5 +201,64 @@ func TestUnitFeed_HistoryCap(t *testing.T) {
 	})
 	if got := len(feed.StatusChanges(usecase.MaxUnitStatusChanges + 100)); got != usecase.MaxUnitStatusChanges {
 		t.Errorf("kept %d changes, want %d", got, usecase.MaxUnitStatusChanges)
+	}
+}
+
+func TestUnitFeed_Requests(t *testing.T) {
+	t.Parallel()
+	pending := func(u domain.Unit, c int, at time.Time) domain.Unit {
+		u.Requests = append(u.Requests, domain.UnitStatusRequest{Code: c, At: at})
+		return u
+	}
+	acked := t0.Add(time.Hour)
+	seeded := unit("a", code(3), t0)
+	seeded = pending(seeded, 5, t0)
+	seeded.Requests = append(seeded.Requests, domain.UnitStatusRequest{Code: 9, At: t0, AcknowledgedAt: &acked})
+	src := newFakeUnitSource([]domain.Unit{seeded})
+	feed := usecase.NewUnitFeed(src, usecase.NewChangeFeed(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	statusSub := feed.SubscribeStatusChanges()
+	defer statusSub.Close()
+
+	// Not connected yet.
+	if err := feed.Acknowledge(t.Context(), "a", 5); !errors.Is(err, usecase.ErrUnitsUnavailable) {
+		t.Errorf("acknowledge before connecting: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go feed.Run(ctx)
+	<-src.opened
+	waitFor(t, "connected", feed.Connected)
+
+	// The seed records the pending 5 (from 3), not the acknowledged 9.
+	got := feed.StatusChanges(10)
+	if len(got) != 2 || !got[0].Request || *got[0].From != 3 || *got[0].To != 5 || got[1].Request {
+		t.Fatalf("seed = %+v, want 3 -> 5 (request) and nil -> 3", got)
+	}
+
+	// The 5 again with the same time is no new report; a new 0 is.
+	u := pending(seeded, 0, t0.Add(time.Minute))
+	u.UpdatedAt = t0.Add(time.Minute)
+	src.streams[0] <- domain.UnitEvent{Type: domain.UnitUpdated, ID: "a", Unit: &u}
+	c := <-statusSub.C()
+	if !c.Request || *c.From != 3 || *c.To != 0 || !c.At.Equal(t0.Add(time.Minute)) {
+		t.Errorf("announced %+v, want 3 -> 0 (request)", c)
+	}
+	if u := feed.Units()[0]; u.Status.Code != 3 || len(u.Requests) != 3 {
+		t.Errorf("unit = %+v, want status 3 and 3 requests", u)
+	}
+	if n := len(feed.StatusChanges(10)); n != 3 {
+		t.Errorf("%d changes, want 3", n)
+	}
+
+	if err := feed.Acknowledge(t.Context(), "a", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := feed.Acknowledge(t.Context(), "a", 3); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("acknowledge 3: %v, want ErrNotFound", err)
+	}
+	src.mu.Lock()
+	defer src.mu.Unlock()
+	if len(src.acked) != 1 || src.acked[0] != "a/0" {
+		t.Errorf("acknowledged %v, want [a/0]", src.acked)
 	}
 }

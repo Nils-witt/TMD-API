@@ -1,6 +1,9 @@
 package handler
 
 import (
+	"context"
+	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -17,6 +20,7 @@ type Units interface {
 	Units() []domain.Unit
 	StatusChanges(limit int) []domain.UnitStatusChange
 	Connected() bool
+	Acknowledge(ctx context.Context, id string, code int) error
 }
 
 const defaultUnitStatusChanges = 50
@@ -29,12 +33,24 @@ type UnitStatusResponse struct {
 
 // UnitResponse is a unit of GET /api/v1/units.
 type UnitResponse struct {
-	ID        string              `json:"id"`
-	Name      string              `json:"name"`
-	CallSign  string              `json:"call_sign"`
-	Function  string              `json:"function"`
-	Status    *UnitStatusResponse `json:"status"`
-	UpdatedAt string              `json:"updated_at"`
+	ID       string              `json:"id"`
+	Name     string              `json:"name"`
+	CallSign string              `json:"call_sign"`
+	Function string              `json:"function"`
+	Status   *UnitStatusResponse `json:"status"`
+	// Requests are the unit's latest FMS 0, 5 and 9 reports, by code. They
+	// leave Status as it was and wait to be acknowledged.
+	Requests  []UnitStatusRequestResponse `json:"requests"`
+	UpdatedAt string                      `json:"updated_at"`
+}
+
+// UnitStatusRequestResponse is a unit's latest report of a request code;
+// acknowledged_at and acknowledged_by are null while it is pending.
+type UnitStatusRequestResponse struct {
+	Code           int     `json:"code"`
+	At             string  `json:"at"`
+	AcknowledgedAt *string `json:"acknowledged_at"`
+	AcknowledgedBy *string `json:"acknowledged_by"`
 }
 
 // UnitsResponse is GET /api/v1/units: whether a units server is configured,
@@ -47,7 +63,8 @@ type UnitsResponse struct {
 
 // UnitStatusChangeResponse is a change of GET /api/v1/units/status-changes.
 // From and to are null for an unknown status; from is also null for the
-// statuses units had when the API started.
+// statuses units had when the API started. Request marks a report of a
+// request code (to), after which the unit's status is still from.
 type UnitStatusChangeResponse struct {
 	UnitID     string `json:"unit_id"`
 	Name       string `json:"name"`
@@ -56,6 +73,7 @@ type UnitStatusChangeResponse struct {
 	To         *int   `json:"to"`
 	At         string `json:"at"`
 	ReceivedAt string `json:"received_at"`
+	Request    bool   `json:"request"`
 }
 
 // UnitStatusChangesResponse is GET /api/v1/units/status-changes, newest
@@ -90,6 +108,15 @@ func (h *UnitsHandler) List(c *gin.Context) {
 		if u.Status != nil {
 			r.Status = &UnitStatusResponse{Code: u.Status.Code, At: formatTime(u.Status.At)}
 		}
+		r.Requests = make([]UnitStatusRequestResponse, len(u.Requests))
+		for j, req := range u.Requests {
+			rr := UnitStatusRequestResponse{Code: req.Code, At: formatTime(req.At)}
+			if req.AcknowledgedAt != nil {
+				at, by := formatTime(*req.AcknowledgedAt), req.AcknowledgedBy
+				rr.AcknowledgedAt, rr.AcknowledgedBy = &at, &by
+			}
+			r.Requests[j] = rr
+		}
 		out.Units[i] = r
 	}
 	c.JSON(http.StatusOK, out)
@@ -119,8 +146,35 @@ func (h *UnitsHandler) StatusChanges(c *gin.Context) {
 	for i, ch := range changes {
 		out.Changes[i] = UnitStatusChangeResponse{
 			UnitID: ch.UnitID, Name: ch.Name, CallSign: ch.CallSign, From: ch.From, To: ch.To,
-			At: formatTime(ch.At), ReceivedAt: formatTime(ch.ReceivedAt),
+			At: formatTime(ch.At), ReceivedAt: formatTime(ch.ReceivedAt), Request: ch.Request,
 		}
 	}
 	c.JSON(http.StatusOK, out)
+}
+
+// Acknowledge acknowledges the unit's pending request of the code in the
+// path (0, 5 or 9) at the units server. The change arrives through its
+// event stream, so the answer is 204.
+func (h *UnitsHandler) Acknowledge(c *gin.Context) {
+	if h.units == nil {
+		problem.Write(c, http.StatusServiceUnavailable, "no units server is configured")
+		return
+	}
+	code, err := strconv.Atoi(c.Param("code"))
+	if err != nil {
+		problem.Write(c, http.StatusNotFound, "no such status request")
+		return
+	}
+	err = h.units.Acknowledge(c.Request.Context(), c.Param("id"), code)
+	switch {
+	case err == nil:
+		c.Status(http.StatusNoContent)
+	case errors.Is(err, domain.ErrNotFound):
+		problem.Write(c, http.StatusNotFound, "the unit has no such status request")
+	case errors.Is(err, usecase.ErrUnitsUnavailable):
+		problem.Write(c, http.StatusServiceUnavailable, err.Error())
+	default:
+		slog.WarnContext(c.Request.Context(), "acknowledging a unit status request failed", "unit", c.Param("id"), "error", err)
+		problem.Write(c, http.StatusBadGateway, "the units server could not acknowledge it")
+	}
 }
