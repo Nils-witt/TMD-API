@@ -32,6 +32,7 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/rediscluster"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/tileserver"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/unitserver"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -172,6 +173,20 @@ func run() error {
 		log.Info("map overlays enabled", "tileserver_url", cfg.Tiles.URL)
 	}
 
+	// A nil interface, like address above. Every instance follows the units
+	// server itself: the units and their status changes are kept in memory.
+	var units handler.Units
+	if cfg.Units.URL != "" {
+		src, err := unitserver.New(cfg.Units.URL, cfg.Units.Token)
+		if err != nil {
+			return err
+		}
+		feed := usecase.NewUnitFeed(src, changes, log)
+		background.Go(func() { feed.Run(bgCtx) })
+		units = feed
+		log.Info("units enabled", "units_url", cfg.Units.URL)
+	}
+
 	backupInstances := postgres.NewBackupInstanceRepository(pool)
 	backup := usecase.NewBackupStatusService(backupInstances, func(url, token string) (usecase.BackupStatusSource, error) {
 		return backupstatus.New(url, token)
@@ -276,6 +291,7 @@ func run() error {
 		Workflows:         usecase.NewWorkflowService(workflows),
 		Overlays:          overlays,
 		BackupStatus:      backup,
+		Units:             units,
 		BackupInstances:   usecase.NewBackupInstanceService(backupInstances),
 		MaxUploadBytes:    cfg.Blobs.MaxUploadBytes,
 		AdminGroup:        cfg.Authz.AdminGroup,

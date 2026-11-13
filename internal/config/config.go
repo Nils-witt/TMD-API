@@ -29,6 +29,7 @@ type Config struct {
 	Blobs     Blobs
 	Address   Address
 	Tiles     Tiles
+	Units     Units
 	Reports   Reports
 	Cluster   Cluster
 	// TrustedProxies are the addresses or CIDRs of the reverse proxies (load
@@ -88,6 +89,17 @@ type Tiles struct {
 	// Token is the tile server's API token for URL. It is never sent to the
 	// browser.
 	Token string `env:"TILESERVER_TOKEN"`
+}
+
+// Units configures the go-unit-mangement server whose units' FMS statuses
+// the API follows over its event stream and serves at /api/v1/units. Both
+// empty disables it.
+type Units struct {
+	// URL is https://host[:port]; plain http only for loopback hosts.
+	URL string `env:"UNITS_URL"`
+	// Token is an API token of the units server (issued on its Users page).
+	// It is never sent to the browser.
+	Token string `env:"UNITS_TOKEN"`
 }
 
 // Blobs configures the storage of log file contents.
@@ -187,6 +199,11 @@ func Load(envFile string) (Config, error) {
 	cfg.Tiles.Token = strings.TrimSpace(cfg.Tiles.Token)
 	if (cfg.Tiles.URL == "") != (cfg.Tiles.Token == "") {
 		return Config{}, errors.New("TILESERVER_URL and TILESERVER_TOKEN must be set together")
+	}
+	cfg.Units.URL = strings.TrimSpace(cfg.Units.URL)
+	cfg.Units.Token = strings.TrimSpace(cfg.Units.Token)
+	if (cfg.Units.URL == "") != (cfg.Units.Token == "") {
+		return Config{}, errors.New("UNITS_URL and UNITS_TOKEN must be set together")
 	}
 	cfg.Reports.GotenbergURL = strings.TrimSpace(cfg.Reports.GotenbergURL)
 	if cfg.Reports.Location, err = time.LoadLocation(strings.TrimSpace(cfg.Reports.TimeZone)); err != nil {

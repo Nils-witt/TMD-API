@@ -59,6 +59,9 @@ type Deps struct {
 	// BackupStatus reads the jobs of the go-backup-tool instances. Nil
 	// answers an empty, disabled status.
 	BackupStatus handler.BackupStatus
+	// Units follows the units of a go-unit-mangement server. Nil answers
+	// empty, disabled lists.
+	Units handler.Units
 	// BackupInstances manages the go-backup-tool instances. Nil leaves out
 	// their routes.
 	BackupInstances *usecase.BackupInstanceService
@@ -288,6 +291,9 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/overlays/:id/tiles/:z/:x/:y", overlaysH.Tile)
 
 	v1.GET("/backup-status", handler.NewBackupStatusHandler(d.BackupStatus).Get)
+	unitsH := handler.NewUnitsHandler(d.Units)
+	v1.GET("/units", unitsH.List)
+	v1.GET("/units/status-changes", unitsH.StatusChanges)
 	if d.BackupInstances != nil {
 		backupH := handler.NewBackupInstancesHandler(d.BackupInstances)
 		admin.GET("/backup-instances", backupH.List)

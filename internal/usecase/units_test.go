@@ -1,0 +1,196 @@
+package usecase_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/usecase"
+)
+
+var t0 = time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
+
+func unit(id string, code *int, at time.Time) domain.Unit {
+	u := domain.Unit{ID: id, Name: "unit " + id, CallSign: "RK " + id, UpdatedAt: at}
+	if code != nil {
+		u.Status = &domain.UnitStatus{Code: *code, At: at}
+	}
+	return u
+}
+
+func code(c int) *int { return &c }
+
+// fakeUnitSource serves lists[i] on the i-th connection, followed by the
+// events sent on its channel until it is closed.
+type fakeUnitSource struct {
+	mu      sync.Mutex
+	lists   [][]domain.Unit
+	streams []chan domain.UnitEvent
+	conns   int
+	opened  chan int
+}
+
+type fakeUnitStream struct{ events chan domain.UnitEvent }
+
+func (s fakeUnitStream) Next(ctx context.Context) (domain.UnitEvent, error) {
+	select {
+	case ev, ok := <-s.events:
+		if !ok {
+			return domain.UnitEvent{}, io.EOF
+		}
+		return ev, nil
+	case <-ctx.Done():
+		return domain.UnitEvent{}, ctx.Err()
+	}
+}
+
+func (fakeUnitStream) Close() error { return nil }
+
+func (f *fakeUnitSource) Subscribe(context.Context) (usecase.UnitStream, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.conns >= len(f.streams) {
+		return nil, errors.New("refused")
+	}
+	return fakeUnitStream{events: f.streams[f.conns]}, nil
+}
+
+func (f *fakeUnitSource) List(context.Context) ([]domain.Unit, error) {
+	f.mu.Lock()
+	i := f.conns
+	f.conns++
+	f.mu.Unlock()
+	f.opened <- i
+	return f.lists[i], nil
+}
+
+func newFakeUnitSource(lists ...[]domain.Unit) *fakeUnitSource {
+	f := &fakeUnitSource{lists: lists, opened: make(chan int, len(lists))}
+	for range lists {
+		f.streams = append(f.streams, make(chan domain.UnitEvent))
+	}
+	return f
+}
+
+// waitFor polls cond, as the feed applies events in its own goroutine.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func codes(changes []domain.UnitStatusChange) [][2]any {
+	out := make([][2]any, len(changes))
+	deref := func(p *int) any {
+		if p == nil {
+			return nil
+		}
+		return *p
+	}
+	for i, c := range changes {
+		out[i] = [2]any{deref(c.From), deref(c.To)}
+	}
+	return out
+}
+
+func TestUnitFeed(t *testing.T) {
+	t.Parallel()
+	src := newFakeUnitSource(
+		[]domain.Unit{unit("a", code(2), t0), unit("b", nil, t0)},
+		// While disconnected: a went to 3, c was created with 6.
+		[]domain.Unit{unit("a", code(3), t0.Add(3*time.Minute)), unit("b", code(4), t0.Add(time.Minute)), unit("c", code(6), t0.Add(4*time.Minute))},
+	)
+	changes := usecase.NewChangeFeed()
+	sub := changes.Subscribe()
+	defer sub.Close()
+	feed := usecase.NewUnitFeed(src, changes, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go feed.Run(ctx)
+
+	<-src.opened
+	waitFor(t, "connected", feed.Connected)
+	// The first list seeds the history with the statuses units have.
+	if got := codes(feed.StatusChanges(10)); len(got) != 1 || got[0] != [2]any{nil, 2} {
+		t.Fatalf("seed = %v, want [nil 2]", got)
+	}
+	if types, _ := sub.Take(); len(types) != 1 || types[0] != usecase.UnitsChangeType {
+		t.Errorf("announced %v, want units", types)
+	}
+
+	events := src.streams[0]
+	events <- domain.UnitEvent{Type: domain.UnitUpdated, ID: "b", Unit: new(unit("b", code(1), t0.Add(time.Minute)))}
+	// Same status, another field: no change.
+	renamed := unit("b", code(1), t0.Add(2*time.Minute))
+	renamed.Name = "renamed"
+	events <- domain.UnitEvent{Type: domain.UnitUpdated, ID: "b", Unit: &renamed}
+	// Older than what is held (sent before the list was read): skipped.
+	events <- domain.UnitEvent{Type: domain.UnitUpdated, ID: "a", Unit: new(unit("a", code(9), t0.Add(-time.Minute)))}
+	events <- domain.UnitEvent{Type: domain.UnitDeleted, ID: "a"}
+	waitFor(t, "delete", func() bool { return len(feed.Units()) == 1 })
+	if got := codes(feed.StatusChanges(10)); len(got) != 2 || got[0] != [2]any{nil, 1} {
+		t.Fatalf("after events = %v, want [[nil 1] [nil 2]]", got)
+	}
+	if u := feed.Units()[0]; u.Name != "renamed" {
+		t.Errorf("unit = %+v, want renamed", u)
+	}
+
+	// The stream drops: the reconnect diffs the new list against the held one.
+	close(events)
+	<-src.opened
+	waitFor(t, "reconnect", func() bool { return len(feed.Units()) == 3 })
+	got := codes(feed.StatusChanges(10))
+	// Newest reported first: c (t0+4m) created with 6, a (t0+3m) back at 3,
+	// b went from 1 to 4.
+	want := [][2]any{{nil, 6}, {nil, 3}, {1, 4}, {nil, 1}, {nil, 2}}
+	if len(got) != len(want) {
+		t.Fatalf("after reconnect = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("after reconnect = %v, want %v", got, want)
+		}
+	}
+	if n := len(feed.StatusChanges(2)); n != 2 {
+		t.Errorf("limit 2 returned %d", n)
+	}
+	if units := feed.Units(); units[0].ID != "a" || units[2].ID != "c" {
+		t.Errorf("units not ordered by call sign: %+v", units)
+	}
+
+	// No more connections: disconnected until one succeeds.
+	close(src.streams[1])
+	waitFor(t, "disconnected", func() bool { return !feed.Connected() })
+}
+
+func TestUnitFeed_HistoryCap(t *testing.T) {
+	t.Parallel()
+	src := newFakeUnitSource([]domain.Unit{unit("a", code(1), t0)})
+	feed := usecase.NewUnitFeed(src, usecase.NewChangeFeed(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go feed.Run(ctx)
+	<-src.opened
+	n := usecase.MaxUnitStatusChanges + 10
+	for i := 1; i <= n; i++ {
+		src.streams[0] <- domain.UnitEvent{Type: domain.UnitUpdated, ID: "a", Unit: new(unit("a", code(i%2+1), t0.Add(time.Duration(i)*time.Second)))}
+	}
+	last := t0.Add(time.Duration(n) * time.Second)
+	waitFor(t, "last event", func() bool {
+		c := feed.StatusChanges(1)
+		return len(c) == 1 && c[0].At.Equal(last)
+	})
+	if got := len(feed.StatusChanges(usecase.MaxUnitStatusChanges + 100)); got != usecase.MaxUnitStatusChanges {
+		t.Errorf("kept %d changes, want %d", got, usecase.MaxUnitStatusChanges)
+	}
+}

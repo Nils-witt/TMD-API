@@ -1,0 +1,130 @@
+package unitserver_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/coder/websocket"
+
+	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/unitserver"
+)
+
+const token = "secret-token"
+
+const unitJSON = `{"id":"u1","name":"RTW 1","status":{"code":3,"timestamp":"2026-11-13T12:00:00Z"},
+	"tacticalName":{"organisation":"Rotkreuz","regionalAssociation":"Musterstadt","localAssociation":"12","function":"83","number":"1"},
+	"updatedAt":"2026-11-13T12:00:01Z","position":null}`
+
+func newServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	authed := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer "+token {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			h(w, r)
+		}
+	}
+	mux.HandleFunc("GET /api/units", authed(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`[` + unitJSON + `,{"id":"u2","name":"Old","updatedAt":"2026-11-13T11:00:00Z"}]`))
+	}))
+	mux.HandleFunc("GET /api/units/events", authed(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.CloseNow() }()
+		ctx := r.Context()
+		for _, msg := range []string{
+			`not json`,
+			`{"type":"renamed","id":"u1"}`,
+			`{"type":"updated","id":"u1","unit":` + unitJSON + `}`,
+			`{"type":"deleted","id":"u2"}`,
+		} {
+			if err := conn.Write(ctx, websocket.MessageText, []byte(msg)); err != nil {
+				return
+			}
+		}
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+	}))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func TestClient(t *testing.T) {
+	t.Parallel()
+	srv := newServer(t)
+	c, err := unitserver.New(srv.URL+"/", token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	units, err := c.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(units) != 2 {
+		t.Fatalf("units = %+v", units)
+	}
+	u := units[0]
+	if u.CallSign != "Rotkreuz Musterstadt 12/83-1" || u.Status == nil || u.Status.Code != 3 {
+		t.Errorf("unit = %+v", u)
+	}
+	if units[1].Status != nil || units[1].CallSign != "" {
+		t.Errorf("unit without status = %+v", units[1])
+	}
+
+	stream, err := c.Subscribe(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stream.Close() }()
+	ev, err := stream.Next(t.Context())
+	if err != nil || ev.Type != domain.UnitUpdated || ev.Unit == nil || ev.Unit.Status.Code != 3 {
+		t.Fatalf("first event = %+v, %v; want the update, skipping what is not understood", ev, err)
+	}
+	ev, err = stream.Next(t.Context())
+	if err != nil || ev.Type != domain.UnitDeleted || ev.ID != "u2" {
+		t.Fatalf("second event = %+v, %v", ev, err)
+	}
+	if _, err := stream.Next(t.Context()); err == nil {
+		t.Error("closed stream: no error")
+	}
+}
+
+func TestClient_Unauthorized(t *testing.T) {
+	t.Parallel()
+	srv := newServer(t)
+	c, err := unitserver.New(srv.URL, "wrong")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var se *unitserver.StatusError
+	if _, err := c.List(t.Context()); !errors.As(err, &se) || se.Status != 401 {
+		t.Errorf("list: %v, want 401", err)
+	}
+	if _, err := c.Subscribe(context.Background()); !errors.As(err, &se) || se.Status != 401 {
+		t.Errorf("subscribe: %v, want 401", err)
+	}
+}
+
+func TestNew(t *testing.T) {
+	t.Parallel()
+	for _, url := range []string{"http://units.example.org", "ftp://localhost", "https://"} {
+		if _, err := unitserver.New(url, token); err == nil {
+			t.Errorf("%s accepted", url)
+		}
+	}
+	if _, err := unitserver.New("https://units.example.org", ""); err == nil {
+		t.Error("empty token accepted")
+	}
+	if _, err := unitserver.New("http://127.0.0.1:8081", token); err != nil {
+		t.Errorf("loopback http: %v", err)
+	}
+}

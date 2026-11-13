@@ -58,6 +58,11 @@ tags:
     description: |
       The go-backup-tool instances, configured by the admin group, and the
       job and target states of each one's shown jobs.
+  - name: units
+    description: |
+      The units of the go-unit-mangement server (UNITS_URL) with their FMS
+      status, and its latest status changes, followed live over its event
+      stream.
   - name: layouts
     description: |
       The SPA's dashboard layouts and each caller's default layout. Global
@@ -168,7 +173,7 @@ paths:
 
         Server messages (JSON text frames):
         - `{"type":"ready"}` once authenticated.
-        - `{"type":"changed","types":["missions","tasks"]}`: entities of these types changed. Changes are coalesced while the client reads slowly.
+        - `{"type":"changed","types":["missions","tasks"]}`: entities of these types changed. Changes are coalesced while the client reads slowly. `units` is not a table: the units of /api/v1/units, their status changes, or the connection to the units server changed.
         - `{"type":"resync"}`: changes may have been missed (the API lost its database connection); reload everything.
 
         Close codes: 4401 when no valid token arrived in time, the token was rejected or it expired without renewal (connect again with a fresh token); 1013 when the identity backend is unavailable; 1001 when the server shuts down.
@@ -2368,6 +2373,49 @@ paths:
               schema: { $ref: "#/components/schemas/BackupStatus" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/InternalError" }
+  /api/v1/units:
+    get:
+      tags: [units]
+      operationId: listUnits
+      summary: Units and their FMS status
+      description: |
+        The units of the go-unit-mangement server (`UNITS_URL`), ordered by
+        call sign, with their FMS status. Each API instance follows the units
+        server's event stream itself and keeps them in memory; `connected`
+        is false while that stream is down, and the units may then be out of
+        date. Without a units server `enabled` is false and the list empty.
+        Changes are announced as `units` on /api/v1/events.
+      responses:
+        "200":
+          description: The units.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UnitList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v1/units/status-changes:
+    get:
+      tags: [units]
+      operationId: listUnitStatusChanges
+      summary: Latest FMS status changes
+      description: |
+        The latest status changes of the units, newest reported first. They
+        are kept in memory by each API instance (at most 500), so they start
+        over when it restarts: the first list read from the units server
+        records each unit's current status, with `from` null. Changes made
+        while disconnected are recorded on reconnecting, at the time the unit
+        reported them.
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 50 }
+      responses:
+        "200":
+          description: The changes.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UnitStatusChangeList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /api/v1/backup-instances:
     get:
       tags: [backup]
@@ -3734,6 +3782,56 @@ components:
         instances:
           type: array
           items: { $ref: "#/components/schemas/BackupInstanceStatus" }
+    FMSStatus:
+      type: integer
+      minimum: 0
+      maximum: 9
+      description: "FMS status: 1 available on radio, 2 available at station, 3 assignment accepted, 4 on scene, 5 request to talk, 6 not available, 7 patient loaded, 8 at destination, 9 foreign registration, 0 urgent request to talk."
+    Unit:
+      type: object
+      required: [id, name, call_sign, status, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, example: RTW 1 }
+        call_sign: { type: string, description: The tactical name as spoken; empty when the unit has none., example: Rotkreuz Musterstadt 12/83-1 }
+        status:
+          type: object
+          nullable: true
+          description: Null when unknown.
+          required: [code, at]
+          properties:
+            code: { $ref: "#/components/schemas/FMSStatus" }
+            at: { allOf: [{ $ref: "#/components/schemas/Timestamp" }], description: When the unit reported it. }
+        updated_at: { $ref: "#/components/schemas/Timestamp" }
+    UnitList:
+      type: object
+      required: [enabled, connected, units]
+      properties:
+        enabled: { type: boolean, description: Whether a units server is configured. }
+        connected: { type: boolean, description: Whether this API instance is connected to its event stream. }
+        units:
+          type: array
+          items: { $ref: "#/components/schemas/Unit" }
+    UnitStatusChange:
+      type: object
+      required: [unit_id, name, call_sign, from, to, at, received_at]
+      properties:
+        unit_id: { type: string, format: uuid }
+        name: { type: string }
+        call_sign: { type: string }
+        from: { allOf: [{ $ref: "#/components/schemas/FMSStatus" }], nullable: true, description: The status before; null when unknown or not seen. }
+        to: { allOf: [{ $ref: "#/components/schemas/FMSStatus" }], nullable: true, description: The new status; null when cleared. }
+        at: { allOf: [{ $ref: "#/components/schemas/Timestamp" }], description: When the unit reported it (when it was cleared, when the API learned of it). }
+        received_at: { allOf: [{ $ref: "#/components/schemas/Timestamp" }], description: When the API learned of it. }
+    UnitStatusChangeList:
+      type: object
+      required: [enabled, connected, changes]
+      properties:
+        enabled: { type: boolean }
+        connected: { type: boolean }
+        changes:
+          type: array
+          items: { $ref: "#/components/schemas/UnitStatusChange" }
     BackupInstance:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"

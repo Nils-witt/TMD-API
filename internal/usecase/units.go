@@ -1,0 +1,261 @@
+package usecase
+
+import (
+	"context"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nils-witt/universal-go-api/internal/domain"
+)
+
+// UnitsChangeType is announced on the ChangeFeed when the units or their
+// status changes do, or the connection to the units server comes or goes.
+// It is not a table: the units live in memory only.
+const UnitsChangeType = "units"
+
+// MaxUnitStatusChanges is how many status changes a UnitFeed keeps.
+const MaxUnitStatusChanges = 500
+
+const (
+	unitsMinBackoff = time.Second
+	unitsMaxBackoff = time.Minute
+)
+
+// UnitStream is the event stream of a units server.
+type UnitStream interface {
+	// Next blocks until the next event, or fails once the stream is gone.
+	Next(ctx context.Context) (domain.UnitEvent, error)
+	Close() error
+}
+
+// UnitSource is the port of a go-unit-mangement server.
+type UnitSource interface {
+	// List returns every unit.
+	List(ctx context.Context) ([]domain.Unit, error)
+	// Subscribe opens the event stream.
+	Subscribe(ctx context.Context) (UnitStream, error)
+}
+
+// UnitFeed follows a units server: it keeps its units and the latest FMS
+// status changes in memory. Every API instance runs its own, so each one
+// serves what it saw itself; nothing is stored. It is safe for concurrent
+// use.
+type UnitFeed struct {
+	src     UnitSource
+	changes *ChangeFeed
+	log     *slog.Logger
+	now     func() time.Time
+
+	mu        sync.RWMutex
+	units     map[string]domain.Unit
+	connected bool
+	// history is sorted by At, oldest first.
+	history []domain.UnitStatusChange
+}
+
+// NewUnitFeed returns a feed of src that announces its changes on changes.
+func NewUnitFeed(src UnitSource, changes *ChangeFeed, log *slog.Logger) *UnitFeed {
+	return &UnitFeed{src: src, changes: changes, log: log, now: time.Now, units: map[string]domain.Unit{}}
+}
+
+// Run follows the units server until ctx is done, reconnecting with backoff.
+// It is meant to run in its own goroutine.
+func (f *UnitFeed) Run(ctx context.Context) {
+	backoff := unitsMinBackoff
+	for {
+		connected, err := f.follow(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if connected {
+			backoff = unitsMinBackoff
+		}
+		f.log.Warn("units server connection failed, retrying", "error", err, "retry_in", backoff)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(backoff):
+		}
+		if !connected {
+			backoff = min(2*backoff, unitsMaxBackoff)
+		}
+	}
+}
+
+// follow opens the stream, loads the units and applies events until the
+// stream fails. The stream is opened before the list is read, so nothing
+// changed in between is missed; events older than the list are skipped (see
+// apply). connected reports whether the list was loaded.
+func (f *UnitFeed) follow(ctx context.Context) (connected bool, err error) {
+	stream, err := f.src.Subscribe(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = stream.Close() }()
+	units, err := f.src.List(ctx)
+	if err != nil {
+		return false, err
+	}
+	f.load(units)
+	f.log.Info("units server connected", "units", len(units))
+	defer f.disconnected()
+	for {
+		ev, err := stream.Next(ctx)
+		if err != nil {
+			return true, err
+		}
+		f.apply(ev)
+	}
+}
+
+// load replaces the units with a fresh list. The first list seeds the
+// history with each unit's current status; later ones (after a reconnect)
+// record the statuses that changed while disconnected.
+func (f *UnitFeed) load(units []domain.Unit) {
+	f.mu.Lock()
+	received := f.now().UTC()
+	next := make(map[string]domain.Unit, len(units))
+	for _, u := range units {
+		next[u.ID] = u
+		// Before the first list, nothing is known of earlier statuses: the
+		// seed shows what each unit last reported. A unit created while
+		// disconnected has no earlier status either.
+		var before *domain.UnitStatus
+		if prev, ok := f.units[u.ID]; ok {
+			before = prev.Status
+		}
+		if !sameStatusCode(before, u.Status) {
+			f.record(u, before, received)
+		}
+	}
+	f.units, f.connected = next, true
+	f.mu.Unlock()
+	f.changes.Publish(UnitsChangeType)
+}
+
+// apply applies one event. An event about a unit older than the one held is
+// skipped: it was sent before the list was read.
+func (f *UnitFeed) apply(ev domain.UnitEvent) {
+	f.mu.Lock()
+	prev, had := f.units[ev.ID]
+	switch ev.Type {
+	case domain.UnitDeleted:
+		if !had {
+			f.mu.Unlock()
+			return
+		}
+		delete(f.units, ev.ID)
+	case domain.UnitCreated, domain.UnitUpdated:
+		u := *ev.Unit
+		if had && u.UpdatedAt.Before(prev.UpdatedAt) {
+			f.mu.Unlock()
+			return
+		}
+		f.units[u.ID] = u
+		var before *domain.UnitStatus
+		if had {
+			before = prev.Status
+		}
+		if !sameStatusCode(before, u.Status) {
+			f.record(u, before, f.now().UTC())
+		}
+	default:
+		f.mu.Unlock()
+		return
+	}
+	f.mu.Unlock()
+	f.changes.Publish(UnitsChangeType)
+}
+
+func (f *UnitFeed) disconnected() {
+	f.mu.Lock()
+	f.connected = false
+	f.mu.Unlock()
+	f.changes.Publish(UnitsChangeType)
+}
+
+// record adds the change of u's status from before, keeping the history
+// sorted by when it was reported and at most MaxUnitStatusChanges long.
+// f.mu must be held.
+func (f *UnitFeed) record(u domain.Unit, before *domain.UnitStatus, received time.Time) {
+	c := domain.UnitStatusChange{
+		UnitID: u.ID, Name: u.Name, CallSign: u.CallSign,
+		From: statusCode(before), To: statusCode(u.Status), At: received, ReceivedAt: received,
+	}
+	if u.Status != nil {
+		c.At = u.Status.At.UTC()
+	}
+	// Changes almost always arrive in order, so this is usually an append.
+	i, _ := slices.BinarySearchFunc(f.history, c.At, func(h domain.UnitStatusChange, at time.Time) int {
+		if h.At.After(at) {
+			return 1
+		}
+		return -1
+	})
+	f.history = slices.Insert(f.history, i, c)
+	if over := len(f.history) - MaxUnitStatusChanges; over > 0 {
+		f.history = slices.Delete(f.history, 0, over)
+	}
+}
+
+func statusCode(s *domain.UnitStatus) *int {
+	if s == nil {
+		return nil
+	}
+	code := s.Code
+	return &code
+}
+
+// sameStatusCode compares codes only: the units server ignores repeated
+// reports of the same status anyway.
+func sameStatusCode(a, b *domain.UnitStatus) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Code == b.Code
+}
+
+// Units returns the units, ordered by call sign (else name).
+func (f *UnitFeed) Units() []domain.Unit {
+	f.mu.RLock()
+	out := make([]domain.Unit, 0, len(f.units))
+	for _, u := range f.units {
+		out = append(out, u)
+	}
+	f.mu.RUnlock()
+	label := func(u domain.Unit) string {
+		if u.CallSign != "" {
+			return strings.ToLower(u.CallSign)
+		}
+		return strings.ToLower(u.Name)
+	}
+	slices.SortFunc(out, func(a, b domain.Unit) int {
+		if c := strings.Compare(label(a), label(b)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	return out
+}
+
+// StatusChanges returns up to limit status changes, newest first.
+func (f *UnitFeed) StatusChanges(limit int) []domain.UnitStatusChange {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	n := min(max(limit, 0), len(f.history))
+	out := make([]domain.UnitStatusChange, n)
+	for i := range n {
+		out[i] = f.history[len(f.history)-1-i]
+	}
+	return out
+}
+
+// Connected reports whether the event stream is up.
+func (f *UnitFeed) Connected() bool {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.connected
+}
