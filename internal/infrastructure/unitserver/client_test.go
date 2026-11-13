@@ -19,7 +19,7 @@ const unitJSON = `{"id":"u1","name":"RTW 1","status":{"code":3,"timestamp":"2026
 	"tacticalName":{"organisation":"Rotkreuz","regionalAssociation":"Musterstadt","localAssociation":"12","function":"83","number":"1"},
 	"requests":[{"code":5,"timestamp":"2026-11-13T12:00:02Z","acknowledgedAt":null,"acknowledgedBy":null},
 		{"code":9,"timestamp":"2026-11-13T12:00:03Z","acknowledgedAt":"2026-11-13T12:01:00Z","acknowledgedBy":"universam"}],
-	"updatedAt":"2026-11-13T12:00:01Z",
+	"updatedAt":"2026-11-13T12:00:01Z","symbol":{"grundzeichen":"fahrzeug","organisation":""},
 	"position":{"lat":50.7,"lon":7.1,"height":null,"accuracy":5,"speed":null,"course":null,"timestamp":"2026-11-13T12:00:00Z"}}`
 
 func newServer(t *testing.T) *httptest.Server {
@@ -91,10 +91,13 @@ func TestClient(t *testing.T) {
 	if u.CallSign != "Rotkreuz Musterstadt 12/83-1" || u.Function != "83" || u.Status == nil || u.Status.Code != 3 {
 		t.Errorf("unit = %+v", u)
 	}
+	if n := u.TacticalName; n == nil || n.Organisation != "Rotkreuz" || n.Number != "1" || len(u.Symbol) != 1 || u.Symbol["grundzeichen"] != "fahrzeug" {
+		t.Errorf("tactical name = %+v, symbol = %v", u.TacticalName, u.Symbol)
+	}
 	if p := u.Position; p == nil || p.Lat != 50.7 || p.Lon != 7.1 || p.Accuracy == nil || *p.Accuracy != 5 || p.Course != nil || p.At == nil {
 		t.Errorf("position = %+v", u.Position)
 	}
-	if units[1].Status != nil || units[1].CallSign != "" || units[1].Function != "" || units[1].Requests != nil || units[1].Position != nil {
+	if units[1].Status != nil || units[1].CallSign != "" || units[1].Function != "" || units[1].Requests != nil || units[1].Position != nil || units[1].TacticalName != nil || units[1].Symbol != nil {
 		t.Errorf("unit without status = %+v", units[1])
 	}
 	if r := u.Requests; len(r) != 2 || r[0].Code != 5 || !r[0].Pending() || r[1].Pending() || r[1].AcknowledgedBy != "universam" {

@@ -4111,12 +4111,34 @@ components:
       description: "FMS status: 1 available on radio, 2 available at station, 3 assignment accepted, 4 on scene, 5 request to talk, 6 not available, 7 patient loaded, 8 at destination, 9 foreign registration, 0 urgent request to talk."
     Unit:
       type: object
-      required: [id, name, call_sign, function, status, requests, position, updated_at]
+      required: [id, name, call_sign, function, tactical_name, symbol, status, requests, position, updated_at]
       properties:
         id: { type: string, format: uuid }
         name: { type: string, example: RTW 1 }
         call_sign: { type: string, description: The tactical name as spoken; empty when the unit has none., example: Rotkreuz Musterstadt 12/83-1 }
         function: { type: string, description: The function code of the tactical name; empty when the unit has none., example: "83" }
+        tactical_name:
+          type: object
+          nullable: true
+          description: The call sign's parts; null when the unit has none. Missing parts are empty.
+          required: [organisation, regional_association, local_association, function, number]
+          properties:
+            organisation: { type: string, example: Rotkreuz }
+            regional_association: { type: string, example: Musterstadt }
+            local_association: { type: string, example: "12" }
+            function: { type: string, example: "83" }
+            number: { type: string, example: "1" }
+        symbol:
+          type: object
+          nullable: true
+          description: |
+            The unit's tactical symbol (DV 102) as the units server stores it:
+            the component IDs of the `@taktische-zeichen/core` library by
+            component (`grundzeichen`, `organisation`, `fachaufgabe`,
+            `einheit`, `verwaltungsstufe`, `funktion`, `symbol`), empty ones
+            left out; null when the unit has none.
+          additionalProperties: { type: string }
+          example: { grundzeichen: fahrzeug, organisation: hilfsorganisation, fachaufgabe: rettungswesen }
         status:
           type: object
           nullable: true

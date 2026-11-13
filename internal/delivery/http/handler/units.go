@@ -33,17 +33,31 @@ type UnitStatusResponse struct {
 
 // UnitResponse is a unit of GET /api/v1/units.
 type UnitResponse struct {
-	ID       string              `json:"id"`
-	Name     string              `json:"name"`
-	CallSign string              `json:"call_sign"`
-	Function string              `json:"function"`
-	Status   *UnitStatusResponse `json:"status"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	CallSign string `json:"call_sign"`
+	Function string `json:"function"`
+	// TacticalName is null when the unit has none.
+	TacticalName *UnitTacticalNameResponse `json:"tactical_name"`
+	// Symbol is the tactical symbol's @taktische-zeichen/core component IDs
+	// by component, as the units server stores them; null when it has none.
+	Symbol map[string]string   `json:"symbol"`
+	Status *UnitStatusResponse `json:"status"`
 	// Requests are the unit's latest FMS 0, 5 and 9 reports, by code. They
 	// leave Status as it was and wait to be acknowledged.
 	Requests []UnitStatusRequestResponse `json:"requests"`
 	// Position is null when unknown.
 	Position  *UnitPositionResponse `json:"position"`
 	UpdatedAt string                `json:"updated_at"`
+}
+
+// UnitTacticalNameResponse is a call sign's parts; missing ones are empty.
+type UnitTacticalNameResponse struct {
+	Organisation        string `json:"organisation"`
+	RegionalAssociation string `json:"regional_association"`
+	LocalAssociation    string `json:"local_association"`
+	Function            string `json:"function"`
+	Number              string `json:"number"`
 }
 
 // UnitPositionResponse is a unit's last known position; accuracy (meters),
@@ -116,7 +130,13 @@ func (h *UnitsHandler) List(c *gin.Context) {
 	units := h.units.Units()
 	out := UnitsResponse{Enabled: true, Connected: h.units.Connected(), Units: make([]UnitResponse, len(units))}
 	for i, u := range units {
-		r := UnitResponse{ID: u.ID, Name: u.Name, CallSign: u.CallSign, Function: u.Function, UpdatedAt: formatTime(u.UpdatedAt)}
+		r := UnitResponse{ID: u.ID, Name: u.Name, CallSign: u.CallSign, Function: u.Function, Symbol: u.Symbol, UpdatedAt: formatTime(u.UpdatedAt)}
+		if n := u.TacticalName; n != nil {
+			r.TacticalName = &UnitTacticalNameResponse{
+				Organisation: n.Organisation, RegionalAssociation: n.RegionalAssociation,
+				LocalAssociation: n.LocalAssociation, Function: n.Function, Number: n.Number,
+			}
+		}
 		if u.Status != nil {
 			r.Status = &UnitStatusResponse{Code: u.Status.Code, At: formatTime(u.Status.At)}
 		}

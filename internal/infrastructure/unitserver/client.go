@@ -94,6 +94,9 @@ type unitJSON struct {
 		Timestamp *time.Time `json:"timestamp"`
 	} `json:"status"`
 	TacticalName *tacticalNameJSON `json:"tacticalName"`
+	// Symbol is null when the unit has none; a server from before symbols
+	// existed leaves it out.
+	Symbol map[string]string `json:"symbol"`
 	// Requests are absent from servers from before requests existed.
 	Requests []requestJSON `json:"requests"`
 	// Position is null when unknown.
@@ -148,8 +151,24 @@ func joinNonEmpty(sep string, parts ...string) string {
 
 func (u *unitJSON) domain() domain.Unit {
 	out := domain.Unit{ID: u.ID, Name: u.Name, CallSign: u.TacticalName.callSign(), UpdatedAt: u.UpdatedAt}
-	if u.TacticalName != nil {
-		out.Function = strings.TrimSpace(u.TacticalName.Function)
+	if n := u.TacticalName; n != nil {
+		out.Function = strings.TrimSpace(n.Function)
+		out.TacticalName = &domain.UnitTacticalName{
+			Organisation:        strings.TrimSpace(n.Organisation),
+			RegionalAssociation: strings.TrimSpace(n.RegionalAssociation),
+			LocalAssociation:    strings.TrimSpace(n.LocalAssociation),
+			Function:            out.Function,
+			Number:              strings.TrimSpace(n.Number),
+		}
+	}
+	// Components the units server leaves empty are left out.
+	for k, v := range u.Symbol {
+		if v = strings.TrimSpace(v); v != "" {
+			if out.Symbol == nil {
+				out.Symbol = map[string]string{}
+			}
+			out.Symbol[k] = v
+		}
 	}
 	// A server from before statuses existed sends none.
 	if st := u.Status; st != nil && st.Code != nil && st.Timestamp != nil {

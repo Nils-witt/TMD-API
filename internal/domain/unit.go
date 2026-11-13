@@ -19,6 +19,13 @@ type Unit struct {
 	// Function is the function code of the tactical name, e.g. "83" in
 	// "12/83-1"; empty when the unit has none.
 	Function string
+	// TacticalName is the call sign's parts; nil when the unit has none.
+	TacticalName *UnitTacticalName
+	// Symbol is the unit's tactical symbol (DV 102) as the units server
+	// stores it: the component IDs of the @taktische-zeichen/core library by
+	// component ("grundzeichen", "organisation", …), passed through as they
+	// are; nil when the unit has none.
+	Symbol map[string]string
 	// Status is nil when the unit's status is unknown. The request codes
 	// (0, 5, 9) never are its status: they are Requests.
 	Status *UnitStatus
@@ -27,6 +34,12 @@ type Unit struct {
 	// Position is the unit's last known position; nil when unknown.
 	Position  *UnitPosition
 	UpdatedAt time.Time
+}
+
+// UnitTacticalName is a call sign's parts, e.g. Rotkreuz, Musterstadt, 12,
+// 83 and 1 of "Rotkreuz Musterstadt 12/83-1"; missing parts are empty.
+type UnitTacticalName struct {
+	Organisation, RegionalAssociation, LocalAssociation, Function, Number string
 }
 
 // UnitPosition is where a unit was last reported, in WGS 84 degrees.
