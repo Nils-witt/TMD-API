@@ -25,8 +25,10 @@ info:
 
     Alternatively a trusted reverse proxy performing mTLS forwards the client
     certificate subject DN in the `{{ .ProxyAuthHeader }}` header. The first CN
-    must match an LDAP username. When this header is present it takes
-    precedence and the request fails if it is invalid (no Bearer fallback).
+    must match an LDAP username. The header is only accepted from the
+    configured trusted proxies; from any other peer it is ignored. When it is
+    accepted it takes precedence and the request fails if it is invalid (no
+    Bearer fallback).
 {{- end }}
 servers:
   - url: /

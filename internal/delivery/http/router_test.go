@@ -280,12 +280,15 @@ func newEnvWithUsers(t *testing.T, admin string, users *memRepo, opts ...func(*h
 		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Auth:            usecase.NewAuthService(v, users, memDir{}),
 		ProxyAuthHeader: proxyHeader,
-		Identity:        usecase.NewIdentityService(admin, grants),
-		Groups:          usecase.NewGroupService(memGroups{users: users}),
-		Permissions:     usecase.NewPermissionService(memGroups{users: users}, grants),
-		Users:           usecase.NewUserService(users),
-		Audit:           usecase.NewAuditService(audit),
-		AdminGroup:      admin,
+		// httptest requests come from 192.0.2.1, test servers' clients from
+		// the loopback address.
+		TrustedProxies: []string{"192.0.2.0/24", "127.0.0.0/8", "::1"},
+		Identity:       usecase.NewIdentityService(admin, grants),
+		Groups:         usecase.NewGroupService(memGroups{users: users}),
+		Permissions:    usecase.NewPermissionService(memGroups{users: users}, grants),
+		Users:          usecase.NewUserService(users),
+		Audit:          usecase.NewAuditService(audit),
+		AdminGroup:     admin,
 		AuthConfig: handler.AuthConfig{
 			Issuer: ep.Issuer, ClientID: clientID, Audience: clientID,
 			Scopes:                []string{"openid", "profile", "email"},

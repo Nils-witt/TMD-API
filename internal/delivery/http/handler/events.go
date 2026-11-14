@@ -50,21 +50,21 @@ type clientMessage struct {
 
 // EventsHandler serves GET /api/v1/events.
 type EventsHandler struct {
-	auth        middleware.Authenticator
-	proxyHeader string
-	feed        *usecase.ChangeFeed
-	origins     []string
-	shutdown    context.Context //nolint:containedctx // ends open streams on shutdown
-	log         *slog.Logger
+	auth     middleware.Authenticator
+	proxy    middleware.ProxyAuth
+	feed     *usecase.ChangeFeed
+	origins  []string
+	shutdown context.Context //nolint:containedctx // ends open streams on shutdown
+	log      *slog.Logger
 }
 
 // NewEventsHandler creates an EventsHandler. origins are the browser origins
 // allowed to connect besides the API's own; streams end when shutdown is done.
 func NewEventsHandler(
-	shutdown context.Context, auth middleware.Authenticator, proxyHeader string,
+	shutdown context.Context, auth middleware.Authenticator, proxy middleware.ProxyAuth,
 	feed *usecase.ChangeFeed, origins []string, log *slog.Logger,
 ) *EventsHandler {
-	return &EventsHandler{auth: auth, proxyHeader: proxyHeader, feed: feed, origins: origins, shutdown: shutdown, log: log}
+	return &EventsHandler{auth: auth, proxy: proxy, feed: feed, origins: origins, shutdown: shutdown, log: log}
 }
 
 // Serve upgrades to a WebSocket on which the server announces the entity
@@ -76,15 +76,13 @@ func NewEventsHandler(
 // or {"type":"resync"} (changes may have been missed: reload everything).
 func (h *EventsHandler) Serve(c *gin.Context) {
 	var principal *domain.Principal
-	if h.proxyHeader != "" {
-		if subject := c.GetHeader(h.proxyHeader); subject != "" {
-			p, err := middleware.ProxyPrincipal(c.Request.Context(), h.auth, subject)
-			if err != nil {
-				middleware.WriteProxyError(c, err)
-				return
-			}
-			principal = &p
+	if subject, ok := h.proxy.Subject(c.Request); ok {
+		p, err := middleware.ProxyPrincipal(c.Request.Context(), h.auth, subject)
+		if err != nil {
+			middleware.WriteProxyError(c, err)
+			return
 		}
+		principal = &p
 	}
 
 	// Before the upgrade, so nothing changed after the client connected is

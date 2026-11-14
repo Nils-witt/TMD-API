@@ -22,7 +22,8 @@ type Deps struct {
 	Logger *slog.Logger
 	Auth   middleware.Authenticator
 	// ProxyAuthHeader is the header carrying the client certificate subject DN
-	// set by the reverse proxy. Empty disables proxy authentication.
+	// set by the reverse proxy. Empty disables proxy authentication. It is
+	// honoured only on requests coming from TrustedProxies.
 	ProxyAuthHeader string
 	Identity        *usecase.IdentityService
 	Groups          *usecase.GroupService
@@ -94,8 +95,8 @@ type Deps struct {
 	// Cluster reports the instances of the cluster on GET /api/v1/cluster
 	// (admin only). Nil leaves the route out.
 	Cluster handler.ClusterStatus
-	// TrustedProxies are the reverse proxies whose X-Forwarded-For is
-	// trusted. Empty trusts none.
+	// TrustedProxies are the reverse proxies whose X-Forwarded-For and
+	// ProxyAuthHeader are trusted. Empty trusts none.
 	TrustedProxies []string
 	// Address suggests addresses from an address directory. Nil leaves
 	// /api/v1/address/* unregistered, so they answer 404 and the SPA offers
@@ -129,7 +130,11 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 		r.Use(middleware.CORS(d.AllowedOrigins))
 	}
 
-	authn := middleware.Authenticate(d.Auth, d.ProxyAuthHeader)
+	proxyAuth, err := middleware.NewProxyAuth(d.ProxyAuthHeader, d.TrustedProxies)
+	if err != nil {
+		return nil, fmt.Errorf("configuring proxy authentication: %w", err)
+	}
+	authn := middleware.Authenticate(d.Auth, proxyAuth)
 
 	api := r.Group("/api")
 	api.GET("/health", handler.Health)
@@ -146,7 +151,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	}
 	// The event stream authenticates itself: browsers cannot send the
 	// Authorization header on a WebSocket.
-	api.GET("/v1/events", handler.NewEventsHandler(d.Shutdown, d.Auth, d.ProxyAuthHeader, d.Changes, d.AllowedOrigins, d.Logger).Serve)
+	api.GET("/v1/events", handler.NewEventsHandler(d.Shutdown, d.Auth, proxyAuth, d.Changes, d.AllowedOrigins, d.Logger).Serve)
 	v1 := api.Group("/v1", authn, middleware.Permissions(d.Identity))
 	v1.GET("/whoami", handler.NewWhoAmIHandler(d.Identity).Get)
 

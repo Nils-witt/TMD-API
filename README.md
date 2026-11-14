@@ -31,7 +31,7 @@ When `PROXY_AUTH_HEADER` is set (e.g. `X-SSL-Client-DN`), a reverse proxy that t
 - When the header is present it **takes precedence** over `Authorization`. If the DN is invalid or the user is unknown or disabled, the request gets 401, and the Bearer token is **not** tried as a fallback.
 - The principal's profile and groups come from the stored LDAP user. `expires_at` is absent, and `/auth/me` returns empty `claims`.
 
-> **Security:** the API does not check where the header came from. It must be reachable **only** through the proxy, and the proxy must **overwrite** the header on every request so that clients cannot set it themselves.
+> **Security:** the header is only accepted when the request's direct peer is listed in `TRUSTED_PROXIES`, and the server refuses to start when `PROXY_AUTH_HEADER` is set without `TRUSTED_PROXIES`. A header from any other peer is ignored (and logged), so the Bearer token is used instead. The proxy must still **overwrite** the header on every request so that clients cannot pass their own value through it.
 
 nginx example:
 
@@ -128,7 +128,7 @@ Values come from environment variables. A `.env` file in the working directory i
 | `OIDC_GROUPS_CLAIM` | `groups` | Claim mapped to `Principal.Groups` |
 | `CORS_ALLOWED_ORIGINS` | empty (CORS off) | Comma-separated SPA origins. Credentials are allowed for them, so a browser can present a client certificate cross-origin |
 | `DATABASE_URL` | — (required) | PostgreSQL connection string |
-| `PROXY_AUTH_HEADER` | empty (off) | Header carrying the client certificate subject DN from the reverse proxy |
+| `PROXY_AUTH_HEADER` | empty (off) | Header carrying the client certificate subject DN from the reverse proxy. Only accepted from `TRUSTED_PROXIES`, which is then required |
 | `LDAP_URL` | — (required) | `ldap://host:389` or `ldaps://host:636` |
 | `LDAP_STARTTLS` | `false` | Upgrade an `ldap://` connection with StartTLS |
 | `LDAP_TLS_INSECURE_SKIP_VERIFY` | `false` | Accept untrusted/self-signed LDAP server certificates (`ldaps://` and StartTLS). Insecure; test setups only |
@@ -156,7 +156,7 @@ Values come from environment variables. A `.env` file in the working directory i
 | `INSTANCE_ID` | host name + random suffix | Name of this instance in the cluster (logs, `GET /api/v1/cluster`) |
 | `LEASE_TTL` | `15s` | Time until another instance takes over a cluster job (workflow engine, LDAP sync) from an instance that died. At least `3s` |
 | `SHUTDOWN_DRAIN_DELAY` | `5s` | How long a stopping instance answers `GET /api/ready` with 503 while still serving, before it closes its listener |
-| `TRUSTED_PROXIES` | empty (none) | Comma-separated IPs/CIDRs of load balancers whose `X-Forwarded-For` sets the client address |
+| `TRUSTED_PROXIES` | empty (none) | Comma-separated IPs/CIDRs of load balancers whose `X-Forwarded-For` sets the client address and whose `PROXY_AUTH_HEADER` is accepted |
 
 ## High availability
 

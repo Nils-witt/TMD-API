@@ -31,18 +31,16 @@ type Authenticator interface {
 // Authenticate identifies the caller and stores the resulting
 // domain.Principal in the context.
 //
-// If proxyHeader is non-empty and the request carries that header, its value
-// is treated as the client certificate subject DN forwarded by a trusted
-// reverse proxy: the first CN is used as username, and on any failure the
-// request is rejected without falling back to the Authorization header.
-// Otherwise a valid "Authorization: Bearer <token>" header is required.
-func Authenticate(a Authenticator, proxyHeader string) gin.HandlerFunc {
+// If proxy authentication is enabled and a trusted proxy forwarded the
+// client certificate subject DN (see ProxyAuth), the first CN is used as
+// username, and on any failure the request is rejected without falling back
+// to the Authorization header. Otherwise a valid
+// "Authorization: Bearer <token>" header is required.
+func Authenticate(a Authenticator, proxy ProxyAuth) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if proxyHeader != "" {
-			if v := c.GetHeader(proxyHeader); v != "" {
-				authenticateProxy(c, a, v)
-				return
-			}
+		if v, ok := proxy.Subject(c.Request); ok {
+			authenticateProxy(c, a, v)
+			return
 		}
 
 		raw, ok := bearerToken(c.GetHeader("Authorization"))

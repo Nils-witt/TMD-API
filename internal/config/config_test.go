@@ -128,7 +128,7 @@ func TestLoad_EnvFileAndOverrides(t *testing.T) {
 	file := filepath.Join(t.TempDir(), ".env")
 	content := "OIDC_ISSUER=https://file.example.com/\nOIDC_CLIENT_ID=from-file\n" +
 		"CORS_ALLOWED_ORIGINS=http://localhost:5173,https://app.example.com\nLOG_LEVEL=debug\n" +
-		"PROXY_AUTH_HEADER=X-SSL-Client-DN\nLDAP_SYNC_INTERVAL=2m\n"
+		"PROXY_AUTH_HEADER=X-SSL-Client-DN\nTRUSTED_PROXIES=10.0.0.1\nLDAP_SYNC_INTERVAL=2m\n"
 	if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -278,5 +278,20 @@ func TestLoad_ClusterInvalid(t *testing.T) {
 				t.Fatalf("%s=%s accepted", kv[0], kv[1])
 			}
 		})
+	}
+}
+
+func TestLoad_ProxyAuthNeedsTrustedProxies(t *testing.T) {
+	clearEnv(t)
+	setBackends(t)
+	t.Setenv("OIDC_ISSUER", "https://idp.example.com/")
+	t.Setenv("OIDC_CLIENT_ID", "spa")
+	t.Setenv("PROXY_AUTH_HEADER", "X-SSL-Client-DN")
+	if _, err := config.Load(""); err == nil {
+		t.Fatal("expected error for PROXY_AUTH_HEADER without TRUSTED_PROXIES")
+	}
+	t.Setenv("TRUSTED_PROXIES", "10.0.0.1")
+	if _, err := config.Load(""); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -45,7 +45,12 @@ func newEngine(v *fakeVerifier, extra ...gin.HandlerFunc) *gin.Engine {
 func newEngineWithHeader(v *fakeVerifier, header string, extra ...gin.HandlerFunc) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
-	handlers := append([]gin.HandlerFunc{middleware.Authenticate(v, header)}, extra...)
+	// httptest requests come from 192.0.2.1.
+	proxy, err := middleware.NewProxyAuth(header, []string{"192.0.2.0/24"})
+	if err != nil {
+		panic(err)
+	}
+	handlers := append([]gin.HandlerFunc{middleware.Authenticate(v, proxy)}, extra...)
 	handlers = append(handlers, func(c *gin.Context) {
 		p, _ := middleware.PrincipalFrom(c)
 		c.String(http.StatusOK, p.Subject)
@@ -161,6 +166,61 @@ func TestAuthenticate_ProxyHeaderDisabled(t *testing.T) {
 	}
 	// Without a bearer token the header alone must not authenticate.
 	assertProblem(t, doDN(newEngineWithHeader(v, ""), "", "CN=alice"), http.StatusUnauthorized)
+}
+
+func TestAuthenticate_ProxyHeaderFromUntrustedPeer(t *testing.T) {
+	t.Parallel()
+	v := &fakeVerifier{
+		principal:     domain.Principal{Subject: "bearer"},
+		userPrincipal: domain.Principal{Subject: "proxy"},
+	}
+	r := newEngine(v)
+	send := func(authz string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = "203.0.113.7:4711"
+		req.Header.Set(proxyHeader, "CN=admin")
+		if authz != "" {
+			req.Header.Set("Authorization", authz)
+		}
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+	// The header alone must not authenticate a direct client.
+	assertProblem(t, send(""), http.StatusUnauthorized)
+	if v.gotUsername != "" {
+		t.Fatalf("proxy header from untrusted peer was used (username %q)", v.gotUsername)
+	}
+	// The bearer token is used instead.
+	if rec := send("Bearer tok"); rec.Code != http.StatusOK || rec.Body.String() != "bearer" {
+		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestNewProxyAuth(t *testing.T) {
+	t.Parallel()
+	if _, err := middleware.NewProxyAuth("X", []string{"10.0.0.0/8", "172.16.0.1", "::1"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"10.0.0.0/33", "not-an-ip", "300.1.1.1"} {
+		if _, err := middleware.NewProxyAuth("X", []string{bad}); err == nil {
+			t.Errorf("%q: expected error", bad)
+		}
+	}
+}
+
+func TestProxyAuth_IPv4MappedPeer(t *testing.T) {
+	t.Parallel()
+	p, err := middleware.NewProxyAuth(proxyHeader, []string{"10.0.0.1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "[::ffff:10.0.0.1]:80"
+	req.Header.Set(proxyHeader, "CN=alice")
+	if got, ok := p.Subject(req); !ok || got != "CN=alice" {
+		t.Fatalf("Subject = %q, %v", got, ok)
+	}
 }
 
 func TestRequireGroup(t *testing.T) {
