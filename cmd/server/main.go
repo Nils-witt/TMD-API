@@ -24,6 +24,7 @@ import (
 	httpdelivery "github.com/nils-witt/universal-go-api/internal/delivery/http"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/docs"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/handler"
+	"github.com/nils-witt/universal-go-api/internal/delivery/http/middleware"
 	"github.com/nils-witt/universal-go-api/internal/domain"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/addressdir"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/backupstatus"
@@ -398,6 +399,11 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		Cluster:        usecase.NewClusterService(instance, registry, leases),
 		TrustedProxies: cfg.TrustedProxies,
 		Metrics:        metrics,
+		RateLimits: httpdelivery.RateLimits{
+			Writes:    middleware.RateLimit{PerMinute: cfg.Limits.WritesPerMinute, Burst: cfg.Limits.WritesPerMinute / 5},
+			Expensive: middleware.RateLimit{PerMinute: cfg.Limits.ExpensivePerMinute, Burst: cfg.Limits.ExpensivePerMinute / 3},
+		},
+		MaxEventStreams: cfg.Limits.EventStreamsPerUser,
 		Timeouts: httpdelivery.Timeouts{
 			Request: cfg.HTTP.RequestTimeout, Transfer: cfg.HTTP.TransferTimeout, Export: cfg.HTTP.ExportTimeout,
 		},

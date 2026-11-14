@@ -27,6 +27,12 @@ info:
     patching and deleting an entity accept it back in `If-Match` to avoid
     overwriting someone else's change (optimistic concurrency): a stale
     version fails with 412 Precondition Failed.
+
+    Requests are rate limited per caller and instance: every request
+    changing state (`RATE_LIMIT_WRITES_PER_MINUTE`), and additionally
+    uploads, PDF exports and downloads and the mission search
+    (`RATE_LIMIT_EXPENSIVE_PER_MINUTE`). Over the limit they fail with
+    429 Too Many Requests and a `Retry-After` header (seconds).
 {{- if .ProxyAuthHeader }}
 
     Alternatively a trusted reverse proxy performing mTLS forwards the client
@@ -190,7 +196,7 @@ paths:
         - `{"type":"changed","types":["missions","tasks"]}`: entities of these types changed. Changes are coalesced while the client reads slowly. `units` is not a table: the units of /api/v1/units, their status changes, or the connection to the units server changed.
         - `{"type":"resync"}`: changes may have been missed (the API lost its database connection); reload everything.
 
-        Close codes: 4401 when no valid token arrived in time, the token was rejected or it expired without renewal (connect again with a fresh token); 1013 when the identity backend is unavailable; 1001 when the server shuts down.
+        Close codes: 4401 when no valid token arrived in time, the token was rejected or it expired without renewal (connect again with a fresh token); 4429 when the caller has too many streams open (`MAX_EVENT_STREAMS_PER_USER`; do not reconnect at once); 1013 when the identity backend is unavailable; 1001 when the server shuts down.
       responses:
         "101":
           description: Switched to the WebSocket protocol.

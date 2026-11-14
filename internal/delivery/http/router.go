@@ -100,6 +100,11 @@ type Deps struct {
 	// TrustedProxies are the reverse proxies whose X-Forwarded-For and
 	// ProxyAuthHeader are trusted. Empty trusts none.
 	TrustedProxies []string
+	// RateLimits limit the requests of each caller. Zero values disable them.
+	RateLimits RateLimits
+	// MaxEventStreams caps the event streams each principal may have open on
+	// an instance. Zero leaves them unlimited.
+	MaxEventStreams int
 	// Metrics, if set, receives the HTTP request metrics.
 	Metrics prometheus.Registerer
 	// Timeouts bound reading the request body and writing the response, per
@@ -109,6 +114,15 @@ type Deps struct {
 	// /api/v1/address/* unregistered, so they answer 404 and the SPA offers
 	// no suggestions.
 	Address handler.AddressLookup
+}
+
+// RateLimits are the per-caller request limits (see middleware.RateLimit).
+type RateLimits struct {
+	// Writes limits every request changing state under /api/v1.
+	Writes middleware.RateLimit
+	// Expensive additionally limits uploads, PDF exports and downloads, and
+	// the mission search.
+	Expensive middleware.RateLimit
 }
 
 // Timeouts are the deadlines of the routes, counted from when the handler
@@ -153,6 +167,8 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 		r.Use(metrics)
 	}
 	r.Use(middleware.Deadline(d.Timeouts.Request))
+	// Expensive routes get a longer deadline and a tighter rate limit.
+	expensive := middleware.RateLimiter(d.RateLimits.Expensive)
 	transfer := middleware.Deadline(d.Timeouts.Transfer)
 	export := middleware.Deadline(d.Timeouts.Export)
 	// Writes replacing, patching or deleting an entity honour If-Match.
@@ -182,8 +198,10 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	}
 	// The event stream authenticates itself: browsers cannot send the
 	// Authorization header on a WebSocket.
-	api.GET("/v1/events", handler.NewEventsHandler(d.Shutdown, d.Auth, proxyAuth, d.Changes, d.AllowedOrigins, d.Logger).Serve)
-	v1 := api.Group("/v1", authn, middleware.Permissions(d.Identity))
+	api.GET("/v1/events", handler.NewEventsHandler(d.Shutdown, d.Auth, proxyAuth, d.Changes, d.AllowedOrigins, d.Logger).
+		LimitStreams(d.MaxEventStreams).Serve)
+	v1 := api.Group("/v1", authn, middleware.Permissions(d.Identity),
+		middleware.OnlyWrites(middleware.RateLimiter(d.RateLimits.Writes)))
 	v1.GET("/whoami", handler.NewWhoAmIHandler(d.Identity).Get)
 
 	admin := v1.Group("", requireAdmin(d.AdminGroup))
@@ -208,7 +226,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 
 	missionsH := handler.NewMissionsHandler(d.Missions)
 	v1.GET("/missions", missionsH.List)
-	v1.GET("/missions/search", missionsH.Search)
+	v1.GET("/missions/search", expensive, missionsH.Search)
 	v1.POST("/missions", missionsH.Create)
 	v1.GET("/missions/:id", missionsH.Get)
 	v1.PUT("/missions/:id", ifMatch, missionsH.Replace)
@@ -219,7 +237,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	// revocation.
 	logbookH := handler.NewLogbookHandler(d.Logbook, d.MaxUploadBytes)
 	v1.GET("/log-entries", logbookH.ListEntries)
-	v1.POST("/log-entries", transfer, logbookH.CreateEntry)
+	v1.POST("/log-entries", transfer, expensive, logbookH.CreateEntry)
 	v1.GET("/log-entries/:id", logbookH.GetEntry)
 	v1.POST("/log-entries/:id/revoke", logbookH.RevokeEntry)
 	v1.GET("/log-files", logbookH.ListFiles)
@@ -308,11 +326,11 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/export-templates", templatesH.List)
 	v1.GET("/export-templates/:id", templatesH.Get)
 	admin.POST("/export-templates", templatesH.Create)
-	admin.POST("/export-templates/preview", export, templatesH.Preview)
+	admin.POST("/export-templates/preview", export, expensive, templatesH.Preview)
 	admin.PUT("/export-templates/:id", ifMatch, templatesH.Replace)
 	admin.PATCH("/export-templates/:id", ifMatch, templatesH.Patch)
 	admin.DELETE("/export-templates/:id", ifMatch, templatesH.Delete)
-	v1.POST("/missions/:id/intermediate-report", export, templatesH.IntermediateReport)
+	v1.POST("/missions/:id/intermediate-report", export, expensive, templatesH.IntermediateReport)
 
 	// Workflows: read and changed by the admin group only.
 	workflowsH := handler.NewWorkflowsHandler(d.Workflows)
@@ -330,12 +348,12 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	// use case). The creator or an admin changes the shares.
 	reportsH := handler.NewReportsHandler(d.Reports, d.Identity, d.MaxUploadBytes)
 	v1.GET("/reports", reportsH.List)
-	v1.POST("/reports", export, reportsH.Create)
+	v1.POST("/reports", export, expensive, reportsH.Create)
 	v1.GET("/reports/:id", reportsH.Get)
-	v1.POST("/reports/:id/signed", transfer, reportsH.Sign)
+	v1.POST("/reports/:id/signed", transfer, expensive, reportsH.Sign)
 	v1.PUT("/reports/:id/shares", reportsH.Share)
-	v1.GET("/reports/:id/pdf", transfer, reportsH.PDF)
-	v1.GET("/reports/:id/signed-pdf", transfer, reportsH.SignedPDF)
+	v1.GET("/reports/:id/pdf", transfer, expensive, reportsH.PDF)
+	v1.GET("/reports/:id/signed-pdf", transfer, expensive, reportsH.SignedPDF)
 
 	overlaysH := handler.NewOverlaysHandler(d.Overlays)
 	v1.GET("/overlays", overlaysH.List)

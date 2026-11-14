@@ -155,3 +155,67 @@ func TestEventsAllowedOrigin(t *testing.T) {
 	_, _, url := newEventsEnv(t)
 	dialEvents(t, url, http.Header{"Origin": {"https://spa.example.com"}})
 }
+
+func TestEventsStreamLimit(t *testing.T) {
+	t.Parallel()
+	env := newEnvWithAdminGroup(t, adminGroup, func(d *httpdelivery.Deps) { d.MaxEventStreams = 1 })
+	srv := httptest.NewServer(env.router)
+	t.Cleanup(srv.Close)
+	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/v1/events"
+	header := http.Header{proxyHeader: {"CN=jdoe,OU=people"}}
+
+	first := dialEvents(t, url, header)
+	if e := readEvent(t, first); e.Type != "ready" {
+		t.Fatalf("first stream: %+v", e)
+	}
+	second := dialEvents(t, url, header)
+	_, _, err := second.Read(t.Context())
+	if got := websocket.CloseStatus(err); got != 4429 {
+		t.Fatalf("second stream close status = %d (%v), want 4429", got, err)
+	}
+
+	// Closing the first frees its slot.
+	_ = first.Close(websocket.StatusNormalClosure, "")
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		third := dialEvents(t, url, header)
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		_, data, err := third.Read(ctx)
+		cancel()
+		if err == nil && strings.Contains(string(data), "ready") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("slot not freed: %v", err)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func TestRateLimitedWrites(t *testing.T) {
+	t.Parallel()
+	env := newEnvWithAdminGroup(t, adminGroup, func(d *httpdelivery.Deps) {
+		d.RateLimits.Writes.PerMinute, d.RateLimits.Writes.Burst = 1, 1
+	})
+	token := env.provider.Token(t, env.provider.Claims())
+	put := func() int {
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/me/preferences", strings.NewReader(`{}`))
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		env.router.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := put(); code == http.StatusTooManyRequests {
+		t.Fatalf("first write limited")
+	}
+	if code := put(); code != http.StatusTooManyRequests {
+		t.Fatalf("second write: %d, want 429", code)
+	}
+	// Reads stay unlimited.
+	for range 3 {
+		if rec := env.get("/api/v1/whoami", token); rec.Code != http.StatusOK {
+			t.Fatalf("read: %d", rec.Code)
+		}
+	}
+}

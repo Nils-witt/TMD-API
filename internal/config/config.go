@@ -20,6 +20,7 @@ import (
 type Config struct {
 	HTTPAddr string `env:"HTTP_ADDR" envDefault:":8080"`
 	HTTP     HTTP
+	Limits   Limits
 	// MetricsAddr is the internal address serving /metrics (Prometheus) and
 	// /debug/pprof/. Empty disables them. It must not be publicly reachable.
 	MetricsAddr string     `env:"METRICS_ADDR"`
@@ -40,6 +41,18 @@ type Config struct {
 	// balancers) whose X-Forwarded-For is trusted for the client address.
 	// Empty trusts none.
 	TrustedProxies []string `env:"TRUSTED_PROXIES" envSeparator:","`
+}
+
+// Limits configures the per-caller limits of each instance. Callers are the
+// authenticated principal (or the client address). Zero disables a limit.
+type Limits struct {
+	// WritesPerMinute limits requests changing state (bursts of a fifth).
+	WritesPerMinute int `env:"RATE_LIMIT_WRITES_PER_MINUTE" envDefault:"300"`
+	// ExpensivePerMinute additionally limits uploads, PDF exports and
+	// downloads, and the mission search (bursts of a third).
+	ExpensivePerMinute int `env:"RATE_LIMIT_EXPENSIVE_PER_MINUTE" envDefault:"30"`
+	// EventStreamsPerUser caps the open /api/v1/events streams per principal.
+	EventStreamsPerUser int `env:"MAX_EVENT_STREAMS_PER_USER" envDefault:"10"`
 }
 
 // HTTP configures the deadlines of the HTTP routes, counted from when a
@@ -253,6 +266,9 @@ func Load(envFile string) (Config, error) {
 		if d <= 0 {
 			return Config{}, fmt.Errorf("%s must be positive", name)
 		}
+	}
+	if l := cfg.Limits; l.WritesPerMinute < 0 || l.ExpensivePerMinute < 0 || l.EventStreamsPerUser < 0 {
+		return Config{}, errors.New("RATE_LIMIT_* and MAX_EVENT_STREAMS_PER_USER must not be negative")
 	}
 	if err := loadCluster(&cfg); err != nil {
 		return Config{}, err

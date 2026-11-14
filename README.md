@@ -161,6 +161,9 @@ Values come from environment variables. A `.env` file in the working directory i
 | `SHUTDOWN_DRAIN_DELAY` | `5s` | How long a stopping instance answers `GET /api/ready` with 503 while still serving, before it closes its listener |
 | `TRUSTED_PROXIES` | empty (none) | Comma-separated IPs/CIDRs of load balancers whose `X-Forwarded-For` sets the client address and whose `PROXY_AUTH_HEADER` is accepted |
 | `METRICS_ADDR` | empty (off) | Internal address (e.g. `:9090`) serving Prometheus `/metrics` and `/debug/pprof/`. Never expose it publicly |
+| `RATE_LIMIT_WRITES_PER_MINUTE` | `300` | Requests changing state per caller (principal, or client address) and instance, bursts of a fifth. `0` disables |
+| `RATE_LIMIT_EXPENSIVE_PER_MINUTE` | `30` | Additional limit for uploads, PDF exports and downloads and the mission search, bursts of a third. `0` disables |
+| `MAX_EVENT_STREAMS_PER_USER` | `10` | Open `/api/v1/events` streams per principal and instance; more are closed with code 4429. `0` disables |
 | `HTTP_REQUEST_TIMEOUT` | `30s` | Deadline for reading the body and writing the response of the JSON routes |
 | `HTTP_TRANSFER_TIMEOUT` | `10m` | Deadline for routes uploading or downloading files (log entries with files, log file contents, signed reports, report PDFs) |
 | `HTTP_EXPORT_TIMEOUT` | `2m` | Deadline for routes rendering a PDF with Gotenberg (intermediate reports, template previews, creating reports) |

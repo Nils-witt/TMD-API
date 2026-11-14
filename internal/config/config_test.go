@@ -16,7 +16,7 @@ import (
 func clearEnv(t *testing.T) {
 	t.Helper()
 	for _, k := range []string{
-		"HTTP_ADDR", "HTTP_REQUEST_TIMEOUT", "HTTP_TRANSFER_TIMEOUT", "HTTP_EXPORT_TIMEOUT", "HTTP_SHUTDOWN_TIMEOUT", "OIDC_DISCOVERY_TIMEOUT", "LOG_LEVEL", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_AUDIENCE",
+		"HTTP_ADDR", "HTTP_REQUEST_TIMEOUT", "HTTP_TRANSFER_TIMEOUT", "HTTP_EXPORT_TIMEOUT", "HTTP_SHUTDOWN_TIMEOUT", "OIDC_DISCOVERY_TIMEOUT", "RATE_LIMIT_WRITES_PER_MINUTE", "RATE_LIMIT_EXPENSIVE_PER_MINUTE", "MAX_EVENT_STREAMS_PER_USER", "LOG_LEVEL", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_AUDIENCE",
 		"OIDC_SCOPES", "OIDC_GROUPS_CLAIM", "CORS_ALLOWED_ORIGINS",
 		"DATABASE_URL", "PROXY_AUTH_HEADER", "LDAP_URL", "LDAP_STARTTLS", "LDAP_TLS_INSECURE_SKIP_VERIFY", "LDAP_CA_CERT_FILE", "LDAP_BIND_DN",
 		"LDAP_BIND_PASSWORD", "LDAP_BASE_DN", "LDAP_USER_FILTER", "LDAP_ID_ATTR",
@@ -55,6 +55,9 @@ func TestLoad_Defaults(t *testing.T) {
 	if h := cfg.HTTP; h.RequestTimeout != 30*time.Second || h.TransferTimeout != 10*time.Minute ||
 		h.ExportTimeout != 2*time.Minute || h.ShutdownTimeout != 15*time.Second || cfg.OIDC.DiscoveryTimeout != 15*time.Second {
 		t.Errorf("http defaults: %+v", h)
+	}
+	if l := cfg.Limits; l.WritesPerMinute != 300 || l.ExpensivePerMinute != 30 || l.EventStreamsPerUser != 10 {
+		t.Errorf("limit defaults: %+v", l)
 	}
 	if cfg.OIDC.Audience != "client" {
 		t.Errorf("audience should default to client id, got %q", cfg.OIDC.Audience)
@@ -314,5 +317,16 @@ func TestLoad_HTTPTimeoutsMustBePositive(t *testing.T) {
 				t.Fatalf("expected error for %s=0s", k)
 			}
 		})
+	}
+}
+
+func TestLoad_NegativeLimits(t *testing.T) {
+	clearEnv(t)
+	setBackends(t)
+	t.Setenv("OIDC_ISSUER", "https://idp.example.com/")
+	t.Setenv("OIDC_CLIENT_ID", "spa")
+	t.Setenv("RATE_LIMIT_WRITES_PER_MINUTE", "-1")
+	if _, err := config.Load(""); err == nil {
+		t.Fatal("expected error for a negative limit")
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -33,6 +34,9 @@ const (
 	// statusUnauthenticated: no valid token arrived in time or the token
 	// expired. The client connects again with a fresh one.
 	statusUnauthenticated websocket.StatusCode = 4401
+	// statusTooManyStreams: the principal has too many streams open. The
+	// client should not reconnect at once.
+	statusTooManyStreams websocket.StatusCode = 4429
 )
 
 // event is a message the server sends.
@@ -56,6 +60,7 @@ type EventsHandler struct {
 	origins  []string
 	shutdown context.Context //nolint:containedctx // ends open streams on shutdown
 	log      *slog.Logger
+	streams  *streamCounter
 }
 
 // NewEventsHandler creates an EventsHandler. origins are the browser origins
@@ -64,7 +69,45 @@ func NewEventsHandler(
 	shutdown context.Context, auth middleware.Authenticator, proxy middleware.ProxyAuth,
 	feed *usecase.ChangeFeed, origins []string, log *slog.Logger,
 ) *EventsHandler {
-	return &EventsHandler{auth: auth, proxy: proxy, feed: feed, origins: origins, shutdown: shutdown, log: log}
+	return &EventsHandler{
+		auth: auth, proxy: proxy, feed: feed, origins: origins, shutdown: shutdown, log: log,
+		streams: &streamCounter{open: map[string]int{}},
+	}
+}
+
+// LimitStreams caps the streams each principal may have open on this
+// instance at n; a stream over the cap is closed with code 4429 once its
+// principal is known. Zero or less leaves them unlimited.
+func (h *EventsHandler) LimitStreams(n int) *EventsHandler {
+	h.streams.max = n
+	return h
+}
+
+// streamCounter counts the open streams per principal.
+type streamCounter struct {
+	mu   sync.Mutex
+	max  int
+	open map[string]int
+}
+
+// acquire counts a stream of subject, or reports false if it has the
+// maximum open already.
+func (c *streamCounter) acquire(subject string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.max > 0 && c.open[subject] >= c.max {
+		return false
+	}
+	c.open[subject]++
+	return true
+}
+
+func (c *streamCounter) release(subject string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.open[subject]--; c.open[subject] <= 0 {
+		delete(c.open, subject)
+	}
 }
 
 // Serve upgrades to a WebSocket on which the server announces the entity
@@ -110,6 +153,9 @@ func (h *EventsHandler) Serve(c *gin.Context) {
 	s := &eventStream{h: h, conn: conn, sub: sub, principal: principal, auths: make(chan authResult)}
 	go s.read(ctx, cancel)
 	err = s.run(ctx)
+	if s.counted != "" {
+		h.streams.release(s.counted)
+	}
 
 	var closeErr closeError
 	switch {
@@ -147,7 +193,9 @@ type eventStream struct {
 	principal *domain.Principal
 	// ready: the client was told it is authenticated.
 	ready bool
-	auths chan authResult
+	// counted is the subject the stream is counted for (streamCounter).
+	counted string
+	auths   chan authResult
 }
 
 // read handles the client's messages until the connection fails, then
@@ -235,6 +283,10 @@ func (s *eventStream) authenticated(ctx context.Context, p domain.Principal, exp
 	if s.ready {
 		return nil
 	}
+	if !s.h.streams.acquire(p.Subject) {
+		return closeError{code: statusTooManyStreams, reason: "too many event streams"}
+	}
+	s.counted = p.Subject
 	s.ready = true
 	if err := s.send(ctx, event{Type: "ready"}); err != nil {
 		return err
