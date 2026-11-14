@@ -16,6 +16,14 @@ type MapSettingsResponse struct {
 	*MetaResponse
 }
 
+// etag is empty before the first change, when there is no metadata.
+func (r MapSettingsResponse) etag() string {
+	if r.MetaResponse == nil {
+		return ""
+	}
+	return r.MetaResponse.etag()
+}
+
 // MapSettingsHandler serves the /api/v1/map-settings routes.
 type MapSettingsHandler struct {
 	settings *usecase.MapSettingsService
@@ -33,7 +41,7 @@ func (h *MapSettingsHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toMapSettingsResponse(m))
+	writeEntity(c, http.StatusOK, toMapSettingsResponse(m))
 }
 
 // Replace (PUT) replaces the map settings.
@@ -65,7 +73,7 @@ func (h *MapSettingsHandler) update(c *gin.Context, mode decodeMode) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toMapSettingsResponse(m))
+	writeEntity(c, http.StatusOK, toMapSettingsResponse(m))
 }
 
 func toMapSettingsResponse(m domain.MapSettings) MapSettingsResponse {

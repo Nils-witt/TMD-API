@@ -54,7 +54,7 @@ func (h *CatalogHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toCatalogEntryResponse(e))
+	writeEntity(c, http.StatusOK, toCatalogEntryResponse(e))
 }
 
 // Create adds an entry.
@@ -95,7 +95,7 @@ func (h *CatalogHandler) update(c *gin.Context, mode decodeMode) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toCatalogEntryResponse(e))
+	writeEntity(c, http.StatusOK, toCatalogEntryResponse(e))
 }
 
 // Delete soft-deletes the entry with the id path parameter.
@@ -155,7 +155,7 @@ func (h *MissionTypesHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toMissionTypeResponse(t))
+	writeEntity(c, http.StatusOK, toMissionTypeResponse(t))
 }
 
 // Create adds a mission type.
@@ -202,7 +202,7 @@ func (h *MissionTypesHandler) update(c *gin.Context, mode decodeMode) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toMissionTypeResponse(t))
+	writeEntity(c, http.StatusOK, toMissionTypeResponse(t))
 }
 
 // Delete soft-deletes the mission type with the id path parameter.

@@ -145,6 +145,8 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 		middleware.Deadline(d.Timeouts.Request))
 	transfer := middleware.Deadline(d.Timeouts.Transfer)
 	export := middleware.Deadline(d.Timeouts.Export)
+	// Writes replacing, patching or deleting an entity honour If-Match.
+	ifMatch := middleware.IfMatch("id")
 	if len(d.AllowedOrigins) > 0 {
 		r.Use(middleware.CORS(d.AllowedOrigins))
 	}
@@ -199,9 +201,9 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/missions/search", missionsH.Search)
 	v1.POST("/missions", missionsH.Create)
 	v1.GET("/missions/:id", missionsH.Get)
-	v1.PUT("/missions/:id", missionsH.Replace)
-	v1.PATCH("/missions/:id", missionsH.Patch)
-	v1.DELETE("/missions/:id", missionsH.Delete)
+	v1.PUT("/missions/:id", ifMatch, missionsH.Replace)
+	v1.PATCH("/missions/:id", ifMatch, missionsH.Patch)
+	v1.DELETE("/missions/:id", ifMatch, missionsH.Delete)
 
 	// Log entries and files are immutable: no PUT, PATCH or DELETE, only
 	// revocation.
@@ -222,8 +224,8 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/tasks", tasksH.List)
 	v1.POST("/tasks", tasksH.Create)
 	v1.GET("/tasks/:id", tasksH.Get)
-	v1.PUT("/tasks/:id", tasksH.Replace)
-	v1.PATCH("/tasks/:id", tasksH.Patch)
+	v1.PUT("/tasks/:id", ifMatch, tasksH.Replace)
+	v1.PATCH("/tasks/:id", ifMatch, tasksH.Patch)
 	v1.POST("/tasks/:id/done", tasksH.MarkDone)
 	v1.DELETE("/tasks/:id/done", tasksH.UnmarkDone)
 	v1.POST("/tasks/:id/archive", tasksH.Archive)
@@ -244,9 +246,9 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/mission-types", typesH.List)
 	v1.GET("/mission-types/:id", typesH.Get)
 	admin.POST("/mission-types", typesH.Create)
-	admin.PUT("/mission-types/:id", typesH.Replace)
-	admin.PATCH("/mission-types/:id", typesH.Patch)
-	admin.DELETE("/mission-types/:id", typesH.Delete)
+	admin.PUT("/mission-types/:id", ifMatch, typesH.Replace)
+	admin.PATCH("/mission-types/:id", ifMatch, typesH.Patch)
+	admin.DELETE("/mission-types/:id", ifMatch, typesH.Delete)
 	for path, svc := range map[string]*usecase.CatalogService{
 		"/mission-type-groups": d.MissionTypeGroups,
 		"/logbook-types":       d.LogbookTypes,
@@ -257,9 +259,9 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 		v1.GET(path, h.List)
 		v1.GET(path+"/:id", h.Get)
 		admin.POST(path, h.Create)
-		admin.PUT(path+"/:id", h.Replace)
-		admin.PATCH(path+"/:id", h.Patch)
-		admin.DELETE(path+"/:id", h.Delete)
+		admin.PUT(path+"/:id", ifMatch, h.Replace)
+		admin.PATCH(path+"/:id", ifMatch, h.Patch)
+		admin.DELETE(path+"/:id", ifMatch, h.Delete)
 	}
 
 	// Map styles: readable by every caller, changeable by the admin group.
@@ -267,9 +269,9 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/map-styles", stylesH.List)
 	v1.GET("/map-styles/:id", stylesH.Get)
 	admin.POST("/map-styles", stylesH.Create)
-	admin.PUT("/map-styles/:id", stylesH.Replace)
-	admin.PATCH("/map-styles/:id", stylesH.Patch)
-	admin.DELETE("/map-styles/:id", stylesH.Delete)
+	admin.PUT("/map-styles/:id", ifMatch, stylesH.Replace)
+	admin.PATCH("/map-styles/:id", ifMatch, stylesH.Patch)
+	admin.DELETE("/map-styles/:id", ifMatch, stylesH.Delete)
 
 	// Map settings: readable by every caller, changeable by the admin group.
 	mapSettingsH := handler.NewMapSettingsHandler(d.MapSettings)
@@ -283,9 +285,9 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/layouts", layoutsH.List)
 	v1.POST("/layouts", layoutsH.Create)
 	v1.GET("/layouts/:id", layoutsH.Get)
-	v1.PUT("/layouts/:id", layoutsH.Replace)
-	v1.PATCH("/layouts/:id", layoutsH.Patch)
-	v1.DELETE("/layouts/:id", layoutsH.Delete)
+	v1.PUT("/layouts/:id", ifMatch, layoutsH.Replace)
+	v1.PATCH("/layouts/:id", ifMatch, layoutsH.Patch)
+	v1.DELETE("/layouts/:id", ifMatch, layoutsH.Delete)
 	v1.GET("/me/preferences", layoutsH.Preferences)
 	v1.PUT("/me/preferences", layoutsH.ReplacePreferences)
 	v1.PATCH("/me/preferences", layoutsH.PatchPreferences)
@@ -297,9 +299,9 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/export-templates/:id", templatesH.Get)
 	admin.POST("/export-templates", templatesH.Create)
 	admin.POST("/export-templates/preview", export, templatesH.Preview)
-	admin.PUT("/export-templates/:id", templatesH.Replace)
-	admin.PATCH("/export-templates/:id", templatesH.Patch)
-	admin.DELETE("/export-templates/:id", templatesH.Delete)
+	admin.PUT("/export-templates/:id", ifMatch, templatesH.Replace)
+	admin.PATCH("/export-templates/:id", ifMatch, templatesH.Patch)
+	admin.DELETE("/export-templates/:id", ifMatch, templatesH.Delete)
 	v1.POST("/missions/:id/intermediate-report", export, templatesH.IntermediateReport)
 
 	// Workflows: read and changed by the admin group only.
@@ -308,9 +310,9 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	admin.GET("/workflows/catalog", workflowsH.Catalog)
 	admin.GET("/workflows/:id", workflowsH.Get)
 	admin.POST("/workflows", workflowsH.Create)
-	admin.PUT("/workflows/:id", workflowsH.Replace)
-	admin.PATCH("/workflows/:id", workflowsH.Patch)
-	admin.DELETE("/workflows/:id", workflowsH.Delete)
+	admin.PUT("/workflows/:id", ifMatch, workflowsH.Replace)
+	admin.PATCH("/workflows/:id", ifMatch, workflowsH.Patch)
+	admin.DELETE("/workflows/:id", ifMatch, workflowsH.Delete)
 
 	// Reports are never deleted and their content never changes: no PATCH or
 	// DELETE. Callers see the reports they created, sign or that are shared
@@ -340,8 +342,8 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 		admin.GET("/backup-instances", backupH.List)
 		admin.GET("/backup-instances/:id", backupH.Get)
 		admin.POST("/backup-instances", backupH.Create)
-		admin.PATCH("/backup-instances/:id", backupH.Patch)
-		admin.DELETE("/backup-instances/:id", backupH.Delete)
+		admin.PATCH("/backup-instances/:id", ifMatch, backupH.Patch)
+		admin.DELETE("/backup-instances/:id", ifMatch, backupH.Delete)
 	}
 
 	if d.Cluster != nil {

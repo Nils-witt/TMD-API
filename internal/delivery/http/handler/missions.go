@@ -133,7 +133,7 @@ func (h *MissionsHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toMissionResponse(m))
+	writeEntity(c, http.StatusOK, toMissionResponse(m))
 }
 
 // Create adds a draft mission.
@@ -207,7 +207,7 @@ func (h *MissionsHandler) update(c *gin.Context, p usecase.MissionPatch) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toMissionResponse(m))
+	writeEntity(c, http.StatusOK, toMissionResponse(m))
 }
 
 // Delete soft-deletes the (draft) mission with the id path parameter.

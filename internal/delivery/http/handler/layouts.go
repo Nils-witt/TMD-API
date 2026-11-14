@@ -77,7 +77,7 @@ func (h *LayoutsHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toLayoutResponse(l))
+	writeEntity(c, http.StatusOK, toLayoutResponse(l))
 }
 
 // Create adds a layout.
@@ -134,7 +134,7 @@ func (h *LayoutsHandler) update(c *gin.Context, mode decodeMode) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toLayoutResponse(l))
+	writeEntity(c, http.StatusOK, toLayoutResponse(l))
 }
 
 // Delete soft-deletes the layout with the id path parameter.
@@ -153,7 +153,7 @@ func (h *LayoutsHandler) Preferences(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toPreferencesResponse(p))
+	writeEntity(c, http.StatusOK, toPreferencesResponse(p))
 }
 
 // ReplacePreferences (PUT) replaces the caller's preferences.
@@ -182,7 +182,7 @@ func (h *LayoutsHandler) updatePreferences(c *gin.Context, mode decodeMode) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toPreferencesResponse(p))
+	writeEntity(c, http.StatusOK, toPreferencesResponse(p))
 }
 
 func toLayoutResponse(l domain.Layout) LayoutResponse {

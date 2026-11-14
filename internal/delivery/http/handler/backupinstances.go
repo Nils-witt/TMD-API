@@ -52,7 +52,7 @@ func (h *BackupInstancesHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toBackupInstanceResponse(b))
+	writeEntity(c, http.StatusOK, toBackupInstanceResponse(b))
 }
 
 // Create adds an instance with its token.
@@ -98,7 +98,7 @@ func (h *BackupInstancesHandler) Patch(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toBackupInstanceResponse(b))
+	writeEntity(c, http.StatusOK, toBackupInstanceResponse(b))
 }
 
 // Delete soft-deletes the instance with the id path parameter.

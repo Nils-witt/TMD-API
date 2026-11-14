@@ -50,6 +50,7 @@ func writeError(c *gin.Context, err error) {
 		{domain.ErrDuplicate, http.StatusConflict},
 		{domain.ErrMissionClosed, http.StatusConflict},
 		{domain.ErrConflict, http.StatusConflict},
+		{domain.ErrPreconditionFailed, http.StatusPreconditionFailed},
 		{domain.ErrNoActor, http.StatusForbidden},
 		{domain.ErrForbidden, http.StatusForbidden},
 		{usecase.ErrTemplateRender, http.StatusUnprocessableEntity},
@@ -85,7 +86,7 @@ func writeList[T any](c *gin.Context, key string, items []T, next string) {
 // writeCreated writes v with 201 and the Location of the new entity.
 func writeCreated(c *gin.Context, location string, v any) {
 	c.Header("Location", location)
-	c.JSON(http.StatusCreated, v)
+	writeEntity(c, http.StatusCreated, v)
 }
 
 // parsePage reads the before and limit query parameters. It writes a 400

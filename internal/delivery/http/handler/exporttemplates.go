@@ -63,7 +63,7 @@ func (h *ExportTemplatesHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toExportTemplateResponse(t))
+	writeEntity(c, http.StatusOK, toExportTemplateResponse(t))
 }
 
 // Create adds an export template.
@@ -105,7 +105,7 @@ func (h *ExportTemplatesHandler) update(c *gin.Context, mode decodeMode) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toExportTemplateResponse(t))
+	writeEntity(c, http.StatusOK, toExportTemplateResponse(t))
 }
 
 // Delete soft-deletes the export template with the id path parameter.

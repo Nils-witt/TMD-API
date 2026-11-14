@@ -53,7 +53,7 @@ func (h *MapStylesHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toMapStyleResponse(s))
+	writeEntity(c, http.StatusOK, toMapStyleResponse(s))
 }
 
 // Create adds a map style.
@@ -100,7 +100,7 @@ func (h *MapStylesHandler) update(c *gin.Context, mode decodeMode) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toMapStyleResponse(s))
+	writeEntity(c, http.StatusOK, toMapStyleResponse(s))
 }
 
 // Delete soft-deletes the map style with the id path parameter.

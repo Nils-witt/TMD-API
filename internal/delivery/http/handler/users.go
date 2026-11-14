@@ -63,7 +63,7 @@ func (h *UsersHandler) Get(c *gin.Context) {
 		internalError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toUserResponse(u))
+	writeEntity(c, http.StatusOK, toUserResponse(u))
 }
 
 func toUserResponse(u domain.User) UserResponse {

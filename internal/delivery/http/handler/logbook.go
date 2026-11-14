@@ -104,7 +104,7 @@ func (h *LogbookHandler) GetEntry(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toLogEntryResponse(e))
+	writeEntity(c, http.StatusOK, toLogEntryResponse(e))
 }
 
 // CreateEntry adds a log entry, from a JSON body (no files) or a
@@ -247,7 +247,7 @@ func (h *LogbookHandler) RevokeEntry(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toLogEntryResponse(e))
+	writeEntity(c, http.StatusOK, toLogEntryResponse(e))
 }
 
 // ListFiles returns a page of a mission's log files (mission, entry, before,
@@ -278,7 +278,7 @@ func (h *LogbookHandler) GetFile(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toLogFileResponse(f))
+	writeEntity(c, http.StatusOK, toLogFileResponse(f))
 }
 
 // FileContent streams the content of the active log file with the id path
@@ -310,7 +310,7 @@ func (h *LogbookHandler) RevokeFile(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toLogFileResponse(f))
+	writeEntity(c, http.StatusOK, toLogFileResponse(f))
 }
 
 // PinFile pins the log file with the id path parameter (PUT) or unpins it
@@ -321,7 +321,7 @@ func (h *LogbookHandler) PinFile(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toLogFileResponse(f))
+	writeEntity(c, http.StatusOK, toLogFileResponse(f))
 }
 
 func parseLogFilter(c *gin.Context) (domain.LogFilter, bool) {

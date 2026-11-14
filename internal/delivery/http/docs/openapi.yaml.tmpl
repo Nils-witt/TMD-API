@@ -21,6 +21,12 @@ info:
     `updated_at` and `updated_by`. Timestamps are RFC 3339 in UTC with
     millisecond precision (`2026-01-02T03:04:05.678Z`). Deleted entities
     respond with 404. Every change is recorded in the audit log.
+
+    Responses carrying one entity (create, get, replace, patch) send its
+    version as a strong `ETag` (its `updated_at`, quoted). Replacing,
+    patching and deleting an entity accept it back in `If-Match` to avoid
+    overwriting someone else's change (optimistic concurrency): a stale
+    version fails with 412 Precondition Failed.
 {{- if .ProxyAuthHeader }}
 
     Alternatively a trusted reverse proxy performing mTLS forwards the client
@@ -464,6 +470,7 @@ paths:
       description: Requires the admin group.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -480,6 +487,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     patch:
@@ -489,6 +497,7 @@ paths:
       description: Requires the admin group.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -505,6 +514,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     delete:
@@ -514,12 +524,14 @@ paths:
       description: Soft-deletes the mission type group (requires the admin group). Existing references to it are kept, new ones are rejected.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       responses:
         "204":
           description: Deleted.
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/logbook-types:
@@ -591,6 +603,7 @@ paths:
       description: Requires the admin group.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -607,6 +620,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     patch:
@@ -616,6 +630,7 @@ paths:
       description: Requires the admin group.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -632,6 +647,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     delete:
@@ -641,12 +657,14 @@ paths:
       description: Soft-deletes the logbook type (requires the admin group). Existing references to it are kept, new ones are rejected.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       responses:
         "204":
           description: Deleted.
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/file-types:
@@ -718,6 +736,7 @@ paths:
       description: Requires the admin group.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -734,6 +753,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     patch:
@@ -743,6 +763,7 @@ paths:
       description: Requires the admin group.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -759,6 +780,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     delete:
@@ -768,12 +790,14 @@ paths:
       description: Soft-deletes the file type (requires the admin group). Existing references to it are kept, new ones are rejected.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       responses:
         "204":
           description: Deleted.
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/scopes:
@@ -845,6 +869,7 @@ paths:
       description: Requires the admin group.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -861,6 +886,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     patch:
@@ -870,6 +896,7 @@ paths:
       description: Requires the admin group.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -886,6 +913,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     delete:
@@ -895,12 +923,14 @@ paths:
       description: Soft-deletes the mission scope (requires the admin group). Missions keep referring to it; new references are rejected.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       responses:
         "204":
           description: Deleted.
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/mission-types:
@@ -973,6 +1003,7 @@ paths:
       description: Requires the admin group. A new group must be active.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -990,6 +1021,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/InvalidReference" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     patch:
@@ -999,6 +1031,7 @@ paths:
       description: Requires the admin group. A new group must be active.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -1016,6 +1049,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/InvalidReference" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     delete:
@@ -1025,12 +1059,14 @@ paths:
       description: Soft-deletes the mission type (requires the admin group). Missions keep their reference to it.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       responses:
         "204":
           description: Deleted.
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/missions:
@@ -1239,6 +1275,7 @@ paths:
         `draft` cannot return to it (409). A new mission type must be active.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -1256,6 +1293,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/InvalidReference" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     patch:
@@ -1268,6 +1306,7 @@ paths:
         merge. The rules of PUT apply.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -1285,6 +1324,7 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
         "422": { $ref: "#/components/responses/InvalidReference" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     delete:
@@ -1297,6 +1337,7 @@ paths:
         invisible (404) with it.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       responses:
         "204":
           description: Deleted.
@@ -1304,6 +1345,7 @@ paths:
         "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/log-entries:
@@ -1657,6 +1699,7 @@ paths:
         ignored. The mission must not be closed (409).
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -1673,6 +1716,7 @@ paths:
         "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     patch:
@@ -1682,6 +1726,7 @@ paths:
       description: Changes only the given fields. The rules of PUT apply.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -1698,6 +1743,7 @@ paths:
         "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/tasks/{id}/done:
@@ -2194,6 +2240,7 @@ paths:
       description: Requires the admin group. Making it the default replaces the previous one.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -2210,6 +2257,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     patch:
@@ -2219,6 +2267,7 @@ paths:
       description: Requires the admin group. Making it the default replaces the previous one.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -2235,6 +2284,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     delete:
@@ -2244,12 +2294,14 @@ paths:
       description: Soft-deletes the map style (requires the admin group). Map widgets naming it show the default instead.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       responses:
         "204":
           description: Deleted.
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/workflows:
@@ -2339,6 +2391,7 @@ paths:
       description: Requires the admin group.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -2355,6 +2408,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     patch:
@@ -2364,6 +2418,7 @@ paths:
       description: Requires the admin group.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -2380,6 +2435,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     delete:
@@ -2389,12 +2445,14 @@ paths:
       description: Soft-deletes the workflow (requires the admin group). It no longer runs.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       responses:
         "204":
           description: Deleted.
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/map-settings:
@@ -2529,6 +2587,7 @@ paths:
       description: A global layout requires the admin group. `scope` is optional; changing it requires the admin group (a layout made global loses its owner, one made `user` becomes the caller's). `owner` may be echoed but is ignored.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -2544,6 +2603,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     patch:
@@ -2553,6 +2613,7 @@ paths:
       description: A global layout requires the admin group, and so does changing `scope` (a layout made global loses its owner and becomes usable by everyone; one made `user` becomes the caller's).
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -2568,6 +2629,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     delete:
@@ -2577,12 +2639,14 @@ paths:
       description: Soft-deletes the layout (a global one requires the admin group). Users with it as their default get the built-in layout.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       responses:
         "204":
           description: Deleted.
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/me/preferences:
@@ -2797,6 +2861,7 @@ paths:
       description: Requires the admin group. A `token` replaces the stored one; without it the token is kept.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -2813,6 +2878,7 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     delete:
@@ -2822,11 +2888,13 @@ paths:
       description: Requires the admin group. Its token is deleted with it.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       responses:
         "204": { description: Deleted. }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/overlays:
@@ -3005,6 +3073,7 @@ paths:
       description: Requires the admin group. The source must compile.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -3020,6 +3089,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     patch:
@@ -3029,6 +3099,7 @@ paths:
       description: Requires the admin group. A new source must compile.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       requestBody:
         required: true
         content:
@@ -3044,6 +3115,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     delete:
@@ -3053,12 +3125,14 @@ paths:
       description: Soft-deletes the template (requires the admin group). Missions are no longer printed with it; reports made with it keep their PDFs.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
       responses:
         "204":
           description: Deleted.
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/missions/{id}/intermediate-report:
@@ -3332,6 +3406,15 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    IfMatch:
+      name: If-Match
+      in: header
+      description: |
+        Optional. The `ETag` of the entity as last read (a list is allowed;
+        any one may match). The change is applied only if the entity is still
+        at that version, otherwise it fails with 412. `*` or no header applies
+        the change unconditionally.
+      schema: { type: string, example: '"2026-01-02T03:04:05.678Z"' }
     Before:
       name: before
       in: query
@@ -3343,6 +3426,13 @@ components:
       description: Maximum number of items (larger values are capped).
       schema: { type: integer, minimum: 0, maximum: 200, default: 50 }
   responses:
+    PreconditionFailed:
+      description: |
+        `If-Match` names no current version of the entity: it was changed
+        (or deleted) since that version was read. Reload it and retry.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
     BadRequest:
       description: The request is malformed or violates a validation rule.
       content:

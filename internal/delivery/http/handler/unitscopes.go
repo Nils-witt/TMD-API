@@ -66,7 +66,7 @@ func (h *UnitScopesHandler) Put(c *gin.Context) {
 		c.Status(http.StatusNoContent)
 		return
 	}
-	c.JSON(http.StatusOK, toUnitScopeResponse(u))
+	writeEntity(c, http.StatusOK, toUnitScopeResponse(u))
 }
 
 func toUnitScopeResponse(u domain.UnitScope) UnitScopeResponse {

@@ -3,6 +3,9 @@ package handler
 import (
 	"time"
 
+	"github.com/gin-gonic/gin"
+
+	"github.com/nils-witt/universal-go-api/internal/delivery/http/middleware"
 	"github.com/nils-witt/universal-go-api/internal/domain"
 )
 
@@ -28,4 +31,25 @@ func toMetaResponse(m domain.Meta) MetaResponse {
 		CreatedAt: formatTime(m.CreatedAt), CreatedBy: m.CreatedBy,
 		UpdatedAt: formatTime(m.UpdatedAt), UpdatedBy: m.UpdatedBy,
 	}
+}
+
+// etag is the entity tag of the representation embedding m: its version is
+// updated_at. Writes may send it back in If-Match (middleware.IfMatch).
+func (m MetaResponse) etag() string {
+	return middleware.ETag(m.UpdatedAt)
+}
+
+// versioned is a representation with an entity tag; every one embedding
+// MetaResponse is.
+type versioned interface{ etag() string }
+
+// writeEntity writes the representation v of one entity with status, and its
+// ETag if it has one.
+func writeEntity(c *gin.Context, status int, v any) {
+	if e, ok := v.(versioned); ok {
+		if tag := e.etag(); tag != "" {
+			c.Header("ETag", tag)
+		}
+	}
+	c.JSON(status, v)
 }

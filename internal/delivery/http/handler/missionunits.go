@@ -94,7 +94,7 @@ func (h *MissionUnitsHandler) write(c *gin.Context, u domain.MissionUnit, err er
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toMissionUnitResponse(u))
+	writeEntity(c, http.StatusOK, toMissionUnitResponse(u))
 }
 
 func toMissionUnitResponse(u domain.MissionUnit) MissionUnitResponse {

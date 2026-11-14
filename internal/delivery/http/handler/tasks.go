@@ -61,7 +61,7 @@ func (h *TasksHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toTaskResponse(t))
+	writeEntity(c, http.StatusOK, toTaskResponse(t))
 }
 
 // Create adds a task to a mission.
@@ -140,7 +140,7 @@ func (h *TasksHandler) write(c *gin.Context, t domain.Task, err error) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toTaskResponse(t))
+	writeEntity(c, http.StatusOK, toTaskResponse(t))
 }
 
 func toTaskResponse(t domain.Task) TaskResponse {

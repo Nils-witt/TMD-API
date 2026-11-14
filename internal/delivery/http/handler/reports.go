@@ -114,7 +114,7 @@ func (h *ReportsHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toReportResponse(r, true))
+	writeEntity(c, http.StatusOK, toReportResponse(r, true))
 }
 
 // Create makes a report of a done or closed mission ({"mission",
@@ -203,7 +203,7 @@ func (h *ReportsHandler) Sign(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toReportResponse(r, true))
+	writeEntity(c, http.StatusOK, toReportResponse(r, true))
 }
 
 // Share replaces the users and groups the report with the id path parameter
@@ -227,7 +227,7 @@ func (h *ReportsHandler) Share(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toReportResponse(r, true))
+	writeEntity(c, http.StatusOK, toReportResponse(r, true))
 }
 
 // PDF serves the generated PDF of the report with the id path parameter.

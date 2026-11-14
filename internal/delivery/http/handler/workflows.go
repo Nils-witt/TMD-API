@@ -67,7 +67,7 @@ func (h *WorkflowsHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toWorkflowResponse(w))
+	writeEntity(c, http.StatusOK, toWorkflowResponse(w))
 }
 
 // Create adds a workflow; it is enabled unless enabled is false.
@@ -116,7 +116,7 @@ func (h *WorkflowsHandler) update(c *gin.Context, mode decodeMode) {
 		writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, toWorkflowResponse(w))
+	writeEntity(c, http.StatusOK, toWorkflowResponse(w))
 }
 
 // Delete soft-deletes the workflow with the id path parameter.

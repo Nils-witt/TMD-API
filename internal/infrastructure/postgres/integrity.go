@@ -40,7 +40,7 @@ var (
 	functions = map[string]function{
 		"gen_uuid_v7":           {Result: "uuid", Hash: "b36d41d58118a319ad37b0a76f47b4dcb04a1384637b83839e0adf93824c3e00"},
 		"audit_actor":           {Result: "text", Hash: "0f063ac304170c6c1c24462250371d3fc73fe8d5889f96cf16fde1a78696866d"},
-		"entity_meta":           {Result: "trigger", Hash: "d6dd4d4f42c3e847c9efac55f45813716cd7edc43a87734683831c62808872bf"},
+		"entity_meta":           {Result: "trigger", Hash: "e7ed4f00d35e7207649345198d394c4182b169975c12d97df4b48142e41561e2"},
 		"audit_row_change":      {Result: "trigger", Hash: "6cec1c8b09d6e95e447d5710b2d720755600c38ac30b85f6a480d05f54b65ede"},
 		"log_immutable":         {Result: "trigger", Hash: "e9babe391c7295fc48dc0acbfb701d32d8b9ffeb98d6a48239d6b3e91331c960"},
 		"audit_notify":          {Result: "trigger", Hash: "4dcfd85a6cc4c737fb1be0d182cb1ad9879de18cc2837bd469de77cea605742e"},
