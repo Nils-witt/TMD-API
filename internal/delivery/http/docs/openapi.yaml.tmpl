@@ -3429,7 +3429,7 @@ components:
     Limit:
       name: limit
       in: query
-      description: Maximum number of items (larger values are capped).
+      description: Maximum number of items. 0 or absent means 50; values above 200 are capped at 200; negative values fail with 400.
       schema: { type: integer, minimum: 0, maximum: 200, default: 50 }
   responses:
     PreconditionFailed:

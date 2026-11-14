@@ -28,7 +28,7 @@ test:
 COVERPKG     := ./internal/...
 # Minimum total coverage in percent, enforced by cover-check and CI. Raise it
 # when coverage grows; never lower it.
-COVERAGE_MIN := 84.0
+COVERAGE_MIN := 85.0
 
 cover:
 	go test -race -count=1 -coverpkg=$(COVERPKG) -coverprofile=coverage.out $(PKG)
