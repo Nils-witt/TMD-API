@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/nils-witt/universal-go-api/internal/buildinfo"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/docs"
@@ -99,6 +100,8 @@ type Deps struct {
 	// TrustedProxies are the reverse proxies whose X-Forwarded-For and
 	// ProxyAuthHeader are trusted. Empty trusts none.
 	TrustedProxies []string
+	// Metrics, if set, receives the HTTP request metrics.
+	Metrics prometheus.Registerer
 	// Timeouts bound reading the request body and writing the response, per
 	// kind of route. Zero values disable the deadlines.
 	Timeouts Timeouts
@@ -141,8 +144,15 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	r.UseRawPath = true
 	r.UnescapePathValues = true
 
-	r.Use(middleware.RequestID(), middleware.Recovery(d.Logger), middleware.Logger(d.Logger),
-		middleware.Deadline(d.Timeouts.Request))
+	r.Use(middleware.RequestID(), middleware.Recovery(d.Logger), middleware.Logger(d.Logger))
+	if d.Metrics != nil {
+		metrics, err := middleware.Metrics(d.Metrics)
+		if err != nil {
+			return nil, err
+		}
+		r.Use(metrics)
+	}
+	r.Use(middleware.Deadline(d.Timeouts.Request))
 	transfer := middleware.Deadline(d.Timeouts.Transfer)
 	export := middleware.Deadline(d.Timeouts.Export)
 	// Writes replacing, patching or deleting an entity honour If-Match.

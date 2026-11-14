@@ -160,10 +160,22 @@ Values come from environment variables. A `.env` file in the working directory i
 | `LEASE_TTL` | `15s` | Time until another instance takes over a cluster job (workflow engine, LDAP sync) from an instance that died. At least `3s` |
 | `SHUTDOWN_DRAIN_DELAY` | `5s` | How long a stopping instance answers `GET /api/ready` with 503 while still serving, before it closes its listener |
 | `TRUSTED_PROXIES` | empty (none) | Comma-separated IPs/CIDRs of load balancers whose `X-Forwarded-For` sets the client address and whose `PROXY_AUTH_HEADER` is accepted |
+| `METRICS_ADDR` | empty (off) | Internal address (e.g. `:9090`) serving Prometheus `/metrics` and `/debug/pprof/`. Never expose it publicly |
 | `HTTP_REQUEST_TIMEOUT` | `30s` | Deadline for reading the body and writing the response of the JSON routes |
 | `HTTP_TRANSFER_TIMEOUT` | `10m` | Deadline for routes uploading or downloading files (log entries with files, log file contents, signed reports, report PDFs) |
 | `HTTP_EXPORT_TIMEOUT` | `2m` | Deadline for routes rendering a PDF with Gotenberg (intermediate reports, template previews, creating reports) |
 | `HTTP_SHUTDOWN_TIMEOUT` | `15s` | How long the graceful shutdown waits for in-flight requests after draining |
+
+## Observability
+
+Logs are JSON lines on stdout. Every line written while handling a request carries its `request_id` (the `X-Request-ID` header, generated if missing), so a request can be followed across the access log and the use case logs.
+
+With `METRICS_ADDR` set, a separate internal listener serves Prometheus metrics at `/metrics` and Go profiles at `/debug/pprof/`:
+
+- `universalgoapi_http_request_duration_seconds{method,route,status}`: rate, errors and latency per route template. `universalgoapi_http_requests_in_flight` is the number of requests being served.
+- `universalgoapi_db_pool_*`: connections by state, acquires, waits for a connection.
+- `universalgoapi_change_listener_connected`, `universalgoapi_cluster_lease_held{lease}`: whether this instance follows the change feed and which cluster jobs it runs.
+- The Go runtime and process metrics.
 
 ## High availability
 

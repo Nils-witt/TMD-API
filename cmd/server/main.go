@@ -16,6 +16,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/nils-witt/universal-go-api/internal/buildinfo"
@@ -35,6 +36,8 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/rediscluster"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/tileserver"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/unitserver"
+	"github.com/nils-witt/universal-go-api/internal/logctx"
+	"github.com/nils-witt/universal-go-api/internal/observability"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -55,7 +58,7 @@ func run() error {
 		return err
 	}
 
-	log := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	log := slog.New(logctx.NewHandler(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel})))
 	slog.SetDefault(log)
 	build := buildinfo.Get()
 	log.Info("starting", "version", build.Version, "commit", build.Commit, "build_time", build.BuildTime,
@@ -321,6 +324,10 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 			return nil
 		}},
 	)
+	metrics, err := newMetrics(cfg, log, pool, listener, leases, start)
+	if err != nil {
+		return app{}, err
+	}
 	streamsCtx, endStreams := context.WithCancel(context.Background())
 
 	ep := verifier.Endpoints()
@@ -390,6 +397,7 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		Ready:          ready,
 		Cluster:        usecase.NewClusterService(instance, registry, leases),
 		TrustedProxies: cfg.TrustedProxies,
+		Metrics:        metrics,
 		Timeouts: httpdelivery.Timeouts{
 			Request: cfg.HTTP.RequestTimeout, Transfer: cfg.HTTP.TransferTimeout, Export: cfg.HTTP.ExportTimeout,
 		},
@@ -399,6 +407,30 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		return app{}, fmt.Errorf("building router: %w", err)
 	}
 	return app{router: router, ready: ready, endStreams: endStreams}, nil
+}
+
+// newMetrics starts the internal metrics listener (METRICS_ADDR) and returns
+// the registry for the HTTP metrics, nil when metrics are disabled.
+func newMetrics(cfg config.Config, log *slog.Logger, pool *pgxpool.Pool, listener *postgres.ChangeListener,
+	leases *rediscluster.LeaseManager, start func(func(context.Context)),
+) (prometheus.Registerer, error) {
+	if cfg.MetricsAddr == "" {
+		return nil, nil
+	}
+	reg := observability.NewRegistry()
+	if err := observability.RegisterPool(reg, pool); err != nil {
+		return nil, err
+	}
+	if err := observability.RegisterUp(reg, "change_listener_connected",
+		"1 while the PostgreSQL change listener is connected.", listener.Connected); err != nil {
+		return nil, err
+	}
+	if err := observability.RegisterLeases(reg, cfg.Cluster.InstanceID,
+		[]string{usecase.LeaseUserSync, usecase.LeaseWorkflowEngine}, leases.LeaseHolders); err != nil {
+		return nil, err
+	}
+	start(observability.NewServer(cfg.MetricsAddr, reg, log).Run)
+	return reg, nil
 }
 
 // newDirectory creates the LDAP user directory.

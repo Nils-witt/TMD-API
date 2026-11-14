@@ -18,21 +18,24 @@ import (
 
 // Config is the application configuration.
 type Config struct {
-	HTTPAddr  string `env:"HTTP_ADDR" envDefault:":8080"`
-	HTTP      HTTP
-	LogLevel  slog.Level `env:"LOG_LEVEL" envDefault:"info"`
-	OIDC      OIDC
-	CORS      CORS
-	Database  Database
-	LDAP      LDAP
-	ProxyAuth ProxyAuth
-	Authz     Authz
-	Blobs     Blobs
-	Address   Address
-	Tiles     Tiles
-	Units     Units
-	Reports   Reports
-	Cluster   Cluster
+	HTTPAddr string `env:"HTTP_ADDR" envDefault:":8080"`
+	HTTP     HTTP
+	// MetricsAddr is the internal address serving /metrics (Prometheus) and
+	// /debug/pprof/. Empty disables them. It must not be publicly reachable.
+	MetricsAddr string     `env:"METRICS_ADDR"`
+	LogLevel    slog.Level `env:"LOG_LEVEL" envDefault:"info"`
+	OIDC        OIDC
+	CORS        CORS
+	Database    Database
+	LDAP        LDAP
+	ProxyAuth   ProxyAuth
+	Authz       Authz
+	Blobs       Blobs
+	Address     Address
+	Tiles       Tiles
+	Units       Units
+	Reports     Reports
+	Cluster     Cluster
 	// TrustedProxies are the addresses or CIDRs of the reverse proxies (load
 	// balancers) whose X-Forwarded-For is trusted for the client address.
 	// Empty trusts none.

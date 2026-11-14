@@ -6,6 +6,8 @@ import (
 	"regexp"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/nils-witt/universal-go-api/internal/logctx"
 )
 
 // RequestIDHeader is the header carrying the request ID.
@@ -23,6 +25,9 @@ func RequestID() gin.HandlerFunc {
 			id = newID()
 		}
 		c.Set(requestIDKey, id)
+		// Also in the request context, so every log line written while
+		// handling the request carries it (logctx.Handler).
+		c.Request = c.Request.WithContext(logctx.WithRequestID(c.Request.Context(), id))
 		c.Header(RequestIDHeader, id)
 		c.Next()
 	}
