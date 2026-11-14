@@ -28,11 +28,11 @@ type WorkflowCatalogResponse struct {
 
 // WorkflowsHandler serves the /api/v1/workflows routes.
 type WorkflowsHandler struct {
-	workflows *usecase.WorkflowService
+	workflows WorkflowService
 }
 
 // NewWorkflowsHandler creates a WorkflowsHandler.
-func NewWorkflowsHandler(workflows *usecase.WorkflowService) *WorkflowsHandler {
+func NewWorkflowsHandler(workflows WorkflowService) *WorkflowsHandler {
 	return &WorkflowsHandler{workflows: workflows}
 }
 

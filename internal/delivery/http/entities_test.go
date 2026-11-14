@@ -97,11 +97,12 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.ExportTemplates = usecase.NewExportTemplateService(templates, renderer)
 		d.MissionExport = export
 		d.Reports = usecase.NewReportService(postgres.NewReportRepository(pool), blobs, export, users, missions)
-		d.Missions = usecase.NewMissionService(missions)
-		d.Logbook = usecase.NewLogbookService(postgres.NewLogbookRepository(pool), missions, blobs)
-		d.Tasks = usecase.NewTaskService(postgres.NewTaskRepository(pool), missions)
+		missionsSvc := usecase.NewMissionService(missions)
+		logbookSvc := usecase.NewLogbookService(postgres.NewLogbookRepository(pool), missions, blobs)
+		tasksSvc := usecase.NewTaskService(postgres.NewTaskRepository(pool), missions)
 		missionUnits := postgres.NewMissionUnitRepository(pool)
-		d.MissionUnits = usecase.NewMissionUnitService(missionUnits, missions, fakeUnits{})
+		missionUnitsSvc := usecase.NewMissionUnitService(missionUnits, missions, fakeUnits{})
+		d.Missions, d.Logbook, d.Tasks, d.MissionUnits = missionsSvc, logbookSvc, tasksSvc, missionUnitsSvc
 		d.UnitScopes = usecase.NewUnitScopeService(postgres.NewUnitScopeRepository(pool), fakeUnits{})
 		d.MissionTypes = usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool))
 		d.MissionTypeGroups = usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups)
@@ -117,7 +118,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 		workflows := postgres.NewWorkflowRepository(pool)
 		d.Workflows = usecase.NewWorkflowService(workflows)
 		engine = usecase.NewWorkflowEngine(workflows, workflows, missions, postgres.NewTaskRepository(pool), missionUnits,
-			usecase.WorkflowServices{Missions: d.Missions, Logbook: d.Logbook, Tasks: d.Tasks, MissionUnits: d.MissionUnits},
+			usecase.WorkflowServices{Missions: missionsSvc, Logbook: logbookSvc, Tasks: tasksSvc, MissionUnits: missionUnitsSvc},
 			usecase.NewMemoryWorkflowState(time.Now), usecase.NewChangeFeed(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 		engine.SetClock(time.Now, 0)
 		d.MaxUploadBytes = testMaxUpload

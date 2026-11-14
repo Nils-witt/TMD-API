@@ -32,13 +32,13 @@ type PreferencesResponse struct {
 // LayoutsHandler serves the /api/v1/layouts and /api/v1/me/preferences
 // routes.
 type LayoutsHandler struct {
-	layouts  *usecase.LayoutService
-	identity *usecase.IdentityService
+	layouts  LayoutService
+	identity IdentityService
 }
 
 // NewLayoutsHandler creates a LayoutsHandler. identity decides who may write
 // the global layouts.
-func NewLayoutsHandler(layouts *usecase.LayoutService, identity *usecase.IdentityService) *LayoutsHandler {
+func NewLayoutsHandler(layouts LayoutService, identity IdentityService) *LayoutsHandler {
 	return &LayoutsHandler{layouts: layouts, identity: identity}
 }
 

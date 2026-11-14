@@ -51,14 +51,14 @@ type ReportResponse struct {
 
 // ReportsHandler serves the /api/v1/reports routes.
 type ReportsHandler struct {
-	reports   *usecase.ReportService
-	identity  *usecase.IdentityService
+	reports   ReportService
+	identity  IdentityService
 	maxUpload int64
 }
 
 // NewReportsHandler creates a ReportsHandler accepting signed PDFs of up to
 // maxUpload bytes.
-func NewReportsHandler(reports *usecase.ReportService, identity *usecase.IdentityService, maxUpload int64) *ReportsHandler {
+func NewReportsHandler(reports ReportService, identity IdentityService, maxUpload int64) *ReportsHandler {
 	return &ReportsHandler{reports: reports, identity: identity, maxUpload: maxUpload}
 }
 

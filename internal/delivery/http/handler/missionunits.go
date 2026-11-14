@@ -6,7 +6,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
 // MissionUnitResponse is the JSON representation of a unit's assignment to
@@ -25,11 +24,11 @@ type MissionUnitResponse struct {
 
 // MissionUnitsHandler serves the /api/v1/mission-units routes.
 type MissionUnitsHandler struct {
-	units *usecase.MissionUnitService
+	units MissionUnitService
 }
 
 // NewMissionUnitsHandler creates a MissionUnitsHandler.
-func NewMissionUnitsHandler(units *usecase.MissionUnitService) *MissionUnitsHandler {
+func NewMissionUnitsHandler(units MissionUnitService) *MissionUnitsHandler {
 	return &MissionUnitsHandler{units: units}
 }
 

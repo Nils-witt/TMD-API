@@ -8,7 +8,6 @@ import (
 
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/problem"
 	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
 // PermissionInfoResponse describes a grantable permission.
@@ -30,11 +29,11 @@ type GroupPermissionsBody struct {
 
 // PermissionsHandler serves the permission admin routes.
 type PermissionsHandler struct {
-	permissions *usecase.PermissionService
+	permissions PermissionService
 }
 
 // NewPermissionsHandler creates a PermissionsHandler.
-func NewPermissionsHandler(permissions *usecase.PermissionService) *PermissionsHandler {
+func NewPermissionsHandler(permissions PermissionService) *PermissionsHandler {
 	return &PermissionsHandler{permissions: permissions}
 }
 

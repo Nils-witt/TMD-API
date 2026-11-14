@@ -8,7 +8,6 @@ import (
 
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/problem"
 	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
 // UserResponse is the JSON representation of a user with its groups.
@@ -30,11 +29,11 @@ type UserListResponse struct {
 
 // UsersHandler serves the /api/v1/users routes.
 type UsersHandler struct {
-	users *usecase.UserService
+	users UserService
 }
 
 // NewUsersHandler creates a UsersHandler.
-func NewUsersHandler(users *usecase.UserService) *UsersHandler {
+func NewUsersHandler(users UserService) *UsersHandler {
 	return &UsersHandler{users: users}
 }
 

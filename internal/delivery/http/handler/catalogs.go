@@ -19,13 +19,13 @@ type CatalogEntryResponse struct {
 
 // CatalogHandler serves the routes of one name-only catalog below basePath.
 type CatalogHandler struct {
-	catalog  *usecase.CatalogService
+	catalog  CatalogService
 	basePath string
 }
 
 // NewCatalogHandler creates a CatalogHandler for the catalog served at
 // basePath (e.g. /api/v1/logbook-types).
-func NewCatalogHandler(catalog *usecase.CatalogService, basePath string) *CatalogHandler {
+func NewCatalogHandler(catalog CatalogService, basePath string) *CatalogHandler {
 	return &CatalogHandler{catalog: catalog, basePath: basePath}
 }
 
@@ -122,11 +122,11 @@ type MissionTypeResponse struct {
 
 // MissionTypesHandler serves the /api/v1/mission-types routes.
 type MissionTypesHandler struct {
-	types *usecase.MissionTypeService
+	types MissionTypeService
 }
 
 // NewMissionTypesHandler creates a MissionTypesHandler.
-func NewMissionTypesHandler(types *usecase.MissionTypeService) *MissionTypesHandler {
+func NewMissionTypesHandler(types MissionTypeService) *MissionTypesHandler {
 	return &MissionTypesHandler{types: types}
 }
 

@@ -32,11 +32,11 @@ type AuditLogResponse struct {
 
 // AuditHandler serves the /api/v1/audit-log route.
 type AuditHandler struct {
-	audit *usecase.AuditService
+	audit AuditService
 }
 
 // NewAuditHandler creates an AuditHandler.
-func NewAuditHandler(audit *usecase.AuditService) *AuditHandler {
+func NewAuditHandler(audit AuditService) *AuditHandler {
 	return &AuditHandler{audit: audit}
 }
 

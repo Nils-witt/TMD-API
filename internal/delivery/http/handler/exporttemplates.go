@@ -29,12 +29,12 @@ type PreviewResponse struct {
 // ExportTemplatesHandler serves the /api/v1/export-templates routes and the
 // mission export.
 type ExportTemplatesHandler struct {
-	templates *usecase.ExportTemplateService
-	export    *usecase.MissionExportService
+	templates ExportTemplateService
+	export    MissionExportService
 }
 
 // NewExportTemplatesHandler creates an ExportTemplatesHandler.
-func NewExportTemplatesHandler(templates *usecase.ExportTemplateService, export *usecase.MissionExportService) *ExportTemplatesHandler {
+func NewExportTemplatesHandler(templates ExportTemplateService, export MissionExportService) *ExportTemplatesHandler {
 	return &ExportTemplatesHandler{templates: templates, export: export}
 }
 

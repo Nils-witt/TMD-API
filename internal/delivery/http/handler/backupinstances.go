@@ -23,11 +23,11 @@ type BackupInstanceResponse struct {
 
 // BackupInstancesHandler serves the /api/v1/backup-instances routes.
 type BackupInstancesHandler struct {
-	instances *usecase.BackupInstanceService
+	instances BackupInstanceService
 }
 
 // NewBackupInstancesHandler creates a BackupInstancesHandler.
-func NewBackupInstancesHandler(instances *usecase.BackupInstanceService) *BackupInstancesHandler {
+func NewBackupInstancesHandler(instances BackupInstanceService) *BackupInstancesHandler {
 	return &BackupInstancesHandler{instances: instances}
 }
 

@@ -64,13 +64,13 @@ type fileMeta struct {
 
 // LogbookHandler serves the /api/v1/log-entries and /api/v1/log-files routes.
 type LogbookHandler struct {
-	logbook   *usecase.LogbookService
+	logbook   LogbookService
 	maxUpload int64
 }
 
 // NewLogbookHandler creates a LogbookHandler accepting request bodies of up
 // to maxUpload bytes when creating entries with files.
-func NewLogbookHandler(logbook *usecase.LogbookService, maxUpload int64) *LogbookHandler {
+func NewLogbookHandler(logbook LogbookService, maxUpload int64) *LogbookHandler {
 	return &LogbookHandler{logbook: logbook, maxUpload: maxUpload}
 }
 

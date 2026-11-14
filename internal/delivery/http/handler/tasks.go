@@ -28,11 +28,11 @@ var taskReadOnly = []string{"mission", "done_at", "done_by", "archived_at", "arc
 
 // TasksHandler serves the /api/v1/tasks routes.
 type TasksHandler struct {
-	tasks *usecase.TaskService
+	tasks TaskService
 }
 
 // NewTasksHandler creates a TasksHandler.
-func NewTasksHandler(tasks *usecase.TaskService) *TasksHandler {
+func NewTasksHandler(tasks TaskService) *TasksHandler {
 	return &TasksHandler{tasks: tasks}
 }
 

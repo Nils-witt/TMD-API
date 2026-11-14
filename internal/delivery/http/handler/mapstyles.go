@@ -20,11 +20,11 @@ type MapStyleResponse struct {
 
 // MapStylesHandler serves the /api/v1/map-styles routes.
 type MapStylesHandler struct {
-	styles *usecase.MapStyleService
+	styles MapStyleService
 }
 
 // NewMapStylesHandler creates a MapStylesHandler.
-func NewMapStylesHandler(styles *usecase.MapStyleService) *MapStylesHandler {
+func NewMapStylesHandler(styles MapStyleService) *MapStylesHandler {
 	return &MapStylesHandler{styles: styles}
 }
 

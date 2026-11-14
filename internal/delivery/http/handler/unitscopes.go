@@ -6,7 +6,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
 // UnitScopeResponse is the JSON representation of a unit's mission scope.
@@ -19,11 +18,11 @@ type UnitScopeResponse struct {
 
 // UnitScopesHandler serves the /api/v1/unit-scopes routes.
 type UnitScopesHandler struct {
-	scopes *usecase.UnitScopeService
+	scopes UnitScopeService
 }
 
 // NewUnitScopesHandler creates a UnitScopesHandler.
-func NewUnitScopesHandler(scopes *usecase.UnitScopeService) *UnitScopesHandler {
+func NewUnitScopesHandler(scopes UnitScopeService) *UnitScopesHandler {
 	return &UnitScopesHandler{scopes: scopes}
 }
 

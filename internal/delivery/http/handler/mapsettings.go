@@ -26,11 +26,11 @@ func (r MapSettingsResponse) etag() string {
 
 // MapSettingsHandler serves the /api/v1/map-settings routes.
 type MapSettingsHandler struct {
-	settings *usecase.MapSettingsService
+	settings MapSettingsService
 }
 
 // NewMapSettingsHandler creates a MapSettingsHandler.
-func NewMapSettingsHandler(settings *usecase.MapSettingsService) *MapSettingsHandler {
+func NewMapSettingsHandler(settings MapSettingsService) *MapSettingsHandler {
 	return &MapSettingsHandler{settings: settings}
 }
 

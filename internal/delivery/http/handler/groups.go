@@ -45,13 +45,13 @@ type GroupMembersResponse struct {
 
 // GroupsHandler serves the /api/v1/groups routes.
 type GroupsHandler struct {
-	groups   *usecase.GroupService
-	identity *usecase.IdentityService
+	groups   GroupService
+	identity IdentityService
 }
 
 // NewGroupsHandler creates a GroupsHandler. identity decides who sees every
 // group rather than only their own.
-func NewGroupsHandler(groups *usecase.GroupService, identity *usecase.IdentityService) *GroupsHandler {
+func NewGroupsHandler(groups GroupService, identity IdentityService) *GroupsHandler {
 	return &GroupsHandler{groups: groups, identity: identity}
 }
 

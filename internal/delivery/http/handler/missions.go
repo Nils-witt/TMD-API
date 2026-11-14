@@ -39,11 +39,11 @@ type MissionResponse struct {
 
 // MissionsHandler serves the /api/v1/missions routes.
 type MissionsHandler struct {
-	missions *usecase.MissionService
+	missions MissionService
 }
 
 // NewMissionsHandler creates a MissionsHandler.
-func NewMissionsHandler(missions *usecase.MissionService) *MissionsHandler {
+func NewMissionsHandler(missions MissionService) *MissionsHandler {
 	return &MissionsHandler{missions: missions}
 }
 

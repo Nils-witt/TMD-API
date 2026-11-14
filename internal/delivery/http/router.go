@@ -27,39 +27,39 @@ type Deps struct {
 	// honoured only on requests coming from TrustedProxies.
 	ProxyAuthHeader string
 	Identity        *usecase.IdentityService
-	Groups          *usecase.GroupService
+	Groups          handler.GroupService
 	// Permissions manages the permissions granted to groups (admin only).
-	Permissions *usecase.PermissionService
-	Users       *usecase.UserService
-	Audit       *usecase.AuditService
-	Missions    *usecase.MissionService
-	Logbook     *usecase.LogbookService
-	Tasks       *usecase.TaskService
+	Permissions handler.PermissionService
+	Users       handler.UserService
+	Audit       handler.AuditService
+	Missions    handler.MissionService
+	Logbook     handler.LogbookService
+	Tasks       handler.TaskService
 	// MissionUnits assigns the units of the units server to missions.
-	MissionUnits *usecase.MissionUnitService
+	MissionUnits handler.MissionUnitService
 	// UnitScopes puts the units of the units server into mission scopes.
-	UnitScopes   *usecase.UnitScopeService
-	MissionTypes *usecase.MissionTypeService
+	UnitScopes   handler.UnitScopeService
+	MissionTypes handler.MissionTypeService
 	// MissionTypeGroups, LogbookTypes, FileTypes and Scopes (mission scopes)
 	// manage the catalogs of these kinds.
-	MissionTypeGroups *usecase.CatalogService
-	LogbookTypes      *usecase.CatalogService
-	FileTypes         *usecase.CatalogService
-	Scopes            *usecase.CatalogService
+	MissionTypeGroups handler.CatalogService
+	LogbookTypes      handler.CatalogService
+	FileTypes         handler.CatalogService
+	Scopes            handler.CatalogService
 	// MapStyles manages the basemaps of the SPA's map widgets.
-	MapStyles *usecase.MapStyleService
+	MapStyles handler.MapStyleService
 	// MapSettings manages the defaults of the SPA's maps.
-	MapSettings *usecase.MapSettingsService
+	MapSettings handler.MapSettingsService
 	// Layouts manages the SPA's dashboard layouts and per-user preferences.
-	Layouts *usecase.LayoutService
+	Layouts handler.LayoutService
 	// ExportTemplates manages the templates missions are printed with, and
 	// MissionExport renders them.
-	ExportTemplates *usecase.ExportTemplateService
-	MissionExport   *usecase.MissionExportService
+	ExportTemplates handler.ExportTemplateService
+	MissionExport   handler.MissionExportService
 	// Reports manages the stored mission reports and their signed PDFs.
-	Reports *usecase.ReportService
+	Reports handler.ReportService
 	// Workflows manages the workflows the API runs on its own (admin only).
-	Workflows *usecase.WorkflowService
+	Workflows handler.WorkflowService
 	// Overlays proxies the maps of a tile server. Nil answers an empty,
 	// disabled overlay list.
 	Overlays handler.Overlays
@@ -71,7 +71,7 @@ type Deps struct {
 	Units handler.Units
 	// BackupInstances manages the go-backup-tool instances. Nil leaves out
 	// their routes.
-	BackupInstances *usecase.BackupInstanceService
+	BackupInstances handler.BackupInstanceService
 	// MaxUploadBytes limits the request body of a log entry with files and of
 	// a signed report.
 	MaxUploadBytes int64
@@ -249,7 +249,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	admin.PUT("/mission-types/:id", ifMatch, typesH.Replace)
 	admin.PATCH("/mission-types/:id", ifMatch, typesH.Patch)
 	admin.DELETE("/mission-types/:id", ifMatch, typesH.Delete)
-	for path, svc := range map[string]*usecase.CatalogService{
+	for path, svc := range map[string]handler.CatalogService{
 		"/mission-type-groups": d.MissionTypeGroups,
 		"/logbook-types":       d.LogbookTypes,
 		"/file-types":          d.FileTypes,
