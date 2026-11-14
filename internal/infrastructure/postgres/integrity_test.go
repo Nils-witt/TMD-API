@@ -60,7 +60,7 @@ INSERT INTO goose_db_version (version_id, is_applied) VALUES (99999, true);`); e
 		"table file_types: column deleted_at nullable = false, want true",
 		"table logbook_types: column updated_by is missing",
 		"table scratch is unknown",
-		"database is at migration 99999, newer than the latest known migration 23",
+		"database is at migration 99999, newer than the latest known migration 24",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("Verify() error lacks %q:\n%v", want, err)

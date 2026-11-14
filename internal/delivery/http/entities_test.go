@@ -111,6 +111,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.Scopes = usecase.NewCatalogService(catalogs, domain.CatalogScopes)
 		d.MapStyles = usecase.NewMapStyleService(postgres.NewMapStyleRepository(pool))
 		d.MapSettings = usecase.NewMapSettingsService(postgres.NewMapSettingsRepository(pool))
+		d.OverlayAccess = usecase.NewOverlayAccessService(postgres.NewOverlayAccessRepository(pool), users)
 		d.Layouts = usecase.NewLayoutService(postgres.NewLayoutRepository(pool))
 		backups := postgres.NewBackupInstanceRepository(pool)
 		d.BackupInstances = usecase.NewBackupInstanceService(backups)

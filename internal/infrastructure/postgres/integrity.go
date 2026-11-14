@@ -28,7 +28,7 @@ var (
 		"missions", "log_entries", "log_files", "tasks", "map_styles",
 		"dashboard_layouts", "user_preferences", "export_templates", "reports",
 		"group_permissions", "map_settings", "workflows", "backup_instances",
-		"mission_units", "unit_scopes",
+		"mission_units", "unit_scopes", "overlay_access",
 	}
 	// plainTables are allowed without the entity convention.
 	plainTables = []string{"audit_log", "backup_instance_tokens", "goose_db_version", "user_groups", "workflow_cursor"}

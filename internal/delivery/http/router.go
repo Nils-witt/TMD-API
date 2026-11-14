@@ -3,6 +3,7 @@ package http
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -64,6 +65,8 @@ type Deps struct {
 	// Overlays proxies the maps of a tile server. Nil answers an empty,
 	// disabled overlay list.
 	Overlays handler.Overlays
+	// OverlayAccess restricts overlays to users and groups; required.
+	OverlayAccess handler.OverlayAccessService
 	// BackupStatus reads the jobs of the go-backup-tool instances. Nil
 	// answers an empty, disabled status.
 	BackupStatus handler.BackupStatus
@@ -145,6 +148,10 @@ type Timeouts struct {
 //	/auth/... auth helpers for the SPA
 //	/docs/... OpenAPI spec and Swagger UI
 func NewRouter(d Deps) (*gin.Engine, error) {
+	// Without it, restricted overlays would be served to everyone.
+	if d.OverlayAccess == nil {
+		return nil, errors.New("overlay access service is required")
+	}
 	r := gin.New()
 	// Do not trust X-Forwarded-For unless proxies are configured explicitly.
 	var proxies []string
@@ -366,10 +373,16 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/reports/:id/pdf", transfer, expensive, reportsH.PDF)
 	v1.GET("/reports/:id/signed-pdf", transfer, expensive, reportsH.SignedPDF)
 
-	overlaysH := handler.NewOverlaysHandler(d.Overlays)
+	// Overlays restricted by the admin group are hidden from everyone else
+	// (checked by the handler).
+	overlaysH := handler.NewOverlaysHandler(d.Overlays, d.OverlayAccess, d.Identity)
 	v1.GET("/overlays", overlaysH.List)
 	v1.GET("/overlays/:id/bounds", overlaysH.Bounds)
 	v1.GET("/overlays/:id/tiles/:z/:x/:y", overlaysH.Tile)
+	overlayAccessH := handler.NewOverlayAccessHandler(d.OverlayAccess)
+	admin.GET("/overlay-access", overlayAccessH.List)
+	admin.PUT("/overlay-access/:id", overlayAccessH.Replace)
+	admin.DELETE("/overlay-access/:id", overlayAccessH.Delete)
 
 	v1.GET("/backup-status", handler.NewBackupStatusHandler(d.BackupStatus).Get)
 	unitsH := handler.NewUnitsHandler(d.Units)

@@ -1,5 +1,7 @@
 package domain
 
+import "slices"
+
 // Overlay is a map of the tile server that the map widgets can draw over
 // their basemap, as raster tiles of the map's current version. ID is the
 // tile server's map UUID.
@@ -32,4 +34,38 @@ func (c TileCoord) Valid() bool {
 	}
 	n := 1 << c.Z
 	return c.X >= 0 && c.X < n && c.Y >= 0 && c.Y < n
+}
+
+// OverlayAccess restricts an overlay to some users and groups. An overlay
+// without one is open to every caller; with one, only those listed and the
+// admin group see it, even if both lists are empty.
+type OverlayAccess struct {
+	// OverlayID is the overlay's (tile server map) UUID.
+	OverlayID string
+	// Users (users.id) and Groups (group names as in Principal.Groups) may
+	// see the overlay.
+	Users  []string
+	Groups []string
+	Meta
+}
+
+// OverlayViewer is the caller drawing overlays.
+type OverlayViewer struct {
+	// UserID is the caller's users.id, empty if they have no synced user.
+	UserID string
+	// Groups are the caller's group names.
+	Groups  []string
+	IsAdmin bool
+}
+
+// Allows reports whether v may see the overlay a restricts: an admin, a
+// listed user or a member of a listed group.
+func (a OverlayAccess) Allows(v OverlayViewer) bool {
+	if v.IsAdmin {
+		return true
+	}
+	if v.UserID != "" && slices.Contains(a.Users, v.UserID) {
+		return true
+	}
+	return slices.ContainsFunc(v.Groups, func(g string) bool { return slices.Contains(a.Groups, g) })
 }

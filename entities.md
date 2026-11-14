@@ -250,6 +250,19 @@ seeds the basemap.de Color (default), Gray and Black and white styles.
 Overlays (`/api/v1/overlays`) are not stored: they are the maps of the tile
 server configured by `TILESERVER_URL`, proxied with its token.
 
+### OverlayAccess (`overlay_access`, `overlay.go`)
+Restricts an overlay to some users and groups, set by the admin group
+(`/api/v1/overlay-access`). An overlay without one is open to every caller;
+with one, only the users and groups listed and the admin group see it in
+`/api/v1/overlays` and get its bounds and tiles (404 for others). Opening it
+again deletes the row.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| OverlayID | `overlay_id` | UUID | The tile server's map; unique among active rows, not checked against the tile server. |
+| Users | `users` | UUID[] | ≤ 256 users (`users.id`, enabled when added). |
+| Groups | `groups` | string[] | ≤ 64 group names (≤ 200 characters), matched against `Principal.Groups`. |
+
 ## Automation
 
 ### Workflow (`workflow`, `workflow*.go`)

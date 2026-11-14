@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/nils-witt/universal-go-api/internal/delivery/http/middleware"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/problem"
 	"github.com/nils-witt/universal-go-api/internal/domain"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
@@ -50,16 +51,39 @@ type OverlayBoundsResponse struct {
 // OverlaysHandler serves the /api/v1/overlays routes, proxied from the tile
 // server so its token stays on the server. Without a tile server (nil
 // overlays) the list is empty and disabled, and the other routes answer 404.
+// An overlay restricted to others is left out of the list and answers 404,
+// as if the tile server did not have it.
 type OverlaysHandler struct {
 	overlays Overlays
+	access   OverlayAccessService
+	identity IdentityService
 }
 
 // NewOverlaysHandler creates an OverlaysHandler; overlays may be nil.
-func NewOverlaysHandler(overlays Overlays) *OverlaysHandler {
-	return &OverlaysHandler{overlays: overlays}
+func NewOverlaysHandler(overlays Overlays, access OverlayAccessService, identity IdentityService) *OverlaysHandler {
+	return &OverlaysHandler{overlays: overlays, access: access, identity: identity}
 }
 
-// List lists the overlays.
+func (h *OverlaysHandler) caller(c *gin.Context) usecase.OverlayCaller {
+	p, _ := middleware.PrincipalFrom(c)
+	return usecase.OverlayCaller{Groups: p.Groups, IsAdmin: h.identity.IsAdmin(p)}
+}
+
+// allowed answers 404 and reports false if the caller may not see the
+// overlay with the id path parameter.
+func (h *OverlaysHandler) allowed(c *gin.Context) bool {
+	ok, err := h.access.Allowed(c.Request.Context(), h.caller(c), c.Param("id"))
+	if err != nil {
+		writeOverlayError(c, err)
+		return false
+	}
+	if !ok {
+		problem.Write(c, http.StatusNotFound, usecase.ErrOverlayNotFound.Error())
+	}
+	return ok
+}
+
+// List lists the overlays the caller may see.
 func (h *OverlaysHandler) List(c *gin.Context) {
 	if h.overlays == nil {
 		c.JSON(http.StatusOK, OverlaysResponse{Overlays: []OverlayResponse{}})
@@ -67,6 +91,10 @@ func (h *OverlaysHandler) List(c *gin.Context) {
 	}
 	list, err := h.overlays.List(c.Request.Context())
 	if err != nil {
+		writeOverlayError(c, err)
+		return
+	}
+	if list, err = h.access.Visible(c.Request.Context(), h.caller(c), list); err != nil {
 		writeOverlayError(c, err)
 		return
 	}
@@ -81,6 +109,9 @@ func (h *OverlaysHandler) List(c *gin.Context) {
 func (h *OverlaysHandler) Bounds(c *gin.Context) {
 	if h.overlays == nil {
 		problem.Write(c, http.StatusNotFound, usecase.ErrOverlayNotFound.Error())
+		return
+	}
+	if !h.allowed(c) {
 		return
 	}
 	b, err := h.overlays.Bounds(c.Request.Context(), c.Param("id"))
@@ -100,6 +131,9 @@ func (h *OverlaysHandler) Bounds(c *gin.Context) {
 func (h *OverlaysHandler) Tile(c *gin.Context) {
 	if h.overlays == nil {
 		problem.Write(c, http.StatusNotFound, usecase.ErrOverlayNotFound.Error())
+		return
+	}
+	if !h.allowed(c) {
 		return
 	}
 	z, zErr := strconv.Atoi(c.Param("z"))

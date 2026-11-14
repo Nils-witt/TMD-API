@@ -128,3 +128,55 @@ func TestOverlays_Errors(t *testing.T) {
 		t.Errorf("anonymous tile = %d, want 401", anon.Code)
 	}
 }
+
+func TestOverlays_Access(t *testing.T) {
+	t.Parallel()
+	env := newOverlayEnv(t, &fakeOverlaySource{contentType: "image/png"})
+	admin := env.provider.Token(t, env.provider.Claims())
+	restrict := func(body string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPut, "/api/v1/overlay-access/"+overlayID, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+admin)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		env.router.ServeHTTP(rec, req)
+		if rec.Code != 200 {
+			t.Fatalf("restrict %s = %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	// sees reports whether svc-backup (groups services, backup) sees the
+	// overlay in the list, its bounds and its tiles.
+	sees := func() bool {
+		t.Helper()
+		listed := strings.Contains(getAs(env, "/api/v1/overlays").Body.String(), overlayID)
+		bounds := getAs(env, "/api/v1/overlays/"+overlayID+"/bounds").Code
+		tile := getAs(env, "/api/v1/overlays/"+overlayID+"/tiles/1/0/0").Code
+		if listed != (bounds == 200) || listed != (tile == 200) {
+			t.Fatalf("listed %v, bounds %d, tile %d", listed, bounds, tile)
+		}
+		return listed
+	}
+
+	if !sees() {
+		t.Error("an open overlay is hidden")
+	}
+	restrict(`{"users":[],"groups":["ops"]}`)
+	if sees() {
+		t.Error("restricted to ops, svc-backup sees it")
+	}
+	if rec := env.get("/api/v1/overlays/"+overlayID+"/bounds", admin); rec.Code != 200 {
+		t.Errorf("admin bounds = %d, want 200", rec.Code)
+	}
+	restrict(`{"users":[],"groups":["backup"]}`)
+	if !sees() {
+		t.Error("restricted to backup, svc-backup does not see it")
+	}
+	restrict(`{"users":["` + svcID + `"],"groups":[]}`)
+	if !sees() {
+		t.Error("restricted to svc-backup, svc-backup does not see it")
+	}
+	restrict(`{"users":["` + jdoeID + `"],"groups":[]}`)
+	if sees() {
+		t.Error("restricted to jdoe, svc-backup sees it")
+	}
+}

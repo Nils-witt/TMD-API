@@ -288,6 +288,7 @@ func newEnvWithUsers(t *testing.T, admin string, users *memRepo, opts ...func(*h
 		Permissions:    usecase.NewPermissionService(memGroups{users: users}, grants),
 		Users:          usecase.NewUserService(users),
 		Audit:          usecase.NewAuditService(audit),
+		OverlayAccess:  usecase.NewOverlayAccessService(newMemOverlayAccess(), users),
 		AdminGroup:     admin,
 		AuthConfig: handler.AuthConfig{
 			Issuer: ep.Issuer, ClientID: clientID, Audience: clientID,

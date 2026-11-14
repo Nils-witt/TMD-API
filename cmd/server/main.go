@@ -164,6 +164,7 @@ type repositories struct {
 	backupInstances *postgres.BackupInstanceRepository
 	mapStyles       *postgres.MapStyleRepository
 	mapSettings     *postgres.MapSettingsRepository
+	overlayAccess   *postgres.OverlayAccessRepository
 	layouts         *postgres.LayoutRepository
 }
 
@@ -186,6 +187,7 @@ func newRepositories(pool *pgxpool.Pool) repositories {
 		backupInstances: postgres.NewBackupInstanceRepository(pool),
 		mapStyles:       postgres.NewMapStyleRepository(pool),
 		mapSettings:     postgres.NewMapSettingsRepository(pool),
+		overlayAccess:   postgres.NewOverlayAccessRepository(pool),
 		layouts:         postgres.NewLayoutRepository(pool),
 	}
 }
@@ -377,6 +379,7 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		Reports:           usecase.NewReportService(repos.reports, blobs, export, repos.users, repos.missions),
 		Workflows:         usecase.NewWorkflowService(repos.workflows),
 		Overlays:          in.overlays,
+		OverlayAccess:     usecase.NewOverlayAccessService(repos.overlayAccess, repos.users),
 		BackupStatus:      backup,
 		Units:             in.units,
 		BackupInstances:   usecase.NewBackupInstanceService(repos.backupInstances),

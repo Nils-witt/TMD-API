@@ -228,6 +228,20 @@ type MapSettingsRepository interface {
 	Update(ctx context.Context, fn func(*domain.MapSettings) error) (domain.MapSettings, error)
 }
 
+// OverlayAccessRepository persists the overlay restrictions, at most one
+// per overlay.
+type OverlayAccessRepository interface {
+	// List returns every restriction.
+	List(ctx context.Context) ([]domain.OverlayAccess, error)
+	// Get returns the restriction of the overlay with the UUID overlayID,
+	// domain.ErrNotFound without one.
+	Get(ctx context.Context, overlayID string) (domain.OverlayAccess, error)
+	// Put creates or replaces the restriction of a.OverlayID.
+	Put(ctx context.Context, a domain.OverlayAccess) (domain.OverlayAccess, error)
+	// Delete removes the restriction of the overlay, if it has one.
+	Delete(ctx context.Context, overlayID string) error
+}
+
 // LayoutRepository persists the dashboard layouts and the per-user
 // preferences. Get returns deleted layouts as not found.
 type LayoutRepository interface {
