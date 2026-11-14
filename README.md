@@ -191,6 +191,7 @@ cp .env.example .env   # then fill in OIDC_*, DATABASE_URL and LDAP_*
 docker run -d --name pg -e POSTGRES_USER=app -e POSTGRES_PASSWORD=app -p 5432:5432 postgres:17-alpine
 make run               # go run ./cmd/server
 make test              # tests with -race (PostgreSQL/Redis tests need Docker, skipped otherwise)
+make cover cover-check # coverage across packages (-coverpkg) and the CI minimum (COVERAGE_MIN)
 make lint              # golangci-lint v2
 make vuln              # govulncheck
 make docker            # build container image

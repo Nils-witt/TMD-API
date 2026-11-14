@@ -21,8 +21,8 @@ jobs:
           cache-dependency-path: go.sum
       - run: go mod verify
       - run: go build ./...
-      - run: go test -race -count=1 -coverprofile=coverage.out ./...
-      - run: go tool cover -func=coverage.out | tail -1
+      - run: make cover
+      - run: make cover-check
 
   lint:
     runs-on: ubuntu-latest

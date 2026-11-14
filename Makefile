@@ -10,7 +10,7 @@ COMMIT        ?= $(shell git rev-parse HEAD 2>/dev/null)
 BUILD_TIME    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS       := -s -w -X $(BUILDINFO).version=$(VERSION) -X $(BUILDINFO).commit=$(COMMIT) -X $(BUILDINFO).buildTime=$(BUILD_TIME)
 
-.PHONY: all build run test cover lint vuln fmt tidy hooks precommit swagger-ui docker clean
+.PHONY: all build run test cover cover-check lint vuln fmt tidy hooks precommit swagger-ui docker clean
 
 all: lint test build
 
@@ -23,9 +23,21 @@ run:
 test:
 	go test -race -count=1 $(PKG)
 
+# Coverage counts code exercised by any package's tests (-coverpkg), so the
+# handlers covered by the router tests count too.
+COVERPKG     := ./internal/...
+# Minimum total coverage in percent, enforced by cover-check and CI. Raise it
+# when coverage grows; never lower it.
+COVERAGE_MIN := 84.0
+
 cover:
-	go test -race -coverprofile=coverage.out $(PKG)
-	go tool cover -func=coverage.out
+	go test -race -count=1 -coverpkg=$(COVERPKG) -coverprofile=coverage.out $(PKG)
+	go tool cover -func=coverage.out | tail -1
+
+# Fails when the total coverage in coverage.out (from make cover) is below
+# COVERAGE_MIN.
+cover-check:
+	./scripts/coverage-check.sh coverage.out $(COVERAGE_MIN)
 
 lint:
 	golangci-lint run
