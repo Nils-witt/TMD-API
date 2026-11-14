@@ -39,11 +39,18 @@ cover:
 cover-check:
 	./scripts/coverage-check.sh coverage.out $(COVERAGE_MIN)
 
+# Tool versions, pinned so local runs and CI agree. GOLANGCI_LINT_VERSION
+# must match .github/workflows/ci.yml.
+GOLANGCI_LINT_VERSION := 2.15.0
+GOVULNCHECK_VERSION   := v1.9.0
+
 lint:
+	@golangci-lint --version | grep -q "version $(GOLANGCI_LINT_VERSION) " || \
+		echo "warning: golangci-lint is not v$(GOLANGCI_LINT_VERSION) (the version CI uses)" >&2
 	golangci-lint run
 
 vuln:
-	go run golang.org/x/vuln/cmd/govulncheck@latest $(PKG)
+	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) $(PKG)
 
 fmt:
 	golangci-lint fmt

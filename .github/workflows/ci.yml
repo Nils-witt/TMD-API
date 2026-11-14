@@ -35,7 +35,9 @@ jobs:
           cache-dependency-path: go.sum
       - uses: golangci/golangci-lint-action@v9
         with:
-          version: latest
+          # Pinned, so CI and local runs agree; bump deliberately (see
+          # GOLANGCI_LINT_VERSION in the Makefile).
+          version: v2.15.0
           # Additionally caches golangci-lint's analysis results.
           skip-cache: false
 
