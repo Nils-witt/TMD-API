@@ -6,3 +6,10 @@ dist
 .env
 .env.*
 coverage.*
+.github
+.githooks
+compose.yaml
+deploy
+node_modules
+testLDAPConnection
+*.md

@@ -14,6 +14,10 @@ coverage.*
 # Local blob storage (BLOB_DIR default)
 /data/
 
+# Local tooling and scratch scripts
+node_modules/
+/testLDAPConnection/
+
 # OS
 .DS_Store
 /universalGoApi.iml

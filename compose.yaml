@@ -1,0 +1,109 @@
+# Local high-availability stack: two API instances behind an nginx load
+# balancer, sharing PostgreSQL, Redis, Gotenberg and the blob volume.
+#   cp .env.example .env   # fill in OIDC_* and LDAP_*
+#   docker compose up --build
+#   curl localhost:8080/api/ready      # answered by api-1 or api-2
+# DATABASE_URL and REDIS_URL from .env are overridden to point at the bundled
+# services. Log file contents (BLOB_DIR) live in the "blobs" volume, which
+# both instances mount: in production that must be shared storage too.
+#
+# Try a failover: docker compose stop api1 — requests keep being served by
+# api2, which takes over the workflow engine and the LDAP sync
+# (GET /api/v1/cluster shows who holds what).
+
+x-api: &api
+  build: .
+  image: universal-go-api:dev
+  restart: unless-stopped
+  # Drain (SHUTDOWN_DRAIN_DELAY) + HTTP shutdown (up to 15s) + releasing the
+  # cluster leases, before Docker kills the instance.
+  stop_grace_period: 30s
+  env_file:
+    - path: .env
+      required: false
+  volumes:
+    - blobs:/data
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    gotenberg:
+      condition: service_started
+
+x-api-env: &api-env
+  HTTP_ADDR: ":8080"
+  DATABASE_URL: postgres://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-app}@db:5432/${POSTGRES_DB:-app}?sslmode=disable
+  REDIS_URL: redis://redis:6379/0
+  BLOB_DIR: /data/blobs
+  GOTENBERG_URL: http://gotenberg:3000
+  # The instances publish no ports: only the load balancer reaches them, so
+  # X-Forwarded-For (and PROXY_AUTH_HEADER, if set in .env) from the private
+  # compose network is trusted.
+  TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+
+services:
+  api1:
+    <<: *api
+    environment:
+      <<: *api-env
+      INSTANCE_ID: api-1
+
+  api2:
+    <<: *api
+    environment:
+      <<: *api-env
+      INSTANCE_ID: api-2
+
+  # Round-robins requests over the instances and skips one that is down.
+  lb:
+    image: nginx:1.29-alpine
+    restart: unless-stopped
+    ports:
+      - "${API_PORT:-8080}:8080"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - api1
+      - api2
+
+  # Coordinates the instances: leases of the cluster jobs, heartbeats and
+  # the workflow engine's state. Reachable from the API only.
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Converts mission exports to PDF; reachable from the API only.
+  gotenberg:
+    image: gotenberg/gotenberg:9
+    restart: unless-stopped
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-app}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-app}
+      POSTGRES_DB: ${POSTGRES_DB:-app}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:
+  redisdata:
+  blobs:
