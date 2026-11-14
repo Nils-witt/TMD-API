@@ -81,20 +81,24 @@ func TestOverlayAccessEndpoints(t *testing.T) {
 	e.json(false, http.MethodGet, "/api/v1/whoami", "", 200)
 
 	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/overlay-access", "", 403), "missing required group")
-	wantDetail(t, e.json(false, http.MethodPut, path, `{"users":[],"groups":[]}`, 403), "missing required group")
-	wantDetail(t, e.json(true, http.MethodPut, "/api/v1/overlay-access/x", `{"users":[],"groups":[]}`, 400), "UUID")
-	wantDetail(t, e.json(true, http.MethodPut, path, `{"users":[]}`, 400), "groups is required")
-	wantDetail(t, e.json(true, http.MethodPut, path, `{"users":["`+missingID+`"],"groups":[]}`, 422), "does not exist")
-	wantDetail(t, e.json(true, http.MethodPut, path, `{"users":[],"groups":[" "]}`, 400), "group name")
+	wantDetail(t, e.json(false, http.MethodPut, path, `{"everyone":false,"users":[],"groups":[]}`, 403), "missing required group")
+	wantDetail(t, e.json(true, http.MethodPut, "/api/v1/overlay-access/x", `{"everyone":false,"users":[],"groups":[]}`, 400), "UUID")
+	wantDetail(t, e.json(true, http.MethodPut, path, `{"everyone":false,"users":[]}`, 400), "groups is required")
+	wantDetail(t, e.json(true, http.MethodPut, path, `{"users":[],"groups":[]}`, 400), "everyone is required")
+	wantDetail(t, e.json(true, http.MethodPut, path, `{"everyone":false,"users":["`+missingID+`"],"groups":[]}`, 422), "does not exist")
+	wantDetail(t, e.json(true, http.MethodPut, path, `{"everyone":false,"users":[],"groups":[" "]}`, 400), "group name")
 
-	put := e.json(true, http.MethodPut, path, `{"users":["`+svcID+`","`+svcID+`"],"groups":[" ops ","backup","ops"]}`, 200)
+	put := e.json(true, http.MethodPut, path, `{"everyone":false,"users":["`+svcID+`","`+svcID+`"],"groups":[" ops ","backup","ops"]}`, 200)
 	if put["overlay_id"] != overlayID || !slices.Equal(strs(t, put["users"]), []string{svcID}) ||
-		!slices.Equal(strs(t, put["groups"]), []string{"backup", "ops"}) || put["updated_by"] != "jdoe" {
+		!slices.Equal(strs(t, put["groups"]), []string{"backup", "ops"}) || put["updated_by"] != "jdoe" || put["everyone"] != false {
 		t.Errorf("put %v", put)
 	}
-	// Restricted to nobody but the admin group.
-	put = e.json(true, http.MethodPut, path, `{"users":[],"groups":[]}`, 200)
-	if len(strs(t, put["users"])) != 0 || len(strs(t, put["groups"])) != 0 {
+	// Granted to everyone, then to nobody but the admin group.
+	if put = e.json(true, http.MethodPut, path, `{"everyone":true,"users":[],"groups":[]}`, 200); put["everyone"] != true {
+		t.Errorf("everyone %v", put)
+	}
+	put = e.json(true, http.MethodPut, path, `{"everyone":false,"users":[],"groups":[]}`, 200)
+	if put["everyone"] != false || len(strs(t, put["users"])) != 0 || len(strs(t, put["groups"])) != 0 {
 		t.Errorf("emptied %v", put)
 	}
 	list := e.json(true, http.MethodGet, "/api/v1/overlay-access", "", 200)["overlay_access"].([]any)
@@ -102,7 +106,7 @@ func TestOverlayAccessEndpoints(t *testing.T) {
 		t.Errorf("list %v", list)
 	}
 
-	// Opening it deletes the restriction; opening it again changes nothing.
+	// Revoking deletes the grant; revoking again changes nothing.
 	e.do(true, http.MethodDelete, path, "", nil)
 	if rec := e.do(true, http.MethodDelete, path, "", nil); rec.Code != 204 {
 		t.Errorf("second delete = %d", rec.Code)
@@ -110,6 +114,6 @@ func TestOverlayAccessEndpoints(t *testing.T) {
 	if list := e.json(true, http.MethodGet, "/api/v1/overlay-access", "", 200)["overlay_access"].([]any); len(list) != 0 {
 		t.Errorf("list after delete %v", list)
 	}
-	// It can be restricted again.
-	e.json(true, http.MethodPut, path, `{"users":[],"groups":["ops"]}`, 200)
+	// It can be granted again.
+	e.json(true, http.MethodPut, path, `{"everyone":false,"users":[],"groups":["ops"]}`, 200)
 }

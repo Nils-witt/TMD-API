@@ -54,8 +54,8 @@ type GroupService interface {
 // OverlayAccessService manages and answers who may see which overlay.
 type OverlayAccessService interface {
 	List(ctx context.Context) ([]domain.OverlayAccess, error)
-	Restrict(ctx context.Context, overlayID string, users, groups []string) (domain.OverlayAccess, error)
-	Open(ctx context.Context, overlayID string) error
+	Grant(ctx context.Context, overlayID string, everyone bool, users, groups []string) (domain.OverlayAccess, error)
+	Revoke(ctx context.Context, overlayID string) error
 	Visible(ctx context.Context, c usecase.OverlayCaller, list []domain.Overlay) ([]domain.Overlay, error)
 	Allowed(ctx context.Context, c usecase.OverlayCaller, overlayID string) (bool, error)
 }

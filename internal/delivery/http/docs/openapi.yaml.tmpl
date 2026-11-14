@@ -2949,14 +2949,14 @@ paths:
     get:
       tags: [maps]
       operationId: listOverlayAccess
-      summary: List the overlay restrictions
+      summary: List the overlay grants
       description: |
-        Requires the admin group. The overlays restricted to some users and
-        groups, ordered by overlay ID. Every overlay not listed is open to
-        every caller.
+        Requires the admin group. Who may see each overlay besides the admin
+        group, ordered by overlay ID. An overlay not listed is seen by the
+        admin group only.
       responses:
         "200":
-          description: The restrictions.
+          description: The grants.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/OverlayAccessList" }
@@ -2968,15 +2968,15 @@ paths:
     put:
       tags: [maps]
       operationId: replaceOverlayAccess
-      summary: Restrict an overlay
+      summary: Grant access to an overlay
       description: |
-        Requires the admin group. Restricts the overlay (its UUID) to the
+        Requires the admin group. Lets every caller (`everyone`), or the
         users (user IDs) and members of the groups (names as in the token)
-        given, replacing its previous restriction; the admin group always
-        sees it, so empty lists leave it to the admin group alone. Others no
-        longer find it in `/api/v1/overlays`, and its bounds and tiles answer
-        them 404. Users added must be enabled; the overlay is not checked
-        against the tile server.
+        given, see the overlay (its UUID) in `/api/v1/overlays` and get its
+        bounds and tiles, replacing its previous grant. The admin group
+        always sees it, so a grant of nobody leaves it to the admin group.
+        Users added must be enabled; the overlay is not checked against the
+        tile server.
       parameters:
         - { $ref: "#/components/parameters/ID" }
       requestBody:
@@ -2986,7 +2986,7 @@ paths:
             schema: { $ref: "#/components/schemas/OverlayAccessReplace" }
       responses:
         "200":
-          description: The restriction.
+          description: The grant.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/OverlayAccess" }
@@ -2999,12 +2999,12 @@ paths:
     delete:
       tags: [maps]
       operationId: deleteOverlayAccess
-      summary: Open an overlay to everyone
-      description: Requires the admin group. Lifts the overlay's restriction; an open overlay stays open.
+      summary: Revoke access to an overlay
+      description: Requires the admin group. Removes the overlay's grant, so only the admin group sees it; revoking an overlay without a grant changes nothing.
       parameters:
         - { $ref: "#/components/parameters/ID" }
       responses:
-        "204": { description: Opened. }
+        "204": { description: Revoked. }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -3015,7 +3015,7 @@ paths:
       tags: [maps]
       operationId: listOverlays
       summary: List map overlays
-      description: The tile server's maps with a current version that the caller may see (see `/api/v1/overlay-access`), sorted by name. Without a tile server `enabled` is false and the list empty.
+      description: The tile server's maps with a current version that the caller may see (the admin group every one, others those granted to them, see `/api/v1/overlay-access`), sorted by name. Without a tile server `enabled` is false and the list empty.
       responses:
         "200":
           description: The overlays.
@@ -3030,7 +3030,7 @@ paths:
       tags: [maps]
       operationId: getOverlayBounds
       summary: Extent of an overlay
-      description: The bounding box and zoom levels of the tiles of the overlay's current version. 404 for an overlay restricted to others.
+      description: The bounding box and zoom levels of the tiles of the overlay's current version. 404 for an overlay not granted to the caller.
       parameters:
         - { $ref: "#/components/parameters/ID" }
       responses:
@@ -3052,7 +3052,7 @@ paths:
         A raster tile of the overlay's current version, proxied from the tile
         server with its ETag, Last-Modified and Cache-Control; If-None-Match
         and If-Modified-Since are passed on. `y` may end in `.png`. 404 for
-        an overlay restricted to others.
+        an overlay not granted to the caller.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { name: z, in: path, required: true, schema: { type: integer, minimum: 0, maximum: 30 } }
@@ -4133,9 +4133,10 @@ components:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [overlay_id, users, groups]
+          required: [overlay_id, everyone, users, groups]
           properties:
             overlay_id: { type: string, format: uuid }
+            everyone: { type: boolean, description: Every caller may see the overlay. }
             users:
               type: array
               description: IDs of the users (`/api/v1/users`) who may see the overlay.
@@ -4153,8 +4154,9 @@ components:
           items: { $ref: "#/components/schemas/OverlayAccess" }
     OverlayAccessReplace:
       type: object
-      required: [users, groups]
+      required: [everyone, users, groups]
       properties:
+        everyone: { type: boolean }
         users:
           type: array
           maxItems: 256

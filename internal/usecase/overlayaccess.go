@@ -12,14 +12,14 @@ import (
 
 const (
 	// maxOverlayUsers and maxOverlayGroups bound the users and groups an
-	// overlay is restricted to.
+	// overlay is granted to.
 	maxOverlayUsers  = 256
 	maxOverlayGroups = 64
 )
 
 // OverlayAccessService manages who may see which overlay, and answers it for
-// the overlay routes. Overlays are open to every caller until the admin group
-// restricts them.
+// the overlay routes. An overlay is seen by the admin group only until it
+// grants others access.
 type OverlayAccessService struct {
 	repo  OverlayAccessRepository
 	users UserRepository
@@ -38,7 +38,7 @@ type OverlayCaller struct {
 	IsAdmin bool
 }
 
-// List returns every restriction, ordered by overlay ID.
+// List returns every grant, ordered by overlay ID.
 func (s *OverlayAccessService) List(ctx context.Context) ([]domain.OverlayAccess, error) {
 	list, err := s.repo.List(ctx)
 	if err != nil {
@@ -48,13 +48,14 @@ func (s *OverlayAccessService) List(ctx context.Context) ([]domain.OverlayAccess
 	return list, nil
 }
 
-// Restrict limits the overlay with the UUID overlayID to users (users.id)
-// and groups (group names), replacing its previous restriction. Both are
-// trimmed, sorted and deduplicated; users added must be known, enabled users
-// (domain.ErrInvalidReference), users it was restricted to already may stay.
-// The overlay is not checked against the tile server, which may be
-// unreachable.
-func (s *OverlayAccessService) Restrict(ctx context.Context, overlayID string, users, groups []string) (domain.OverlayAccess, error) {
+// Grant lets every caller (everyone), or the users (users.id) and members of
+// the groups (group names) given, see the overlay with the UUID overlayID,
+// replacing its previous grant. Users and groups are trimmed, sorted and
+// deduplicated; users added must be known, enabled users
+// (domain.ErrInvalidReference), users granted already may stay. A grant of
+// nobody leaves the overlay to the admin group, as Revoke does. The overlay is not checked against the tile
+// server, which may be unreachable.
+func (s *OverlayAccessService) Grant(ctx context.Context, overlayID string, everyone bool, users, groups []string) (domain.OverlayAccess, error) {
 	if !validID(overlayID) {
 		return domain.OverlayAccess{}, fmt.Errorf("%w: overlay ID is not a UUID", domain.ErrInvalid)
 	}
@@ -69,21 +70,22 @@ func (s *OverlayAccessService) Restrict(ctx context.Context, overlayID string, u
 	if groups, err = validateOverlayGroups(groups); err != nil {
 		return domain.OverlayAccess{}, err
 	}
-	a, err := s.repo.Put(ctx, domain.OverlayAccess{OverlayID: overlayID, Users: users, Groups: groups})
+	a, err := s.repo.Put(ctx, domain.OverlayAccess{OverlayID: overlayID, Everyone: everyone, Users: users, Groups: groups})
 	if err != nil {
-		return domain.OverlayAccess{}, fmt.Errorf("restricting overlay %q: %w", overlayID, err)
+		return domain.OverlayAccess{}, fmt.Errorf("granting access to overlay %q: %w", overlayID, err)
 	}
 	return a, nil
 }
 
-// Open lifts the restriction of the overlay with the UUID overlayID, so
-// every caller sees it again. Opening an open overlay changes nothing.
-func (s *OverlayAccessService) Open(ctx context.Context, overlayID string) error {
+// Revoke removes the grant of the overlay with the UUID overlayID, so only
+// the admin group sees it. Revoking an overlay without a grant changes
+// nothing.
+func (s *OverlayAccessService) Revoke(ctx context.Context, overlayID string) error {
 	if !validID(overlayID) {
 		return fmt.Errorf("%w: overlay ID is not a UUID", domain.ErrInvalid)
 	}
 	if err := s.repo.Delete(ctx, strings.ToLower(overlayID)); err != nil {
-		return fmt.Errorf("opening overlay %q: %w", overlayID, err)
+		return fmt.Errorf("revoking access to overlay %q: %w", overlayID, err)
 	}
 	return nil
 }
@@ -98,7 +100,7 @@ func (s *OverlayAccessService) Visible(ctx context.Context, c OverlayCaller, lis
 		return nil, fmt.Errorf("listing overlay access: %w", err)
 	}
 	if len(rules) == 0 {
-		return list, nil
+		return []domain.Overlay{}, nil
 	}
 	byID := make(map[string]domain.OverlayAccess, len(rules))
 	for _, r := range rules {
@@ -107,32 +109,34 @@ func (s *OverlayAccessService) Visible(ctx context.Context, c OverlayCaller, lis
 	v := lazyViewer{s: s, c: c}
 	out := make([]domain.Overlay, 0, len(list))
 	for _, o := range list {
-		r, restricted := byID[strings.ToLower(o.ID)]
-		if restricted {
-			ok, err := v.allows(ctx, r)
-			if err != nil {
-				return nil, err
-			}
-			if !ok {
-				continue
-			}
+		r, granted := byID[strings.ToLower(o.ID)]
+		if !granted {
+			continue
 		}
-		out = append(out, o)
+		ok, err := v.allows(ctx, r)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out = append(out, o)
+		}
 	}
 	return out, nil
 }
 
 // Allowed reports whether c may see the overlay with the ID overlayID. It
-// runs for every tile, so the caller's user is only looked up when a
-// restriction names no group of theirs.
+// runs for every tile, so the caller's user is only looked up when the grant
+// is not for everyone and names no group of theirs.
 func (s *OverlayAccessService) Allowed(ctx context.Context, c OverlayCaller, overlayID string) (bool, error) {
-	if c.IsAdmin || !validID(overlayID) {
-		// An invalid ID is not found by the overlay service anyway.
+	if c.IsAdmin {
 		return true, nil
+	}
+	if !validID(overlayID) {
+		return false, nil
 	}
 	r, err := s.repo.Get(ctx, strings.ToLower(overlayID))
 	if errors.Is(err, domain.ErrNotFound) {
-		return true, nil
+		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("loading overlay access %q: %w", overlayID, err)
@@ -141,8 +145,8 @@ func (s *OverlayAccessService) Allowed(ctx context.Context, c OverlayCaller, ove
 	return v.allows(ctx, r)
 }
 
-// lazyViewer looks the caller's user up once, the first time a restriction
-// needs it.
+// lazyViewer looks the caller's user up once, the first time a grant needs
+// it.
 type lazyViewer struct {
 	s      *OverlayAccessService
 	c      OverlayCaller

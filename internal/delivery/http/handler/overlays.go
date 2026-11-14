@@ -51,8 +51,8 @@ type OverlayBoundsResponse struct {
 // OverlaysHandler serves the /api/v1/overlays routes, proxied from the tile
 // server so its token stays on the server. Without a tile server (nil
 // overlays) the list is empty and disabled, and the other routes answer 404.
-// An overlay restricted to others is left out of the list and answers 404,
-// as if the tile server did not have it.
+// An overlay the caller was not granted (see OverlayAccessService) is left
+// out of the list and answers 404, as if the tile server did not have it.
 type OverlaysHandler struct {
 	overlays Overlays
 	access   OverlayAccessService

@@ -1,11 +1,12 @@
 -- +goose Up
--- Who may see a tile server overlay, set by the admin group. An overlay
--- without a row is open to every caller; with one, only to the users
--- (users.id) and members of the groups (names as in the token) listed, and to
--- the admin group. Opening it again deletes the row.
+-- Who may see a tile server overlay besides the admin group, granted by it.
+-- An overlay without a row is seen by the admin group only; with one, also by
+-- every caller (everyone) or by the users (users.id) and members of the
+-- groups (names as in the token) listed. Revoking the grant deletes the row.
 CREATE TABLE overlay_access (
     id         uuid PRIMARY KEY DEFAULT gen_uuid_v7(),
     overlay_id uuid NOT NULL,
+    everyone   boolean NOT NULL DEFAULT false,
     users      uuid[] NOT NULL DEFAULT '{}' CHECK (array_position(users, NULL) IS NULL),
     groups     text[] NOT NULL DEFAULT '{}' CHECK (array_position(groups, NULL) IS NULL),
     created_by text NOT NULL,

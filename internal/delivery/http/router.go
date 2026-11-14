@@ -65,7 +65,8 @@ type Deps struct {
 	// Overlays proxies the maps of a tile server. Nil answers an empty,
 	// disabled overlay list.
 	Overlays handler.Overlays
-	// OverlayAccess restricts overlays to users and groups; required.
+	// OverlayAccess grants callers besides the admin group access to
+	// overlays; required.
 	OverlayAccess handler.OverlayAccessService
 	// BackupStatus reads the jobs of the go-backup-tool instances. Nil
 	// answers an empty, disabled status.
@@ -148,7 +149,7 @@ type Timeouts struct {
 //	/auth/... auth helpers for the SPA
 //	/docs/... OpenAPI spec and Swagger UI
 func NewRouter(d Deps) (*gin.Engine, error) {
-	// Without it, restricted overlays would be served to everyone.
+	// Without it, the overlay routes could not tell who may see an overlay.
 	if d.OverlayAccess == nil {
 		return nil, errors.New("overlay access service is required")
 	}
@@ -373,8 +374,8 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/reports/:id/pdf", transfer, expensive, reportsH.PDF)
 	v1.GET("/reports/:id/signed-pdf", transfer, expensive, reportsH.SignedPDF)
 
-	// Overlays restricted by the admin group are hidden from everyone else
-	// (checked by the handler).
+	// Overlays are hidden from everyone but the admin group until it grants
+	// others access (checked by the handler).
 	overlaysH := handler.NewOverlaysHandler(d.Overlays, d.OverlayAccess, d.Identity)
 	v1.GET("/overlays", overlaysH.List)
 	v1.GET("/overlays/:id/bounds", overlaysH.Bounds)

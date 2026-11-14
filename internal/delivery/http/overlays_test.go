@@ -45,12 +45,20 @@ func (f *fakeOverlaySource) Tile(_ context.Context, _ string, c domain.TileCoord
 	}, f.err
 }
 
-func newOverlayEnv(t *testing.T, src *fakeOverlaySource) testEnv {
+// newOverlayEnv serves src's overlay, granted to everyone unless
+// adminOnly.
+func newOverlayEnv(t *testing.T, src *fakeOverlaySource, adminOnly ...bool) testEnv {
 	t.Helper()
-	return newEnvWithAdminGroup(t, adminGroup, func(d *httpdelivery.Deps) {
+	access := newMemOverlayAccess()
+	if len(adminOnly) == 0 || !adminOnly[0] {
+		access.rules[overlayID] = domain.OverlayAccess{OverlayID: overlayID, Everyone: true}
+	}
+	users := newMemRepo()
+	return newEnvWithUsers(t, adminGroup, users, func(d *httpdelivery.Deps) {
 		if src != nil {
 			d.Overlays = usecase.NewOverlayService(src)
 		}
+		d.OverlayAccess = usecase.NewOverlayAccessService(access, users)
 	})
 }
 
@@ -131,17 +139,17 @@ func TestOverlays_Errors(t *testing.T) {
 
 func TestOverlays_Access(t *testing.T) {
 	t.Parallel()
-	env := newOverlayEnv(t, &fakeOverlaySource{contentType: "image/png"})
+	env := newOverlayEnv(t, &fakeOverlaySource{contentType: "image/png"}, true)
 	admin := env.provider.Token(t, env.provider.Claims())
-	restrict := func(body string) {
+	send := func(method, body string) {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodPut, "/api/v1/overlay-access/"+overlayID, strings.NewReader(body))
+		req := httptest.NewRequest(method, "/api/v1/overlay-access/"+overlayID, strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+admin)
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
 		env.router.ServeHTTP(rec, req)
-		if rec.Code != 200 {
-			t.Fatalf("restrict %s = %d %s", body, rec.Code, rec.Body)
+		if rec.Code/100 != 2 {
+			t.Fatalf("%s %s = %d %s", method, body, rec.Code, rec.Body)
 		}
 	}
 	// sees reports whether svc-backup (groups services, backup) sees the
@@ -156,27 +164,41 @@ func TestOverlays_Access(t *testing.T) {
 		}
 		return listed
 	}
+	adminSees := func() bool {
+		t.Helper()
+		return strings.Contains(env.get("/api/v1/overlays", admin).Body.String(), overlayID) &&
+			env.get("/api/v1/overlays/"+overlayID+"/bounds", admin).Code == 200
+	}
 
-	if !sees() {
-		t.Error("an open overlay is hidden")
-	}
-	restrict(`{"users":[],"groups":["ops"]}`)
+	// Without a grant only the admin group sees an overlay.
 	if sees() {
-		t.Error("restricted to ops, svc-backup sees it")
+		t.Error("an overlay without a grant is shown to svc-backup")
 	}
-	if rec := env.get("/api/v1/overlays/"+overlayID+"/bounds", admin); rec.Code != 200 {
-		t.Errorf("admin bounds = %d, want 200", rec.Code)
+	if !adminSees() {
+		t.Error("the admin group does not see an overlay without a grant")
 	}
-	restrict(`{"users":[],"groups":["backup"]}`)
-	if !sees() {
-		t.Error("restricted to backup, svc-backup does not see it")
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{
+		{`{"everyone":true,"users":[],"groups":[]}`, true},
+		{`{"everyone":false,"users":[],"groups":["ops"]}`, false},
+		{`{"everyone":false,"users":[],"groups":["backup"]}`, true},
+		{`{"everyone":false,"users":["` + svcID + `"],"groups":[]}`, true},
+		{`{"everyone":false,"users":["` + jdoeID + `"],"groups":[]}`, false},
+		{`{"everyone":false,"users":[],"groups":[]}`, false},
+	} {
+		send(http.MethodPut, tc.body)
+		if got := sees(); got != tc.want {
+			t.Errorf("granted %s: svc-backup sees it = %v, want %v", tc.body, got, tc.want)
+		}
+		if !adminSees() {
+			t.Errorf("granted %s: the admin group does not see it", tc.body)
+		}
 	}
-	restrict(`{"users":["` + svcID + `"],"groups":[]}`)
-	if !sees() {
-		t.Error("restricted to svc-backup, svc-backup does not see it")
-	}
-	restrict(`{"users":["` + jdoeID + `"],"groups":[]}`)
+	send(http.MethodPut, `{"everyone":true,"users":[],"groups":[]}`)
+	send(http.MethodDelete, "")
 	if sees() {
-		t.Error("restricted to jdoe, svc-backup sees it")
+		t.Error("svc-backup sees a revoked overlay")
 	}
 }

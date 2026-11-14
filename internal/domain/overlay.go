@@ -36,12 +36,14 @@ func (c TileCoord) Valid() bool {
 	return c.X >= 0 && c.X < n && c.Y >= 0 && c.Y < n
 }
 
-// OverlayAccess restricts an overlay to some users and groups. An overlay
-// without one is open to every caller; with one, only those listed and the
-// admin group see it, even if both lists are empty.
+// OverlayAccess grants callers besides the admin group access to an
+// overlay. An overlay without one is seen by the admin group only.
 type OverlayAccess struct {
 	// OverlayID is the overlay's (tile server map) UUID.
 	OverlayID string
+	// Everyone grants every caller access; Users and Groups are kept but
+	// not needed then.
+	Everyone bool
 	// Users (users.id) and Groups (group names as in Principal.Groups) may
 	// see the overlay.
 	Users  []string
@@ -58,10 +60,10 @@ type OverlayViewer struct {
 	IsAdmin bool
 }
 
-// Allows reports whether v may see the overlay a restricts: an admin, a
-// listed user or a member of a listed group.
+// Allows reports whether a lets v see the overlay: v is an admin, a grants
+// everyone, or v is a listed user or a member of a listed group.
 func (a OverlayAccess) Allows(v OverlayViewer) bool {
-	if v.IsAdmin {
+	if v.IsAdmin || a.Everyone {
 		return true
 	}
 	if v.UserID != "" && slices.Contains(a.Users, v.UserID) {
