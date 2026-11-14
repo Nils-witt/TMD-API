@@ -204,6 +204,48 @@ paths:
         "403":
           description: The Origin is not allowed.
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/mcp:
+    post:
+      tags: [api]
+      operationId: mcp
+      summary: Model Context Protocol (read-only tools)
+      description: |
+        Only routed with `MCP_ENABLED=true`. A [Model Context Protocol](https://modelcontextprotocol.io) server over Streamable HTTP in stateless mode: every request is a JSON-RPC 2.0 message answered with `application/json`, and there are no sessions, so GET and DELETE are not routed. Clients send `Accept: application/json, text/event-stream`.
+
+        The tools are read-only and act as the caller, who sees exactly what the API shows them (closed missions included only with the `missions.closed.*` permissions):
+        - `search_missions`: the filters of GET /api/v1/missions/search.
+        - `get_mission`: one mission by `id`.
+        - `list_log_entries`, `list_tasks`: a page of a mission's entries or tasks (`mission`, `before`, `limit`).
+        - `list_mission_units`: unit assignments (`mission` or `active`, `before`, `limit`).
+        - `list_units`: the units with their status (only with `UNITS_URL`).
+
+        Results use the JSON shapes of the REST endpoints. A failing tool answers with `isError: true` and the problem's detail (e.g. `not found`). Requests count against the expensive rate limit.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: A JSON-RPC 2.0 request or notification.
+              required: [jsonrpc, method]
+              properties:
+                jsonrpc: { type: string, enum: ["2.0"] }
+                id: { oneOf: [{ type: string }, { type: integer }] }
+                method: { type: string, example: tools/call }
+                params: { type: object }
+      responses:
+        "200":
+          description: The JSON-RPC response.
+          content:
+            application/json:
+              schema: { type: object }
+        "202":
+          description: A notification or response was accepted.
+        "400":
+          description: The body is not a valid JSON-RPC message (JSON-RPC error, not a problem document).
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/users:
     get:
       tags: [directory]

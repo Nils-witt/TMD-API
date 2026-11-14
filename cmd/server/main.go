@@ -347,6 +347,9 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 	backup := usecase.NewBackupStatusService(repos.backupInstances, func(url, token string) (usecase.BackupStatusSource, error) {
 		return backupstatus.New(url, token)
 	})
+	if cfg.MCP.Enabled {
+		log.Info("MCP enabled", "path", "/api/v1/mcp")
+	}
 	router, err := httpdelivery.NewRouter(httpdelivery.Deps{
 		Logger:            log,
 		Auth:              usecase.NewAuthService(verifier, repos.users, directory),
@@ -392,6 +395,7 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		Docs:           docsHandler,
 		AllowedOrigins: cfg.CORS.AllowedOrigins,
 		Build:          build,
+		MCPEnabled:     cfg.MCP.Enabled,
 		Address:        in.address,
 		Changes:        changes,
 		Shutdown:       streamsCtx,

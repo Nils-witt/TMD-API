@@ -85,6 +85,8 @@ type Deps struct {
 	AuthConfig     handler.AuthConfig
 	Docs           *docs.Handler
 	AllowedOrigins []string
+	// MCPEnabled serves the read-only MCP tools at POST /api/v1/mcp.
+	MCPEnabled bool
 	// Build is reported by GET /api/version.
 	Build buildinfo.Info
 	// Changes announces the entity types changed on GET /api/v1/events.
@@ -200,6 +202,15 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	// Authorization header on a WebSocket.
 	api.GET("/v1/events", handler.NewEventsHandler(d.Shutdown, d.Auth, proxyAuth, d.Changes, d.AllowedOrigins, d.Logger).
 		LimitStreams(d.MaxEventStreams).Serve)
+	if d.MCPEnabled {
+		// MCP requests are all POSTs, reads included, so they get the
+		// expensive limit rather than the write limit of the v1 group.
+		mcpH := handler.NewMCPHandler(handler.MCPDeps{
+			Missions: d.Missions, Logbook: d.Logbook, Tasks: d.Tasks,
+			MissionUnits: d.MissionUnits, Units: d.Units, Build: d.Build,
+		})
+		api.POST("/v1/mcp", authn, middleware.Permissions(d.Identity), expensive, gin.WrapH(mcpH))
+	}
 	v1 := api.Group("/v1", authn, middleware.Permissions(d.Identity),
 		middleware.OnlyWrites(middleware.RateLimiter(d.RateLimits.Writes)))
 	v1.GET("/whoami", handler.NewWhoAmIHandler(d.Identity).Get)

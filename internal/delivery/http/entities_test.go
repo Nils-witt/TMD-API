@@ -122,6 +122,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 			usecase.NewMemoryWorkflowState(time.Now), usecase.NewChangeFeed(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 		engine.SetClock(time.Now, 0)
 		d.MaxUploadBytes = testMaxUpload
+		d.MCPEnabled = true
 	})
 	return entityEnv{testEnv: env, admin: env.provider.Token(t, env.provider.Claims()), pdf: pdf, audit: audit, engine: engine, t: t}
 }

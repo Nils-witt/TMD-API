@@ -71,6 +71,9 @@ func TestLoad_Defaults(t *testing.T) {
 	if len(cfg.CORS.AllowedOrigins) != 0 {
 		t.Errorf("cors: %v", cfg.CORS.AllowedOrigins)
 	}
+	if cfg.MCP.Enabled {
+		t.Error("MCP must be disabled by default")
+	}
 	if cfg.ProxyAuth.Header != "" {
 		t.Errorf("proxy auth must be disabled by default, got %q", cfg.ProxyAuth.Header)
 	}

@@ -26,6 +26,7 @@ func TestSpecMatchesRouter(t *testing.T) {
 		d.Cluster = usecase.NewClusterService("test", nil, nil)
 		d.Address = usecase.NewAddressLookupService(nil)
 		d.BackupInstances = usecase.NewBackupInstanceService(nil)
+		d.MCPEnabled = true
 		spec = d.Docs.Spec()
 	})
 

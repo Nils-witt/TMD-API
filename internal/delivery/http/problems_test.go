@@ -24,8 +24,11 @@ func TestErrorsAreProblems(t *testing.T) {
 	}
 	sent := 0
 	for _, r := range e.router.Routes() {
-		if strings.HasPrefix(r.Path, "/docs") || r.Path == "/api/v1/events" {
-			continue // static files; the WebSocket upgrade
+		if strings.HasPrefix(r.Path, "/docs") || r.Path == "/api/v1/events" || r.Path == "/api/v1/mcp" {
+			// Static files; the WebSocket upgrade; JSON-RPC, whose errors
+			// are JSON-RPC errors (its auth failures are problems, see
+			// TestMCPAuthentication).
+			continue
 		}
 		path := pathParamRE.ReplaceAllString(r.Path, missingID)
 		for _, in := range inputs {

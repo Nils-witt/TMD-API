@@ -37,6 +37,7 @@ type Config struct {
 	Units       Units
 	Reports     Reports
 	Cluster     Cluster
+	MCP         MCP
 	// TrustedProxies are the addresses or CIDRs of the reverse proxies (load
 	// balancers) whose X-Forwarded-For is trusted for the client address.
 	// Empty trusts none.
@@ -133,6 +134,12 @@ type Units struct {
 	// Token is an API token of the units server (issued on its Users page).
 	// It is never sent to the browser.
 	Token string `env:"UNITS_TOKEN"`
+}
+
+// MCP configures the Model Context Protocol endpoint POST /api/v1/mcp,
+// which offers read-only tools to AI clients. It authenticates like the API.
+type MCP struct {
+	Enabled bool `env:"MCP_ENABLED" envDefault:"false"`
 }
 
 // Blobs configures the storage of log file contents.

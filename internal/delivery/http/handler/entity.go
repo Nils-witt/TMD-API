@@ -39,29 +39,42 @@ func writeError(c *gin.Context, err error) {
 		problem.Write(c, http.StatusBadGateway, usecase.ErrPDFConversion.Error())
 		return
 	}
-	for _, m := range []struct {
-		target error
-		status int
-	}{
-		{domain.ErrNotFound, http.StatusNotFound},
-		{domain.ErrInvalid, http.StatusBadRequest},
-		{usecase.ErrInvalidFilter, http.StatusBadRequest},
-		{domain.ErrInvalidReference, http.StatusUnprocessableEntity},
-		{domain.ErrDuplicate, http.StatusConflict},
-		{domain.ErrMissionClosed, http.StatusConflict},
-		{domain.ErrConflict, http.StatusConflict},
-		{domain.ErrPreconditionFailed, http.StatusPreconditionFailed},
-		{domain.ErrNoActor, http.StatusForbidden},
-		{domain.ErrForbidden, http.StatusForbidden},
-		{usecase.ErrTemplateRender, http.StatusUnprocessableEntity},
-		{usecase.ErrNotPDF, http.StatusUnsupportedMediaType},
-	} {
-		if errors.Is(err, m.target) {
-			problem.Write(c, m.status, detailOf(err, m.target))
-			return
-		}
+	if status, detail, ok := classifyError(err); ok {
+		problem.Write(c, status, detail)
+		return
 	}
 	internalError(c, err)
+}
+
+// errorStatuses maps the use case errors that callers can act on to their
+// HTTP status; anything else is an internal error.
+var errorStatuses = []struct {
+	target error
+	status int
+}{
+	{domain.ErrNotFound, http.StatusNotFound},
+	{domain.ErrInvalid, http.StatusBadRequest},
+	{usecase.ErrInvalidFilter, http.StatusBadRequest},
+	{domain.ErrInvalidReference, http.StatusUnprocessableEntity},
+	{domain.ErrDuplicate, http.StatusConflict},
+	{domain.ErrMissionClosed, http.StatusConflict},
+	{domain.ErrConflict, http.StatusConflict},
+	{domain.ErrPreconditionFailed, http.StatusPreconditionFailed},
+	{domain.ErrNoActor, http.StatusForbidden},
+	{domain.ErrForbidden, http.StatusForbidden},
+	{usecase.ErrTemplateRender, http.StatusUnprocessableEntity},
+	{usecase.ErrNotPDF, http.StatusUnsupportedMediaType},
+}
+
+// classifyError returns the status and client-safe detail of a use case error
+// listed in errorStatuses; ok is false for an internal error.
+func classifyError(err error) (status int, detail string, ok bool) {
+	for _, m := range errorStatuses {
+		if errors.Is(err, m.target) {
+			return m.status, detailOf(err, m.target), true
+		}
+	}
+	return 0, "", false
 }
 
 // detailOf returns the part of err's message from target onward, dropping the

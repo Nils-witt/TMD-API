@@ -130,34 +130,7 @@ func (h *UnitsHandler) List(c *gin.Context) {
 	units := h.units.Units()
 	out := UnitsResponse{Enabled: true, Connected: h.units.Connected(), Units: make([]UnitResponse, len(units))}
 	for i, u := range units {
-		r := UnitResponse{ID: u.ID, Name: u.Name, CallSign: u.CallSign, Function: u.Function, Symbol: u.Symbol, UpdatedAt: formatTime(u.UpdatedAt)}
-		if n := u.TacticalName; n != nil {
-			r.TacticalName = &UnitTacticalNameResponse{
-				Organisation: n.Organisation, RegionalAssociation: n.RegionalAssociation,
-				LocalAssociation: n.LocalAssociation, Function: n.Function, Number: n.Number,
-			}
-		}
-		if u.Status != nil {
-			r.Status = &UnitStatusResponse{Code: u.Status.Code, At: formatTime(u.Status.At)}
-		}
-		r.Requests = make([]UnitStatusRequestResponse, len(u.Requests))
-		for j, req := range u.Requests {
-			rr := UnitStatusRequestResponse{Code: req.Code, At: formatTime(req.At)}
-			if req.AcknowledgedAt != nil {
-				at, by := formatTime(*req.AcknowledgedAt), req.AcknowledgedBy
-				rr.AcknowledgedAt, rr.AcknowledgedBy = &at, &by
-			}
-			r.Requests[j] = rr
-		}
-		if p := u.Position; p != nil {
-			pr := &UnitPositionResponse{Lat: p.Lat, Lon: p.Lon, Accuracy: p.Accuracy, Course: p.Course}
-			if p.At != nil {
-				at := formatTime(*p.At)
-				pr.At = &at
-			}
-			r.Position = pr
-		}
-		out.Units[i] = r
+		out.Units[i] = toUnitResponse(u)
 	}
 	c.JSON(http.StatusOK, out)
 }
@@ -217,4 +190,35 @@ func (h *UnitsHandler) Acknowledge(c *gin.Context) {
 		slog.WarnContext(c.Request.Context(), "acknowledging a unit status request failed", "unit", c.Param("id"), "error", err)
 		problem.Write(c, http.StatusBadGateway, "the units server could not acknowledge it")
 	}
+}
+
+func toUnitResponse(u domain.Unit) UnitResponse {
+	r := UnitResponse{ID: u.ID, Name: u.Name, CallSign: u.CallSign, Function: u.Function, Symbol: u.Symbol, UpdatedAt: formatTime(u.UpdatedAt)}
+	if n := u.TacticalName; n != nil {
+		r.TacticalName = &UnitTacticalNameResponse{
+			Organisation: n.Organisation, RegionalAssociation: n.RegionalAssociation,
+			LocalAssociation: n.LocalAssociation, Function: n.Function, Number: n.Number,
+		}
+	}
+	if u.Status != nil {
+		r.Status = &UnitStatusResponse{Code: u.Status.Code, At: formatTime(u.Status.At)}
+	}
+	r.Requests = make([]UnitStatusRequestResponse, len(u.Requests))
+	for j, req := range u.Requests {
+		rr := UnitStatusRequestResponse{Code: req.Code, At: formatTime(req.At)}
+		if req.AcknowledgedAt != nil {
+			at, by := formatTime(*req.AcknowledgedAt), req.AcknowledgedBy
+			rr.AcknowledgedAt, rr.AcknowledgedBy = &at, &by
+		}
+		r.Requests[j] = rr
+	}
+	if p := u.Position; p != nil {
+		pr := &UnitPositionResponse{Lat: p.Lat, Lon: p.Lon, Accuracy: p.Accuracy, Course: p.Course}
+		if p.At != nil {
+			at := formatTime(*p.At)
+			pr.At = &at
+		}
+		r.Position = pr
+	}
+	return r
 }
