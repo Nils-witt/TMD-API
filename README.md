@@ -166,6 +166,20 @@ Values come from environment variables. A `.env` file in the working directory i
 | `HTTP_EXPORT_TIMEOUT` | `2m` | Deadline for routes rendering a PDF with Gotenberg (intermediate reports, template previews, creating reports) |
 | `HTTP_SHUTDOWN_TIMEOUT` | `15s` | How long the graceful shutdown waits for in-flight requests after draining |
 
+### Database
+
+Migrations run on startup. Migration `00023` creates the `pg_trgm` extension, which indexes the mission search's substring filters. It is a trusted extension, so the database owner can create it without superuser rights. The connection pool is configured through `DATABASE_URL` parameters:
+
+| Parameter | pgx default | Meaning |
+| --- | --- | --- |
+| `pool_max_conns` | 4 or the number of CPUs, whichever is larger | Maximum open connections per instance. Keep instances × this below PostgreSQL's `max_connections` |
+| `pool_min_conns` | 0 | Connections kept open when idle |
+| `pool_max_conn_lifetime` | `1h` | Connections are replaced after this age (e.g. after a failover) |
+| `pool_max_conn_idle_time` | `30m` | Idle connections are closed after this time |
+| `pool_health_check_period` | `1m` | How often idle connections are checked |
+
+Example: `postgres://app:secret@db:5432/app?sslmode=require&pool_max_conns=20&pool_max_conn_lifetime=30m`. The `universalgoapi_db_pool_*` metrics show whether requests wait for connections.
+
 ## Observability
 
 Logs are JSON lines on stdout. Every line written while handling a request carries its `request_id` (the `X-Request-ID` header, generated if missing), so a request can be followed across the access log and the use case logs.

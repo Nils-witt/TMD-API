@@ -161,8 +161,8 @@ var missionSortKeys = map[domain.MissionSort]string{
 
 // Search returns the page s.Page of the active missions matching s and the
 // number of all matches, both from one snapshot. Text filters are
-// case-insensitive substring matches (ILIKE); without an index they scan every
-// mission, which is fine at the expected volume.
+// case-insensitive substring matches (ILIKE), served by the pg_trgm indexes of
+// migration 00023 where one exists for the column.
 func (r *MissionRepository) Search(ctx context.Context, s domain.MissionSearch) ([]domain.Mission, int, error) {
 	key, ok := missionSortKeys[s.Sort]
 	if !ok {
