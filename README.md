@@ -157,6 +157,10 @@ Values come from environment variables. A `.env` file in the working directory i
 | `LEASE_TTL` | `15s` | Time until another instance takes over a cluster job (workflow engine, LDAP sync) from an instance that died. At least `3s` |
 | `SHUTDOWN_DRAIN_DELAY` | `5s` | How long a stopping instance answers `GET /api/ready` with 503 while still serving, before it closes its listener |
 | `TRUSTED_PROXIES` | empty (none) | Comma-separated IPs/CIDRs of load balancers whose `X-Forwarded-For` sets the client address and whose `PROXY_AUTH_HEADER` is accepted |
+| `HTTP_REQUEST_TIMEOUT` | `30s` | Deadline for reading the body and writing the response of the JSON routes |
+| `HTTP_TRANSFER_TIMEOUT` | `10m` | Deadline for routes uploading or downloading files (log entries with files, log file contents, signed reports, report PDFs) |
+| `HTTP_EXPORT_TIMEOUT` | `2m` | Deadline for routes rendering a PDF with Gotenberg (intermediate reports, template previews, creating reports) |
+| `HTTP_SHUTDOWN_TIMEOUT` | `15s` | How long the graceful shutdown waits for in-flight requests after draining |
 
 ## High availability
 

@@ -16,7 +16,7 @@ import (
 func clearEnv(t *testing.T) {
 	t.Helper()
 	for _, k := range []string{
-		"HTTP_ADDR", "LOG_LEVEL", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_AUDIENCE",
+		"HTTP_ADDR", "HTTP_REQUEST_TIMEOUT", "HTTP_TRANSFER_TIMEOUT", "HTTP_EXPORT_TIMEOUT", "HTTP_SHUTDOWN_TIMEOUT", "LOG_LEVEL", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_AUDIENCE",
 		"OIDC_SCOPES", "OIDC_GROUPS_CLAIM", "CORS_ALLOWED_ORIGINS",
 		"DATABASE_URL", "PROXY_AUTH_HEADER", "LDAP_URL", "LDAP_STARTTLS", "LDAP_TLS_INSECURE_SKIP_VERIFY", "LDAP_CA_CERT_FILE", "LDAP_BIND_DN",
 		"LDAP_BIND_PASSWORD", "LDAP_BASE_DN", "LDAP_USER_FILTER", "LDAP_ID_ATTR",
@@ -51,6 +51,10 @@ func TestLoad_Defaults(t *testing.T) {
 	}
 	if cfg.HTTPAddr != ":8080" || cfg.LogLevel != slog.LevelInfo {
 		t.Errorf("defaults: %+v", cfg)
+	}
+	if h := cfg.HTTP; h.RequestTimeout != 30*time.Second || h.TransferTimeout != 10*time.Minute ||
+		h.ExportTimeout != 2*time.Minute || h.ShutdownTimeout != 15*time.Second {
+		t.Errorf("http defaults: %+v", h)
 	}
 	if cfg.OIDC.Audience != "client" {
 		t.Errorf("audience should default to client id, got %q", cfg.OIDC.Audience)
@@ -293,5 +297,20 @@ func TestLoad_ProxyAuthNeedsTrustedProxies(t *testing.T) {
 	t.Setenv("TRUSTED_PROXIES", "10.0.0.1")
 	if _, err := config.Load(""); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLoad_HTTPTimeoutsMustBePositive(t *testing.T) {
+	for _, k := range []string{"HTTP_REQUEST_TIMEOUT", "HTTP_TRANSFER_TIMEOUT", "HTTP_EXPORT_TIMEOUT", "HTTP_SHUTDOWN_TIMEOUT"} {
+		t.Run(k, func(t *testing.T) {
+			clearEnv(t)
+			setBackends(t)
+			t.Setenv("OIDC_ISSUER", "https://idp.example.com/")
+			t.Setenv("OIDC_CLIENT_ID", "spa")
+			t.Setenv(k, "0s")
+			if _, err := config.Load(""); err == nil {
+				t.Fatalf("expected error for %s=0s", k)
+			}
+		})
 	}
 }

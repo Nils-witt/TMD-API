@@ -327,17 +327,21 @@ func run() error {
 		Ready:          ready,
 		Cluster:        usecase.NewClusterService(instance, registry, leases),
 		TrustedProxies: cfg.TrustedProxies,
+		Timeouts: httpdelivery.Timeouts{
+			Request: cfg.HTTP.RequestTimeout, Transfer: cfg.HTTP.TransferTimeout, Export: cfg.HTTP.ExportTimeout,
+		},
 	})
 	if err != nil {
 		return fmt.Errorf("building router: %w", err)
 	}
 
+	// No server-wide ReadTimeout/WriteTimeout: the router sets the deadlines
+	// per route (HTTP_*_TIMEOUT), so uploads and PDF exports may take longer
+	// than JSON requests.
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           router,
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
 
@@ -364,7 +368,7 @@ func run() error {
 
 	log.Info("shutting down")
 	endStreams()
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.HTTP.ShutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("graceful shutdown: %w", err)

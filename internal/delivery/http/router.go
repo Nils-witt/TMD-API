@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -98,10 +99,25 @@ type Deps struct {
 	// TrustedProxies are the reverse proxies whose X-Forwarded-For and
 	// ProxyAuthHeader are trusted. Empty trusts none.
 	TrustedProxies []string
+	// Timeouts bound reading the request body and writing the response, per
+	// kind of route. Zero values disable the deadlines.
+	Timeouts Timeouts
 	// Address suggests addresses from an address directory. Nil leaves
 	// /api/v1/address/* unregistered, so they answer 404 and the SPA offers
 	// no suggestions.
 	Address handler.AddressLookup
+}
+
+// Timeouts are the deadlines of the routes, counted from when the handler
+// starts (see middleware.Deadline). The event stream has none.
+type Timeouts struct {
+	// Request bounds the JSON routes.
+	Request time.Duration
+	// Transfer bounds the routes uploading or downloading files: log entries
+	// with files, log file contents, signed reports and report PDFs.
+	Transfer time.Duration
+	// Export bounds the routes rendering a PDF with Gotenberg.
+	Export time.Duration
 }
 
 // NewRouter builds the gin engine with all routes:
@@ -125,7 +141,10 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	r.UseRawPath = true
 	r.UnescapePathValues = true
 
-	r.Use(middleware.RequestID(), middleware.Recovery(d.Logger), middleware.Logger(d.Logger))
+	r.Use(middleware.RequestID(), middleware.Recovery(d.Logger), middleware.Logger(d.Logger),
+		middleware.Deadline(d.Timeouts.Request))
+	transfer := middleware.Deadline(d.Timeouts.Transfer)
+	export := middleware.Deadline(d.Timeouts.Export)
 	if len(d.AllowedOrigins) > 0 {
 		r.Use(middleware.CORS(d.AllowedOrigins))
 	}
@@ -188,12 +207,12 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	// revocation.
 	logbookH := handler.NewLogbookHandler(d.Logbook, d.MaxUploadBytes)
 	v1.GET("/log-entries", logbookH.ListEntries)
-	v1.POST("/log-entries", logbookH.CreateEntry)
+	v1.POST("/log-entries", transfer, logbookH.CreateEntry)
 	v1.GET("/log-entries/:id", logbookH.GetEntry)
 	v1.POST("/log-entries/:id/revoke", logbookH.RevokeEntry)
 	v1.GET("/log-files", logbookH.ListFiles)
 	v1.GET("/log-files/:id", logbookH.GetFile)
-	v1.GET("/log-files/:id/content", logbookH.FileContent)
+	v1.GET("/log-files/:id/content", transfer, logbookH.FileContent)
 	v1.POST("/log-files/:id/revoke", logbookH.RevokeFile)
 	v1.PUT("/log-files/:id/pin", logbookH.PinFile)
 	v1.DELETE("/log-files/:id/pin", logbookH.PinFile)
@@ -277,11 +296,11 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/export-templates", templatesH.List)
 	v1.GET("/export-templates/:id", templatesH.Get)
 	admin.POST("/export-templates", templatesH.Create)
-	admin.POST("/export-templates/preview", templatesH.Preview)
+	admin.POST("/export-templates/preview", export, templatesH.Preview)
 	admin.PUT("/export-templates/:id", templatesH.Replace)
 	admin.PATCH("/export-templates/:id", templatesH.Patch)
 	admin.DELETE("/export-templates/:id", templatesH.Delete)
-	v1.POST("/missions/:id/intermediate-report", templatesH.IntermediateReport)
+	v1.POST("/missions/:id/intermediate-report", export, templatesH.IntermediateReport)
 
 	// Workflows: read and changed by the admin group only.
 	workflowsH := handler.NewWorkflowsHandler(d.Workflows)
@@ -299,12 +318,12 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	// use case). The creator or an admin changes the shares.
 	reportsH := handler.NewReportsHandler(d.Reports, d.Identity, d.MaxUploadBytes)
 	v1.GET("/reports", reportsH.List)
-	v1.POST("/reports", reportsH.Create)
+	v1.POST("/reports", export, reportsH.Create)
 	v1.GET("/reports/:id", reportsH.Get)
-	v1.POST("/reports/:id/signed", reportsH.Sign)
+	v1.POST("/reports/:id/signed", transfer, reportsH.Sign)
 	v1.PUT("/reports/:id/shares", reportsH.Share)
-	v1.GET("/reports/:id/pdf", reportsH.PDF)
-	v1.GET("/reports/:id/signed-pdf", reportsH.SignedPDF)
+	v1.GET("/reports/:id/pdf", transfer, reportsH.PDF)
+	v1.GET("/reports/:id/signed-pdf", transfer, reportsH.SignedPDF)
 
 	overlaysH := handler.NewOverlaysHandler(d.Overlays)
 	v1.GET("/overlays", overlaysH.List)

@@ -18,7 +18,8 @@ import (
 
 // Config is the application configuration.
 type Config struct {
-	HTTPAddr  string     `env:"HTTP_ADDR" envDefault:":8080"`
+	HTTPAddr  string `env:"HTTP_ADDR" envDefault:":8080"`
+	HTTP      HTTP
 	LogLevel  slog.Level `env:"LOG_LEVEL" envDefault:"info"`
 	OIDC      OIDC
 	CORS      CORS
@@ -36,6 +37,22 @@ type Config struct {
 	// balancers) whose X-Forwarded-For is trusted for the client address.
 	// Empty trusts none.
 	TrustedProxies []string `env:"TRUSTED_PROXIES" envSeparator:","`
+}
+
+// HTTP configures the deadlines of the HTTP routes, counted from when a
+// request's handler starts: reading the body and writing the response must
+// finish within them.
+type HTTP struct {
+	// RequestTimeout bounds the JSON routes.
+	RequestTimeout time.Duration `env:"HTTP_REQUEST_TIMEOUT" envDefault:"30s"`
+	// TransferTimeout bounds the routes uploading or downloading files (log
+	// entries with files, log file contents, signed reports, report PDFs).
+	TransferTimeout time.Duration `env:"HTTP_TRANSFER_TIMEOUT" envDefault:"10m"`
+	// ExportTimeout bounds the routes rendering a PDF with Gotenberg.
+	ExportTimeout time.Duration `env:"HTTP_EXPORT_TIMEOUT" envDefault:"2m"`
+	// ShutdownTimeout bounds the graceful shutdown of the HTTP server after
+	// draining.
+	ShutdownTimeout time.Duration `env:"HTTP_SHUTDOWN_TIMEOUT" envDefault:"15s"`
 }
 
 // Cluster configures how instances of the API running side by side, on the
@@ -221,6 +238,14 @@ func Load(envFile string) (Config, error) {
 	}
 	if cfg.Blobs.MaxUploadBytes <= 0 {
 		return Config{}, errors.New("MAX_UPLOAD_BYTES must be positive")
+	}
+	for name, d := range map[string]time.Duration{
+		"HTTP_REQUEST_TIMEOUT": cfg.HTTP.RequestTimeout, "HTTP_TRANSFER_TIMEOUT": cfg.HTTP.TransferTimeout,
+		"HTTP_EXPORT_TIMEOUT": cfg.HTTP.ExportTimeout, "HTTP_SHUTDOWN_TIMEOUT": cfg.HTTP.ShutdownTimeout,
+	} {
+		if d <= 0 {
+			return Config{}, fmt.Errorf("%s must be positive", name)
+		}
 	}
 	if err := loadCluster(&cfg); err != nil {
 		return Config{}, err
