@@ -16,7 +16,7 @@ import (
 func clearEnv(t *testing.T) {
 	t.Helper()
 	for _, k := range []string{
-		"HTTP_ADDR", "HTTP_REQUEST_TIMEOUT", "HTTP_TRANSFER_TIMEOUT", "HTTP_EXPORT_TIMEOUT", "HTTP_SHUTDOWN_TIMEOUT", "LOG_LEVEL", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_AUDIENCE",
+		"HTTP_ADDR", "HTTP_REQUEST_TIMEOUT", "HTTP_TRANSFER_TIMEOUT", "HTTP_EXPORT_TIMEOUT", "HTTP_SHUTDOWN_TIMEOUT", "OIDC_DISCOVERY_TIMEOUT", "LOG_LEVEL", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_AUDIENCE",
 		"OIDC_SCOPES", "OIDC_GROUPS_CLAIM", "CORS_ALLOWED_ORIGINS",
 		"DATABASE_URL", "PROXY_AUTH_HEADER", "LDAP_URL", "LDAP_STARTTLS", "LDAP_TLS_INSECURE_SKIP_VERIFY", "LDAP_CA_CERT_FILE", "LDAP_BIND_DN",
 		"LDAP_BIND_PASSWORD", "LDAP_BASE_DN", "LDAP_USER_FILTER", "LDAP_ID_ATTR",
@@ -53,7 +53,7 @@ func TestLoad_Defaults(t *testing.T) {
 		t.Errorf("defaults: %+v", cfg)
 	}
 	if h := cfg.HTTP; h.RequestTimeout != 30*time.Second || h.TransferTimeout != 10*time.Minute ||
-		h.ExportTimeout != 2*time.Minute || h.ShutdownTimeout != 15*time.Second {
+		h.ExportTimeout != 2*time.Minute || h.ShutdownTimeout != 15*time.Second || cfg.OIDC.DiscoveryTimeout != 15*time.Second {
 		t.Errorf("http defaults: %+v", h)
 	}
 	if cfg.OIDC.Audience != "client" {
@@ -301,7 +301,9 @@ func TestLoad_ProxyAuthNeedsTrustedProxies(t *testing.T) {
 }
 
 func TestLoad_HTTPTimeoutsMustBePositive(t *testing.T) {
-	for _, k := range []string{"HTTP_REQUEST_TIMEOUT", "HTTP_TRANSFER_TIMEOUT", "HTTP_EXPORT_TIMEOUT", "HTTP_SHUTDOWN_TIMEOUT"} {
+	for _, k := range []string{
+		"HTTP_REQUEST_TIMEOUT", "HTTP_TRANSFER_TIMEOUT", "HTTP_EXPORT_TIMEOUT", "HTTP_SHUTDOWN_TIMEOUT", "OIDC_DISCOVERY_TIMEOUT",
+	} {
 		t.Run(k, func(t *testing.T) {
 			clearEnv(t)
 			setBackends(t)

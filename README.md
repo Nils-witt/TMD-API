@@ -128,6 +128,7 @@ Values come from environment variables. A `.env` file in the working directory i
 | `OIDC_AUDIENCE` | `OIDC_CLIENT_ID` | Required `aud` value |
 | `OIDC_SCOPES` | `openid profile email` | Space-separated scopes for Swagger UI and `/auth/config` |
 | `OIDC_GROUPS_CLAIM` | `groups` | Claim mapped to `Principal.Groups` |
+| `OIDC_DISCOVERY_TIMEOUT` | `15s` | Deadline for fetching the provider's discovery document at startup |
 | `CORS_ALLOWED_ORIGINS` | empty (CORS off) | Comma-separated SPA origins. Credentials are allowed for them, so a browser can present a client certificate cross-origin |
 | `DATABASE_URL` | — (required) | PostgreSQL connection string |
 | `PROXY_AUTH_HEADER` | empty (off) | Header carrying the client certificate subject DN from the reverse proxy. Only accepted from `TRUSTED_PROXIES`, which is then required |

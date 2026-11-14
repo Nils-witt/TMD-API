@@ -15,6 +15,8 @@ import (
 	_ "time/tzdata" // REPORT_TIME_ZONE loads without the host's time zone data.
 
 	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/nils-witt/universal-go-api/internal/buildinfo"
 	"github.com/nils-witt/universal-go-api/internal/config"
@@ -43,6 +45,10 @@ func main() {
 	}
 }
 
+// run starts the server and blocks until it has shut down. Startup order:
+// configuration, OIDC discovery, database (migrated and verified), Redis,
+// background jobs, services, router, listener. Shutdown runs in reverse:
+// drain, HTTP shutdown, background jobs, Redis, database.
 func run() error {
 	cfg, err := config.Load(".env")
 	if err != nil {
@@ -61,7 +67,7 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	discoveryCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	discoveryCtx, cancel := context.WithTimeout(ctx, cfg.OIDC.DiscoveryTimeout)
 	verifier, err := oidc.NewVerifier(discoveryCtx, oidc.Options{
 		Issuer:      cfg.OIDC.Issuer,
 		Audience:    cfg.OIDC.Audience,
@@ -71,28 +77,24 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	ep := verifier.Endpoints()
 
-	pool, err := postgres.Open(ctx, cfg.Database.URL)
+	pool, err := openDatabase(ctx, cfg.Database.URL)
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
-	if err := postgres.Migrate(ctx, pool); err != nil {
-		return err
-	}
-	if err := postgres.Verify(ctx, pool); err != nil {
-		return err
-	}
 
 	redisClient, err := rediscluster.Open(ctx, cfg.Cluster.RedisURL)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = redisClient.Close() }()
-	prefix, instance, leaseTTL := cfg.Cluster.KeyPrefix, cfg.Cluster.InstanceID, cfg.Cluster.LeaseTTL
-	leases := rediscluster.NewLeaseManager(redisClient, prefix, instance, leaseTTL)
-	registry := rediscluster.NewRegistry(redisClient, prefix, leaseTTL)
+
+	blobs, err := blobfs.New(cfg.Blobs.Dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = blobs.Close() }()
 
 	// The background jobs outlive the signal: they run until the HTTP server
 	// has shut down, then are stopped and awaited before Redis and the pool
@@ -103,148 +105,207 @@ func run() error {
 		stopBackground()
 		background.Wait()
 	}()
-	background.Go(func() {
-		usecase.RunHeartbeat(bgCtx, registry, usecase.InstanceInfo{
-			ID: instance, Hostname: hostname(), Version: build.Version, StartedAt: time.Now().UTC(),
-		}, leaseTTL/3, time.Now, log)
-	})
+	start := func(job func(context.Context)) { background.Go(func() { job(bgCtx) }) }
 
-	users := postgres.NewUserRepository(pool)
-	changes := usecase.NewChangeFeed()
-	listener := postgres.NewChangeListener(pool, changes, log)
-	background.Go(func() { listener.Run(bgCtx) })
-
-	blobs, err := blobfs.New(cfg.Blobs.Dir)
+	app, err := buildApp(cfg, log, build, verifier, pool, redisClient, blobs, start)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = blobs.Close() }()
-	catalogs := postgres.NewCatalogRepository(pool)
+	return serve(ctx, cfg, log, app)
+}
 
-	if cfg.LDAP.TLSInsecureSkipVerify {
-		log.Warn("LDAP TLS certificate verification is disabled (LDAP_TLS_INSECURE_SKIP_VERIFY=true)")
-	}
-	directory, err := ldap.New(ldap.Options{
-		URL:                cfg.LDAP.URL,
-		StartTLS:           cfg.LDAP.StartTLS,
-		InsecureSkipVerify: cfg.LDAP.TLSInsecureSkipVerify,
-		CACertFile:         cfg.LDAP.CACertFile,
-		BindDN:             cfg.LDAP.BindDN,
-		BindPassword:       cfg.LDAP.BindPassword,
-		BaseDN:             cfg.LDAP.BaseDN,
-		UserFilter:         cfg.LDAP.UserFilter,
-		IDAttr:             cfg.LDAP.IDAttr,
-		UsernameAttr:       cfg.LDAP.UsernameAttr,
-	})
+// app is what serve needs from the wired application.
+type app struct {
+	router *gin.Engine
+	ready  *handler.Readiness
+	// endStreams ends the event streams, after draining, so their clients
+	// reconnect to another instance.
+	endStreams context.CancelFunc
+}
+
+// openDatabase connects to PostgreSQL, applies the migrations and verifies
+// the schema.
+func openDatabase(ctx context.Context, url string) (*pgxpool.Pool, error) {
+	pool, err := postgres.Open(ctx, url)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	userSync := usecase.NewUserSync(users, directory, cfg.LDAP.SyncInterval, log)
-	background.Go(func() {
-		usecase.RunExclusive(bgCtx, leases, usecase.LeaseUserSync, leaseTTL/3, log, userSync.Run)
-	})
-
-	if cfg.Authz.AdminGroup == "" {
-		log.Warn("ADMIN_GROUP is not set: /api/v1/audit-log, group permissions, catalog, map style, export template and workflow changes deny all requests")
-	} else {
-		log.Info("admin endpoints (audit-log, group permissions, catalog, map style, export template and workflow changes) require admin group", "admin_group", cfg.Authz.AdminGroup)
+	if err := postgres.Migrate(ctx, pool); err != nil {
+		pool.Close()
+		return nil, err
 	}
+	if err := postgres.Verify(ctx, pool); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	return pool, nil
+}
 
-	// A nil interface, not a nil *AddressLookupService, so the router leaves
-	// the routes out.
-	var address handler.AddressLookup
+// repositories are the PostgreSQL repositories, each created once.
+type repositories struct {
+	users           *postgres.UserRepository
+	groups          *postgres.GroupRepository
+	grants          *postgres.GroupPermissionRepository
+	audit           *postgres.AuditLogRepository
+	catalogs        *postgres.CatalogRepository
+	missionTypes    *postgres.MissionTypeRepository
+	missions        *postgres.MissionRepository
+	logbook         *postgres.LogbookRepository
+	tasks           *postgres.TaskRepository
+	missionUnits    *postgres.MissionUnitRepository
+	unitScopes      *postgres.UnitScopeRepository
+	templates       *postgres.ExportTemplateRepository
+	reports         *postgres.ReportRepository
+	workflows       *postgres.WorkflowRepository
+	backupInstances *postgres.BackupInstanceRepository
+	mapStyles       *postgres.MapStyleRepository
+	mapSettings     *postgres.MapSettingsRepository
+	layouts         *postgres.LayoutRepository
+}
+
+func newRepositories(pool *pgxpool.Pool) repositories {
+	return repositories{
+		users:           postgres.NewUserRepository(pool),
+		groups:          postgres.NewGroupRepository(pool),
+		grants:          postgres.NewGroupPermissionRepository(pool),
+		audit:           postgres.NewAuditLogRepository(pool),
+		catalogs:        postgres.NewCatalogRepository(pool),
+		missionTypes:    postgres.NewMissionTypeRepository(pool),
+		missions:        postgres.NewMissionRepository(pool),
+		logbook:         postgres.NewLogbookRepository(pool),
+		tasks:           postgres.NewTaskRepository(pool),
+		missionUnits:    postgres.NewMissionUnitRepository(pool),
+		unitScopes:      postgres.NewUnitScopeRepository(pool),
+		templates:       postgres.NewExportTemplateRepository(pool),
+		reports:         postgres.NewReportRepository(pool),
+		workflows:       postgres.NewWorkflowRepository(pool),
+		backupInstances: postgres.NewBackupInstanceRepository(pool),
+		mapStyles:       postgres.NewMapStyleRepository(pool),
+		mapSettings:     postgres.NewMapSettingsRepository(pool),
+		layouts:         postgres.NewLayoutRepository(pool),
+	}
+}
+
+// integrations are the optional external services. Each is a nil interface
+// when not configured, not a nil pointer, so the router leaves its routes out
+// or answers them as disabled.
+type integrations struct {
+	address  handler.AddressLookup
+	overlays handler.Overlays
+	units    handler.Units
+	// unitLookup is nil without a units server, so units cannot be assigned.
+	unitLookup usecase.UnitLookup
+	unitFeed   *usecase.UnitFeed
+	// pdf is nil without Gotenberg, so exports answer 503.
+	pdf usecase.PDFConverter
+}
+
+// newIntegrations connects the configured external services. The units feed
+// is started with start: every instance follows the units server itself, the
+// units and their status changes are kept in memory.
+func newIntegrations(cfg config.Config, log *slog.Logger, changes *usecase.ChangeFeed,
+	start func(func(context.Context)),
+) (integrations, error) {
+	var in integrations
 	if cfg.Address.URL != "" {
 		dir, err := addressdir.New(cfg.Address.URL, cfg.Address.Token)
 		if err != nil {
-			return err
+			return in, err
 		}
-		address = usecase.NewAddressLookupService(dir)
+		in.address = usecase.NewAddressLookupService(dir)
 		log.Info("address suggestions enabled", "address_url", cfg.Address.URL)
 	}
-
-	// A nil interface, like address above.
-	var overlays handler.Overlays
 	if cfg.Tiles.URL != "" {
 		tiles, err := tileserver.New(cfg.Tiles.URL, cfg.Tiles.Token)
 		if err != nil {
-			return err
+			return in, err
 		}
-		overlays = usecase.NewOverlayService(tiles)
+		in.overlays = usecase.NewOverlayService(tiles)
 		log.Info("map overlays enabled", "tileserver_url", cfg.Tiles.URL)
 	}
-
-	// A nil interface, like address above. Every instance follows the units
-	// server itself: the units and their status changes are kept in memory.
-	var units handler.Units
-	// Nil without a units server, so units cannot be assigned.
-	var unitLookup usecase.UnitLookup
-	var unitFeed *usecase.UnitFeed
 	if cfg.Units.URL != "" {
 		src, err := unitserver.New(cfg.Units.URL, cfg.Units.Token)
 		if err != nil {
-			return err
+			return in, err
 		}
 		feed := usecase.NewUnitFeed(src, changes, log)
-		background.Go(func() { feed.Run(bgCtx) })
-		units = feed
-		unitLookup = feed
-		unitFeed = feed
+		start(feed.Run)
+		in.units, in.unitLookup, in.unitFeed = feed, feed, feed
 		log.Info("units enabled", "units_url", cfg.Units.URL)
 	}
-
-	backupInstances := postgres.NewBackupInstanceRepository(pool)
-	backup := usecase.NewBackupStatusService(backupInstances, func(url, token string) (usecase.BackupStatusSource, error) {
-		return backupstatus.New(url, token)
-	})
-
-	renderer, err := pongo2tpl.New()
-	if err != nil {
-		return err
-	}
-	// A nil interface, not a nil *gotenberg.Client, so exports answer 503.
-	var pdf usecase.PDFConverter
 	if cfg.Reports.GotenbergURL != "" {
-		if pdf, err = gotenberg.New(cfg.Reports.GotenbergURL); err != nil {
-			return err
+		pdf, err := gotenberg.New(cfg.Reports.GotenbergURL)
+		if err != nil {
+			return in, err
 		}
+		in.pdf = pdf
 		log.Info("PDF export enabled", "gotenberg_url", cfg.Reports.GotenbergURL, "time_zone", cfg.Reports.TimeZone)
 	} else {
 		log.Warn("GOTENBERG_URL is not set: printing missions and making reports answer 503")
 	}
-	if len(cfg.CORS.AllowedOrigins) > 0 {
-		log.Info("CORS enabled", "allowed_origins", cfg.CORS.AllowedOrigins)
-	} else {
-		log.Info("CORS disabled: CORS_ALLOWED_ORIGINS is not set, cross-origin requests are not allowed")
-	}
-	missions := postgres.NewMissionRepository(pool)
-	audit := postgres.NewAuditLogRepository(pool)
-	templates := postgres.NewExportTemplateRepository(pool)
-	groups := postgres.NewGroupRepository(pool)
-	grants := postgres.NewGroupPermissionRepository(pool)
-	export := usecase.NewMissionExportService(usecase.ExportSources{
-		Missions:     missions,
-		Logbook:      postgres.NewLogbookRepository(pool),
-		Tasks:        postgres.NewTaskRepository(pool),
-		Blobs:        blobs,
-		Catalogs:     catalogs,
-		MissionTypes: postgres.NewMissionTypeRepository(pool),
-		Users:        users,
-	}, templates, renderer, pdf, audit, cfg.Reports.Location)
+	return in, nil
+}
 
-	missionsSvc := usecase.NewMissionService(missions)
-	logbookSvc := usecase.NewLogbookService(postgres.NewLogbookRepository(pool), missions, blobs)
-	tasksSvc := usecase.NewTaskService(postgres.NewTaskRepository(pool), missions)
-	workflows := postgres.NewWorkflowRepository(pool)
-	missionUnitRepo := postgres.NewMissionUnitRepository(pool)
-	missionUnitsSvc := usecase.NewMissionUnitService(missionUnitRepo, missions, unitLookup)
-	engine := usecase.NewWorkflowEngine(workflows, workflows, missions, postgres.NewTaskRepository(pool), missionUnitRepo,
+// buildApp wires the repositories, services, background jobs and router.
+// Background jobs are started with start.
+func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifier *oidc.Verifier,
+	pool *pgxpool.Pool, redisClient *redis.Client, blobs *blobfs.Store, start func(func(context.Context)),
+) (app, error) {
+	prefix, instance, leaseTTL := cfg.Cluster.KeyPrefix, cfg.Cluster.InstanceID, cfg.Cluster.LeaseTTL
+	leases := rediscluster.NewLeaseManager(redisClient, prefix, instance, leaseTTL)
+	registry := rediscluster.NewRegistry(redisClient, prefix, leaseTTL)
+	start(func(ctx context.Context) {
+		usecase.RunHeartbeat(ctx, registry, usecase.InstanceInfo{
+			ID: instance, Hostname: hostname(), Version: build.Version, StartedAt: time.Now().UTC(),
+		}, leaseTTL/3, time.Now, log)
+	})
+
+	repos := newRepositories(pool)
+	changes := usecase.NewChangeFeed()
+	listener := postgres.NewChangeListener(pool, changes, log)
+	start(listener.Run)
+
+	directory, err := newDirectory(cfg, log)
+	if err != nil {
+		return app{}, err
+	}
+	userSync := usecase.NewUserSync(repos.users, directory, cfg.LDAP.SyncInterval, log)
+	start(func(ctx context.Context) {
+		usecase.RunExclusive(ctx, leases, usecase.LeaseUserSync, leaseTTL/3, log, userSync.Run)
+	})
+
+	logStartupNotes(cfg, log)
+	in, err := newIntegrations(cfg, log, changes, start)
+	if err != nil {
+		return app{}, err
+	}
+
+	renderer, err := pongo2tpl.New()
+	if err != nil {
+		return app{}, err
+	}
+	export := usecase.NewMissionExportService(usecase.ExportSources{
+		Missions:     repos.missions,
+		Logbook:      repos.logbook,
+		Tasks:        repos.tasks,
+		Blobs:        blobs,
+		Catalogs:     repos.catalogs,
+		MissionTypes: repos.missionTypes,
+		Users:        repos.users,
+	}, repos.templates, renderer, in.pdf, repos.audit, cfg.Reports.Location)
+
+	missionsSvc := usecase.NewMissionService(repos.missions)
+	logbookSvc := usecase.NewLogbookService(repos.logbook, repos.missions, blobs)
+	tasksSvc := usecase.NewTaskService(repos.tasks, repos.missions)
+	missionUnitsSvc := usecase.NewMissionUnitService(repos.missionUnits, repos.missions, in.unitLookup)
+	engine := usecase.NewWorkflowEngine(repos.workflows, repos.workflows, repos.missions, repos.tasks, repos.missionUnits,
 		usecase.WorkflowServices{Missions: missionsSvc, Logbook: logbookSvc, Tasks: tasksSvc, MissionUnits: missionUnitsSvc},
 		rediscluster.NewWorkflowState(redisClient, prefix), changes, log)
-	if unitFeed != nil {
-		engine.SetUnitFeed(unitFeed)
+	if in.unitFeed != nil {
+		engine.SetUnitFeed(in.unitFeed)
 	}
-	background.Go(func() {
-		usecase.RunExclusive(bgCtx, leases, usecase.LeaseWorkflowEngine, leaseTTL/3, log, engine.Run)
+	start(func(ctx context.Context) {
+		usecase.RunExclusive(ctx, leases, usecase.LeaseWorkflowEngine, leaseTTL/3, log, engine.Run)
 	})
 
 	// Redis is no readiness check: requests do not need it, and every
@@ -260,11 +321,9 @@ func run() error {
 			return nil
 		}},
 	)
-	// The event streams end when the server shuts down, after draining, so
-	// their clients reconnect to another instance.
 	streamsCtx, endStreams := context.WithCancel(context.Background())
-	defer endStreams()
 
+	ep := verifier.Endpoints()
 	docsHandler, err := docs.New(docs.Options{
 		AuthorizationURL: ep.AuthorizationEndpoint,
 		TokenURL:         ep.TokenEndpoint,
@@ -273,39 +332,43 @@ func run() error {
 		ProxyAuthHeader:  cfg.ProxyAuth.Header,
 	})
 	if err != nil {
-		return err
+		endStreams()
+		return app{}, err
 	}
 
+	backup := usecase.NewBackupStatusService(repos.backupInstances, func(url, token string) (usecase.BackupStatusSource, error) {
+		return backupstatus.New(url, token)
+	})
 	router, err := httpdelivery.NewRouter(httpdelivery.Deps{
 		Logger:            log,
-		Auth:              usecase.NewAuthService(verifier, users, directory),
+		Auth:              usecase.NewAuthService(verifier, repos.users, directory),
 		ProxyAuthHeader:   cfg.ProxyAuth.Header,
-		Identity:          usecase.NewIdentityService(cfg.Authz.AdminGroup, grants),
-		Groups:            usecase.NewGroupService(groups),
-		Permissions:       usecase.NewPermissionService(groups, grants),
-		Users:             usecase.NewUserService(users),
-		Audit:             usecase.NewAuditService(audit),
+		Identity:          usecase.NewIdentityService(cfg.Authz.AdminGroup, repos.grants),
+		Groups:            usecase.NewGroupService(repos.groups),
+		Permissions:       usecase.NewPermissionService(repos.groups, repos.grants),
+		Users:             usecase.NewUserService(repos.users),
+		Audit:             usecase.NewAuditService(repos.audit),
 		Missions:          missionsSvc,
 		Logbook:           logbookSvc,
 		Tasks:             tasksSvc,
 		MissionUnits:      missionUnitsSvc,
-		UnitScopes:        usecase.NewUnitScopeService(postgres.NewUnitScopeRepository(pool), unitLookup),
-		MissionTypes:      usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool)),
-		MissionTypeGroups: usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups),
-		LogbookTypes:      usecase.NewCatalogService(catalogs, domain.CatalogLogbookTypes),
-		FileTypes:         usecase.NewCatalogService(catalogs, domain.CatalogFileTypes),
-		Scopes:            usecase.NewCatalogService(catalogs, domain.CatalogScopes),
-		MapStyles:         usecase.NewMapStyleService(postgres.NewMapStyleRepository(pool)),
-		MapSettings:       usecase.NewMapSettingsService(postgres.NewMapSettingsRepository(pool)),
-		Layouts:           usecase.NewLayoutService(postgres.NewLayoutRepository(pool)),
-		ExportTemplates:   usecase.NewExportTemplateService(templates, renderer),
+		UnitScopes:        usecase.NewUnitScopeService(repos.unitScopes, in.unitLookup),
+		MissionTypes:      usecase.NewMissionTypeService(repos.missionTypes),
+		MissionTypeGroups: usecase.NewCatalogService(repos.catalogs, domain.CatalogMissionTypeGroups),
+		LogbookTypes:      usecase.NewCatalogService(repos.catalogs, domain.CatalogLogbookTypes),
+		FileTypes:         usecase.NewCatalogService(repos.catalogs, domain.CatalogFileTypes),
+		Scopes:            usecase.NewCatalogService(repos.catalogs, domain.CatalogScopes),
+		MapStyles:         usecase.NewMapStyleService(repos.mapStyles),
+		MapSettings:       usecase.NewMapSettingsService(repos.mapSettings),
+		Layouts:           usecase.NewLayoutService(repos.layouts),
+		ExportTemplates:   usecase.NewExportTemplateService(repos.templates, renderer),
 		MissionExport:     export,
-		Reports:           usecase.NewReportService(postgres.NewReportRepository(pool), blobs, export, users, missions),
-		Workflows:         usecase.NewWorkflowService(workflows),
-		Overlays:          overlays,
+		Reports:           usecase.NewReportService(repos.reports, blobs, export, repos.users, repos.missions),
+		Workflows:         usecase.NewWorkflowService(repos.workflows),
+		Overlays:          in.overlays,
 		BackupStatus:      backup,
-		Units:             units,
-		BackupInstances:   usecase.NewBackupInstanceService(backupInstances),
+		Units:             in.units,
+		BackupInstances:   usecase.NewBackupInstanceService(repos.backupInstances),
 		MaxUploadBytes:    cfg.Blobs.MaxUploadBytes,
 		AdminGroup:        cfg.Authz.AdminGroup,
 		AuthConfig: handler.AuthConfig{
@@ -321,7 +384,7 @@ func run() error {
 		Docs:           docsHandler,
 		AllowedOrigins: cfg.CORS.AllowedOrigins,
 		Build:          build,
-		Address:        address,
+		Address:        in.address,
 		Changes:        changes,
 		Shutdown:       streamsCtx,
 		Ready:          ready,
@@ -332,15 +395,55 @@ func run() error {
 		},
 	})
 	if err != nil {
-		return fmt.Errorf("building router: %w", err)
+		endStreams()
+		return app{}, fmt.Errorf("building router: %w", err)
 	}
+	return app{router: router, ready: ready, endStreams: endStreams}, nil
+}
 
+// newDirectory creates the LDAP user directory.
+func newDirectory(cfg config.Config, log *slog.Logger) (*ldap.Directory, error) {
+	if cfg.LDAP.TLSInsecureSkipVerify {
+		log.Warn("LDAP TLS certificate verification is disabled (LDAP_TLS_INSECURE_SKIP_VERIFY=true)")
+	}
+	return ldap.New(ldap.Options{
+		URL:                cfg.LDAP.URL,
+		StartTLS:           cfg.LDAP.StartTLS,
+		InsecureSkipVerify: cfg.LDAP.TLSInsecureSkipVerify,
+		CACertFile:         cfg.LDAP.CACertFile,
+		BindDN:             cfg.LDAP.BindDN,
+		BindPassword:       cfg.LDAP.BindPassword,
+		BaseDN:             cfg.LDAP.BaseDN,
+		UserFilter:         cfg.LDAP.UserFilter,
+		IDAttr:             cfg.LDAP.IDAttr,
+		UsernameAttr:       cfg.LDAP.UsernameAttr,
+	})
+}
+
+// logStartupNotes logs how authorization and CORS are configured.
+func logStartupNotes(cfg config.Config, log *slog.Logger) {
+	if cfg.Authz.AdminGroup == "" {
+		log.Warn("ADMIN_GROUP is not set: /api/v1/audit-log, group permissions, catalog, map style, export template and workflow changes deny all requests")
+	} else {
+		log.Info("admin endpoints (audit-log, group permissions, catalog, map style, export template and workflow changes) require admin group", "admin_group", cfg.Authz.AdminGroup)
+	}
+	if len(cfg.CORS.AllowedOrigins) > 0 {
+		log.Info("CORS enabled", "allowed_origins", cfg.CORS.AllowedOrigins)
+	} else {
+		log.Info("CORS disabled: CORS_ALLOWED_ORIGINS is not set, cross-origin requests are not allowed")
+	}
+}
+
+// serve runs the HTTP server until ctx is done, then drains and shuts it
+// down gracefully.
+func serve(ctx context.Context, cfg config.Config, log *slog.Logger, a app) error {
+	defer a.endStreams()
 	// No server-wide ReadTimeout/WriteTimeout: the router sets the deadlines
 	// per route (HTTP_*_TIMEOUT), so uploads and PDF exports may take longer
 	// than JSON requests.
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           router,
+		Handler:           a.router,
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
@@ -363,12 +466,12 @@ func run() error {
 	// Answer not ready while still serving, so load balancers move the
 	// traffic to the other instances before the listener closes.
 	log.Info("draining", "delay", cfg.Cluster.DrainDelay)
-	ready.Drain()
+	a.ready.Drain()
 	time.Sleep(cfg.Cluster.DrainDelay)
 
 	log.Info("shutting down")
-	endStreams()
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.HTTP.ShutdownTimeout)
+	a.endStreams()
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.HTTP.ShutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("graceful shutdown: %w", err)

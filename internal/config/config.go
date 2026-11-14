@@ -185,6 +185,9 @@ type OIDC struct {
 	Audience    string   `env:"OIDC_AUDIENCE"`
 	Scopes      []string `env:"OIDC_SCOPES" envSeparator:" " envDefault:"openid profile email"`
 	GroupsClaim string   `env:"OIDC_GROUPS_CLAIM" envDefault:"groups"`
+	// DiscoveryTimeout bounds fetching the provider's discovery document at
+	// startup.
+	DiscoveryTimeout time.Duration `env:"OIDC_DISCOVERY_TIMEOUT" envDefault:"15s"`
 }
 
 // CORS configures cross-origin access for the SPA.
@@ -242,6 +245,7 @@ func Load(envFile string) (Config, error) {
 	for name, d := range map[string]time.Duration{
 		"HTTP_REQUEST_TIMEOUT": cfg.HTTP.RequestTimeout, "HTTP_TRANSFER_TIMEOUT": cfg.HTTP.TransferTimeout,
 		"HTTP_EXPORT_TIMEOUT": cfg.HTTP.ExportTimeout, "HTTP_SHUTDOWN_TIMEOUT": cfg.HTTP.ShutdownTimeout,
+		"OIDC_DISCOVERY_TIMEOUT": cfg.OIDC.DiscoveryTimeout,
 	} {
 		if d <= 0 {
 			return Config{}, fmt.Errorf("%s must be positive", name)
