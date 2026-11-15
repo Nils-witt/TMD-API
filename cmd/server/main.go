@@ -162,6 +162,7 @@ type repositories struct {
 	reports         *postgres.ReportRepository
 	workflows       *postgres.WorkflowRepository
 	backupInstances *postgres.BackupInstanceRepository
+	mcpTokens       *postgres.MCPTokenRepository
 	mapStyles       *postgres.MapStyleRepository
 	mapSettings     *postgres.MapSettingsRepository
 	overlayAccess   *postgres.OverlayAccessRepository
@@ -185,6 +186,7 @@ func newRepositories(pool *pgxpool.Pool) repositories {
 		reports:         postgres.NewReportRepository(pool),
 		workflows:       postgres.NewWorkflowRepository(pool),
 		backupInstances: postgres.NewBackupInstanceRepository(pool),
+		mcpTokens:       postgres.NewMCPTokenRepository(pool),
 		mapStyles:       postgres.NewMapStyleRepository(pool),
 		mapSettings:     postgres.NewMapSettingsRepository(pool),
 		overlayAccess:   postgres.NewOverlayAccessRepository(pool),
@@ -352,9 +354,14 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 	if cfg.MCP.Enabled {
 		log.Info("MCP enabled", "path", "/api/v1/mcp")
 	}
+	authSvc := usecase.NewAuthService(verifier, repos.users, directory)
+	var mcpTokens httpdelivery.MCPTokens
+	if cfg.MCP.Enabled {
+		mcpTokens = usecase.NewMCPTokenService(repos.mcpTokens, authSvc)
+	}
 	router, err := httpdelivery.NewRouter(httpdelivery.Deps{
 		Logger:            log,
-		Auth:              usecase.NewAuthService(verifier, repos.users, directory),
+		Auth:              authSvc,
 		ProxyAuthHeader:   cfg.ProxyAuth.Header,
 		Identity:          usecase.NewIdentityService(cfg.Authz.AdminGroup, repos.grants),
 		Groups:            usecase.NewGroupService(repos.groups),
@@ -399,6 +406,7 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		AllowedOrigins: cfg.CORS.AllowedOrigins,
 		Build:          build,
 		MCPEnabled:     cfg.MCP.Enabled,
+		MCPTokens:      mcpTokens,
 		Address:        in.address,
 		Changes:        changes,
 		Shutdown:       streamsCtx,

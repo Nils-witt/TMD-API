@@ -23,6 +23,24 @@ The token's `preferred_username` must also belong to a known, enabled LDAP user 
 
 Errors are returned as RFC 9457 `application/problem+json`. A 401 for a bad token also sets `WWW-Authenticate: Bearer error="invalid_token"`. If the database or LDAP cannot be reached, the API answers 503.
 
+### Static MCP tokens
+
+With `MCP_ENABLED=true`, users can create long-lived tokens for MCP clients such as Claude Desktop, which cannot run the Authentik login themselves. A token is sent as `Authorization: Bearer ugmcp_…` and is accepted on `POST /api/v1/mcp` **only**. Every other route answers 401, so a token cannot be used to manage tokens.
+
+- **Managing tokens**: `GET/POST /api/v1/me/mcp-tokens` and `GET/DELETE /api/v1/me/mcp-tokens/{id}`, called with a regular login. `GET /api/v1/me/mcp-tokens/scopes` lists the selectable permissions. The admin group lists every user's tokens (`GET /api/v1/mcp-tokens?username=`) and can read or revoke any of them (`/api/v1/mcp-tokens/{id}`).
+- **Secret**: `ugmcp_` + 32 random bytes (base64url). The secret is returned once, by POST. Only its SHA-256 hash is stored, in `mcp_token_secrets`, which is kept out of the audit log.
+- **Identity**: a token acts as the user who created it. Each request loads that user like a client certificate login: they must still be a known, enabled LDAP user, and their groups come from the stored LDAP user, not from a token claim.
+- **Scopes**: a token has a `name`, optional `scopes` (grantable permissions such as `missions.closed.search`) and an optional `expires_at` (null = never). On every request it gets the owner's *current* permissions intersected with its scopes. A token without scopes sees open missions only, and losing a group grant takes the permission away from the token as well.
+- **Changes**: tokens are immutable. To change one, revoke it (a soft delete, audited like any entity) and create a new one. `last_used_at` is updated at most every 5 minutes and is not audited.
+
+Example Claude Desktop / Claude Code config:
+
+```json
+{ "mcpServers": { "universal-go-api": {
+    "type": "http", "url": "https://api.example.com/api/v1/mcp",
+    "headers": { "Authorization": "Bearer ugmcp_…" } } } }
+```
+
 ### Client certificates via a reverse proxy
 
 When `PROXY_AUTH_HEADER` is set (e.g. `X-SSL-Client-DN`), a reverse proxy that terminates mTLS can forward the verified client certificate's subject DN in that header, in RFC 4514 form such as `CN=alice,O=Example,C=DE`.
@@ -152,7 +170,7 @@ Values come from environment variables. A `.env` file in the working directory i
 | `TILESERVER_TOKEN` | — | API token for `TILESERVER_URL`; required with it, never sent to the browser |
 | `UNITS_URL` | — | Units server (go-unit-mangement) whose units' FMS statuses `GET /api/v1/units` and `GET /api/v1/units/status-changes` serve, with their last known `position` (`https://…`; `http://` for loopback only). Every instance follows its event stream and keeps the units and the latest 500 status changes in memory. The units server records FMS 0, 5 and 9 as requests that leave the status alone; they are listed as each unit's `requests`, recorded as changes with `request: true`, and acknowledged through `POST /api/v1/units/{id}/requests/{code}/acknowledge` (recorded under the token's account). Unset: both lists are empty |
 | `UNITS_TOKEN` | — | API token of the units server (its Users page → API tokens) for `UNITS_URL`; required with it, never sent to the browser. Its account acknowledges the requests users acknowledge here |
-| `MCP_ENABLED` | `false` | Serves the [Model Context Protocol](https://modelcontextprotocol.io) at `POST /api/v1/mcp` (Streamable HTTP, stateless) with read-only tools: `search_missions`, `get_mission`, `list_log_entries`, `list_tasks`, `list_mission_units` and, with `UNITS_URL`, `list_units`. Callers authenticate like the API and see what the API shows them; requests count against `RATE_LIMIT_EXPENSIVE_PER_MINUTE` |
+| `MCP_ENABLED` | `false` | Serves the [Model Context Protocol](https://modelcontextprotocol.io) at `POST /api/v1/mcp` (Streamable HTTP, stateless) with read-only tools: `search_missions`, `get_mission`, `list_log_entries`, `list_tasks`, `list_mission_units` and, with `UNITS_URL`, `list_units`. Callers authenticate like the API, or with a [static MCP token](#static-mcp-tokens), and see what the API shows them; requests count against `RATE_LIMIT_EXPENSIVE_PER_MINUTE` |
 | `GOTENBERG_URL` | — | [Gotenberg](https://gotenberg.dev) 8 or 9 server (`http(s)://host[:port]`) that converts mission exports to PDF. Unset: intermediate and final reports answer 503 |
 | `REPORT_TIME_ZONE` | `Europe/Berlin` | IANA time zone the times of intermediate and final reports are shown in |
 | `REDIS_URL` | — (required) | `redis://[user:pass@]host:port[/db]` or `rediss://…`. Coordinates the instances, see [High availability](#high-availability) |

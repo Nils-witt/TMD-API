@@ -91,6 +91,10 @@ type Deps struct {
 	AllowedOrigins []string
 	// MCPEnabled serves the read-only MCP tools at POST /api/v1/mcp.
 	MCPEnabled bool
+	// MCPTokens manages the static MCP tokens and authenticates them on
+	// POST /api/v1/mcp. Used only with MCPEnabled; nil leaves out the token
+	// routes and accepts no static tokens.
+	MCPTokens MCPTokens
 	// Build is reported by GET /api/version.
 	Build buildinfo.Info
 	// Changes announces the entity types changed on GET /api/v1/events.
@@ -120,6 +124,12 @@ type Deps struct {
 	// /api/v1/address/* unregistered, so they answer 404 and the SPA offers
 	// no suggestions.
 	Address handler.AddressLookup
+}
+
+// MCPTokens manages and authenticates the static MCP tokens.
+type MCPTokens interface {
+	handler.MCPTokenService
+	middleware.MCPTokenAuthenticator
 }
 
 // RateLimits are the per-caller request limits (see middleware.RateLimit).
@@ -217,13 +227,32 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 			Missions: d.Missions, Logbook: d.Logbook, Tasks: d.Tasks,
 			MissionUnits: d.MissionUnits, Units: d.Units, Build: d.Build,
 		})
-		api.POST("/v1/mcp", authn, middleware.Permissions(d.Identity), expensive, gin.WrapH(mcpH))
+		mcpAuthn := authn
+		if d.MCPTokens != nil {
+			// Static MCP tokens are accepted here and nowhere else.
+			mcpAuthn = middleware.AuthenticateMCP(d.Auth, proxyAuth, d.MCPTokens)
+		}
+		api.POST("/v1/mcp", mcpAuthn, middleware.Permissions(d.Identity), expensive, gin.WrapH(mcpH))
 	}
 	v1 := api.Group("/v1", authn, middleware.Permissions(d.Identity),
 		middleware.OnlyWrites(middleware.RateLimiter(d.RateLimits.Writes)))
 	v1.GET("/whoami", handler.NewWhoAmIHandler(d.Identity).Get)
 
 	admin := v1.Group("", requireAdmin(d.AdminGroup))
+	if d.MCPEnabled && d.MCPTokens != nil {
+		// Static MCP tokens: callers manage their own, the admin group
+		// every user's. Managing them needs a real login, as these routes
+		// do not accept the tokens themselves.
+		tokensH := handler.NewMCPTokensHandler(d.MCPTokens)
+		v1.GET("/me/mcp-tokens", tokensH.ListOwn)
+		v1.POST("/me/mcp-tokens", tokensH.Create)
+		v1.GET("/me/mcp-tokens/scopes", tokensH.Scopes)
+		v1.GET("/me/mcp-tokens/:id", tokensH.GetOwn)
+		v1.DELETE("/me/mcp-tokens/:id", ifMatch, tokensH.RevokeOwn)
+		admin.GET("/mcp-tokens", tokensH.List)
+		admin.GET("/mcp-tokens/:id", tokensH.Get)
+		admin.DELETE("/mcp-tokens/:id", ifMatch, tokensH.Revoke)
+	}
 	// Users are readable by every caller, so report creators can name the
 	// users signing a report.
 	usersH := handler.NewUsersHandler(d.Users)

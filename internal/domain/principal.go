@@ -22,6 +22,9 @@ type Principal struct {
 	ExpiresAt time.Time `json:"expires_at,omitzero"`
 	// Claims holds all raw claims of the validated token (nil for proxy auth).
 	Claims map[string]any `json:"-"`
+	// Token is set when the caller authenticated with a static MCP token,
+	// whose scopes limit its permissions; nil otherwise.
+	Token *TokenAuth `json:"-"`
 }
 
 // InGroup reports whether the principal is a member of group.

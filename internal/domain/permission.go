@@ -88,3 +88,16 @@ func PermissionsFrom(ctx context.Context) PermissionSet {
 	s, _ := ctx.Value(permissionsKey{}).(PermissionSet)
 	return s
 }
+
+// Intersect returns the permissions of s that scopes, with the permissions
+// they imply, also grant. The result never exceeds s.
+func (s PermissionSet) Intersect(scopes []string) PermissionSet {
+	allowed := NewPermissionSet(scopes...)
+	out := PermissionSet{names: make(map[string]struct{}, len(s.names))}
+	for n := range s.names {
+		if allowed.Has(n) {
+			out.names[n] = struct{}{}
+		}
+	}
+	return out
+}

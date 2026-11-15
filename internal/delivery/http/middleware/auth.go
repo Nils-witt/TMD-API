@@ -28,6 +28,13 @@ type Authenticator interface {
 	AuthenticateUsername(ctx context.Context, username string) (domain.Principal, error)
 }
 
+// MCPTokenAuthenticator authenticates static MCP tokens (domain.MCPTokenPrefix).
+// Errors must wrap domain.ErrUnauthenticated when the token is not accepted;
+// any other error is treated as a backend failure.
+type MCPTokenAuthenticator interface {
+	Authenticate(ctx context.Context, rawToken string) (domain.Principal, error)
+}
+
 // Authenticate identifies the caller and stores the resulting
 // domain.Principal in the context.
 //
@@ -35,8 +42,20 @@ type Authenticator interface {
 // client certificate subject DN (see ProxyAuth), the first CN is used as
 // username, and on any failure the request is rejected without falling back
 // to the Authorization header. Otherwise a valid
-// "Authorization: Bearer <token>" header is required.
+// "Authorization: Bearer <token>" header is required. Static MCP tokens are
+// rejected; only AuthenticateMCP accepts them.
 func Authenticate(a Authenticator, proxy ProxyAuth) gin.HandlerFunc {
+	return authenticate(a, proxy, nil)
+}
+
+// AuthenticateMCP is Authenticate that also accepts the static MCP tokens of
+// tokens, for the MCP endpoint only. The principal of such a token carries
+// its scopes (domain.Principal.Token), which Permissions applies.
+func AuthenticateMCP(a Authenticator, proxy ProxyAuth, tokens MCPTokenAuthenticator) gin.HandlerFunc {
+	return authenticate(a, proxy, tokens)
+}
+
+func authenticate(a Authenticator, proxy ProxyAuth, tokens MCPTokenAuthenticator) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if v, ok := proxy.Subject(c.Request); ok {
 			authenticateProxy(c, a, v)
@@ -50,7 +69,20 @@ func Authenticate(a Authenticator, proxy ProxyAuth) gin.HandlerFunc {
 			return
 		}
 
-		p, err := a.AuthenticateBearer(c.Request.Context(), raw)
+		var (
+			p   domain.Principal
+			err error
+		)
+		switch {
+		case !strings.HasPrefix(raw, domain.MCPTokenPrefix):
+			p, err = a.AuthenticateBearer(c.Request.Context(), raw)
+		case tokens == nil:
+			c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
+			problem.Write(c, http.StatusUnauthorized, "MCP tokens are only accepted on /api/v1/mcp")
+			return
+		default:
+			p, err = tokens.Authenticate(c.Request.Context(), raw)
+		}
 		if err != nil {
 			if !errors.Is(err, domain.ErrUnauthenticated) {
 				backendFailure(c, err)

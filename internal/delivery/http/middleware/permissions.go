@@ -18,7 +18,8 @@ type PermissionResolver interface {
 
 // Permissions resolves the permissions of the authenticated principal once
 // per request and stores them in the request context (domain.WithPermissions)
-// for the use cases. It must run after Authenticate.
+// for the use cases. A principal authenticated by a static MCP token gets
+// only those of them its scopes allow. It must run after Authenticate.
 func Permissions(r PermissionResolver) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		p, ok := PrincipalFrom(c)
@@ -31,6 +32,10 @@ func Permissions(r PermissionResolver) gin.HandlerFunc {
 			slog.ErrorContext(c.Request.Context(), "resolving permissions failed", "error", err)
 			problem.Write(c, http.StatusInternalServerError, "")
 			return
+		}
+		if p.Token != nil {
+			// A static MCP token holds only the permissions of its scopes.
+			set = set.Intersect(p.Token.Scopes)
 		}
 		c.Request = c.Request.WithContext(domain.WithPermissions(c.Request.Context(), set))
 		c.Next()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
 )
@@ -26,6 +27,11 @@ func NewAuthService(verifier TokenVerifier, users UserRepository, dir UserDirect
 // preferred_username to be a known, enabled user. The returned principal is
 // derived from the token.
 func (s *AuthService) AuthenticateBearer(ctx context.Context, rawToken string) (domain.Principal, error) {
+	if strings.HasPrefix(rawToken, domain.MCPTokenPrefix) {
+		// Static MCP tokens are no access tokens; only the MCP endpoint
+		// accepts them (MCPTokenService.Authenticate).
+		return domain.Principal{}, fmt.Errorf("%w: MCP tokens are only accepted on the MCP endpoint", domain.ErrUnauthenticated)
+	}
 	p, err := s.verifier.Verify(ctx, rawToken)
 	if err != nil {
 		return domain.Principal{}, err

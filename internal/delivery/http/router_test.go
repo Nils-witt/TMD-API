@@ -276,9 +276,12 @@ func newEnvWithUsers(t *testing.T, admin string, users *memRepo, opts ...func(*h
 	}
 	audit := &memAudit{}
 	grants := newMemGrants(memGroups{users: users})
+	authSvc := usecase.NewAuthService(v, users, memDir{})
 	deps := httpdelivery.Deps{
-		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Auth:            usecase.NewAuthService(v, users, memDir{}),
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Auth:   authSvc,
+		// Only routed with MCPEnabled.
+		MCPTokens:       usecase.NewMCPTokenService(newMemMCPTokens(users), authSvc),
 		ProxyAuthHeader: proxyHeader,
 		// httptest requests come from 192.0.2.1, test servers' clients from
 		// the loopback address.

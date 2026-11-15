@@ -76,6 +76,13 @@ tags:
     description: |
       The go-backup-tool instances, configured by the admin group, and the
       job and target states of each one's shown jobs.
+  - name: mcp-tokens
+    description: |
+      Static tokens for MCP clients, only with `MCP_ENABLED=true`. A token
+      (`ugmcp_…`) is accepted on POST /api/v1/mcp only and acts as the user
+      who created it, with those of their current permissions that its
+      `scopes` list. Tokens are immutable: revoke one and create another
+      to change it. Managing tokens needs a regular login.
   - name: units
     description: |
       The units of the go-unit-mangement server (UNITS_URL) with their FMS
@@ -220,6 +227,14 @@ paths:
         - `list_units`: the units with their status (only with `UNITS_URL`).
 
         Results use the JSON shapes of the REST endpoints. A failing tool answers with `isError: true` and the problem's detail (e.g. `not found`). Requests count against the expensive rate limit.
+
+        Besides an access token (or client certificate), this endpoint accepts a static MCP token (`Authorization: Bearer ugmcp_…`, see /api/v1/me/mcp-tokens). It acts as its owner, who must still be a known, enabled user, with only those of the owner's current permissions that its `scopes` list.
+      security:
+        - oauth2: []
+        - mcpToken: []
+{{- if .ProxyAuthHeader }}
+        - proxyClientDN: []
+{{- end }}
       requestBody:
         required: true
         content:
@@ -244,6 +259,151 @@ paths:
         "400":
           description: The body is not a valid JSON-RPC message (JSON-RPC error, not a problem document).
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/me/mcp-tokens:
+    get:
+      tags: [mcp-tokens]
+      operationId: listOwnMCPTokens
+      summary: List your MCP tokens
+      description: The caller's active (not revoked) tokens, newest first, unpaged. Secrets are never returned.
+      responses:
+        "200":
+          description: The tokens.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MCPTokenList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [mcp-tokens]
+      operationId: createMCPToken
+      summary: Create an MCP token
+      description: |
+        Issues a token for the caller. The response carries its secret in
+        `token`, once: only its SHA-256 hash is stored. `scopes` may name any
+        permission of /api/v1/me/mcp-tokens/scopes; the token only ever holds
+        those of them the caller holds at the time of a request.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MCPTokenInput" }
+      responses:
+        "201":
+          description: The new token with its secret.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MCPTokenCreated" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/me/mcp-tokens/scopes:
+    get:
+      tags: [mcp-tokens]
+      operationId: listMCPTokenScopes
+      summary: Permissions a token may be scoped to
+      responses:
+        "200":
+          description: The permissions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MCPTokenScopeList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v1/me/mcp-tokens/{id}:
+    get:
+      tags: [mcp-tokens]
+      operationId: getOwnMCPToken
+      summary: Get one of your MCP tokens
+      description: Other users' tokens answer 404.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The token.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MCPToken" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [mcp-tokens]
+      operationId: revokeOwnMCPToken
+      summary: Revoke one of your MCP tokens
+      description: The token stops working at once. Other users' tokens answer 404.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "204": { description: Revoked. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/mcp-tokens:
+    get:
+      tags: [mcp-tokens]
+      operationId: listMCPTokens
+      summary: List every user's MCP tokens
+      description: Requires the admin group. Every active token, or those of `username`, newest first, unpaged. Secrets are never returned.
+      parameters:
+        - name: username
+          in: query
+          schema: { type: string, maxLength: 256 }
+      responses:
+        "200":
+          description: The tokens.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MCPTokenList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/mcp-tokens/{id}:
+    get:
+      tags: [mcp-tokens]
+      operationId: getMCPToken
+      summary: Get any user's MCP token
+      description: Requires the admin group.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The token.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MCPToken" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [mcp-tokens]
+      operationId: revokeMCPToken
+      summary: Revoke any user's MCP token
+      description: Requires the admin group. The token stops working at once.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "204": { description: Revoked. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/users:
@@ -3505,6 +3665,10 @@ components:
 {{- range .Scopes }}
             {{ json . }}: ""
 {{- end }}
+    mcpToken:
+      type: http
+      scheme: bearer
+      description: A static MCP token (`ugmcp_…`), accepted on POST /api/v1/mcp only.
 {{- if .ProxyAuthHeader }}
     proxyClientDN:
       type: apiKey
@@ -4486,6 +4650,57 @@ components:
         backup_instances:
           type: array
           items: { $ref: "#/components/schemas/BackupInstance" }
+    MCPToken:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, name, username, scopes, expires_at, last_used_at]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string, example: Claude Desktop }
+            username: { type: string, description: The owner, whom the token acts as. }
+            scopes:
+              type: array
+              items: { type: string, example: missions.closed.search }
+              description: The permissions the token may use, as far as its owner holds them; empty for none.
+            expires_at: { type: [string, "null"], format: date-time, description: Null for a token that never expires. }
+            last_used_at: { type: [string, "null"], format: date-time, description: When the token last authenticated a request, updated at most every 5 minutes; null if never. }
+    MCPTokenCreated:
+      allOf:
+        - $ref: "#/components/schemas/MCPToken"
+        - type: object
+          required: [token]
+          properties:
+            token: { type: string, description: The secret to send as `Authorization: Bearer <token>`. Returned only here., example: ugmcp_3q2-7w... }
+    MCPTokenInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        scopes:
+          type: array
+          items: { type: string }
+          description: Grantable permission names (see /api/v1/me/mcp-tokens/scopes). Omitted or empty grants none.
+        expires_at: { type: [string, "null"], format: date-time, description: Must be in the future. Omitted or null never expires. }
+    MCPTokenList:
+      type: object
+      required: [mcp_tokens]
+      properties:
+        mcp_tokens:
+          type: array
+          items: { $ref: "#/components/schemas/MCPToken" }
+    MCPTokenScopeList:
+      type: object
+      required: [scopes]
+      properties:
+        scopes:
+          type: array
+          items:
+            type: object
+            required: [name, description]
+            properties:
+              name: { type: string }
+              description: { type: string }
     Overlays:
       type: object
       required: [enabled, overlays]
