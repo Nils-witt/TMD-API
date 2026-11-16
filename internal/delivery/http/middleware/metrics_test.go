@@ -50,3 +50,41 @@ func TestMetrics_RecordsRouteTemplate(t *testing.T) {
 		t.Error("registering twice should fail")
 	}
 }
+
+// Requests reach the middleware before authentication, so non-standard
+// methods must share one series instead of creating one each.
+func TestMetrics_BoundsMethodLabel(t *testing.T) {
+	t.Parallel()
+	gin.SetMode(gin.TestMode)
+	reg := prometheus.NewRegistry()
+	m, err := middleware.Metrics(reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := gin.New()
+	r.Use(m)
+	for _, method := range []string{http.MethodGet, "FOO", "BAR", "X-LONGMETHODTOKEN"} {
+		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(method, "/nope", nil))
+	}
+
+	families, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	methods := map[string]uint64{}
+	for _, f := range families {
+		if f.GetName() != "universalgoapi_http_request_duration_seconds" {
+			continue
+		}
+		for _, metric := range f.GetMetric() {
+			for _, l := range metric.GetLabel() {
+				if l.GetName() == "method" {
+					methods[l.GetValue()] += metric.GetHistogram().GetSampleCount()
+				}
+			}
+		}
+	}
+	if methods[http.MethodGet] != 1 || methods["other"] != 3 || len(methods) != 2 {
+		t.Errorf("method labels %v, want GET:1 other:3", methods)
+	}
+}

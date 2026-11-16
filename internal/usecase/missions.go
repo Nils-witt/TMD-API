@@ -53,30 +53,57 @@ func (s *MissionService) List(ctx context.Context, f domain.MissionFilter) ([]do
 	if f.IncludeClosed && !domain.PermissionsFrom(ctx).Has(domain.PermissionMissionsClosedSearch) {
 		return nil, "", fmt.Errorf("%w: historic needs permission %s", domain.ErrForbidden, domain.PermissionMissionsClosedSearch)
 	}
+	cutoff := time.Now().Add(-domain.ClosedMissionRetention)
 	f.ClosedSince = time.Time{}
 	if !f.IncludeClosed {
-		f.ClosedSince = time.Now().Add(-domain.ClosedMissionRetention)
+		f.ClosedSince = cutoff
 	}
 	missions, err := s.repo.List(ctx, f)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing missions: %w", err)
 	}
 	missions, next := pageOf(missions, want, func(m domain.Mission) string { return m.ID })
+	hideClosedDetails(ctx, missions, cutoff)
 	return missions, next, nil
+}
+
+// hidesClosedDetails reports whether the caller sees missions closed long ago
+// without their details.
+func hidesClosedDetails(ctx context.Context) bool {
+	return !domain.PermissionsFrom(ctx).Has(domain.PermissionMissionsClosedDetails)
+}
+
+// hideClosedDetails removes the details of the missions closed before cutoff
+// unless the caller has domain.PermissionMissionsClosedDetails.
+func hideClosedDetails(ctx context.Context, missions []domain.Mission, cutoff time.Time) {
+	if !hidesClosedDetails(ctx) {
+		return
+	}
+	for i, m := range missions {
+		if m.ClosedBefore(cutoff) {
+			missions[i] = m.WithoutDetails()
+		}
+	}
 }
 
 // Search returns the page q.Page (default 1) of the missions matching q,
 // with q.PageSize (default DefaultPageLimit, at most MaxPageLimit) missions,
 // ordered by q.Sort (default created) in q.Order (default descending for
 // created, else ascending). Unlike List it includes missions closed long ago
-// if the caller has domain.PermissionMissionsClosedSearch.
+// if the caller has domain.PermissionMissionsClosedSearch; without
+// domain.PermissionMissionsClosedDetails they come without their details,
+// and the filters and sort keys on details do not use them.
 func (s *MissionService) Search(ctx context.Context, q domain.MissionSearch) (domain.MissionSearchPage, error) {
 	if err := normalizeSearch(&q); err != nil {
 		return domain.MissionSearchPage{}, err
 	}
-	q.ClosedSince = time.Time{}
+	cutoff := time.Now().Add(-domain.ClosedMissionRetention)
+	q.ClosedSince, q.DetailsSince = time.Time{}, time.Time{}
 	if !domain.PermissionsFrom(ctx).Has(domain.PermissionMissionsClosedSearch) {
-		q.ClosedSince = time.Now().Add(-domain.ClosedMissionRetention)
+		q.ClosedSince = cutoff
+	}
+	if hidesClosedDetails(ctx) {
+		q.DetailsSince = cutoff
 	}
 	missions, total, err := s.repo.Search(ctx, q)
 	if err != nil {
@@ -85,6 +112,7 @@ func (s *MissionService) Search(ctx context.Context, q domain.MissionSearch) (do
 	if missions == nil {
 		missions = []domain.Mission{}
 	}
+	hideClosedDetails(ctx, missions, cutoff)
 	return domain.MissionSearchPage{Missions: missions, Total: total, Page: q.Page, PageSize: q.PageSize}, nil
 }
 

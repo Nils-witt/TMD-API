@@ -12,9 +12,15 @@ const (
 	// closed longer than ClosedMissionRetention ago, without their details or
 	// anything belonging to them.
 	PermissionMissionsClosedSearch = "missions.closed.search"
+	// PermissionMissionsClosedDetails additionally shows the details (see
+	// Mission.WithoutDetails) of missions closed longer than
+	// ClosedMissionRetention ago in searches and lists, and lets search
+	// filters and sort keys use them. It implies PermissionMissionsClosedSearch
+	// and is held by no group unless an admin grants it.
+	PermissionMissionsClosedDetails = "missions.closed.details"
 	// PermissionMissionsClosedView allows full access to missions closed
 	// longer than ClosedMissionRetention ago. It implies
-	// PermissionMissionsClosedSearch.
+	// PermissionMissionsClosedDetails and PermissionMissionsClosedSearch.
 	PermissionMissionsClosedView = "missions.closed.view"
 )
 
@@ -28,11 +34,17 @@ type PermissionInfo struct {
 var GrantablePermissions = []PermissionInfo{
 	{
 		Name:        PermissionMissionsClosedSearch,
-		Description: "Search missions closed more than 24 hours ago, without their details and linked data.",
+		Description: "Search missions closed more than 24 hours ago, without their details (address, coordinates, callee) and linked data.",
 	},
 	{
-		Name:        PermissionMissionsClosedView,
-		Description: "Full access to missions closed more than 24 hours ago, including their linked data. Implies " + PermissionMissionsClosedSearch + ".",
+		Name: PermissionMissionsClosedDetails,
+		Description: "Also show the details (address, coordinates, callee) of missions closed more than 24 hours ago in searches and lists, " +
+			"and search by them. Linked data still needs " + PermissionMissionsClosedView + ". Implies " + PermissionMissionsClosedSearch + ".",
+	},
+	{
+		Name: PermissionMissionsClosedView,
+		Description: "Full access to missions closed more than 24 hours ago, including their linked data. Implies " +
+			PermissionMissionsClosedDetails + " and " + PermissionMissionsClosedSearch + ".",
 	},
 }
 
@@ -54,6 +66,9 @@ func NewPermissionSet(names ...string) PermissionSet {
 		s.names[n] = struct{}{}
 	}
 	if _, ok := s.names[PermissionMissionsClosedView]; ok {
+		s.names[PermissionMissionsClosedDetails] = struct{}{}
+	}
+	if _, ok := s.names[PermissionMissionsClosedDetails]; ok {
 		s.names[PermissionMissionsClosedSearch] = struct{}{}
 	}
 	return s

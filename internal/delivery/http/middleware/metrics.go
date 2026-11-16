@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"net/http"
 	"strconv"
 	"time"
 
@@ -36,7 +37,24 @@ func Metrics(reg prometheus.Registerer) (gin.HandlerFunc, error) {
 		if route == "" {
 			route = "unmatched"
 		}
-		duration.WithLabelValues(c.Request.Method, route, strconv.Itoa(c.Writer.Status())).
+		duration.WithLabelValues(methodLabel(c.Request.Method), route, strconv.Itoa(c.Writer.Status())).
 			Observe(time.Since(start).Seconds())
 	}, nil
+}
+
+// knownMethods are the methods recorded as themselves. net/http accepts any
+// token as a method, and the middleware runs before authentication, so
+// arbitrary methods must not create series.
+var knownMethods = map[string]bool{
+	http.MethodGet: true, http.MethodHead: true, http.MethodPost: true,
+	http.MethodPut: true, http.MethodPatch: true, http.MethodDelete: true,
+	http.MethodOptions: true, http.MethodConnect: true, http.MethodTrace: true,
+}
+
+// methodLabel is the method label of method: itself if standard, else "other".
+func methodLabel(method string) string {
+	if knownMethods[method] {
+		return method
+	}
+	return "other"
 }

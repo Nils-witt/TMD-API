@@ -1285,7 +1285,10 @@ paths:
       description: |
         Active missions, newest first. Missions closed more than 24 hours ago
         are omitted unless `historic` is set, which needs the permission
-        `missions.closed.search` (403 otherwise).
+        `missions.closed.search` (403 otherwise). Without
+        `missions.closed.details` those missions come without their details:
+        the address, coordinates, callee and callee phone are empty and
+        `details_hidden` is true.
       parameters:
         - name: status
           in: query
@@ -1354,8 +1357,13 @@ paths:
         Active missions of any status matching all given filters, newest first.
         Unlike the mission list, missions closed more than 24 hours ago are
         included if the caller has the permission `missions.closed.search`;
-        without it they are left out (no error). Their details and linked
-        data still need `missions.closed.view`. Text filters match case-insensitively as substrings
+        without it they are left out (no error). Without
+        `missions.closed.details` they come without their details (address,
+        coordinates, callee and callee phone empty, `details_hidden` true), and
+        the filters and sort keys on details (`q` as far as it matches them,
+        `street`, `city`, `district`, `object`, `callee`, `unit`, sorting by
+        location or city) do not use them. Their linked data needs
+        `missions.closed.view`. Text filters match case-insensitively as substrings
         (surrounding whitespace is ignored); omitted or empty filters match
         everything. Pages are numbered from 1; `total` counts the matches on
         all pages, and a page past the last one is empty.
@@ -3947,10 +3955,11 @@ components:
             catalogs; the admin group also holds every grantable permission.
             The others are granted to the caller's groups by the admins (see
             `GET /api/v1/permissions`): `missions.closed.search` allows
-            searching and listing missions closed more than 24 hours ago,
-            `missions.closed.view` full access to them (and implies
-            `missions.closed.search`).
-          items: { type: string, enum: [admin, missions.closed.search, missions.closed.view] }
+            searching and listing missions closed more than 24 hours ago
+            without their details, `missions.closed.details` also shows and
+            searches their details (and implies `missions.closed.search`),
+            `missions.closed.view` full access to them (and implies both).
+          items: { type: string, enum: [admin, missions.closed.details, missions.closed.search, missions.closed.view] }
     PermissionCatalog:
       type: object
       required: [permissions]
@@ -3961,7 +3970,7 @@ components:
             type: object
             required: [name, description]
             properties:
-              name: { type: string, enum: [missions.closed.search, missions.closed.view] }
+              name: { type: string, enum: [missions.closed.search, missions.closed.details, missions.closed.view] }
               description: { type: string }
     GroupPermissions:
       type: object
@@ -3970,7 +3979,7 @@ components:
       properties:
         permissions:
           type: array
-          items: { type: string, enum: [missions.closed.search, missions.closed.view] }
+          items: { type: string, enum: [missions.closed.details, missions.closed.search, missions.closed.view] }
     Timestamp:
       type: string
       format: date-time
@@ -4806,6 +4815,13 @@ components:
               type: [string, "null"]
               format: uuid
               description: The group of `mission_type` (read-only).
+            details_hidden:
+              type: boolean
+              description: |
+                Only present (true) on missions closed more than 24 hours ago
+                in searches and lists when the caller lacks
+                `missions.closed.details`: their address, coordinates, callee
+                and callee phone are then empty.
     MissionCreate:
       allOf:
         - $ref: "#/components/schemas/MissionFields"

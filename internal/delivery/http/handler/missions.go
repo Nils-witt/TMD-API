@@ -34,6 +34,9 @@ type MissionResponse struct {
 	CalleePhone        string           `json:"callee_phone"`
 	// Scope is the mission scope; null is the implicit Global scope.
 	Scope *string `json:"scope"`
+	// DetailsHidden is set on missions closed long ago whose address and
+	// callee the caller may not see (domain.Mission.WithoutDetails).
+	DetailsHidden bool `json:"details_hidden,omitempty"`
 	MetaResponse
 }
 
@@ -259,6 +262,7 @@ func toMissionResponse(m domain.Mission) MissionResponse {
 		AddressStreet: m.Address.Street, AddressHouseNumber: m.Address.HouseNumber,
 		AddressCity: m.Address.City, AddressDistrict: m.Address.District,
 		AddressObjectName: m.Address.ObjectName, AddressCoordinates: coords,
-		Callee: m.Callee, CalleePhone: m.CalleePhone, Scope: optionalID(m.ScopeID), MetaResponse: toMetaResponse(m.Meta),
+		Callee: m.Callee, CalleePhone: m.CalleePhone, Scope: optionalID(m.ScopeID), DetailsHidden: m.DetailsHidden,
+		MetaResponse: toMetaResponse(m.Meta),
 	}
 }

@@ -112,6 +112,12 @@ func TestClient(t *testing.T) {
 	if err := c.Acknowledge(t.Context(), "u1", 9); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("acknowledge without request: %v, want ErrNotFound", err)
 	}
+	// An id is a single path segment; it must not reach other upstream paths.
+	for _, id := range []string{"", ".", "..", "../../admin", "u1/../u2", `a\b`} {
+		if err := c.Acknowledge(t.Context(), id, 5); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("acknowledge %q: %v, want ErrNotFound", id, err)
+		}
+	}
 	var statusErr *unitserver.StatusError
 	if err := c.Acknowledge(t.Context(), "u1", 0); !errors.As(err, &statusErr) || statusErr.Status != 500 || errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("failed acknowledgement: %v", err)

@@ -220,7 +220,11 @@ func (c *Client) List(ctx context.Context) ([]domain.Unit, error) {
 // server under the API's own account. 202 means it forwarded it to the
 // instance it mirrors the unit from.
 func (c *Client) Acknowledge(ctx context.Context, id string, code int) error {
-	u := c.base.JoinPath("api", "units", id, "status-requests", strconv.Itoa(code), "acknowledge")
+	// The id is one path segment: JoinPath would resolve "/" and "..".
+	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/\`) {
+		return fmt.Errorf("%w: invalid unit id %q", domain.ErrNotFound, id)
+	}
+	u := c.base.JoinPath("api", "units", url.PathEscape(id), "status-requests", strconv.Itoa(code), "acknowledge")
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), nil)
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)

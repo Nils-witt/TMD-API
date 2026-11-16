@@ -191,6 +191,97 @@ func TestClosedMissionPermissions(t *testing.T) {
 	}
 }
 
+// Missions closed long ago come without their details, and cannot be found
+// or ordered by them, unless the caller has missions.closed.details.
+func TestClosedMissionDetails(t *testing.T) {
+	t.Parallel()
+	s := newServices(t)
+	ctx := asActor(t, "alice")
+	withDetails := func(m domain.Mission) domain.Mission {
+		m.Address = domain.Address{Street: "Dummystr", City: "Dummytown", Coordinates: &domain.Coordinates{Lat: 50.7, Lon: 7.1}}
+		m.Callee, m.CalleePhone = "Dummy Caller", "+49-000-DUMMY"
+		return m
+	}
+	old := must[domain.Mission](t)(s.missions.Create(ctx, withDetails(domain.Mission{OccurredEvent: "Old fire"})))
+	must[domain.Mission](t)(s.missions.Update(ctx, old.ID, usecase.MissionPatch{Status: usecase.Set(domain.MissionClosed)}))
+	backdate(t, s, old.ID)
+	recent := must[domain.Mission](t)(s.missions.Create(ctx, withDetails(domain.Mission{OccurredEvent: "New fire"})))
+	must[domain.Mission](t)(s.missions.Update(ctx, recent.ID, usecase.MissionPatch{Status: usecase.Set(domain.MissionClosed)}))
+
+	searchOnly := domain.WithPermissions(ctx, domain.NewPermissionSet(domain.PermissionMissionsClosedSearch))
+	details := domain.WithPermissions(ctx, domain.NewPermissionSet(domain.PermissionMissionsClosedDetails))
+	view := domain.WithPermissions(ctx, domain.NewPermissionSet(domain.PermissionMissionsClosedView))
+
+	// byID searches with q and returns the matches by ID.
+	byID := func(ctx context.Context, q domain.MissionSearch) map[string]domain.Mission {
+		t.Helper()
+		page, err := s.missions.Search(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page.Total != len(page.Missions) {
+			t.Errorf("total %d for %d missions", page.Total, len(page.Missions))
+		}
+		out := map[string]domain.Mission{}
+		for _, m := range page.Missions {
+			out[m.ID] = m
+		}
+		return out
+	}
+	hidden := func(m domain.Mission) bool {
+		return m.DetailsHidden && m.Callee == "" && m.CalleePhone == "" && m.Address == (domain.Address{})
+	}
+
+	got := byID(searchOnly, domain.MissionSearch{})
+	if len(got) != 2 || !hidden(got[old.ID]) || got[old.ID].OccurredEvent != "Old fire" {
+		t.Errorf("old mission with search only = %+v", got[old.ID])
+	}
+	if r := got[recent.ID]; r.DetailsHidden || r.Callee != "Dummy Caller" {
+		t.Errorf("recent mission with search only = %+v", r)
+	}
+	for _, ctx := range []context.Context{details, view} {
+		if o := byID(ctx, domain.MissionSearch{})[old.ID]; o.DetailsHidden || o.Callee != "Dummy Caller" || o.Address.Street != "Dummystr" {
+			t.Errorf("old mission with %v = %+v", domain.PermissionsFrom(ctx).Names(), o)
+		}
+	}
+
+	// Detail filters only match visible details; other filters still match.
+	for _, q := range []domain.MissionSearch{
+		{Callee: "dummy"}, {Callee: "000-DUMMY"}, {Street: "dummystr"}, {City: "dummytown"}, {Text: "dummy caller"},
+	} {
+		if got := byID(searchOnly, q); len(got) != 1 || got[recent.ID].ID == "" {
+			t.Errorf("%+v with search only matched %d missions, want the recent one", q, len(got))
+		}
+		if got := byID(details, q); len(got) != 2 {
+			t.Errorf("%+v with details matched %d missions, want 2", q, len(got))
+		}
+	}
+	if got := byID(searchOnly, domain.MissionSearch{Text: "old fire"}); len(got) != 1 || !hidden(got[old.ID]) {
+		t.Errorf("event text search with search only = %v", got)
+	}
+	for _, sort := range []domain.MissionSort{domain.MissionSortCity, domain.MissionSortLocation} {
+		if got := byID(searchOnly, domain.MissionSearch{Sort: sort}); len(got) != 2 {
+			t.Errorf("sort %s with search only = %d missions", sort, len(got))
+		}
+	}
+
+	historic := domain.MissionFilter{IncludeClosed: true}
+	for ctx, wantHidden := range map[context.Context]bool{searchOnly: true, details: false} {
+		list, _, err := s.missions.List(ctx, historic)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range list {
+			if m.ID == old.ID && hidden(m) != wantHidden {
+				t.Errorf("historic list %v: old mission %+v, want hidden %v", domain.PermissionsFrom(ctx).Names(), m, wantHidden)
+			}
+			if m.ID == recent.ID && m.DetailsHidden {
+				t.Errorf("historic list: recent mission hidden")
+			}
+		}
+	}
+}
+
 func must2(t *testing.T) func(domain.LogEntry, []domain.LogFile, error) (domain.LogEntry, []domain.LogFile) {
 	t.Helper()
 	return func(e domain.LogEntry, f []domain.LogFile, err error) (domain.LogEntry, []domain.LogFile) {

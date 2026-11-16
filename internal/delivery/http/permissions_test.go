@@ -18,8 +18,9 @@ func TestGroupPermissionEndpoints(t *testing.T) {
 	e.json(false, http.MethodPut, path, `{"permissions":[]}`, 403)
 
 	catalog := e.json(true, http.MethodGet, "/api/v1/permissions", "", 200)["permissions"].([]any)
-	if len(catalog) != 2 || catalog[0].(map[string]any)["name"] != "missions.closed.search" ||
-		catalog[1].(map[string]any)["name"] != "missions.closed.view" {
+	if len(catalog) != 3 || catalog[0].(map[string]any)["name"] != "missions.closed.search" ||
+		catalog[1].(map[string]any)["name"] != "missions.closed.details" ||
+		catalog[2].(map[string]any)["name"] != "missions.closed.view" {
 		t.Errorf("catalog %v", catalog)
 	}
 
@@ -44,14 +45,15 @@ func TestGroupPermissionEndpoints(t *testing.T) {
 		t.Errorf("stored permissions %v", got)
 	}
 	who := e.json(false, http.MethodGet, "/api/v1/whoami", "", 200)["permissions"].([]any)
-	if len(who) != 2 || who[0] != "missions.closed.search" || who[1] != "missions.closed.view" {
+	// view implies details.
+	if len(who) != 3 || who[0] != "missions.closed.details" || who[1] != "missions.closed.search" || who[2] != "missions.closed.view" {
 		t.Errorf("whoami permissions %v", who)
 	}
 	e.json(false, http.MethodGet, "/api/v1/missions?historic=true", "", 200)
 
-	// The view permission implies search.
+	// The view permission implies details and search.
 	e.json(true, http.MethodPut, path, `{"permissions":["missions.closed.view"]}`, 200)
-	if who := e.json(false, http.MethodGet, "/api/v1/whoami", "", 200)["permissions"].([]any); len(who) != 2 {
+	if who := e.json(false, http.MethodGet, "/api/v1/whoami", "", 200)["permissions"].([]any); len(who) != 3 {
 		t.Errorf("whoami with view only %v", who)
 	}
 	e.json(true, http.MethodPut, path, `{"permissions":[]}`, 200)

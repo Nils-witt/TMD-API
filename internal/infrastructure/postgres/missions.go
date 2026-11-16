@@ -103,6 +103,11 @@ ORDER BY m.id DESC LIMIT $4`, nullIfEmpty(string(f.Status)), tags, nullIfEmpty(f
 // missionTypeName is the "Group / Type" name of m's type, NULL without one.
 const missionTypeName = `coalesce((SELECT g.name FROM mission_type_groups g WHERE g.id = mt.group_id) || ' / ' || mt.name, mt.name)`
 
+// detailsVisible holds for the rows whose details the MissionSearch filters
+// and sort keys may use: all unless DetailsSince ($17) is set, then not those
+// of missions closed before it.
+const detailsVisible = `($17::timestamptz IS NULL OR m.status <> 'closed' OR m.updated_at >= $17)`
+
 // searchConditions are the MissionSearch filters on selectMissions' rows,
 // with the arguments of searchArgs.
 const searchConditions = `
@@ -110,21 +115,22 @@ const searchConditions = `
   AND ($2::uuid IS NULL OR m.mission_type = $2)
   AND ($3::uuid IS NULL OR mt.group_id = $3)
   AND ($4::text IS NULL OR m.occurred_event ILIKE $4)
-  AND ($5::text IS NULL OR m.address_street ILIKE $5)
-  AND ($6::text IS NULL OR m.address_city ILIKE $6)
-  AND ($7::text IS NULL OR m.address_district ILIKE $7)
-  AND ($8::text IS NULL OR m.address_object_name ILIKE $8)
-  AND ($9::text IS NULL OR m.callee ILIKE $9 OR m.callee_phone ILIKE $9)
+  AND ($5::text IS NULL OR (m.address_street ILIKE $5 AND ` + detailsVisible + `))
+  AND ($6::text IS NULL OR (m.address_city ILIKE $6 AND ` + detailsVisible + `))
+  AND ($7::text IS NULL OR (m.address_district ILIKE $7 AND ` + detailsVisible + `))
+  AND ($8::text IS NULL OR (m.address_object_name ILIKE $8 AND ` + detailsVisible + `))
+  AND ($9::text IS NULL OR ((m.callee ILIKE $9 OR m.callee_phone ILIKE $9) AND ` + detailsVisible + `))
   AND ($10::text IS NULL OR EXISTS (SELECT 1 FROM unnest(m.tags) t WHERE t ILIKE $10))
   AND ($11::timestamptz IS NULL OR m.created_at >= $11)
   AND ($12::timestamptz IS NULL OR m.created_at < $12)
   AND ($13::text IS NULL OR concat_ws(E'\n', m.id::text, m.occurred_event, ` + missionTypeName + `,
-        m.address_street, m.address_house_number, m.address_city, m.address_district,
-        m.address_object_name, m.callee, m.callee_phone, array_to_string(m.tags, E'\n')) ILIKE $13)
+        CASE WHEN ` + detailsVisible + ` THEN concat_ws(E'\n', m.address_street, m.address_house_number,
+          m.address_city, m.address_district, m.address_object_name, m.callee, m.callee_phone) END,
+        array_to_string(m.tags, E'\n')) ILIKE $13)
   AND ($14::timestamptz IS NULL OR m.status <> 'closed' OR m.updated_at >= $14)
-  AND ($15::text IS NULL OR EXISTS (SELECT 1 FROM mission_units mu
+  AND ($15::text IS NULL OR (` + detailsVisible + ` AND EXISTS (SELECT 1 FROM mission_units mu
         WHERE mu.mission = m.id AND mu.deleted_at IS NULL
-          AND (mu.unit_name ILIKE $15 OR mu.unit_call_sign ILIKE $15 OR mu.unit_id ILIKE $15)))
+          AND (mu.unit_name ILIKE $15 OR mu.unit_call_sign ILIKE $15 OR mu.unit_id ILIKE $15))))
   AND ($16::text IS NULL OR ($16 = '` + domain.MissionScopeGlobal + `' AND m.scope IS NULL) OR m.scope::text = $16)`
 
 func searchArgs(s domain.MissionSearch) []any {
@@ -135,27 +141,32 @@ func searchArgs(s domain.MissionSearch) []any {
 	if !s.CreatedTo.IsZero() {
 		to = &s.CreatedTo
 	}
-	var closedSince *time.Time
-	if !s.ClosedSince.IsZero() {
-		closedSince = &s.ClosedSince
-	}
 	return []any{
 		nullIfEmpty(string(s.Status)), nullIfEmpty(s.TypeID), nullIfEmpty(s.TypeGroupID),
 		containsPattern(s.OccurredEvent), containsPattern(s.Street), containsPattern(s.City),
 		containsPattern(s.District), containsPattern(s.ObjectName), containsPattern(s.Callee),
-		containsPattern(s.Tag), from, to, containsPattern(s.Text), closedSince, containsPattern(s.Unit),
-		nullIfEmpty(strings.ToLower(s.Scope)),
+		containsPattern(s.Tag), from, to, containsPattern(s.Text), nullIfZero(s.ClosedSince), containsPattern(s.Unit),
+		nullIfEmpty(strings.ToLower(s.Scope)), nullIfZero(s.DetailsSince),
 	}
 }
 
-// missionSortKeys are the ORDER BY expressions of the sort keys.
+// nullIfZero returns nil for the zero time, else &t.
+func nullIfZero(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
+// missionSortKeys are the ORDER BY expressions of the sort keys. Those on
+// details are NULL where the details are not visible (see detailsVisible).
 var missionSortKeys = map[domain.MissionSort]string{
 	domain.MissionSortCreated: "m.created_at",
 	domain.MissionSortEvent:   "lower(m.occurred_event)",
 	domain.MissionSortType:    "lower(coalesce(" + missionTypeName + ", ''))",
-	domain.MissionSortLocation: `lower(concat_ws(', ', nullif(m.address_object_name, ''),
-    nullif(btrim(m.address_street || ' ' || m.address_house_number), '')))`,
-	domain.MissionSortCity:   "lower(m.address_city)",
+	domain.MissionSortLocation: `CASE WHEN ` + detailsVisible + ` THEN lower(concat_ws(', ', nullif(m.address_object_name, ''),
+    nullif(btrim(m.address_street || ' ' || m.address_house_number), ''))) END`,
+	domain.MissionSortCity:   "CASE WHEN " + detailsVisible + " THEN lower(m.address_city) END",
 	domain.MissionSortStatus: "array_position(ARRAY['draft', 'open', 'in-progress', 'done', 'closed'], m.status)",
 }
 
@@ -191,7 +202,7 @@ WHERE m.deleted_at IS NULL`+searchConditions, args...).Scan(&total); err != nil 
 	}
 	// Newest first among equal keys, so pages do not overlap.
 	rows, err := tx.Query(ctx, selectMissions+searchConditions+`
-ORDER BY `+key+` `+dir+`, m.id DESC LIMIT $17 OFFSET $18`,
+ORDER BY `+key+` `+dir+`, m.id DESC LIMIT $18 OFFSET $19`,
 		append(args, s.PageSize, (s.Page-1)*s.PageSize)...)
 	missions, err := collect(rows, err, scanMission, "missions")
 	if err != nil {

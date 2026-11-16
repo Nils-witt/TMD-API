@@ -256,6 +256,12 @@ func TestUnitFeed_Requests(t *testing.T) {
 	if err := feed.Acknowledge(t.Context(), "a", 3); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("acknowledge 3: %v, want ErrNotFound", err)
 	}
+	// Unknown units are not forwarded to the units server.
+	for _, id := range []string{"b", "../../admin"} {
+		if err := feed.Acknowledge(t.Context(), id, 5); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("acknowledge unknown %q: %v, want ErrNotFound", id, err)
+		}
+	}
 	src.mu.Lock()
 	defer src.mu.Unlock()
 	if len(src.acked) != 1 || src.acked[0] != "a/0" {

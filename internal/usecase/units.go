@@ -353,13 +353,18 @@ func (f *UnitFeed) StatusChanges(limit int) []domain.UnitStatusChange {
 
 // Acknowledge acknowledges the unit's pending request of code at the units
 // server; its update event then brings the change here. domain.ErrNotFound
-// if the unit has no such request, ErrUnitsUnavailable while disconnected.
+// if the feed does not know the unit or the unit has no such request,
+// ErrUnitsUnavailable while disconnected. Only known units are forwarded, so
+// a request can never address anything but a unit's acknowledge endpoint.
 func (f *UnitFeed) Acknowledge(ctx context.Context, id string, code int) error {
 	if !domain.IsUnitRequestCode(code) {
 		return fmt.Errorf("%w: FMS status %d is no request", domain.ErrNotFound, code)
 	}
 	if !f.Connected() {
 		return ErrUnitsUnavailable
+	}
+	if _, ok := f.Unit(id); !ok {
+		return fmt.Errorf("%w: no unit %q", domain.ErrNotFound, id)
 	}
 	return f.src.Acknowledge(ctx, id, code)
 }

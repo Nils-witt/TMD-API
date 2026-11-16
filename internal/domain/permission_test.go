@@ -19,7 +19,14 @@ func TestPermissionSet(t *testing.T) {
 	if search.Has(domain.PermissionMissionsClosedView) {
 		t.Error("search implies view")
 	}
-	if got := view.Names(); !slices.Equal(got, []string{domain.PermissionMissionsClosedSearch, domain.PermissionMissionsClosedView}) {
+	details := domain.NewPermissionSet(domain.PermissionMissionsClosedDetails)
+	if !details.Has(domain.PermissionMissionsClosedSearch) || details.Has(domain.PermissionMissionsClosedView) {
+		t.Errorf("details = %v, want details and search", details.Names())
+	}
+	if search.Has(domain.PermissionMissionsClosedDetails) {
+		t.Error("search implies details")
+	}
+	if got := view.Names(); !slices.Equal(got, []string{domain.PermissionMissionsClosedDetails, domain.PermissionMissionsClosedSearch, domain.PermissionMissionsClosedView}) {
 		t.Errorf("Names() = %v", got)
 	}
 	if got := domain.PermissionsFrom(context.Background()); got.Has(domain.PermissionMissionsClosedSearch) || got.Names() == nil {
@@ -57,7 +64,7 @@ func TestMissionClosedLongAgo(t *testing.T) {
 
 func TestPermissionSet_Intersect(t *testing.T) {
 	t.Parallel()
-	search, view := domain.PermissionMissionsClosedSearch, domain.PermissionMissionsClosedView
+	search, details, view := domain.PermissionMissionsClosedSearch, domain.PermissionMissionsClosedDetails, domain.PermissionMissionsClosedView
 	for _, tc := range []struct {
 		name   string
 		owner  []string
@@ -66,7 +73,9 @@ func TestPermissionSet_Intersect(t *testing.T) {
 	}{
 		{"no scopes", []string{view}, nil, []string{}},
 		{"scope not held", []string{search}, []string{view}, []string{search}},
-		{"held and scoped", []string{view}, []string{view}, []string{search, view}},
+		{"held and scoped", []string{view}, []string{view}, []string{details, search, view}},
+		{"details scope", []string{view}, []string{details}, []string{details, search}},
+		{"details not held", []string{search}, []string{details}, []string{search}},
 		{"view scope implies search", []string{view}, []string{search}, []string{search}},
 		{"owner without permissions", nil, []string{search, view}, []string{}},
 		{"unknown scope", []string{view}, []string{"admin"}, []string{}},

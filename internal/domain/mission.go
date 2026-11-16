@@ -82,7 +82,19 @@ type Mission struct {
 	// Callee and CalleePhone identify the person who called the mission in.
 	Callee      string
 	CalleePhone string
+	// DetailsHidden reports that WithoutDetails removed the details.
+	DetailsHidden bool
 	Meta
+}
+
+// WithoutDetails returns m without its details: the address (coordinates
+// included), callee and callee phone. Searches and lists show missions closed
+// long ago like this to callers without PermissionMissionsClosedDetails.
+func (m Mission) WithoutDetails() Mission {
+	m.Address = Address{}
+	m.Callee, m.CalleePhone = "", ""
+	m.DetailsHidden = true
+	return m
 }
 
 // MissionFilter selects missions. Empty fields do not filter.
@@ -132,6 +144,12 @@ type MissionSearch struct {
 	// in MissionFilter. The use case sets it for callers without
 	// PermissionMissionsClosedSearch.
 	ClosedSince time.Time
+	// DetailsSince, if set, keeps the filters and sort keys on details (the
+	// address and callee parts of Text, Street, City, District, ObjectName,
+	// Callee, Unit and the location and city sorts) from using closed
+	// missions last updated before it. The use case sets it for callers
+	// without PermissionMissionsClosedDetails.
+	DetailsSince time.Time
 	// Sort orders the matches, newest first among equal keys.
 	Sort  MissionSort
 	Order SortOrder

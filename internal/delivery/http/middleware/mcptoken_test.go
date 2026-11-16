@@ -71,7 +71,7 @@ func TestAuthenticateMCP(t *testing.T) {
 	}{
 		{
 			name: "access token keeps every permission", authz: "Bearer jwt",
-			wantStatus: http.StatusOK, wantBody: "jwt-user missions.closed.search,missions.closed.view",
+			wantStatus: http.StatusOK, wantBody: "jwt-user missions.closed.details,missions.closed.search,missions.closed.view",
 		},
 		{
 			name: "MCP token without scopes", authz: "Bearer ugmcp_a",
