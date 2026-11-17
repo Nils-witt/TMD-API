@@ -2819,6 +2819,29 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/patients/{id}/uhs/arrival:
+    post:
+      tags: [patients]
+      operationId: arrivePatientUhs
+      summary: Mark a patient as arrived in its UHS
+      description: |
+        Needs `patients.edit`; allowed for the UHS's session. Sets `arrived_at`
+        of the current stay to now, so the patient is no longer inbound.
+        Nothing changes if it already arrived; 404 outside an UHS.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The patient.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Patient" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PatientsForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/patients/{id}/uhs-history:
     get:
       tags: [patients]
@@ -6094,12 +6117,17 @@ components:
               description: The patient's current UHS; null outside one.
               oneOf:
                 - type: object
-                  required: [id, name, active, since, in_scope]
+                  required: [id, name, active, since, arrived_at, in_scope]
                   properties:
                     id: { type: string, format: uuid }
                     name: { type: string }
                     active: { type: boolean }
-                    since: { $ref: "#/components/schemas/Timestamp" }
+                    since: { allOf: [{ $ref: "#/components/schemas/Timestamp" }], description: When the stay began (the patient was assigned). }
+                    arrived_at:
+                      description: When the patient arrived; null while it is inbound (assigned from a mission, not yet arrived). A walk-in arrives with its stay.
+                      oneOf:
+                        - $ref: "#/components/schemas/Timestamp"
+                        - type: "null"
                     in_scope: { type: boolean, description: False for an UHS outside the caller's scope. }
                 - type: "null"
             closed_at:
@@ -6109,7 +6137,7 @@ components:
                 - type: "null"
     PatientStay:
       type: object
-      required: [id, uhs, uhs_name, assigned_at, released_at, release_reason, created_by]
+      required: [id, uhs, uhs_name, assigned_at, released_at, release_reason, arrived_at, arrived_by, created_by]
       properties:
         id: { type: string, format: uuid }
         uhs: { type: string, format: uuid }
@@ -6123,6 +6151,12 @@ components:
         release_reason:
           description: Why the patient was removed from the UHS; null for the current stay or one ended by a move.
           type: [string, "null"]
+        arrived_at:
+          description: When the patient arrived; null while it is inbound, or if it was released before it arrived.
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        arrived_by: { type: [string, "null"], description: Who marked the arrival; null without one. }
         created_by: { type: string }
     Uhs:
       allOf:

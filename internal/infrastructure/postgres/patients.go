@@ -34,7 +34,8 @@ const selectPatients = `
 SELECT p.id::text, coalesce(p.first_name, ''), coalesce(p.last_name, ''), p.birth_date, coalesce(p.event, ''),
        coalesce(l.link_ids, '{}'), coalesce(l.mission_ids, '{}'), coalesce(l.linked_at, '{}'),
        coalesce(l.mission_scopes, '{}'), coalesce(l.mission_names, '{}'), c.closed_at,
-       s.stay_id, s.uhs_id, s.uhs_name, s.uhs_active, s.uhs_scope, s.assigned_at, s.released_at, s.created_by,
+       s.stay_id, s.uhs_id, s.uhs_name, s.uhs_active, s.uhs_scope, s.assigned_at, s.released_at, s.arrived_at,
+       coalesce(s.arrived_by, ''), s.created_by,
        p.created_at, p.created_by, p.updated_at, p.updated_by
 FROM patients p
 LEFT JOIN LATERAL (
@@ -49,7 +50,8 @@ LEFT JOIN LATERAL (
 ) l ON true
 LEFT JOIN LATERAL (
     SELECT st.id::text AS stay_id, st.uhs::text AS uhs_id, u.name AS uhs_name, u.active AND u.deleted_at IS NULL AS uhs_active,
-           coalesce(u.scope::text, '') AS uhs_scope, st.assigned_at, st.released_at, st.created_by
+           coalesce(u.scope::text, '') AS uhs_scope, st.assigned_at, st.released_at, st.arrived_at, st.arrived_by,
+           st.created_by
     FROM patient_uhs st JOIN uhs u ON u.id = st.uhs
     WHERE st.patient = p.id AND st.deleted_at IS NULL
     ORDER BY st.released_at IS NULL DESC, st.assigned_at DESC, st.id DESC
@@ -70,11 +72,13 @@ func scanPatient(row pgx.Row) (domain.Patient, error) {
 	var stayID, uhsID, uhsName, uhsScope, stayBy *string
 	var uhsActive *bool
 	var assignedAt *time.Time
-	var releasedAt *time.Time
+	var releasedAt, arrivedAt *time.Time
+	var arrivedBy string
 	dest := []any{
 		&p.ID, &p.FirstName, &p.LastName, &p.BirthDate, &p.Event, &linkIDs, &missionIDs, &linkedAt,
 		&scopes, &names, &p.ClosedAt,
-		&stayID, &uhsID, &uhsName, &uhsActive, &uhsScope, &assignedAt, &releasedAt, &stayBy,
+		&stayID, &uhsID, &uhsName, &uhsActive, &uhsScope, &assignedAt, &releasedAt, &arrivedAt,
+		&arrivedBy, &stayBy,
 	}
 	if err := row.Scan(append(dest, metaDest(&p.Meta)...)...); err != nil {
 		return domain.Patient{}, fmt.Errorf("scanning patient: %w", err)
@@ -92,7 +96,8 @@ func scanPatient(row pgx.Row) (domain.Patient, error) {
 	if stayID != nil {
 		p.Stay = &domain.PatientStay{
 			ID: *stayID, PatientID: p.ID, UHSID: *uhsID, UHSName: *uhsName, UHSActive: *uhsActive,
-			UHSScopeID: *uhsScope, AssignedAt: *assignedAt, ReleasedAt: releasedAt, CreatedBy: *stayBy,
+			UHSScopeID: *uhsScope, AssignedAt: *assignedAt, ReleasedAt: releasedAt, ArrivedAt: arrivedAt, ArrivedBy: arrivedBy,
+			CreatedBy: *stayBy,
 		}
 	}
 	return p, nil
@@ -173,7 +178,9 @@ INSERT INTO patients (first_name, last_name, birth_date, event) VALUES ($1, $2, 
 			}
 		}
 		if uhsID != "" {
-			if _, err := tx.Exec(ctx, `INSERT INTO patient_uhs (patient, uhs) VALUES ($1::uuid, $2::uuid)`, id, uhsID); err != nil {
+			// A walk-in is already there.
+			if _, err := tx.Exec(ctx, `INSERT INTO patient_uhs (patient, uhs, arrived_at, arrived_by)
+VALUES ($1::uuid, $2::uuid, now(), audit_actor())`, id, uhsID); err != nil {
 				return mapWriteErr(err)
 			}
 		}
@@ -307,6 +314,33 @@ WHERE patient = $1::uuid AND released_at IS NULL AND deleted_at IS NULL`, id); e
 	return out, err
 }
 
+// ArriveUHS marks the patient with the UUID id as arrived in its current
+// UHS, after check approved it. An arrived patient stays as it is.
+func (r *PatientRepository) ArriveUHS(ctx context.Context, id string, check usecase.PatientCheck) (domain.Patient, error) {
+	var out domain.Patient
+	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
+		p, err := r.lock(ctx, tx, id, check)
+		if err != nil {
+			return err
+		}
+		cur := p.CurrentStay()
+		if cur == nil {
+			return fmt.Errorf("%w: patient %q is in no UHS", domain.ErrNotFound, id)
+		}
+		if !cur.Inbound() {
+			out = p
+			return nil
+		}
+		if _, err := tx.Exec(ctx, `UPDATE patient_uhs SET arrived_at = now(), arrived_by = audit_actor() WHERE id = $1::uuid`,
+			cur.ID); err != nil {
+			return mapWriteErr(err)
+		}
+		out, err = r.get(ctx, tx, id)
+		return err
+	})
+	return out, err
+}
+
 // ReleaseUHS ends the current stay of the patient with the UUID id with
 // reason, after check approved it.
 func (r *PatientRepository) ReleaseUHS(ctx context.Context, id, reason string, check usecase.PatientCheck) (domain.Patient, error) {
@@ -334,14 +368,15 @@ func (r *PatientRepository) ReleaseUHS(ctx context.Context, id, reason string, c
 func (r *PatientRepository) Stays(ctx context.Context, id string) ([]domain.PatientStay, error) {
 	rows, err := r.pool.Query(ctx, `
 SELECT s.id::text, s.patient::text, s.uhs::text, u.name, u.active AND u.deleted_at IS NULL, coalesce(u.scope::text, ''),
-       s.assigned_at, s.released_at, coalesce(s.release_reason, ''), s.created_by
+       s.assigned_at, s.released_at, coalesce(s.release_reason, ''), s.arrived_at, coalesce(s.arrived_by, ''),
+       s.created_by
 FROM patient_uhs s JOIN uhs u ON u.id = s.uhs
 WHERE s.patient = $1::uuid AND s.deleted_at IS NULL
 ORDER BY s.assigned_at DESC, s.id DESC`, id)
 	return collect(rows, err, func(row pgx.Row) (domain.PatientStay, error) {
 		var s domain.PatientStay
 		if err := row.Scan(&s.ID, &s.PatientID, &s.UHSID, &s.UHSName, &s.UHSActive, &s.UHSScopeID,
-			&s.AssignedAt, &s.ReleasedAt, &s.ReleaseReason, &s.CreatedBy); err != nil {
+			&s.AssignedAt, &s.ReleasedAt, &s.ReleaseReason, &s.ArrivedAt, &s.ArrivedBy, &s.CreatedBy); err != nil {
 			return domain.PatientStay{}, fmt.Errorf("scanning stay: %w", err)
 		}
 		return s, nil

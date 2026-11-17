@@ -36,22 +36,27 @@ func TestUHSEndpoints(t *testing.T) {
 	e.json(true, http.MethodPut, "/api/v1/patients/"+pid+"/uhs", `{}`, 400)
 	e.json(true, http.MethodPut, "/api/v1/patients/"+pid+"/uhs", `{"uhs":"`+missingID+`"}`, 422)
 	assigned := e.json(true, http.MethodPut, "/api/v1/patients/"+pid+"/uhs", `{"uhs":"`+id+`"}`, 200)
-	if u, _ := assigned["uhs"].(map[string]any); u["name"] != "Main" || u["in_scope"] != true {
+	if u, _ := assigned["uhs"].(map[string]any); u["name"] != "Main" || u["in_scope"] != true || u["arrived_at"] != nil {
 		t.Fatalf("assigned %v", assigned["uhs"])
+	}
+	e.json(true, http.MethodPost, "/api/v1/patients/"+missingID+"/uhs/arrival", "", 404)
+	arrived := e.json(true, http.MethodPost, "/api/v1/patients/"+pid+"/uhs/arrival", "", 200)
+	if u, _ := arrived["uhs"].(map[string]any); u["arrived_at"] == nil {
+		t.Fatalf("arrived %v", arrived["uhs"])
 	}
 	if n := len(e.json(true, http.MethodGet, "/api/v1/patients?uhs="+id, "", 200)["patients"].([]any)); n != 1 {
 		t.Errorf("%d patients in the UHS", n)
 	}
 	e.json(true, http.MethodDelete, "/api/v1/uhs/"+id, "", 409)
 	walkIn := e.json(true, http.MethodPost, "/api/v1/patients", `{"uhs":"`+id+`"}`, 201)
-	if ms := walkIn["missions"].([]any); len(ms) != 0 || walkIn["uhs"] == nil {
+	if ms := walkIn["missions"].([]any); len(ms) != 0 || walkIn["uhs"] == nil || walkIn["uhs"].(map[string]any)["arrived_at"] == nil {
 		t.Fatalf("walk-in %v", walkIn)
 	}
 
 	e.json(true, http.MethodDelete, "/api/v1/patients/"+pid+"/uhs", `{"reason":"test"}`, 200)
 	e.json(true, http.MethodDelete, "/api/v1/patients/"+pid+"/uhs", `{"reason":"test"}`, 404)
 	stays := e.json(true, http.MethodGet, "/api/v1/patients/"+pid+"/uhs-history", "", 200)["stays"].([]any)
-	if len(stays) != 1 || stays[0].(map[string]any)["released_at"] == nil {
+	if len(stays) != 1 || stays[0].(map[string]any)["released_at"] == nil || stays[0].(map[string]any)["arrived_by"] == nil {
 		t.Fatalf("stays %v", stays)
 	}
 	e.json(true, http.MethodDelete, "/api/v1/patients/"+walkIn["id"].(string)+"/uhs", `{"reason":"test"}`, 200)

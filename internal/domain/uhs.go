@@ -55,11 +55,20 @@ type PatientStay struct {
 	// ReleaseReason is why the patient was removed from the UHS, "" for a
 	// current stay or one ended by a move to another UHS.
 	ReleaseReason string
-	CreatedBy     string
+	// ArrivedAt is when the UHS staff marked the patient as arrived (a
+	// walk-in arrives with its stay), nil while it is inbound; ArrivedBy is
+	// who did.
+	ArrivedAt *time.Time
+	ArrivedBy string
+	CreatedBy string
 }
 
 // Current reports whether the stay has not ended.
 func (s PatientStay) Current() bool { return s.ReleasedAt == nil }
+
+// Inbound reports whether the patient is on its way to the UHS: the stay is
+// current and its arrival not yet marked.
+func (s PatientStay) Inbound() bool { return s.Current() && s.ArrivedAt == nil }
 
 // SessionUHS returns the UHS the caller's session is limited to, "" outside
 // an UHS session.

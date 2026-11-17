@@ -49,7 +49,7 @@ var (
 		"release_mission_units":  {Result: "trigger", Hash: "40b1091c976f6fb9e940902b52a544719a6d09e7c94dca8f33bd499644f50f5d"},
 		"patient_has_place":      {Result: "trigger", Hash: "af7cab929af20ffbbfdca29329d432a200e2d038bbbee2210d4bd567d996ac5c"},
 		"uhs_guard":              {Result: "trigger", Hash: "3834b4c842c177257409089cc94a68f193b60c59820bd10fdf89d50fe021ccbc"},
-		"patient_uhs_guard":      {Result: "trigger", Hash: "619dda9c026d85e968f745652ac0241abd610ca7bb90779626f4c7b04055a85c"},
+		"patient_uhs_guard":      {Result: "trigger", Hash: "54389d9e47ffbbdc55fc1285b105a7adf02a4b35d98584190e4b1406c444f0b4"},
 		"patient_mission_frozen": {Result: "trigger", Hash: "53d93e87d52e7796b2376a99f28bd5f81b9ba5f438004e0e03ef6097155d3094"},
 		"patient_no_delete":      {Result: "trigger", Hash: "3dff88882c3dcf91c7273eede1a2bf8cb6d97988893d845f1247f3c5edaf06a8"},
 	}

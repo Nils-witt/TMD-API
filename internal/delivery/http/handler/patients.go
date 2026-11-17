@@ -41,6 +41,8 @@ type PatientUHSResponse struct {
 	Active bool   `json:"active"`
 	// Since is when the stay began.
 	Since string `json:"since"`
+	// ArrivedAt is when the patient arrived, null while it is inbound.
+	ArrivedAt *string `json:"arrived_at"`
 	// InScope is false for an UHS outside the caller's scope.
 	InScope bool `json:"in_scope"`
 }
@@ -55,7 +57,11 @@ type PatientStayResponse struct {
 	// ReleaseReason is why the patient was removed, null for a current stay
 	// or one ended by a move.
 	ReleaseReason *string `json:"release_reason"`
-	CreatedBy     string  `json:"created_by"`
+	// ArrivedAt is when the patient arrived and ArrivedBy who marked it,
+	// both null while it is (or was, until released) inbound.
+	ArrivedAt *string `json:"arrived_at"`
+	ArrivedBy *string `json:"arrived_by"`
+	CreatedBy string  `json:"created_by"`
 }
 
 // patientReadOnly are patient fields that requests may echo back but not
@@ -203,6 +209,13 @@ func (h *PatientsHandler) AssignUHS(c *gin.Context) {
 	h.write(c, p, err)
 }
 
+// ArriveUHS (POST .../uhs/arrival) marks the patient as arrived in its
+// current UHS.
+func (h *PatientsHandler) ArriveUHS(c *gin.Context) {
+	p, err := h.patients.ArriveUHS(c.Request.Context(), c.Param("id"))
+	h.write(c, p, err)
+}
+
 // ReleaseUHS (DELETE .../uhs) ends the patient's current stay for the
 // reason of the body.
 func (h *PatientsHandler) ReleaseUHS(c *gin.Context) {
@@ -225,7 +238,8 @@ func (h *PatientsHandler) Stays(c *gin.Context) {
 	for _, s := range stays {
 		resp = append(resp, PatientStayResponse{
 			ID: s.ID, UHS: s.UHSID, UHSName: s.UHSName, AssignedAt: formatTime(s.AssignedAt),
-			ReleasedAt: optionalTime(s.ReleasedAt), ReleaseReason: optionalID(s.ReleaseReason), CreatedBy: s.CreatedBy,
+			ReleasedAt: optionalTime(s.ReleasedAt), ReleaseReason: optionalID(s.ReleaseReason),
+			ArrivedAt: optionalTime(s.ArrivedAt), ArrivedBy: optionalID(s.ArrivedBy), CreatedBy: s.CreatedBy,
 		})
 	}
 	writeList(c, "stays", resp, "")
@@ -289,7 +303,10 @@ func toPatientResponse(p domain.Patient) PatientResponse {
 	}
 	var uhs *PatientUHSResponse
 	if s := p.CurrentStay(); s != nil {
-		uhs = &PatientUHSResponse{ID: s.UHSID, Name: s.UHSName, Active: s.UHSActive, Since: formatTime(s.AssignedAt), InScope: true}
+		uhs = &PatientUHSResponse{
+			ID: s.UHSID, Name: s.UHSName, Active: s.UHSActive, Since: formatTime(s.AssignedAt),
+			ArrivedAt: optionalTime(s.ArrivedAt), InScope: true,
+		}
 	}
 	return PatientResponse{
 		ID: p.ID, FirstName: optionalID(p.FirstName), LastName: optionalID(p.LastName), BirthDate: birth,

@@ -238,6 +238,21 @@ func (s *PatientService) AssignUHS(ctx context.Context, id, uhsID string) (domai
 	return p, nil
 }
 
+// ArriveUHS marks the patient with the UUID id as arrived in its current
+// UHS (also by its UHS session). Without a stay it is domain.ErrNotFound;
+// an arrived patient stays as it is.
+func (s *PatientService) ArriveUHS(ctx context.Context, id string) (domain.Patient, error) {
+	if err := s.requireWrite(ctx, id); err != nil {
+		return domain.Patient{}, err
+	}
+	p, err := s.repo.ArriveUHS(ctx, id, s.writable(ctx))
+	if err != nil {
+		return domain.Patient{}, fmt.Errorf("marking patient %q as arrived: %w", id, err)
+	}
+	markScope(ctx, &p)
+	return p, nil
+}
+
 // ReleaseUHS ends the current stay of the patient with the UUID id for
 // reason (required), also in an UHS of another scope. Without one it is
 // domain.ErrNotFound.

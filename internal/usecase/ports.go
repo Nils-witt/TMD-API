@@ -216,6 +216,9 @@ type PatientRepository interface {
 	// uhsID (locked and approved by guard); nothing changes if it is already
 	// there.
 	AssignUHS(ctx context.Context, id, uhsID string, check PatientCheck, guard UHSGuard) (domain.Patient, error)
+	// ArriveUHS marks the patient as arrived in its current UHS; without one
+	// it fails with domain.ErrNotFound. An arrived patient stays as it is.
+	ArriveUHS(ctx context.Context, id string, check PatientCheck) (domain.Patient, error)
 	// ReleaseUHS ends the patient's current stay; without one it fails with
 	// domain.ErrNotFound.
 	// The stay keeps reason.

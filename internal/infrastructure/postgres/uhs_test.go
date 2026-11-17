@@ -3,7 +3,10 @@ package postgres_test
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
@@ -87,7 +90,7 @@ func TestUHS(t *testing.T) {
 	second := must[domain.UHS](t)(uhsSvc.Create(global, domain.UHS{Name: "Second", Active: true}, false))
 	jane = must[domain.Patient](t)(patients.AssignUHS(global, jane.ID, second.ID))
 	jane = must[domain.Patient](t)(patients.AssignUHS(global, jane.ID, tent.ID))
-	if cur := jane.CurrentStay(); cur == nil || cur.UHSID != tent.ID || cur.UHSName != "Main tent" {
+	if cur := jane.CurrentStay(); cur == nil || cur.UHSID != tent.ID || cur.UHSName != "Main tent" || !cur.Inbound() {
 		t.Fatalf("stay %+v", jane.Stay)
 	}
 	stays := must[[]domain.PatientStay](t)(patients.Stays(global, jane.ID))
@@ -115,7 +118,7 @@ func TestUHS(t *testing.T) {
 	staff := withPerms(t.Context(), "medic", domain.PermissionPatientsEdit)
 	inTent := inSession(staff, fn.ID, "", tent.ID)
 	walkIn := must[domain.Patient](t)(patients.Create(inTent, domain.Patient{LastName: "Doe"}, nil, tent.ID))
-	if walkIn.CurrentStay() == nil || len(walkIn.Missions) != 0 {
+	if cur := walkIn.CurrentStay(); cur == nil || len(walkIn.Missions) != 0 || cur.Inbound() || cur.ArrivedBy != "medic" {
 		t.Fatalf("walk-in %+v", walkIn)
 	}
 	_, err = patients.Create(inTent, domain.Patient{}, []string{mission.ID}, tent.ID)
@@ -135,6 +138,34 @@ func TestUHS(t *testing.T) {
 	}
 	_, err = patients.Get(inTent, other.ID)
 	wantErr(t, err, domain.ErrNotFound)
+	_, err = patients.ArriveUHS(inTent, other.ID)
+	wantErr(t, err, domain.ErrNotFound)
+	_, err = patients.ArriveUHS(global, other.ID)
+	wantErr(t, err, domain.ErrNotFound)
+
+	// The UHS staff mark an inbound patient as arrived, once.
+	jane = must[domain.Patient](t)(patients.ArriveUHS(inTent, jane.ID))
+	arrived := jane.CurrentStay()
+	if arrived == nil || arrived.Inbound() || arrived.ArrivedBy != "medic" || arrived.ArrivedAt.Before(arrived.AssignedAt) {
+		t.Fatalf("arrived %+v", jane.Stay)
+	}
+	again := must[domain.Patient](t)(patients.ArriveUHS(global, jane.ID)).CurrentStay()
+	if !again.ArrivedAt.Equal(*arrived.ArrivedAt) || again.ArrivedBy != "medic" {
+		t.Errorf("repeated arrival %+v", again)
+	}
+	if st := must[[]domain.PatientStay](t)(patients.Stays(global, jane.ID)); st[0].ArrivedAt == nil || st[1].ArrivedAt != nil {
+		t.Errorf("stays after the arrival %+v", st)
+	}
+	err = pgx.BeginFunc(t.Context(), s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(t.Context(), `SELECT set_config('app.actor', 'test', true)`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(t.Context(), `UPDATE patient_uhs SET arrived_at = now() WHERE id = $1`, arrived.ID)
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "cannot change") {
+		t.Errorf("changing an arrival: %v", err)
+	}
 	_, err = patients.AssignUHS(inTent, walkIn.ID, tent.ID)
 	wantErr(t, err, domain.ErrForbidden)
 	_, err = patients.Update(inTent, walkIn.ID, usecase.PatientPatch{FirstName: usecase.Set("John")})
