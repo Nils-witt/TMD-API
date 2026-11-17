@@ -411,3 +411,30 @@ func (c *Client) get(ctx context.Context, path string, query url.Values, out any
 
 	return nil
 }
+
+var _ usecase.HealthChecker = (*Client)(nil)
+
+// Ping implements usecase.HealthChecker: GET /healthz, which also checks the
+// token.
+func (c *Client) Ping(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base.JoinPath("healthz").String(), nil)
+	if err != nil {
+		return fmt.Errorf("build request: %w", err)
+	}
+
+	req.Header.Set("Authorization", "Bearer "+c.token)
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("address directory health check: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBytes))
+
+	if resp.StatusCode/100 != 2 {
+		return &usecase.ServiceStatusError{Status: resp.StatusCode}
+	}
+
+	return nil
+}

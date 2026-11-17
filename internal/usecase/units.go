@@ -60,6 +60,8 @@ type UnitFeed struct {
 	mu        sync.RWMutex
 	units     map[string]domain.Unit
 	connected bool
+	// connectedSince is when connected last changed, or the feed was made.
+	connectedSince time.Time
 	// history is sorted by At, oldest first.
 	history []domain.UnitStatusChange
 	// seeded is set once the first list was loaded: the statuses it seeds
@@ -119,7 +121,7 @@ func (f *UnitFeed) announce(c domain.UnitStatusChange) {
 
 // NewUnitFeed returns a feed of src that announces its changes on changes.
 func NewUnitFeed(src UnitSource, changes *ChangeFeed, log *slog.Logger) *UnitFeed {
-	return &UnitFeed{src: src, changes: changes, log: log, now: time.Now, units: map[string]domain.Unit{}}
+	return &UnitFeed{src: src, changes: changes, log: log, now: time.Now, units: map[string]domain.Unit{}, connectedSince: time.Now()}
 }
 
 // Run follows the units server until ctx is done, reconnecting with backoff.
@@ -193,6 +195,9 @@ func (f *UnitFeed) load(units []domain.Unit) {
 		}
 		f.recordRequests(f.units[u.ID], u, received)
 	}
+	if !f.connected {
+		f.connectedSince = received
+	}
 	f.units, f.connected, f.seeded = next, true, true
 	f.mu.Unlock()
 	f.changes.Publish(UnitsChangeType)
@@ -235,7 +240,7 @@ func (f *UnitFeed) apply(ev domain.UnitEvent) {
 
 func (f *UnitFeed) disconnected() {
 	f.mu.Lock()
-	f.connected = false
+	f.connected, f.connectedSince = false, f.now()
 	f.mu.Unlock()
 	f.changes.Publish(UnitsChangeType)
 }
@@ -374,4 +379,12 @@ func (f *UnitFeed) Connected() bool {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	return f.connected
+}
+
+// ConnectionState implements LiveConnection: whether the event stream is up,
+// and since when.
+func (f *UnitFeed) ConnectionState() (connected bool, since time.Time) {
+	f.mu.RLock()
+	defer f.mu.RUnlock()
+	return f.connected, f.connectedSince
 }

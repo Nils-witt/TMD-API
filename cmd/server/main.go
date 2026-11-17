@@ -208,21 +208,25 @@ type integrations struct {
 	unitFeed   *usecase.UnitFeed
 	// pdf is nil without Gotenberg, so exports answer 503.
 	pdf usecase.PDFConverter
+	// connections watches the configured services above.
+	connections *usecase.ConnectionMonitor
 }
 
 // newIntegrations connects the configured external services. The units feed
 // is started with start: every instance follows the units server itself, the
-// units and their status changes are kept in memory.
+// units and their status changes are kept in memory. So is the connection
+// monitor, which probes the other services.
 func newIntegrations(cfg config.Config, log *slog.Logger, changes *usecase.ChangeFeed,
 	start func(func(context.Context)),
 ) (integrations, error) {
-	var in integrations
+	in := integrations{connections: usecase.NewConnectionMonitor(changes, log)}
 	if cfg.Address.URL != "" {
 		dir, err := addressdir.New(cfg.Address.URL, cfg.Address.Token)
 		if err != nil {
 			return in, err
 		}
 		in.address = usecase.NewAddressLookupService(dir)
+		in.connections.Watch(domain.ServiceAddresses, dir)
 		log.Info("address suggestions enabled", "address_url", cfg.Address.URL)
 	}
 	if cfg.Tiles.URL != "" {
@@ -231,6 +235,7 @@ func newIntegrations(cfg config.Config, log *slog.Logger, changes *usecase.Chang
 			return in, err
 		}
 		in.overlays = usecase.NewOverlayService(tiles)
+		in.connections.Watch(domain.ServiceTiles, tiles)
 		log.Info("map overlays enabled", "tileserver_url", cfg.Tiles.URL)
 	}
 	if cfg.Units.URL != "" {
@@ -241,6 +246,7 @@ func newIntegrations(cfg config.Config, log *slog.Logger, changes *usecase.Chang
 		feed := usecase.NewUnitFeed(src, changes, log)
 		start(feed.Run)
 		in.units, in.unitLookup, in.unitFeed = feed, feed, feed
+		in.connections.WatchUnits(feed)
 		log.Info("units enabled", "units_url", cfg.Units.URL)
 	}
 	if cfg.Reports.GotenbergURL != "" {
@@ -249,10 +255,12 @@ func newIntegrations(cfg config.Config, log *slog.Logger, changes *usecase.Chang
 			return in, err
 		}
 		in.pdf = pdf
+		in.connections.Watch(domain.ServicePDF, pdf)
 		log.Info("PDF export enabled", "gotenberg_url", cfg.Reports.GotenbergURL, "time_zone", cfg.Reports.TimeZone)
 	} else {
 		log.Warn("GOTENBERG_URL is not set: printing missions and making reports answer 503")
 	}
+	start(in.connections.Run)
 	return in, nil
 }
 
@@ -394,6 +402,7 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		OverlayAccess:     usecase.NewOverlayAccessService(repos.overlayAccess, repos.users),
 		BackupStatus:      backup,
 		Units:             in.units,
+		Connections:       in.connections,
 		BackupInstances:   usecase.NewBackupInstanceService(repos.backupInstances),
 		MaxUploadBytes:    cfg.Blobs.MaxUploadBytes,
 		AdminGroup:        cfg.Authz.AdminGroup,

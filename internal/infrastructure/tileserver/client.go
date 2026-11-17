@@ -221,3 +221,23 @@ func (c *Client) getJSON(ctx context.Context, u *url.URL, out any) error {
 	}
 	return nil
 }
+
+var _ usecase.HealthChecker = (*Client)(nil)
+
+// Ping implements usecase.HealthChecker: GET /healthz.
+func (c *Client) Ping(ctx context.Context) error {
+	req, err := c.newRequest(ctx, c.base.JoinPath("healthz"), "text/plain")
+	if err != nil {
+		return err
+	}
+	resp, err := c.json.Do(req)
+	if err != nil {
+		return fmt.Errorf("tile server health check: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxMessageBytes))
+	if resp.StatusCode/100 != 2 {
+		return &usecase.ServiceStatusError{Status: resp.StatusCode}
+	}
+	return nil
+}

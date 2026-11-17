@@ -76,6 +76,9 @@ type Deps struct {
 	// Units follows the units of a go-unit-mangement server. Nil answers
 	// empty, disabled lists.
 	Units handler.Units
+	// Connections reports the connections to the configured external
+	// services. Nil answers an empty list.
+	Connections handler.Connections
 	// BackupInstances manages the go-backup-tool instances. Nil leaves out
 	// their routes.
 	BackupInstances handler.BackupInstanceService
@@ -431,6 +434,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/units", unitsH.List)
 	v1.GET("/units/status-changes", unitsH.StatusChanges)
 	v1.POST("/units/:id/requests/:code/acknowledge", unitsH.Acknowledge)
+	v1.GET("/connections", handler.NewConnectionsHandler(d.Connections).List)
 	if d.BackupInstances != nil {
 		backupH := handler.NewBackupInstancesHandler(d.BackupInstances)
 		admin.GET("/backup-instances", backupH.List)

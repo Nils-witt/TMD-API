@@ -90,6 +90,10 @@ tags:
       The units of the go-unit-mangement server (UNITS_URL) with their FMS
       status, and its latest status changes, followed live over its event
       stream.
+  - name: connections
+    description: |
+      The API instance's connections to the configured external services
+      (units server, tile server, address directory, Gotenberg).
   - name: layouts
     description: |
       The SPA's dashboard layouts and each caller's default layout. Global
@@ -202,7 +206,7 @@ paths:
 
         Server messages (JSON text frames):
         - `{"type":"ready"}` once authenticated.
-        - `{"type":"changed","types":["missions","tasks"]}`: entities of these types changed. Changes are coalesced while the client reads slowly. `units` is not a table: the units of /api/v1/units, their status changes, or the connection to the units server changed.
+        - `{"type":"changed","types":["missions","tasks"]}`: entities of these types changed. Changes are coalesced while the client reads slowly. `units` is not a table: the units of /api/v1/units, their status changes, or the connection to the units server changed. `connections` is not a table either: the state of a service of /api/v1/connections changed.
         - `{"type":"resync"}`: changes may have been missed (the API lost its database connection); reload everything.
 
         Close codes: 4401 when no valid token arrived in time, the token was rejected or it expired without renewal (connect again with a fresh token); 4429 when the caller has too many streams open (`MAX_EVENT_STREAMS_PER_USER`; do not reconnect at once); 1013 when the identity backend is unavailable; 1001 when the server shuts down.
@@ -3203,6 +3207,28 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "502": { $ref: "#/components/responses/BadGateway" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/connections:
+    get:
+      tags: [connections]
+      operationId: listConnections
+      summary: Connections to the external services
+      description: |
+        One entry per configured external service, in a fixed order: the
+        units server (`units`, `UNITS_URL`), the address directory
+        (`addresses`, `ADDRESS_URL`), the tile server (`tiles`,
+        `TILESERVER_URL`) and Gotenberg (`pdf`, `GOTENBERG_URL`); services
+        that are not configured are left out. The units server's state is
+        its live event stream; the others are probed every 30 seconds
+        (5 second timeout) on their health check. Each API instance keeps
+        its own states in memory. Changes are announced on /api/v1/events
+        as `units` (the units server) or `connections` (the others).
+      responses:
+        "200":
+          description: The connections.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConnectionList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /api/v1/backup-instances:
     get:
       tags: [backup]
@@ -4809,6 +4835,27 @@ components:
         at: { allOf: [{ $ref: "#/components/schemas/Timestamp" }], description: When the unit reported it (when it was cleared, when the API learned of it). }
         received_at: { allOf: [{ $ref: "#/components/schemas/Timestamp" }], description: When the API learned of it. }
         request: { type: boolean, description: "A report of a request code (`to`: 0, 5 or 9): the unit's status stays `from`." }
+    Connection:
+      type: object
+      required: [service, state, since, error]
+      properties:
+        service: { type: string, enum: [units, addresses, tiles, pdf] }
+        state:
+          type: string
+          enum: [pending, connected, disconnected]
+          description: "`pending` until a probed service was first checked."
+        since: { allOf: [{ $ref: "#/components/schemas/Timestamp" }], description: When this instance saw the state begin. }
+        error:
+          type: string
+          nullable: true
+          description: "A short reason while a probed service is disconnected (`unreachable`, `timed out`, `answered 503`); null otherwise. The units server reconnects by itself and reports none."
+    ConnectionList:
+      type: object
+      required: [connections]
+      properties:
+        connections:
+          type: array
+          items: { $ref: "#/components/schemas/Connection" }
     UnitStatusChangeList:
       type: object
       required: [enabled, connected, changes]

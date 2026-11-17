@@ -16,7 +16,10 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
-var _ usecase.PDFConverter = (*Client)(nil)
+var (
+	_ usecase.PDFConverter  = (*Client)(nil)
+	_ usecase.HealthChecker = (*Client)(nil)
+)
 
 const (
 	// timeout bounds a conversion, including reading the PDF.
@@ -27,13 +30,17 @@ const (
 	maxMessageBytes = 1 << 10
 )
 
-// convertPath is the route converting an HTML page with Chromium.
-const convertPath = "/forms/chromium/convert/html"
+const (
+	// convertPath is the route converting an HTML page with Chromium.
+	convertPath = "/forms/chromium/convert/html"
+	// healthPath is Gotenberg's health check, which also checks Chromium.
+	healthPath = "/health"
+)
 
 // Client is a Gotenberg client.
 type Client struct {
-	endpoint string
-	http     *http.Client
+	base string
+	http *http.Client
 }
 
 // New returns a client of the Gotenberg server at rawURL, e.g.
@@ -48,7 +55,7 @@ func New(rawURL string) (*Client, error) {
 		return nil, fmt.Errorf("gotenberg URL %q: want http(s)://host[:port]", rawURL)
 	}
 
-	return &Client{endpoint: u.String() + convertPath, http: &http.Client{Timeout: timeout}}, nil
+	return &Client{base: u.String(), http: &http.Client{Timeout: timeout}}, nil
 }
 
 // Convert returns the PDF document of the self-contained HTML page html,
@@ -77,7 +84,7 @@ func (c *Client) Convert(ctx context.Context, html string) ([]byte, error) {
 		return nil, fmt.Errorf("build Gotenberg request: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, &body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+convertPath, &body)
 	if err != nil {
 		return nil, fmt.Errorf("build Gotenberg request: %w", err)
 	}
@@ -106,4 +113,26 @@ func (c *Client) Convert(ctx context.Context, html string) ([]byte, error) {
 	}
 
 	return pdf, nil
+}
+
+// Ping implements usecase.HealthChecker: GET /health.
+func (c *Client) Ping(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+healthPath, nil)
+	if err != nil {
+		return fmt.Errorf("build Gotenberg request: %w", err)
+	}
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("gotenberg health check: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxMessageBytes))
+
+	if resp.StatusCode/100 != 2 {
+		return &usecase.ServiceStatusError{Status: resp.StatusCode}
+	}
+
+	return nil
 }
