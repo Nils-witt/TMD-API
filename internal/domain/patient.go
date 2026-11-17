@@ -8,6 +8,9 @@ const (
 	MaxPatientTextLength = 200
 	// MaxPatientMissions limits the missions a patient is created with.
 	MaxPatientMissions = 50
+	// MaxRemovalReasonLength limits the reason of deleting a patient,
+	// unlinking it from a mission or removing it from an UHS.
+	MaxRemovalReasonLength = 500
 )
 
 // Patient is a person cared for in one or more missions. Every field is

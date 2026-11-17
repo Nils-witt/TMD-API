@@ -100,7 +100,7 @@ func TestUHS(t *testing.T) {
 		t.Errorf("%d stays after a repeated assignment", n)
 	}
 	// The last mission may go while the patient is in an UHS.
-	jane = must[domain.Patient](t)(patients.Unlink(global, jane.ID, mission.ID))
+	jane = must[domain.Patient](t)(patients.Unlink(global, jane.ID, mission.ID, "Walk-in"))
 	if len(jane.Missions) != 0 || jane.ClosedAt != nil {
 		t.Fatalf("walk-in %+v", jane)
 	}
@@ -141,9 +141,17 @@ func TestUHS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	must[domain.Patient](t)(patients.ReleaseUHS(inTent, walkIn.ID))
+	_, err = patients.ReleaseUHS(inTent, walkIn.ID, "")
+	wantErr(t, err, domain.ErrInvalid)
+	must[domain.Patient](t)(patients.ReleaseUHS(inTent, walkIn.ID, "Went home"))
 	_, err = patients.Get(inTent, walkIn.ID)
 	wantErr(t, err, domain.ErrNotFound)
+	if st := must[[]domain.PatientStay](t)(patients.Stays(global, walkIn.ID)); len(st) != 1 || st[0].ReleaseReason != "Went home" {
+		t.Errorf("released stays %+v", st)
+	}
+	if _, err := s.pool.Exec(t.Context(), `DELETE FROM patient_uhs WHERE patient = $1`, walkIn.ID); err == nil {
+		t.Error("the database deleted a stay")
+	}
 	// The released walk-in stays visible to dispatch of the UHS's scope.
 	released := must[domain.Patient](t)(patients.Get(global, walkIn.ID))
 	if released.ClosedAt == nil || released.CurrentStay() != nil {
@@ -153,7 +161,7 @@ func TestUHS(t *testing.T) {
 	wantErr(t, err, domain.ErrNotFound)
 
 	// Deleting a patient ends its stay, so the UHS can go.
-	if err := patients.Delete(global, jane.ID); err != nil {
+	if err := patients.Delete(global, jane.ID, "Recorded twice"); err != nil {
 		t.Fatal(err)
 	}
 	if err := uhsSvc.Delete(admin, tent.ID); err != nil {

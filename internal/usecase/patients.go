@@ -238,13 +238,18 @@ func (s *PatientService) AssignUHS(ctx context.Context, id, uhsID string) (domai
 	return p, nil
 }
 
-// ReleaseUHS ends the current stay of the patient with the UUID id, also in
-// an UHS of another scope. Without one it is domain.ErrNotFound.
-func (s *PatientService) ReleaseUHS(ctx context.Context, id string) (domain.Patient, error) {
+// ReleaseUHS ends the current stay of the patient with the UUID id for
+// reason (required), also in an UHS of another scope. Without one it is
+// domain.ErrNotFound.
+func (s *PatientService) ReleaseUHS(ctx context.Context, id, reason string) (domain.Patient, error) {
 	if err := s.requireWrite(ctx, id); err != nil {
 		return domain.Patient{}, err
 	}
-	p, err := s.repo.ReleaseUHS(ctx, id, s.writable(ctx))
+	reason, err := removalReason(reason)
+	if err != nil {
+		return domain.Patient{}, err
+	}
+	p, err := s.repo.ReleaseUHS(ctx, id, reason, s.writable(ctx))
 	if err != nil {
 		return domain.Patient{}, fmt.Errorf("releasing patient %q from its UHS: %w", id, err)
 	}
@@ -288,9 +293,10 @@ func (s *PatientService) Update(ctx context.Context, id string, patch PatientPat
 	return p, nil
 }
 
-// Delete soft-deletes the patient with the UUID id and its links, whatever
-// the state of its missions.
-func (s *PatientService) Delete(ctx context.Context, id string) error {
+// Delete soft-deletes the patient with the UUID id and its links for reason
+// (required), whatever the state of its missions. Patients are never
+// removed from the database.
+func (s *PatientService) Delete(ctx context.Context, id, reason string) error {
 	if err := requirePermission(ctx, domain.PermissionPatientsManage); err != nil {
 		return err
 	}
@@ -300,7 +306,11 @@ func (s *PatientService) Delete(ctx context.Context, id string) error {
 	if err := s.requireWrite(ctx, id); err != nil {
 		return err
 	}
-	if err := s.repo.Delete(ctx, id, s.writable(ctx)); err != nil {
+	reason, err := removalReason(reason)
+	if err != nil {
+		return err
+	}
+	if err := s.repo.Delete(ctx, id, reason, s.writable(ctx)); err != nil {
 		return fmt.Errorf("deleting patient %q: %w", id, err)
 	}
 	return nil
@@ -335,9 +345,9 @@ func (s *PatientService) Link(ctx context.Context, id, missionID string) (domain
 }
 
 // Unlink removes the link of the patient with the UUID id to the open
-// mission missionID. The last link is removed only while the patient is in
-// an UHS.
-func (s *PatientService) Unlink(ctx context.Context, id, missionID string) (domain.Patient, error) {
+// mission missionID for reason (required). The last link is removed only
+// while the patient is in an UHS.
+func (s *PatientService) Unlink(ctx context.Context, id, missionID, reason string) (domain.Patient, error) {
 	if err := s.requireWrite(ctx, id); err != nil {
 		return domain.Patient{}, err
 	}
@@ -347,8 +357,12 @@ func (s *PatientService) Unlink(ctx context.Context, id, missionID string) (doma
 	if !validID(missionID) {
 		return domain.Patient{}, fmt.Errorf("%w: invalid mission id %q", domain.ErrNotFound, missionID)
 	}
+	reason, err := removalReason(reason)
+	if err != nil {
+		return domain.Patient{}, err
+	}
 	writable := s.writable(ctx)
-	p, err := s.repo.RemoveMission(ctx, id, missionID, func(p domain.Patient) error {
+	p, err := s.repo.RemoveMission(ctx, id, missionID, reason, func(p domain.Patient) error {
 		if err := writable(p); err != nil {
 			return err
 		}
@@ -388,6 +402,19 @@ func frozenLinks(m domain.Mission) error {
 		return fmt.Errorf("%w: the patient links of mission %q are frozen", domain.ErrMissionClosed, m.ID)
 	}
 	return nil
+}
+
+// removalReason trims and validates the reason of deleting a patient,
+// unlinking it or removing it from an UHS.
+func removalReason(reason string) (string, error) {
+	reason = strings.TrimSpace(reason)
+	if err := checkNotBlank("reason", reason); err != nil {
+		return "", err
+	}
+	if err := checkMaxLen("reason", reason, domain.MaxRemovalReasonLength); err != nil {
+		return "", err
+	}
+	return reason, nil
 }
 
 // requireWrite checks the permission and id of a write.

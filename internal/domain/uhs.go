@@ -52,7 +52,10 @@ type PatientStay struct {
 	AssignedAt time.Time
 	// ReleasedAt is when the stay ended, nil for the current one.
 	ReleasedAt *time.Time
-	CreatedBy  string
+	// ReleaseReason is why the patient was removed from the UHS, "" for a
+	// current stay or one ended by a move to another UHS.
+	ReleaseReason string
+	CreatedBy     string
 }
 
 // Current reports whether the stay has not ended.

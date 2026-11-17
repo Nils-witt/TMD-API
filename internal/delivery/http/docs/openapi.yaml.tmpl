@@ -2678,12 +2678,21 @@ paths:
       tags: [patients]
       operationId: deletePatient
       summary: Delete a patient
-      description: Needs `patients.edit`. Soft-deletes the patient and its links, also those to closed missions.
+      description: |
+        Needs `patients.manage`. Patients are never removed: this soft-deletes
+        the patient and its links (also those to closed missions) and ends its
+        stay, all with the reason, which is kept and audit-logged.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RemovalReason" }
       responses:
         "204": { description: Deleted. }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/PatientsForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2726,19 +2735,25 @@ paths:
       tags: [patients]
       operationId: unlinkPatient
       summary: Unlink a patient from a mission
-      description: Needs `patients.edit`. 409 for the patient's last link or a closed mission; 404 if not linked.
+      description: Needs `patients.edit`. Soft-deletes the link with the reason. 409 for the patient's last link or a closed mission; 404 if not linked.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - name: mission
           in: path
           required: true
           schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RemovalReason" }
       responses:
         "200":
           description: The patient.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Patient" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/PatientsForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -2784,15 +2799,21 @@ paths:
       tags: [patients]
       operationId: releasePatientUhs
       summary: Remove a patient from its UHS
-      description: Needs `patients.edit`. Ends the current stay, also in an UHS of another scope; 404 outside an UHS.
+      description: Needs `patients.edit`. Ends the current stay with the reason (`release_reason` of the stay), also in an UHS of another scope; 404 outside an UHS.
       parameters:
         - { $ref: "#/components/parameters/ID" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RemovalReason" }
       responses:
         "200":
           description: The patient.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Patient" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/PatientsForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -5979,6 +6000,12 @@ components:
           type: string
           format: uuid
           description: Cursor for the next page (`before`); absent on the last page.
+    RemovalReason:
+      type: object
+      description: Why a patient is deleted, unlinked from a mission or removed from an UHS.
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 1, maxLength: 500 }
     RevokeRequest:
       type: object
       required: [reason]
@@ -6082,7 +6109,7 @@ components:
                 - type: "null"
     PatientStay:
       type: object
-      required: [id, uhs, uhs_name, assigned_at, released_at, created_by]
+      required: [id, uhs, uhs_name, assigned_at, released_at, release_reason, created_by]
       properties:
         id: { type: string, format: uuid }
         uhs: { type: string, format: uuid }
@@ -6093,6 +6120,9 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Timestamp"
             - type: "null"
+        release_reason:
+          description: Why the patient was removed from the UHS; null for the current stay or one ended by a move.
+          type: [string, "null"]
         created_by: { type: string }
     Uhs:
       allOf:

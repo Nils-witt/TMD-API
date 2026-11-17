@@ -52,7 +52,10 @@ type PatientStayResponse struct {
 	UHSName    string  `json:"uhs_name"`
 	AssignedAt string  `json:"assigned_at"`
 	ReleasedAt *string `json:"released_at"`
-	CreatedBy  string  `json:"created_by"`
+	// ReleaseReason is why the patient was removed, null for a current stay
+	// or one ended by a move.
+	ReleaseReason *string `json:"release_reason"`
+	CreatedBy     string  `json:"created_by"`
 }
 
 // patientReadOnly are patient fields that requests may echo back but not
@@ -148,9 +151,13 @@ func (h *PatientsHandler) Patch(c *gin.Context) {
 	h.write(c, p, err)
 }
 
-// Delete soft-deletes the patient and its links.
+// Delete soft-deletes the patient and its links for the reason of the body.
 func (h *PatientsHandler) Delete(c *gin.Context) {
-	if err := h.patients.Delete(c.Request.Context(), c.Param("id")); err != nil {
+	reason, ok := readRevokeReason(c)
+	if !ok {
+		return
+	}
+	if err := h.patients.Delete(c.Request.Context(), c.Param("id"), reason); err != nil {
 		writeError(c, err)
 		return
 	}
@@ -172,9 +179,13 @@ func (h *PatientsHandler) Link(c *gin.Context) {
 }
 
 // Unlink (DELETE .../missions/:mission) removes the patient's link to the
-// mission.
+// mission for the reason of the body.
 func (h *PatientsHandler) Unlink(c *gin.Context) {
-	p, err := h.patients.Unlink(c.Request.Context(), c.Param("id"), c.Param("mission"))
+	reason, ok := readRevokeReason(c)
+	if !ok {
+		return
+	}
+	p, err := h.patients.Unlink(c.Request.Context(), c.Param("id"), c.Param("mission"), reason)
 	h.write(c, p, err)
 }
 
@@ -192,9 +203,14 @@ func (h *PatientsHandler) AssignUHS(c *gin.Context) {
 	h.write(c, p, err)
 }
 
-// ReleaseUHS (DELETE .../uhs) ends the patient's current stay.
+// ReleaseUHS (DELETE .../uhs) ends the patient's current stay for the
+// reason of the body.
 func (h *PatientsHandler) ReleaseUHS(c *gin.Context) {
-	p, err := h.patients.ReleaseUHS(c.Request.Context(), c.Param("id"))
+	reason, ok := readRevokeReason(c)
+	if !ok {
+		return
+	}
+	p, err := h.patients.ReleaseUHS(c.Request.Context(), c.Param("id"), reason)
 	h.write(c, p, err)
 }
 
@@ -209,7 +225,7 @@ func (h *PatientsHandler) Stays(c *gin.Context) {
 	for _, s := range stays {
 		resp = append(resp, PatientStayResponse{
 			ID: s.ID, UHS: s.UHSID, UHSName: s.UHSName, AssignedAt: formatTime(s.AssignedAt),
-			ReleasedAt: optionalTime(s.ReleasedAt), CreatedBy: s.CreatedBy,
+			ReleasedAt: optionalTime(s.ReleasedAt), ReleaseReason: optionalID(s.ReleaseReason), CreatedBy: s.CreatedBy,
 		})
 	}
 	writeList(c, "stays", resp, "")

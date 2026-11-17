@@ -68,13 +68,16 @@ func TestPatientEndpoints(t *testing.T) {
 		t.Fatalf("linked %v", linked)
 	}
 	e.json(true, http.MethodPost, "/api/v1/patients/"+id+"/missions", `{"mission":"`+b+`"}`, 409)
-	e.json(true, http.MethodDelete, "/api/v1/patients/"+id+"/missions/"+a, "", 200)
-	wantDetail(t, e.json(true, http.MethodDelete, "/api/v1/patients/"+id+"/missions/"+b, "", 409), "last mission")
+	// Unlinking needs a reason.
+	e.json(true, http.MethodDelete, "/api/v1/patients/"+id+"/missions/"+a, "", 400)
+	e.json(true, http.MethodDelete, "/api/v1/patients/"+id+"/missions/"+a, `{"reason":" "}`, 400)
+	e.json(true, http.MethodDelete, "/api/v1/patients/"+id+"/missions/"+a, `{"reason":"test"}`, 200)
+	wantDetail(t, e.json(true, http.MethodDelete, "/api/v1/patients/"+id+"/missions/"+b, `{"reason":"test"}`, 409), "last mission")
 
 	// A closed mission freezes its links, not the patient.
 	e.json(false, http.MethodPatch, "/api/v1/missions/"+b, `{"status":"closed"}`, 200)
 	e.json(true, http.MethodPost, "/api/v1/patients/"+id+"/missions", `{"mission":"`+a+`"}`, 200)
-	e.json(true, http.MethodDelete, "/api/v1/patients/"+id+"/missions/"+b, "", 409)
+	e.json(true, http.MethodDelete, "/api/v1/patients/"+id+"/missions/"+b, `{"reason":"test"}`, 409)
 	e.json(true, http.MethodPatch, "/api/v1/patients/"+id, `{"event":"Later"}`, 200)
 	if got := e.json(true, http.MethodGet, "/api/v1/patients/"+unknown["id"].(string), "", 200); got["closed_at"] == nil {
 		t.Errorf("patient of a closed mission: closed_at %v", got["closed_at"])
@@ -86,7 +89,7 @@ func TestPatientEndpoints(t *testing.T) {
 		t.Errorf("with closed: %d", n)
 	}
 
-	e.json(true, http.MethodDelete, "/api/v1/patients/"+id, "", 204)
+	e.json(true, http.MethodDelete, "/api/v1/patients/"+id, `{"reason":"test"}`, 204)
 	e.json(true, http.MethodGet, "/api/v1/patients/"+id, "", 404)
 	if len(e.auditOf("patients", id)) < 3 {
 		t.Error("the patient's changes are not in the audit log")
@@ -155,13 +158,13 @@ func TestWorkflowEngine_Patients(t *testing.T) {
 		t.Fatalf("patient %v", got)
 	}
 
-	e.json(true, http.MethodDelete, "/api/v1/patients/"+p["id"].(string)+"/missions/"+a, "", 200)
+	e.json(true, http.MethodDelete, "/api/v1/patients/"+p["id"].(string)+"/missions/"+a, `{"reason":"test"}`, 200)
 	scan()
 	if got := texts(a); len(got) != 2 || got[0] != "Unlinked Doe" {
 		t.Fatalf("log after unlinking %v", got)
 	}
 	// Deleting the patient is no unlink.
-	e.json(true, http.MethodDelete, "/api/v1/patients/"+p["id"].(string), "", 204)
+	e.json(true, http.MethodDelete, "/api/v1/patients/"+p["id"].(string), `{"reason":"test"}`, 204)
 	scan()
 	if got := texts(b); len(got) != 1 {
 		t.Fatalf("log after deleting %v", got)

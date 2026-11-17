@@ -208,21 +208,22 @@ UPDATE patients SET first_name = $2, last_name = $3, birth_date = $4, event = $5
 }
 
 // Delete soft-deletes the patient with the UUID id and its links and ends
-// its stay, after check approved it.
-func (r *PatientRepository) Delete(ctx context.Context, id string, check usecase.PatientCheck) error {
+// its stay, all with reason, after check approved it.
+func (r *PatientRepository) Delete(ctx context.Context, id, reason string, check usecase.PatientCheck) error {
 	return writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		if _, err := r.lock(ctx, tx, id, check); err != nil {
 			return err
 		}
 		// The patient first: its links to closed missions may then go too.
-		if err := softDelete(ctx, tx, "patients", id); err != nil {
+		if err := softDeleteWithReason(ctx, tx, "patients", id, reason); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE patient_missions SET deleted_at = now() WHERE patient = $1::uuid AND deleted_at IS NULL`, id); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE patient_missions SET deleted_at = now(), deleted_reason = $2
+WHERE patient = $1::uuid AND deleted_at IS NULL`, id, reason); err != nil {
 			return fmt.Errorf("deleting the links of patient %q: %w", id, err)
 		}
-		if _, err := tx.Exec(ctx, `UPDATE patient_uhs SET released_at = now()
-WHERE patient = $1::uuid AND released_at IS NULL AND deleted_at IS NULL`, id); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE patient_uhs SET released_at = now(), release_reason = $2
+WHERE patient = $1::uuid AND released_at IS NULL AND deleted_at IS NULL`, id, reason); err != nil {
 			return fmt.Errorf("ending the stay of patient %q: %w", id, mapWriteErr(err))
 		}
 		return nil
@@ -250,9 +251,10 @@ func (r *PatientRepository) AddMission(ctx context.Context, id, missionID string
 	return out, err
 }
 
-// RemoveMission removes the link of the patient with the UUID id to the
-// mission missionID, after check approved the patient and guard the mission.
-func (r *PatientRepository) RemoveMission(ctx context.Context, id, missionID string, check usecase.PatientCheck, guard usecase.MissionGuard) (domain.Patient, error) {
+// RemoveMission soft-deletes the link of the patient with the UUID id to the
+// mission missionID with reason, after check approved the patient and guard
+// the mission.
+func (r *PatientRepository) RemoveMission(ctx context.Context, id, missionID, reason string, check usecase.PatientCheck, guard usecase.MissionGuard) (domain.Patient, error) {
 	var out domain.Patient
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		p, err := r.lock(ctx, tx, id, check)
@@ -266,7 +268,7 @@ func (r *PatientRepository) RemoveMission(ctx context.Context, id, missionID str
 		if err := lockMission(ctx, tx, missionID, guard); err != nil {
 			return err
 		}
-		if err := softDelete(ctx, tx, "patient_missions", link.ID); err != nil {
+		if err := softDeleteWithReason(ctx, tx, "patient_missions", link.ID, reason); err != nil {
 			return err
 		}
 		out, err = r.get(ctx, tx, id)
@@ -305,9 +307,9 @@ WHERE patient = $1::uuid AND released_at IS NULL AND deleted_at IS NULL`, id); e
 	return out, err
 }
 
-// ReleaseUHS ends the current stay of the patient with the UUID id, after
-// check approved it.
-func (r *PatientRepository) ReleaseUHS(ctx context.Context, id string, check usecase.PatientCheck) (domain.Patient, error) {
+// ReleaseUHS ends the current stay of the patient with the UUID id with
+// reason, after check approved it.
+func (r *PatientRepository) ReleaseUHS(ctx context.Context, id, reason string, check usecase.PatientCheck) (domain.Patient, error) {
 	var out domain.Patient
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		p, err := r.lock(ctx, tx, id, check)
@@ -318,7 +320,8 @@ func (r *PatientRepository) ReleaseUHS(ctx context.Context, id string, check use
 		if cur == nil {
 			return fmt.Errorf("%w: patient %q is in no UHS", domain.ErrNotFound, id)
 		}
-		if _, err := tx.Exec(ctx, `UPDATE patient_uhs SET released_at = now() WHERE id = $1::uuid`, cur.ID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE patient_uhs SET released_at = now(), release_reason = $2 WHERE id = $1::uuid`,
+			cur.ID, reason); err != nil {
 			return mapWriteErr(err)
 		}
 		out, err = r.get(ctx, tx, id)
@@ -331,14 +334,14 @@ func (r *PatientRepository) ReleaseUHS(ctx context.Context, id string, check use
 func (r *PatientRepository) Stays(ctx context.Context, id string) ([]domain.PatientStay, error) {
 	rows, err := r.pool.Query(ctx, `
 SELECT s.id::text, s.patient::text, s.uhs::text, u.name, u.active AND u.deleted_at IS NULL, coalesce(u.scope::text, ''),
-       s.assigned_at, s.released_at, s.created_by
+       s.assigned_at, s.released_at, coalesce(s.release_reason, ''), s.created_by
 FROM patient_uhs s JOIN uhs u ON u.id = s.uhs
 WHERE s.patient = $1::uuid AND s.deleted_at IS NULL
 ORDER BY s.assigned_at DESC, s.id DESC`, id)
 	return collect(rows, err, func(row pgx.Row) (domain.PatientStay, error) {
 		var s domain.PatientStay
 		if err := row.Scan(&s.ID, &s.PatientID, &s.UHSID, &s.UHSName, &s.UHSActive, &s.UHSScopeID,
-			&s.AssignedAt, &s.ReleasedAt, &s.CreatedBy); err != nil {
+			&s.AssignedAt, &s.ReleasedAt, &s.ReleaseReason, &s.CreatedBy); err != nil {
 			return domain.PatientStay{}, fmt.Errorf("scanning stay: %w", err)
 		}
 		return s, nil
@@ -383,6 +386,20 @@ func (r *PatientRepository) lock(ctx context.Context, tx pgx.Tx, id string, chec
 		return domain.Patient{}, err
 	}
 	return p, nil
+}
+
+// softDeleteWithReason is softDelete for the tables that keep why a row was
+// deleted (deleted_reason).
+func softDeleteWithReason(ctx context.Context, tx pgx.Tx, table, id, reason string) error {
+	tag, err := tx.Exec(ctx, `UPDATE `+table+` SET deleted_at = now(), deleted_reason = $2
+WHERE id = $1::uuid AND deleted_at IS NULL`, id, reason)
+	if notFound(err) || (err == nil && tag.RowsAffected() == 0) {
+		return fmt.Errorf("%w: %q", domain.ErrNotFound, id)
+	}
+	if err != nil {
+		return fmt.Errorf("deleting %q from %s: %w", id, table, mapWriteErr(err))
+	}
+	return nil
 }
 
 func (r *PatientRepository) get(ctx context.Context, tx pgx.Tx, id string) (domain.Patient, error) {

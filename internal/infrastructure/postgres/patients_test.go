@@ -104,15 +104,23 @@ func TestPatients(t *testing.T) {
 	}
 	_, err = svc.Link(ctx, jane.ID, c.ID)
 	wantErr(t, err, domain.ErrConflict)
-	jane = must[domain.Patient](t)(svc.Unlink(ctx, jane.ID, c.ID))
-	_, err = svc.Unlink(ctx, jane.ID, c.ID)
+	// Unlinking needs a reason.
+	_, err = svc.Unlink(ctx, jane.ID, c.ID, "  ")
+	wantErr(t, err, domain.ErrInvalid)
+	jane = must[domain.Patient](t)(svc.Unlink(ctx, jane.ID, c.ID, " Wrong mission "))
+	var unlinkReason string
+	if err := s.pool.QueryRow(t.Context(), `SELECT deleted_reason FROM patient_missions
+WHERE patient = $1 AND mission = $2`, jane.ID, c.ID).Scan(&unlinkReason); err != nil || unlinkReason != "Wrong mission" {
+		t.Errorf("unlink reason %q, %v", unlinkReason, err)
+	}
+	_, err = svc.Unlink(ctx, jane.ID, c.ID, "x")
 	wantErr(t, err, domain.ErrNotFound)
-	_, err = svc.Unlink(ctx, unknown.ID, a.ID)
+	_, err = svc.Unlink(ctx, unknown.ID, a.ID, "x")
 	wantErr(t, err, domain.ErrConflict)
 
 	// The links to a closed mission are frozen; the patient stays editable.
 	closeMission(b.ID)
-	_, err = svc.Unlink(ctx, jane.ID, b.ID)
+	_, err = svc.Unlink(ctx, jane.ID, b.ID, "x")
 	wantErr(t, err, domain.ErrMissionClosed)
 	_, err = svc.Link(ctx, unknown.ID, b.ID)
 	wantErr(t, err, domain.ErrMissionClosed)
@@ -150,15 +158,16 @@ VALUES ($1, $2, 'x', 'x')`, unknown.ID, b.ID); err == nil {
 	both := withPerms(t.Context(), "erin", domain.PermissionPatientsManage, domain.PermissionPatientsHistoryView)
 	_, err = svc.Update(both, jane.ID, usecase.PatientPatch{Event: usecase.Set("x")})
 	wantErr(t, err, domain.ErrForbidden)
-	wantErr(t, svc.Delete(both, jane.ID), domain.ErrForbidden)
+	wantErr(t, svc.Delete(both, jane.ID, "x"), domain.ErrForbidden)
 
 	// Deleting needs patients.manage and removes the links too, even those
 	// to closed missions.
 	d := newMission("Quake")
 	john := must[domain.Patient](t)(svc.Create(ctx, domain.Patient{FirstName: "John"}, []string{c.ID, d.ID}, ""))
 	closeMission(d.ID)
-	wantErr(t, svc.Delete(ctx, john.ID), domain.ErrForbidden)
-	if err := svc.Delete(both, john.ID); err != nil {
+	wantErr(t, svc.Delete(ctx, john.ID, "x"), domain.ErrForbidden)
+	wantErr(t, svc.Delete(both, john.ID, ""), domain.ErrInvalid)
+	if err := svc.Delete(both, john.ID, "Duplicate"); err != nil {
 		t.Fatal(err)
 	}
 	_, err = svc.Get(archive, john.ID)
@@ -167,6 +176,25 @@ VALUES ($1, $2, 'x', 'x')`, unknown.ID, b.ID); err == nil {
 		link := must[domain.PatientMission](t)(repo.Link(t.Context(), l.ID))
 		if link.DeletedAt == nil || link.PatientID != john.ID {
 			t.Fatalf("link after delete %+v", link)
+		}
+	}
+	// The rows are kept with the reason, and the database refuses to delete
+	// them.
+	var deletedReason string
+	var linkReasons []string
+	if err := s.pool.QueryRow(t.Context(), `SELECT p.deleted_reason, array_agg(pm.deleted_reason)
+FROM patients p JOIN patient_missions pm ON pm.patient = p.id WHERE p.id = $1 GROUP BY p.id`, john.ID).
+		Scan(&deletedReason, &linkReasons); err != nil || deletedReason != "Duplicate" || len(linkReasons) != 2 ||
+		linkReasons[0] != "Duplicate" || linkReasons[1] != "Duplicate" {
+		t.Errorf("delete reasons %q %q, %v", deletedReason, linkReasons, err)
+	}
+	for _, table := range []string{"patient_missions", "patients"} {
+		col := "patient"
+		if table == "patients" {
+			col = "id"
+		}
+		if _, err := s.pool.Exec(t.Context(), `DELETE FROM `+table+` WHERE `+col+` = $1`, john.ID); err == nil {
+			t.Errorf("the database deleted rows of %s", table)
 		}
 	}
 	entries, err := s.audit.List(t.Context(), domain.AuditFilter{EntityType: "patients", EntityID: john.ID, Limit: 10})

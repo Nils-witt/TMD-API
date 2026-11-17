@@ -206,17 +206,20 @@ type PatientRepository interface {
 	// set, its first stay in that UHS (after uhsGuard approved it).
 	Create(ctx context.Context, p domain.Patient, missionIDs []string, uhsID string, guard MissionGuard, uhsGuard UHSGuard) (domain.Patient, error)
 	Update(ctx context.Context, id string, fn func(*domain.Patient) error, check PatientCheck) (domain.Patient, error)
-	// Delete soft-deletes the patient and its links.
-	Delete(ctx context.Context, id string, check PatientCheck) error
+	// Delete soft-deletes the patient and its links and ends its stay, all
+	// with reason.
+	Delete(ctx context.Context, id, reason string, check PatientCheck) error
 	AddMission(ctx context.Context, id, missionID string, check PatientCheck, guard MissionGuard) (domain.Patient, error)
-	RemoveMission(ctx context.Context, id, missionID string, check PatientCheck, guard MissionGuard) (domain.Patient, error)
+	// RemoveMission soft-deletes the link with reason.
+	RemoveMission(ctx context.Context, id, missionID, reason string, check PatientCheck, guard MissionGuard) (domain.Patient, error)
 	// AssignUHS ends the patient's current stay and starts one in the UHS
 	// uhsID (locked and approved by guard); nothing changes if it is already
 	// there.
 	AssignUHS(ctx context.Context, id, uhsID string, check PatientCheck, guard UHSGuard) (domain.Patient, error)
 	// ReleaseUHS ends the patient's current stay; without one it fails with
 	// domain.ErrNotFound.
-	ReleaseUHS(ctx context.Context, id string, check PatientCheck) (domain.Patient, error)
+	// The stay keeps reason.
+	ReleaseUHS(ctx context.Context, id, reason string, check PatientCheck) (domain.Patient, error)
 	// Stays returns the patient's stays, newest first.
 	Stays(ctx context.Context, id string) ([]domain.PatientStay, error)
 }

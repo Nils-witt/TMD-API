@@ -48,13 +48,13 @@ func TestUHSEndpoints(t *testing.T) {
 		t.Fatalf("walk-in %v", walkIn)
 	}
 
-	e.json(true, http.MethodDelete, "/api/v1/patients/"+pid+"/uhs", "", 200)
-	e.json(true, http.MethodDelete, "/api/v1/patients/"+pid+"/uhs", "", 404)
+	e.json(true, http.MethodDelete, "/api/v1/patients/"+pid+"/uhs", `{"reason":"test"}`, 200)
+	e.json(true, http.MethodDelete, "/api/v1/patients/"+pid+"/uhs", `{"reason":"test"}`, 404)
 	stays := e.json(true, http.MethodGet, "/api/v1/patients/"+pid+"/uhs-history", "", 200)["stays"].([]any)
 	if len(stays) != 1 || stays[0].(map[string]any)["released_at"] == nil {
 		t.Fatalf("stays %v", stays)
 	}
-	e.json(true, http.MethodDelete, "/api/v1/patients/"+walkIn["id"].(string)+"/uhs", "", 200)
+	e.json(true, http.MethodDelete, "/api/v1/patients/"+walkIn["id"].(string)+"/uhs", `{"reason":"test"}`, 200)
 	e.json(true, http.MethodDelete, "/api/v1/uhs/"+id, "", 204)
 	e.json(true, http.MethodGet, "/api/v1/uhs/"+id, "", 404)
 }

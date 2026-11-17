@@ -195,11 +195,11 @@ type PatientService interface {
 	Get(ctx context.Context, id string) (domain.Patient, error)
 	Create(ctx context.Context, p domain.Patient, missionIDs []string, uhsID string) (domain.Patient, error)
 	Update(ctx context.Context, id string, p usecase.PatientPatch) (domain.Patient, error)
-	Delete(ctx context.Context, id string) error
+	Delete(ctx context.Context, id, reason string) error
 	Link(ctx context.Context, id, missionID string) (domain.Patient, error)
-	Unlink(ctx context.Context, id, missionID string) (domain.Patient, error)
+	Unlink(ctx context.Context, id, missionID, reason string) (domain.Patient, error)
 	AssignUHS(ctx context.Context, id, uhsID string) (domain.Patient, error)
-	ReleaseUHS(ctx context.Context, id string) (domain.Patient, error)
+	ReleaseUHS(ctx context.Context, id, reason string) (domain.Patient, error)
 	Stays(ctx context.Context, id string) ([]domain.PatientStay, error)
 }
 
