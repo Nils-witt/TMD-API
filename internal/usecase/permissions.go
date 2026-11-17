@@ -8,15 +8,18 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/domain"
 )
 
-// PermissionService lets admins grant permissions to groups.
+// PermissionService lets admins grant personal permissions to groups and
+// users.
 type PermissionService struct {
-	groups GroupRepository
-	grants GroupPermissionRepository
+	groups     GroupRepository
+	grants     GroupPermissionRepository
+	users      UserRepository
+	userGrants UserPermissionRepository
 }
 
 // NewPermissionService creates a PermissionService.
-func NewPermissionService(groups GroupRepository, grants GroupPermissionRepository) *PermissionService {
-	return &PermissionService{groups: groups, grants: grants}
+func NewPermissionService(groups GroupRepository, grants GroupPermissionRepository, users UserRepository, userGrants UserPermissionRepository) *PermissionService {
+	return &PermissionService{groups: groups, grants: grants, users: users, userGrants: userGrants}
 }
 
 // Catalog returns the grantable permissions.
@@ -41,17 +44,14 @@ func (s *PermissionService) GroupPermissions(ctx context.Context, id string) ([]
 	return perms, nil
 }
 
-// SetGroupPermissions makes perms the permissions of the group with the UUID
-// id and returns them sorted. Unknown permissions yield domain.ErrInvalid, an
-// unknown group domain.ErrGroupNotFound.
+// SetGroupPermissions makes perms, personal permissions, those of the group
+// with the UUID id and returns them sorted. Unknown or functional
+// permissions yield domain.ErrInvalid, an unknown group
+// domain.ErrGroupNotFound.
 func (s *PermissionService) SetGroupPermissions(ctx context.Context, id string, perms []string) ([]string, error) {
-	perms = slices.Clone(perms)
-	slices.Sort(perms)
-	perms = slices.Compact(perms)
-	for _, p := range perms {
-		if !domain.IsGrantablePermission(p) {
-			return nil, fmt.Errorf("%w: unknown permission %q", domain.ErrInvalid, p)
-		}
+	perms, err := normalizePermissions(perms, domain.PermissionPersonal)
+	if err != nil {
+		return nil, err
 	}
 	if err := s.requireGroup(ctx, id); err != nil {
 		return nil, err
@@ -59,8 +59,38 @@ func (s *PermissionService) SetGroupPermissions(ctx context.Context, id string, 
 	if err := s.grants.ReplaceForGroup(ctx, id, perms); err != nil {
 		return nil, fmt.Errorf("setting permissions of group %q: %w", id, err)
 	}
+	return perms, nil
+}
+
+// UserPermissions returns the permissions granted directly to the user with
+// the UUID id, sorted and never nil. An unknown user yields
+// domain.ErrUserNotFound.
+func (s *PermissionService) UserPermissions(ctx context.Context, id string) ([]string, error) {
+	if err := s.requireUser(ctx, id); err != nil {
+		return nil, err
+	}
+	perms, err := s.userGrants.ForUser(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("loading permissions of user %q: %w", id, err)
+	}
 	if perms == nil {
 		perms = []string{}
+	}
+	return perms, nil
+}
+
+// SetUserPermissions makes perms, personal permissions, those granted
+// directly to the user with the UUID id and returns them sorted.
+func (s *PermissionService) SetUserPermissions(ctx context.Context, id string, perms []string) ([]string, error) {
+	perms, err := normalizePermissions(perms, domain.PermissionPersonal)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.requireUser(ctx, id); err != nil {
+		return nil, err
+	}
+	if err := s.userGrants.ReplaceForUser(ctx, id, perms); err != nil {
+		return nil, fmt.Errorf("setting permissions of user %q: %w", id, err)
 	}
 	return perms, nil
 }
@@ -71,6 +101,16 @@ func (s *PermissionService) requireGroup(ctx context.Context, id string) error {
 	}
 	if _, err := s.groups.Get(ctx, id); err != nil {
 		return fmt.Errorf("loading group %q: %w", id, err)
+	}
+	return nil
+}
+
+func (s *PermissionService) requireUser(ctx context.Context, id string) error {
+	if !validID(id) {
+		return fmt.Errorf("%w: invalid id %q", domain.ErrUserNotFound, id)
+	}
+	if _, err := s.users.GetByID(ctx, id); err != nil {
+		return fmt.Errorf("loading user %q: %w", id, err)
 	}
 	return nil
 }

@@ -38,10 +38,12 @@ func newEmptyPool(t *testing.T) *pgxpool.Pool {
 	return pgtest.NewEmptyPool(t)
 }
 
-// asActor attributes writes made with the test context to actor.
+// asActor attributes writes made with the test context to actor, holding
+// every mission and unit permission (no session: every scope).
 func asActor(t *testing.T, actor string) context.Context {
 	t.Helper()
-	return domain.WithActor(t.Context(), actor)
+	return domain.WithPermissions(domain.WithActor(t.Context(), actor),
+		domain.NewPermissionSet(domain.PermissionMissionsManage, domain.PermissionUnitsManage))
 }
 
 // groupKeys returns the DN and name of each group, for comparisons that

@@ -176,6 +176,9 @@ type UnitScopeRepository interface {
 	// Clear moves the unit to the Global scope; domain.ErrNotFound if it is
 	// there already.
 	Clear(ctx context.Context, unitID string) error
+	// Scopes returns the scope of every unit that has one; the others are
+	// Global.
+	Scopes(ctx context.Context) (map[string]string, error)
 }
 
 // TaskRepository persists tasks. Tasks are never deleted.

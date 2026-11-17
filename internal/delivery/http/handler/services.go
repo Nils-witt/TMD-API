@@ -60,10 +60,30 @@ type OverlayAccessService interface {
 	Allowed(ctx context.Context, c usecase.OverlayCaller, overlayID string) (bool, error)
 }
 
-// IdentityService resolves the identity and permissions of a principal.
+// IdentityService resolves the identity and permissions of a principal and
+// manages its sessions.
 type IdentityService interface {
 	IsAdmin(p domain.Principal) bool
-	WhoAmI(ctx context.Context, p domain.Principal) (usecase.Identity, error)
+	WhoAmI(p domain.Principal, a usecase.Access) usecase.Identity
+	Functions(ctx context.Context, p domain.Principal) ([]domain.UserFunction, error)
+	StartSession(ctx context.Context, p domain.Principal, c usecase.SessionChoice, userAgent string) (domain.Session, usecase.Access, error)
+	SwitchSession(ctx context.Context, p domain.Principal, currentID string, c usecase.SessionChoice, userAgent string) (domain.Session, usecase.Access, error)
+	EndOwnSession(ctx context.Context, p domain.Principal, id string) error
+	OwnSessions(ctx context.Context, p domain.Principal) ([]domain.Session, error)
+	Sessions(ctx context.Context) ([]domain.Session, error)
+	EndSession(ctx context.Context, id string) error
+	KeepAlive(ctx context.Context, p domain.Principal, id string) error
+}
+
+// UserFunctionService manages the user functions.
+type UserFunctionService interface {
+	List(ctx context.Context) ([]domain.UserFunction, error)
+	Get(ctx context.Context, id string) (domain.UserFunction, error)
+	Create(ctx context.Context, f domain.UserFunction) (domain.UserFunction, error)
+	Update(ctx context.Context, id string, p usecase.UserFunctionPatch) (domain.UserFunction, error)
+	Delete(ctx context.Context, id string) error
+	SetPermissions(ctx context.Context, id string, perms []string) (domain.UserFunction, error)
+	SetGroups(ctx context.Context, id string, groupIDs []string) (domain.UserFunction, error)
 }
 
 // LayoutService manages dashboard layouts and user preferences.
@@ -143,6 +163,8 @@ type PermissionService interface {
 	Catalog() []domain.PermissionInfo
 	GroupPermissions(ctx context.Context, id string) ([]string, error)
 	SetGroupPermissions(ctx context.Context, id string, perms []string) ([]string, error)
+	UserPermissions(ctx context.Context, id string) ([]string, error)
+	SetUserPermissions(ctx context.Context, id string, perms []string) ([]string, error)
 }
 
 // ReportService manages mission reports.
@@ -181,6 +203,7 @@ type PatientService interface {
 type UnitScopeService interface {
 	List(ctx context.Context, p domain.Page) ([]domain.UnitScope, string, error)
 	Set(ctx context.Context, unitID, scopeID string) (domain.UnitScope, error)
+	UnitAccess
 }
 
 // UserService reads the known users.

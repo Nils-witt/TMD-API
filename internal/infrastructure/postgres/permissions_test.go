@@ -27,7 +27,7 @@ func TestGroupPermissionRepository(t *testing.T) {
 	opsID := groups[0].ID
 	repo := postgres.NewGroupPermissionRepository(pool)
 
-	if err := repo.ReplaceForGroup(t.Context(), opsID, []string{domain.PermissionMissionsClosedSearch}); !errors.Is(err, domain.ErrNoActor) {
+	if err := repo.ReplaceForGroup(t.Context(), opsID, []string{domain.PermissionMissionsHistorySearch}); !errors.Is(err, domain.ErrNoActor) {
 		t.Fatalf("replace without actor: %v", err)
 	}
 	want := func(perms ...string) {
@@ -40,7 +40,7 @@ func TestGroupPermissionRepository(t *testing.T) {
 		}
 	}
 	want()
-	both := []string{domain.PermissionMissionsClosedSearch, domain.PermissionMissionsClosedView}
+	both := []string{domain.PermissionMissionsHistorySearch, domain.PermissionMissionsHistoryView}
 	if err := repo.ReplaceForGroup(ctx, opsID, both); err != nil {
 		t.Fatal(err)
 	}
@@ -49,10 +49,10 @@ func TestGroupPermissionRepository(t *testing.T) {
 	if err := repo.ReplaceForGroup(ctx, opsID, both); err != nil {
 		t.Fatal(err)
 	}
-	if err := repo.ReplaceForGroup(ctx, opsID, []string{domain.PermissionMissionsClosedView}); err != nil {
+	if err := repo.ReplaceForGroup(ctx, opsID, []string{domain.PermissionMissionsHistoryView}); err != nil {
 		t.Fatal(err)
 	}
-	want(domain.PermissionMissionsClosedView)
+	want(domain.PermissionMissionsHistoryView)
 	// Granting a revoked permission again works despite the old row.
 	if err := repo.ReplaceForGroup(ctx, opsID, both); err != nil {
 		t.Fatal(err)
@@ -98,7 +98,7 @@ func TestClosedMissionPermissions(t *testing.T) {
 	t.Parallel()
 	s := newServices(t)
 	ctx := asActor(t, "alice")
-	full := domain.WithPermissions(ctx, domain.NewPermissionSet(domain.PermissionMissionsClosedView))
+	full := domain.WithPermissions(ctx, domain.NewPermissionSet(domain.PermissionMissionsHistoryView, domain.PermissionMissionsManage))
 
 	old := must[domain.Mission](t)(s.missions.Create(ctx, domain.Mission{OccurredEvent: "Old fire"}))
 	entry, _ := must2(t)(s.logbook.CreateEntry(ctx, domain.LogEntry{MissionID: old.ID, Text: "Arrived"}, nil))
@@ -109,7 +109,7 @@ func TestClosedMissionPermissions(t *testing.T) {
 	must[domain.Mission](t)(s.missions.Update(ctx, recent.ID, usecase.MissionPatch{Status: usecase.Set(domain.MissionClosed)}))
 
 	none := ctx
-	search := domain.WithPermissions(ctx, domain.NewPermissionSet(domain.PermissionMissionsClosedSearch))
+	search := domain.WithPermissions(ctx, domain.NewPermissionSet(domain.PermissionMissionsHistorySearch, domain.PermissionMissionsManage))
 	searchIDs := func(ctx context.Context) []string {
 		t.Helper()
 		page, err := s.missions.Search(ctx, domain.MissionSearch{})
@@ -129,10 +129,10 @@ func TestClosedMissionPermissions(t *testing.T) {
 		t.Errorf("search without permission = %v", got)
 	}
 	if got := searchIDs(search); !slices.Equal(got, both) {
-		t.Errorf("search with %s = %v", domain.PermissionMissionsClosedSearch, got)
+		t.Errorf("search with %s = %v", domain.PermissionMissionsHistorySearch, got)
 	}
 	if got := searchIDs(full); !slices.Equal(got, both) {
-		t.Errorf("search with %s = %v", domain.PermissionMissionsClosedView, got)
+		t.Errorf("search with %s = %v", domain.PermissionMissionsHistoryView, got)
 	}
 
 	historic := domain.MissionFilter{IncludeClosed: true}
@@ -147,7 +147,7 @@ func TestClosedMissionPermissions(t *testing.T) {
 	// 403 before 409.
 	forbiddenWithout := func(name string, call func(context.Context) error) {
 		t.Helper()
-		for _, set := range []domain.PermissionSet{domain.NewPermissionSet(), domain.NewPermissionSet(domain.PermissionMissionsClosedSearch)} {
+		for _, set := range []domain.PermissionSet{domain.NewPermissionSet(), domain.NewPermissionSet(domain.PermissionMissionsHistorySearch)} {
 			if err := call(domain.WithPermissions(ctx, set)); !errors.Is(err, domain.ErrForbidden) {
 				t.Errorf("%s without view (%v): %v", name, set.Names(), err)
 			}
@@ -208,9 +208,9 @@ func TestClosedMissionDetails(t *testing.T) {
 	recent := must[domain.Mission](t)(s.missions.Create(ctx, withDetails(domain.Mission{OccurredEvent: "New fire"})))
 	must[domain.Mission](t)(s.missions.Update(ctx, recent.ID, usecase.MissionPatch{Status: usecase.Set(domain.MissionClosed)}))
 
-	searchOnly := domain.WithPermissions(ctx, domain.NewPermissionSet(domain.PermissionMissionsClosedSearch))
-	details := domain.WithPermissions(ctx, domain.NewPermissionSet(domain.PermissionMissionsClosedDetails))
-	view := domain.WithPermissions(ctx, domain.NewPermissionSet(domain.PermissionMissionsClosedView))
+	searchOnly := domain.WithPermissions(ctx, domain.NewPermissionSet(domain.PermissionMissionsHistorySearch, domain.PermissionMissionsManage))
+	details := domain.WithPermissions(ctx, domain.NewPermissionSet(domain.PermissionMissionsHistoryDetails, domain.PermissionMissionsManage))
+	view := domain.WithPermissions(ctx, domain.NewPermissionSet(domain.PermissionMissionsHistoryView, domain.PermissionMissionsManage))
 
 	// byID searches with q and returns the matches by ID.
 	byID := func(ctx context.Context, q domain.MissionSearch) map[string]domain.Mission {

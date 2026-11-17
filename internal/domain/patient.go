@@ -39,6 +39,13 @@ type PatientMission struct {
 	// nil while active.
 	CreatedAt time.Time
 	DeletedAt *time.Time
+	// MissionScopeID is the scope of the mission (empty for Global) and
+	// MissionName its occurred event, for links read with the patient.
+	MissionScopeID string
+	MissionName    string
+	// OutOfScope marks a link to a mission outside the caller's session
+	// scope: only its mission's ID and name are shown (set by the use case).
+	OutOfScope bool
 }
 
 // MissionIDs returns the IDs of the linked missions, never nil.
@@ -67,7 +74,7 @@ func (p Patient) AllMissionsClosed() bool {
 
 // Hidden reports whether the last of p's missions closed longer than
 // ClosedMissionRetention before now. Hidden patients need
-// PermissionPatientsArchiveView.
+// PermissionPatientsHistoryView and cannot be changed.
 func (p Patient) Hidden(now time.Time) bool {
 	return p.ClosedAt != nil && p.ClosedAt.Before(now.Add(-ClosedMissionRetention))
 }

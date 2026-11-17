@@ -9,7 +9,7 @@ import (
 )
 
 // TaskService manages the tasks of missions. Tasks are never deleted. The
-// tasks of missions closed long ago need domain.PermissionMissionsClosedView
+// tasks of missions closed long ago need domain.PermissionMissionsHistoryView
 // (else domain.ErrForbidden).
 type TaskService struct {
 	repo     TaskRepository

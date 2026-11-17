@@ -17,6 +17,32 @@ type Details struct {
 	Status   int    `json:"status"`
 	Detail   string `json:"detail,omitempty"`
 	Instance string `json:"instance,omitempty"`
+	// Reason is an extension member of TypeSessionEnded: why the session
+	// ended.
+	Reason string `json:"reason,omitempty"`
+}
+
+// Problem types the SPA acts on.
+const (
+	// TypeSessionRequired: the request needs a functional permission but
+	// names no session; the client lets the user choose a user function.
+	TypeSessionRequired = "urn:universam:problem:session-required"
+	// TypeSessionEnded: the request's session ended (Reason says why); the
+	// client lets the user choose a user function again.
+	TypeSessionEnded = "urn:universam:problem:session-ended"
+)
+
+// WriteTyped aborts the request with a problem details response of type typ.
+func WriteTyped(c *gin.Context, status int, typ, detail, reason string) {
+	c.Header("Content-Type", ContentType)
+	c.AbortWithStatusJSON(status, Details{
+		Type:     typ,
+		Title:    http.StatusText(status),
+		Status:   status,
+		Detail:   detail,
+		Instance: c.Request.URL.Path,
+		Reason:   reason,
+	})
 }
 
 // Write aborts the request with a problem details response.

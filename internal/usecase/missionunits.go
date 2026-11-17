@@ -15,12 +15,21 @@ type UnitLookup interface {
 
 // MissionUnitService assigns units to missions, at most one mission per
 // unit at a time. The assignments of missions closed long ago need
-// domain.PermissionMissionsClosedView (else domain.ErrForbidden).
+// domain.PermissionMissionsHistoryView (else domain.ErrForbidden).
 type MissionUnitService struct {
 	repo     MissionUnitRepository
 	missions MissionRepository
 	// units is nil without a units server: nothing can be assigned.
 	units UnitLookup
+	// scopes, if set, limits assigning to the units of the caller's session
+	// scope.
+	scopes UnitScopeRepository
+}
+
+// SetUnitScopes makes Assign accept only units in the caller's session
+// scope, as listed by scopes.
+func (s *MissionUnitService) SetUnitScopes(scopes UnitScopeRepository) {
+	s.scopes = scopes
 }
 
 // NewMissionUnitService creates a MissionUnitService. units may be nil.
@@ -47,12 +56,40 @@ func (s *MissionUnitService) List(ctx context.Context, f domain.MissionUnitFilte
 		}
 	case !f.Active:
 		return nil, "", fmt.Errorf("%w: mission or active is required", ErrInvalidFilter)
+	default:
+		if err := requirePermission(ctx, domain.PermissionMissionsView); err != nil {
+			return nil, "", err
+		}
 	}
 	list, err := s.repo.List(ctx, f)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing mission units: %w", err)
 	}
 	list, next := pageOf(list, want, func(u domain.MissionUnit) string { return u.ID })
+	if f.MissionID == "" {
+		// Every current assignment: only those of readable missions, filtered
+		// after paging so the cursor stays valid.
+		readable := map[string]bool{}
+		out := list[:0]
+		for _, u := range list {
+			ok, seen := readable[u.MissionID]
+			if !seen {
+				_, err := loadReadableMission(ctx, s.missions, u.MissionID)
+				switch {
+				case err == nil:
+					ok = true
+				case errors.Is(err, domain.ErrNotFound), errors.Is(err, domain.ErrForbidden):
+				default:
+					return nil, "", err
+				}
+				readable[u.MissionID] = ok
+			}
+			if ok {
+				out = append(out, u)
+			}
+		}
+		list = out
+	}
 	return list, next, nil
 }
 
@@ -88,6 +125,9 @@ func (s *MissionUnitService) Assign(ctx context.Context, missionID, unitID strin
 	if !ok {
 		return domain.MissionUnit{}, fmt.Errorf("%w: unknown unit %q", domain.ErrInvalidReference, unitID)
 	}
+	if err := s.requireUnitInScope(ctx, unit.ID); err != nil {
+		return domain.MissionUnit{}, err
+	}
 	// The unique index decides; this only names the other mission.
 	if err := s.checkFree(ctx, unit); err != nil {
 		return domain.MissionUnit{}, err
@@ -102,6 +142,23 @@ func (s *MissionUnitService) Assign(ctx context.Context, missionID, unitID strin
 	return mu, nil
 }
 
+// requireUnitInScope fails with domain.ErrInvalidReference unless the unit
+// is in the caller's session scope.
+func (s *MissionUnitService) requireUnitInScope(ctx context.Context, unitID string) error {
+	scope, restricted := domain.ScopeFrom(ctx)
+	if !restricted || s.scopes == nil {
+		return nil
+	}
+	scopes, err := s.scopes.Scopes(ctx)
+	if err != nil {
+		return fmt.Errorf("loading unit scopes: %w", err)
+	}
+	if scopes[unitID] != scope {
+		return fmt.Errorf("%w: unit %q is not in your scope", domain.ErrInvalidReference, unitID)
+	}
+	return nil
+}
+
 func (s *MissionUnitService) checkFree(ctx context.Context, unit domain.Unit) error {
 	cur, err := s.repo.ActiveForUnit(ctx, unit.ID)
 	if errors.Is(err, domain.ErrNotFound) {
@@ -114,7 +171,8 @@ func (s *MissionUnitService) checkFree(ctx context.Context, unit domain.Unit) er
 	if label == "" {
 		label = unit.Name
 	}
-	m, err := s.missions.Get(ctx, cur.MissionID)
+	// The other mission is named only if the caller may read it.
+	m, err := loadReadableMission(ctx, s.missions, cur.MissionID)
 	if err != nil {
 		return fmt.Errorf("%w: unit %s is assigned to another mission", domain.ErrConflict, label)
 	}

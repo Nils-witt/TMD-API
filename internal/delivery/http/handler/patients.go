@@ -19,8 +19,12 @@ type PatientResponse struct {
 	// BirthDate is a date (YYYY-MM-DD).
 	BirthDate *string `json:"birth_date"`
 	Event     *string `json:"event"`
-	// Missions are the IDs of the linked missions, oldest link first.
+	// Missions are the IDs of the linked missions in the caller's scope,
+	// oldest link first.
 	Missions []string `json:"missions"`
+	// OtherMissions are the linked missions outside the caller's scope, by
+	// ID and occurred event only.
+	OtherMissions []PatientOtherMissionResponse `json:"other_missions"`
 	// ClosedAt is when the last linked mission closed, null while one is
 	// open.
 	ClosedAt *string `json:"closed_at"`
@@ -29,7 +33,14 @@ type PatientResponse struct {
 
 // patientReadOnly are patient fields that requests may echo back but not
 // change.
-var patientReadOnly = []string{"missions", "closed_at"}
+var patientReadOnly = []string{"missions", "other_missions", "closed_at"}
+
+// PatientOtherMissionResponse is a linked mission outside the caller's
+// scope.
+type PatientOtherMissionResponse struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
 
 // PatientsHandler serves the /api/v1/patients routes.
 type PatientsHandler struct {
@@ -175,9 +186,17 @@ func toPatientResponse(p domain.Patient) PatientResponse {
 		s := p.BirthDate.Format(time.DateOnly)
 		birth = &s
 	}
+	missions, others := []string{}, []PatientOtherMissionResponse{}
+	for _, m := range p.Missions {
+		if m.OutOfScope {
+			others = append(others, PatientOtherMissionResponse{ID: m.MissionID, Name: m.MissionName})
+		} else {
+			missions = append(missions, m.MissionID)
+		}
+	}
 	return PatientResponse{
 		ID: p.ID, FirstName: optionalID(p.FirstName), LastName: optionalID(p.LastName), BirthDate: birth,
-		Event: optionalID(p.Event), Missions: p.MissionIDs(), ClosedAt: optionalTime(p.ClosedAt),
+		Event: optionalID(p.Event), Missions: missions, OtherMissions: others, ClosedAt: optionalTime(p.ClosedAt),
 		MetaResponse: toMetaResponse(p.Meta),
 	}
 }

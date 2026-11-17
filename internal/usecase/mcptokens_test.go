@@ -134,12 +134,13 @@ func TestMCPTokenService_Create(t *testing.T) {
 		{name: "long name", tokName: strings.Repeat("x", 201), wantErr: "name is longer"},
 		{name: "unknown scope", tokName: "a", scopes: []string{"admin"}, wantErr: `unknown scope "admin"`},
 		{name: "past expiry", tokName: "a", expires: &past, wantErr: "expires_at must be in the future"},
-		{name: "valid", tokName: " Claude ", scopes: []string{domain.PermissionMissionsClosedView, domain.PermissionMissionsClosedSearch, domain.PermissionMissionsClosedView}, expires: &future},
+		{name: "valid", tokName: " Claude ", scopes: []string{domain.PermissionMissionsHistoryView, domain.PermissionMissionsHistorySearch, domain.PermissionMissionsHistoryView}, expires: &future},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s, _ := newTokenService()
-			tok, secret, err := s.Create(t.Context(), "Alice", tc.tokName, tc.scopes, tc.expires)
+			tok, secret, err := s.Create(t.Context(), domain.Principal{Username: "Alice"},
+				usecase.MCPTokenSpec{Name: tc.tokName, Scopes: tc.scopes, ExpiresAt: tc.expires})
 			if tc.wantErr != "" {
 				if !errors.Is(err, domain.ErrInvalid) || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("got %v, want %q", err, tc.wantErr)
@@ -152,7 +153,7 @@ func TestMCPTokenService_Create(t *testing.T) {
 			if tok.Name != "Claude" || tok.Username != "alice" {
 				t.Errorf("token %+v", tok)
 			}
-			if got := strings.Join(tok.Scopes, ","); got != "missions.closed.search,missions.closed.view" {
+			if got := strings.Join(tok.Scopes, ","); got != "missions.history.search,missions.history.view" {
 				t.Errorf("scopes %s", got)
 			}
 			// ugmcp_ + 32 bytes in unpadded base64url.
@@ -167,7 +168,7 @@ func TestMCPTokenService_Authenticate(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	s, repo := newTokenService()
-	tok, secret, err := s.Create(ctx, "alice", "a", []string{domain.PermissionMissionsClosedSearch}, nil)
+	tok, secret, err := s.Create(ctx, domain.Principal{Username: "alice"}, usecase.MCPTokenSpec{Name: "a", Scopes: []string{domain.PermissionMissionsHistorySearch}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +177,7 @@ func TestMCPTokenService_Authenticate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Username != "alice" || p.Token == nil || p.Token.ID != tok.ID || p.Token.Scopes[0] != domain.PermissionMissionsClosedSearch {
+	if p.Username != "alice" || p.Token == nil || p.Token.ID != tok.ID || p.Token.Scopes[0] != domain.PermissionMissionsHistorySearch {
 		t.Errorf("principal %+v", p)
 	}
 	if len(repo.touched) != 1 {
@@ -194,7 +195,7 @@ func TestMCPTokenService_Authenticate(t *testing.T) {
 	}
 
 	// The owner must still be a known, enabled user.
-	_, bobSecret, err := s.Create(ctx, "bob", "b", nil, nil)
+	_, bobSecret, err := s.Create(ctx, domain.Principal{Username: "bob"}, usecase.MCPTokenSpec{Name: "b"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +208,7 @@ func TestMCPTokenService_Authenticate(t *testing.T) {
 		t.Errorf("expired: got %v", err)
 	}
 
-	_, secret2, err := s.Create(ctx, "alice", "c", nil, nil)
+	_, secret2, err := s.Create(ctx, domain.Principal{Username: "alice"}, usecase.MCPTokenSpec{Name: "c"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +228,7 @@ func TestMCPTokenService_OwnerOnly(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	s, _ := newTokenService()
-	tok, _, err := s.Create(ctx, "alice", "a", nil, nil)
+	tok, _, err := s.Create(ctx, domain.Principal{Username: "alice"}, usecase.MCPTokenSpec{Name: "a"})
 	if err != nil {
 		t.Fatal(err)
 	}

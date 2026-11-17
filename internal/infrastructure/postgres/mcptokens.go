@@ -25,7 +25,7 @@ func NewMCPTokenRepository(pool *pgxpool.Pool) *MCPTokenRepository {
 	return &MCPTokenRepository{pool: pool}
 }
 
-var selectMCPTokens = `SELECT t.id::text, t.user_id::text, u.username, t.name, t.scopes, t.expires_at, s.last_used_at, ` +
+var selectMCPTokens = `SELECT t.id::text, t.user_id::text, u.username, t.name, t.scopes, coalesce(t.function::text, ''), coalesce(t.scope::text, ''), t.expires_at, s.last_used_at, ` +
 	metaColumns("t") + ` FROM mcp_tokens t
 JOIN users u ON u.id = t.user_id
 JOIN mcp_token_secrets s ON s.token_id = t.id
@@ -33,7 +33,7 @@ WHERE t.deleted_at IS NULL`
 
 func scanMCPToken(row pgx.Row) (domain.MCPToken, error) {
 	var t domain.MCPToken
-	if err := row.Scan(append([]any{&t.ID, &t.UserID, &t.Username, &t.Name, &t.Scopes, &t.ExpiresAt, &t.LastUsedAt},
+	if err := row.Scan(append([]any{&t.ID, &t.UserID, &t.Username, &t.Name, &t.Scopes, &t.FunctionID, &t.ScopeID, &t.ExpiresAt, &t.LastUsedAt},
 		metaDest(&t.Meta)...)...); err != nil {
 		return domain.MCPToken{}, fmt.Errorf("scanning MCP token: %w", err)
 	}
@@ -52,9 +52,9 @@ func (r *MCPTokenRepository) Create(ctx context.Context, t domain.MCPToken, hash
 	var out domain.MCPToken
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		var id string
-		err := tx.QueryRow(ctx, `INSERT INTO mcp_tokens (user_id, name, scopes, expires_at)
-SELECT u.id, $2, $3, $4 FROM users u WHERE u.username = $1 AND u.deleted_at IS NULL
-RETURNING id::text`, t.Username, t.Name, t.Scopes, t.ExpiresAt).Scan(&id)
+		err := tx.QueryRow(ctx, `INSERT INTO mcp_tokens (user_id, name, scopes, expires_at, function, scope)
+SELECT u.id, $2, $3, $4, $5::uuid, $6::uuid FROM users u WHERE u.username = $1 AND u.deleted_at IS NULL
+RETURNING id::text`, t.Username, t.Name, t.Scopes, t.ExpiresAt, nullIfEmpty(t.FunctionID), nullIfEmpty(t.ScopeID)).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("%w: unknown user %q", domain.ErrInvalidReference, t.Username)
 		}

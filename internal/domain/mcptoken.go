@@ -18,6 +18,11 @@ type MCPToken struct {
 	// Scopes are grantable permission names (GrantablePermissions); the
 	// token holds those of them its owner holds.
 	Scopes []string
+	// FunctionID is the user function the token works as, in the mission
+	// scope ScopeID (empty for Global); without one it holds personal
+	// permissions only. Never AllPermissionsFunctionID.
+	FunctionID string
+	ScopeID    string
 	// ExpiresAt is nil for a token that never expires.
 	ExpiresAt *time.Time
 	// LastUsedAt is when the token last authenticated a request, updated at
@@ -37,4 +42,8 @@ type TokenAuth struct {
 	ID string
 	// Scopes limit the principal's permissions (PermissionSet.Intersect).
 	Scopes []string
+	// FunctionID and ScopeID are the token's user function and mission
+	// scope (MCPToken.FunctionID); FunctionID is empty for none.
+	FunctionID string
+	ScopeID    string
 }

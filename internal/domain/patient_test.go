@@ -9,14 +9,21 @@ import (
 
 func TestPatientPermissions(t *testing.T) {
 	t.Parallel()
-	for _, granted := range []string{domain.PermissionPatientsEdit, domain.PermissionPatientsArchiveView} {
+	for _, granted := range []string{domain.PermissionPatientsEdit, domain.PermissionPatientsManage} {
 		s := domain.NewPermissionSet(granted)
 		if !s.Has(domain.PermissionPatientsView) {
 			t.Errorf("%s does not imply %s", granted, domain.PermissionPatientsView)
 		}
 	}
-	if s := domain.NewPermissionSet(domain.PermissionPatientsEdit); s.Has(domain.PermissionPatientsArchiveView) {
-		t.Error("edit implies archive.view")
+	if s := domain.NewPermissionSet(domain.PermissionPatientsEdit); s.Has(domain.PermissionPatientsHistoryView) {
+		t.Error("edit implies history.view")
+	}
+	// The personal history permission needs the functional view.
+	if s := domain.ResolvePermissions([]string{domain.PermissionPatientsHistoryView}, nil); s.Has(domain.PermissionPatientsHistoryView) {
+		t.Error("history.view without view")
+	}
+	if s := domain.ResolvePermissions([]string{domain.PermissionPatientsHistoryView}, []string{domain.PermissionPatientsEdit}); !s.Has(domain.PermissionPatientsHistoryView) {
+		t.Error("history.view with edit missing")
 	}
 	if s := domain.NewPermissionSet(domain.PermissionPatientsView); s.Has(domain.PermissionPatientsEdit) {
 		t.Error("view implies edit")

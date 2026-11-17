@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -11,33 +12,58 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/domain"
 )
 
-// PermissionResolver returns the permissions of a principal.
-type PermissionResolver interface {
-	Permissions(ctx context.Context, p domain.Principal) (domain.PermissionSet, error)
+// SessionHeader names the session a request works in (see POST
+// /api/v1/sessions).
+const SessionHeader = "X-Session-ID"
+
+// AccessResolver returns what a request of a principal may do: its
+// permissions and its session (nil without one). sessionID is the session
+// the request names, empty for none. An unusable session yields a
+// domain.SessionEndedError.
+type AccessResolver interface {
+	Resolve(ctx context.Context, p domain.Principal, sessionID string) (domain.PermissionSet, *domain.Session, error)
 }
 
-// Permissions resolves the permissions of the authenticated principal once
-// per request and stores them in the request context (domain.WithPermissions)
-// for the use cases. A principal authenticated by a static MCP token gets
-// only those of them its scopes allow. It must run after Authenticate.
-func Permissions(r PermissionResolver) gin.HandlerFunc {
+// Permissions resolves the permissions and session of the authenticated
+// principal once per request and stores them in the request context
+// (domain.WithPermissions, domain.WithSession) for the use cases. A request
+// naming a session that can no longer be used is answered 403 with problem
+// type problem.TypeSessionEnded. It must run after Authenticate.
+func Permissions(r AccessResolver) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		p, ok := PrincipalFrom(c)
 		if !ok {
 			c.Next()
 			return
 		}
-		set, err := r.Permissions(c.Request.Context(), p)
+		set, sess, err := r.Resolve(c.Request.Context(), p, c.GetHeader(SessionHeader))
+		var ended domain.SessionEndedError
+		if errors.As(err, &ended) {
+			problem.WriteTyped(c, http.StatusForbidden, problem.TypeSessionEnded, "the session has ended", string(ended.Reason))
+			return
+		}
 		if err != nil {
 			slog.ErrorContext(c.Request.Context(), "resolving permissions failed", "error", err)
 			problem.Write(c, http.StatusInternalServerError, "")
 			return
 		}
-		if p.Token != nil {
-			// A static MCP token holds only the permissions of its scopes.
-			set = set.Intersect(p.Token.Scopes)
+		ctx := domain.WithPermissions(c.Request.Context(), set)
+		if sess != nil {
+			ctx = domain.WithSession(ctx, *sess)
 		}
-		c.Request = c.Request.WithContext(domain.WithPermissions(c.Request.Context(), set))
+		c.Request = c.Request.WithContext(ctx)
+		c.Next()
+	}
+}
+
+// RequirePermission allows the request only if the caller holds the
+// permission name. It must run after Permissions.
+func RequirePermission(name string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if !domain.PermissionsFrom(c.Request.Context()).Has(name) {
+			problem.Write(c, http.StatusForbidden, "forbidden: needs permission "+name)
+			return
+		}
 		c.Next()
 	}
 }

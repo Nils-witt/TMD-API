@@ -33,7 +33,7 @@ func TestMapSettingsEndpoints(t *testing.T) {
 	}
 
 	const body = `{"default_overlays":[" a ","b","a"]}`
-	wantDetail(t, e.json(false, http.MethodPut, "/api/v1/map-settings", body, 403), "missing required group")
+	wantDetail(t, e.json(false, http.MethodPut, "/api/v1/map-settings", body, 403), "needs permission")
 	wantDetail(t, e.json(true, http.MethodPut, "/api/v1/map-settings", `{}`, 400), "default_overlays is required")
 	wantDetail(t, e.json(true, http.MethodPut, "/api/v1/map-settings", `{"default_overlays":["a",""]}`, 400), "blank")
 	wantDetail(t, e.json(true, http.MethodPut, "/api/v1/map-settings", `{"default_overlays":"a"}`, 400), "array")

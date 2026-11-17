@@ -80,8 +80,8 @@ func TestOverlayAccessEndpoints(t *testing.T) {
 	// svc-backup signs in, so it is a known user.
 	e.json(false, http.MethodGet, "/api/v1/whoami", "", 200)
 
-	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/overlay-access", "", 403), "missing required group")
-	wantDetail(t, e.json(false, http.MethodPut, path, `{"everyone":false,"users":[],"groups":[]}`, 403), "missing required group")
+	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/overlay-access", "", 403), "needs permission")
+	wantDetail(t, e.json(false, http.MethodPut, path, `{"everyone":false,"users":[],"groups":[]}`, 403), "needs permission")
 	wantDetail(t, e.json(true, http.MethodPut, "/api/v1/overlay-access/x", `{"everyone":false,"users":[],"groups":[]}`, 400), "UUID")
 	wantDetail(t, e.json(true, http.MethodPut, path, `{"everyone":false,"users":[]}`, 400), "groups is required")
 	wantDetail(t, e.json(true, http.MethodPut, path, `{"users":[],"groups":[]}`, 400), "everyone is required")

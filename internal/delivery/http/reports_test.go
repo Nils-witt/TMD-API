@@ -48,7 +48,7 @@ func TestExportTemplateEndpoints(t *testing.T) {
 	defaultID := seeded[0].(map[string]any)["id"].(string)
 
 	const body = `{"name":"Short","source":"<h1>{{ mission.event }}</h1>{% for e in entries %}<p>{{ e.number }} {{ e.text }}</p>{% endfor %}"}`
-	wantDetail(t, e.json(false, http.MethodPost, "/api/v1/export-templates", body, 403), "missing required group")
+	wantDetail(t, e.json(false, http.MethodPost, "/api/v1/export-templates", body, 403), "needs permission")
 	wantDetail(t, e.json(true, http.MethodPost, "/api/v1/export-templates", `{"name":"x","source":"{% if %}"}`, 400), "template")
 	wantDetail(t, e.json(true, http.MethodPost, "/api/v1/export-templates", `{"name":"x","source":"{% include \"a.html\" %}"}`, 400), "template")
 	wantDetail(t, e.json(true, http.MethodPost, "/api/v1/export-templates", `{"source":""}`, 400), "name is required")

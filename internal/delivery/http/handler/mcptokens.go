@@ -10,12 +10,13 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/middleware"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/problem"
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
 // MCPTokenService manages the static MCP tokens.
 type MCPTokenService interface {
 	Scopes() []domain.PermissionInfo
-	Create(ctx context.Context, owner, name string, scopes []string, expiresAt *time.Time) (domain.MCPToken, string, error)
+	Create(ctx context.Context, owner domain.Principal, spec usecase.MCPTokenSpec) (domain.MCPToken, string, error)
 	ListOwn(ctx context.Context, owner string) ([]domain.MCPToken, error)
 	GetOwn(ctx context.Context, owner, id string) (domain.MCPToken, error)
 	RevokeOwn(ctx context.Context, owner, id string) error
@@ -27,12 +28,16 @@ type MCPTokenService interface {
 // MCPTokenResponse is the JSON representation of a static MCP token. The
 // secret is never returned except once, on creation (MCPTokenCreatedResponse).
 type MCPTokenResponse struct {
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	Username   string   `json:"username"`
-	Scopes     []string `json:"scopes"`
-	ExpiresAt  *string  `json:"expires_at"`
-	LastUsedAt *string  `json:"last_used_at"`
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Username string   `json:"username"`
+	Scopes   []string `json:"scopes"`
+	// Function is the user function the token works as, in Scope (null for
+	// Global); null for none: then it holds personal permissions only.
+	Function   *string `json:"function"`
+	Scope      *string `json:"scope"`
+	ExpiresAt  *string `json:"expires_at"`
+	LastUsedAt *string `json:"last_used_at"`
 	MetaResponse
 }
 
@@ -82,6 +87,8 @@ func (h *MCPTokensHandler) Create(c *gin.Context) {
 	}
 	name := requiredField[string](d, "name")
 	scopes := field[[]string](d, "scopes")
+	function := field[*string](d, "function")
+	scope := field[*string](d, "scope")
 	expires := nullableTime(d, "expires_at", field[*string](d, "expires_at"))
 	if !d.finish(c, "username", "last_used_at", "token") {
 		return
@@ -90,7 +97,15 @@ func (h *MCPTokensHandler) Create(c *gin.Context) {
 	if expires.Set {
 		expiresAt = expires.Value
 	}
-	t, secret, err := h.tokens.Create(c.Request.Context(), owner(c), name.Value, scopes.Value, expiresAt)
+	spec := usecase.MCPTokenSpec{Name: name.Value, Scopes: scopes.Value, ExpiresAt: expiresAt}
+	if function.Value != nil {
+		spec.FunctionID = *function.Value
+	}
+	if scope.Value != nil {
+		spec.ScopeID = *scope.Value
+	}
+	p, _ := middleware.PrincipalFrom(c)
+	t, secret, err := h.tokens.Create(c.Request.Context(), p, spec)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -174,8 +189,15 @@ func toMCPTokenResponse(t domain.MCPToken) MCPTokenResponse {
 	if scopes == nil {
 		scopes = []string{}
 	}
+	var function, scope *string
+	if t.FunctionID != "" {
+		function = &t.FunctionID
+		if t.ScopeID != "" {
+			scope = &t.ScopeID
+		}
+	}
 	return MCPTokenResponse{
-		ID: t.ID, Name: t.Name, Username: t.Username, Scopes: scopes,
+		ID: t.ID, Name: t.Name, Username: t.Username, Scopes: scopes, Function: function, Scope: scope,
 		ExpiresAt: optionalTime(t.ExpiresAt), LastUsedAt: optionalTime(t.LastUsedAt),
 		MetaResponse: toMetaResponse(t.Meta),
 	}

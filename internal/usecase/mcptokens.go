@@ -47,12 +47,38 @@ type UsernameAuthenticator interface {
 	AuthenticateUsername(ctx context.Context, username string) (domain.Principal, error)
 }
 
+// SessionChoiceChecker validates the user function and scope a user works
+// as (IdentityService.CheckChoice).
+type SessionChoiceChecker interface {
+	CheckChoice(ctx context.Context, p domain.Principal, c SessionChoice) (domain.Session, error)
+}
+
 // MCPTokenService manages the static MCP tokens and authenticates requests
 // carrying one.
 type MCPTokenService struct {
-	repo  MCPTokenRepository
-	users UsernameAuthenticator
-	now   func() time.Time
+	repo    MCPTokenRepository
+	users   UsernameAuthenticator
+	choices SessionChoiceChecker
+	now     func() time.Time
+}
+
+// MCPTokenSpec describes a token to issue.
+type MCPTokenSpec struct {
+	Name string
+	// Scopes are grantable permissions; the token only ever gets those the
+	// owner holds at the time of a request.
+	Scopes []string
+	// FunctionID is the user function the token works as, in the scope
+	// ScopeID (empty for Global); empty for none.
+	FunctionID string
+	ScopeID    string
+	ExpiresAt  *time.Time
+}
+
+// SetChoices makes the service check the user functions of new tokens with
+// c; without it tokens cannot have one.
+func (s *MCPTokenService) SetChoices(c SessionChoiceChecker) {
+	s.choices = c
 }
 
 // NewMCPTokenService creates an MCPTokenService.
@@ -65,12 +91,25 @@ func (s *MCPTokenService) Scopes() []domain.PermissionInfo {
 	return slices.Clone(domain.GrantablePermissions)
 }
 
-// Create issues a token for the user owner and returns it with its secret,
-// which is not stored and cannot be read again. scopes must be grantable
-// permissions; the owner need not hold them, the token only ever gets those
-// the owner holds at the time of a request.
-func (s *MCPTokenService) Create(ctx context.Context, owner, name string, scopes []string, expiresAt *time.Time) (domain.MCPToken, string, error) {
-	name = strings.TrimSpace(name)
+// Create issues a token for owner and returns it with its secret, which is
+// not stored and cannot be read again. The owner need not hold the scopes,
+// but must be able to choose the user function (never the All permissions
+// one).
+func (s *MCPTokenService) Create(ctx context.Context, owner domain.Principal, spec MCPTokenSpec) (domain.MCPToken, string, error) {
+	name, scopes, expiresAt := strings.TrimSpace(spec.Name), spec.Scopes, spec.ExpiresAt
+	var functionID, scopeID string
+	if spec.FunctionID != "" {
+		if spec.FunctionID == domain.AllPermissionsFunctionID || s.choices == nil {
+			return domain.MCPToken{}, "", fmt.Errorf("%w: an MCP token cannot work as user function %q", domain.ErrInvalid, spec.FunctionID)
+		}
+		sess, err := s.choices.CheckChoice(ctx, owner, SessionChoice{FunctionID: spec.FunctionID, ScopeID: spec.ScopeID})
+		if err != nil {
+			return domain.MCPToken{}, "", err
+		}
+		functionID, scopeID = sess.FunctionID, sess.ScopeID
+	} else if spec.ScopeID != "" {
+		return domain.MCPToken{}, "", fmt.Errorf("%w: a scope needs a user function", domain.ErrInvalid)
+	}
 	if err := checkNotBlank("name", name); err != nil {
 		return domain.MCPToken{}, "", err
 	}
@@ -89,7 +128,8 @@ func (s *MCPTokenService) Create(ctx context.Context, owner, name string, scopes
 		return domain.MCPToken{}, "", err
 	}
 	t, err := s.repo.Create(ctx, domain.MCPToken{
-		Username: domain.NormalizeUsername(owner), Name: name, Scopes: scopes, ExpiresAt: expiresAt,
+		Username: domain.NormalizeUsername(owner.Username), Name: name, Scopes: scopes, ExpiresAt: expiresAt,
+		FunctionID: functionID, ScopeID: scopeID,
 	}, hashMCPToken(secret))
 	if err != nil {
 		return domain.MCPToken{}, "", fmt.Errorf("creating MCP token: %w", err)
@@ -178,7 +218,7 @@ func (s *MCPTokenService) Authenticate(ctx context.Context, raw string) (domain.
 	if err != nil {
 		return domain.Principal{}, err
 	}
-	p.Token = &domain.TokenAuth{ID: t.ID, Scopes: slices.Clone(t.Scopes)}
+	p.Token = &domain.TokenAuth{ID: t.ID, Scopes: slices.Clone(t.Scopes), FunctionID: t.FunctionID, ScopeID: t.ScopeID}
 	if t.ExpiresAt != nil {
 		p.ExpiresAt = *t.ExpiresAt
 	}

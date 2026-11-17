@@ -65,6 +65,7 @@ func newOverlayEnv(t *testing.T, src *fakeOverlaySource, adminOnly ...bool) test
 func getAs(env testEnv, target string, headers ...string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodGet, target, nil)
 	req.Header.Set(proxyHeader, "CN=svc-backup,O=Example")
+	req.Header.Set(sessionHeader, svcSession(env))
 	for i := 0; i+1 < len(headers); i += 2 {
 		req.Header.Set(headers[i], headers[i+1])
 	}

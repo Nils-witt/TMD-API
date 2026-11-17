@@ -44,7 +44,9 @@ func NewLayoutsHandler(layouts LayoutService, identity IdentityService) *Layouts
 
 func (h *LayoutsHandler) actor(c *gin.Context) usecase.LayoutActor {
 	p, _ := middleware.PrincipalFrom(c)
-	return usecase.LayoutActor{IsAdmin: h.identity.IsAdmin(p), Groups: p.Groups}
+	// layouts.manage writes the global and group layouts and sees them all.
+	manage := domain.PermissionsFrom(c.Request.Context()).Has(domain.PermissionLayoutsManage)
+	return usecase.LayoutActor{IsAdmin: manage, Groups: p.Groups}
 }
 
 // List returns a page of the layouts the caller sees (before, limit); with

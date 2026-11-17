@@ -275,7 +275,6 @@ func newEnvWithUsers(t *testing.T, admin string, users *memRepo, opts ...func(*h
 		t.Fatal(err)
 	}
 	audit := &memAudit{}
-	grants := newMemGrants(memGroups{users: users})
 	authSvc := usecase.NewAuthService(v, users, memDir{})
 	deps := httpdelivery.Deps{
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -286,9 +285,7 @@ func newEnvWithUsers(t *testing.T, admin string, users *memRepo, opts ...func(*h
 		// httptest requests come from 192.0.2.1, test servers' clients from
 		// the loopback address.
 		TrustedProxies: []string{"192.0.2.0/24", "127.0.0.0/8", "::1"},
-		Identity:       usecase.NewIdentityService(admin, grants),
 		Groups:         usecase.NewGroupService(memGroups{users: users}),
-		Permissions:    usecase.NewPermissionService(memGroups{users: users}, grants),
 		Users:          usecase.NewUserService(users),
 		Audit:          usecase.NewAuditService(audit),
 		OverlayAccess:  usecase.NewOverlayAccessService(newMemOverlayAccess(), users),
@@ -302,6 +299,8 @@ func newEnvWithUsers(t *testing.T, admin string, users *memRepo, opts ...func(*h
 		AllowedOrigins: []string{"https://spa.example.com"},
 		Build:          buildinfo.Info{Version: "v9.9.9", Commit: "abc123"},
 	}
+	accessDeps(admin, users, nil)(&deps)
+	deps.UnitScopes = usecase.NewUnitScopeService(memUnitScopes{}, nil)
 	for _, opt := range opts {
 		opt(&deps)
 	}
@@ -387,37 +386,52 @@ func TestWhoAmIResponse(t *testing.T) {
 
 func TestWhoAmIPermissions(t *testing.T) {
 	t.Parallel()
-	permissions := func(t *testing.T, rec *httptest.ResponseRecorder) []string {
+	type whoami struct {
+		Admin       bool `json:"admin"`
+		Permissions struct {
+			Personal   []string `json:"personal"`
+			Functional []string `json:"functional"`
+		} `json:"permissions"`
+		Session any `json:"session"`
+	}
+	read := func(t *testing.T, rec *httptest.ResponseRecorder) whoami {
 		t.Helper()
-		var body struct {
-			Permissions []string `json:"permissions"`
-		}
+		var body whoami
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d; body %s", rec.Code, rec.Body)
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)
 		}
-		if body.Permissions == nil {
+		if body.Permissions.Personal == nil || body.Permissions.Functional == nil {
 			t.Fatalf("permissions missing or null: %s", rec.Body)
 		}
-		return body.Permissions
+		return body
 	}
 
 	env := newEnv(t)
-	// jdoe's token has the admins group.
-	admin := env.get("/api/v1/whoami", env.provider.Token(t, env.provider.Claims()))
-	if got := permissions(t, admin); !slices.Equal(got, []string{"admin", "missions.closed.details", "missions.closed.search", "missions.closed.view", "patients.archive.view", "patients.edit", "patients.view"}) {
-		t.Errorf("admin permissions = %v", got)
+	// jdoe's token has the admins group: every personal permission, but no
+	// functional one without a session.
+	admin := read(t, env.get("/api/v1/whoami", env.provider.Token(t, env.provider.Claims())))
+	// The historic ones need a function granting the view.
+	if !admin.Admin || !slices.Equal(admin.Permissions.Personal, domain.ResolvePermissions(domain.PermissionNames(domain.PermissionPersonal), nil).Names()) ||
+		slices.Contains(admin.Permissions.Personal, domain.PermissionMissionsHistoryView) ||
+		len(admin.Permissions.Functional) != 0 || admin.Session != nil {
+		t.Errorf("admin = %+v", admin)
 	}
 	// svc-backup (groups services, backup) is no admin.
-	if got := permissions(t, env.get("/api/v1/whoami", "", proxyHeader, "CN=svc-backup")); len(got) != 0 {
-		t.Errorf("non-admin permissions = %v", got)
+	if got := read(t, env.get("/api/v1/whoami", "", proxyHeader, "CN=svc-backup")); got.Admin || len(got.Permissions.Personal) != 0 {
+		t.Errorf("non-admin = %+v", got)
 	}
 	// Without ADMIN_GROUP no one is an admin.
 	closed := newEnvWithAdminGroup(t, "")
-	if got := permissions(t, closed.get("/api/v1/whoami", closed.provider.Token(t, closed.provider.Claims()))); len(got) != 0 {
-		t.Errorf("permissions without admin group = %v", got)
+	if got := read(t, closed.get("/api/v1/whoami", closed.provider.Token(t, closed.provider.Claims()))); got.Admin || len(got.Permissions.Personal) != 0 {
+		t.Errorf("without admin group = %+v", got)
+	}
+	// In a session the admin holds every functional permission too.
+	sess := svcSession(env)
+	if got := read(t, env.get("/api/v1/whoami", "", proxyHeader, "CN=svc-backup", sessionHeader, sess)); !slices.Contains(got.Permissions.Functional, domain.PermissionMissionsManage) || got.Session == nil {
+		t.Errorf("svc-backup in a session = %+v", got)
 	}
 }
 
@@ -617,7 +631,7 @@ func TestGroupVisibility(t *testing.T) {
 
 func TestDirectoryAccessControl(t *testing.T) {
 	t.Parallel()
-	paths := []string{"/api/v1/audit-log", "/api/v1/groups/" + usersID + "/permissions"}
+	paths := []string{"/api/v1/user-functions", "/api/v1/groups/" + usersID + "/permissions"}
 
 	env := newEnv(t)
 	// Users are readable by every caller, so report creators can name the
@@ -642,6 +656,13 @@ func TestDirectoryAccessControl(t *testing.T) {
 			t.Errorf("no admin group %s: %d %s", path, rec.Code, rec.Body)
 		}
 	}
+	// The audit log needs audit.view, which only the admin group holds.
+	if rec := env.get("/api/v1/audit-log", "", proxyHeader, "CN=svc-backup"); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "audit.view") {
+		t.Errorf("non-admin audit log: %d %s", rec.Code, rec.Body)
+	}
+	if rec := closed.get("/api/v1/audit-log", token); rec.Code != http.StatusForbidden {
+		t.Errorf("audit log without admin group: %d %s", rec.Code, rec.Body)
+	}
 	// Authentication still runs first.
 	if rec := closed.get("/api/v1/audit-log", ""); rec.Code != http.StatusUnauthorized {
 		t.Errorf("unauthenticated with no admin group: %d", rec.Code)
@@ -663,7 +684,7 @@ func TestAuditLog(t *testing.T) {
 	}
 	want := `{"entries":[{"id":"0196f3a0-0000-7000-8000-0000000000e1","occurred_at":"` + storedAtJSON + `",` +
 		`"actor":"jdoe","entity_type":"users","entity_id":"` + jdoeID + `","action":"update",` +
-		`"changes":{"email":{"old":"old@example.com","new":"jdoe@example.com"}}}]}`
+		`"changes":{"email":{"old":"old@example.com","new":"jdoe@example.com"}},"function":null,"scope":null}]}`
 	if got := strings.TrimSpace(rec.Body.String()); got != want {
 		t.Errorf("body\n got %s\nwant %s", got, want)
 	}

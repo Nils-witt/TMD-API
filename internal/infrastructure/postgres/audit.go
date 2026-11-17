@@ -32,7 +32,7 @@ func NewAuditLogRepository(pool *pgxpool.Pool) *AuditLogRepository {
 // List returns the entries matching f, newest first (by UUIDv7 id).
 func (r *AuditLogRepository) List(ctx context.Context, f domain.AuditFilter) ([]domain.AuditEntry, error) {
 	rows, err := r.pool.Query(ctx, `
-SELECT id::text, occurred_at, actor, entity_type, entity_id::text, action, changes
+SELECT id::text, occurred_at, actor, entity_type, entity_id::text, action, changes, function_id, function, scope_id, scope
 FROM audit_log
 WHERE ($1::text IS NULL OR entity_type = $1)
   AND ($2::uuid IS NULL OR entity_id = $2)
@@ -46,7 +46,8 @@ LIMIT $5`,
 	}
 	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.AuditEntry, error) {
 		var e domain.AuditEntry
-		if err := row.Scan(&e.ID, &e.OccurredAt, &e.Actor, &e.EntityType, &e.EntityID, &e.Action, &e.Changes); err != nil {
+		if err := row.Scan(&e.ID, &e.OccurredAt, &e.Actor, &e.EntityType, &e.EntityID, &e.Action, &e.Changes,
+			&e.FunctionID, &e.Function, &e.ScopeID, &e.Scope); err != nil {
 			return domain.AuditEntry{}, fmt.Errorf("scanning audit entry: %w", err)
 		}
 		return e, nil
@@ -65,8 +66,9 @@ func (r *AuditLogRepository) Record(ctx context.Context, e domain.AuditEntry) er
 	}
 	return writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `
-INSERT INTO audit_log (actor, entity_type, entity_id, action, changes)
-VALUES (audit_actor(), $1, $2, $3, $4)`, e.EntityType, e.EntityID, e.Action, changes); err != nil {
+INSERT INTO audit_log (actor, entity_type, entity_id, action, changes, function_id, function, scope_id, scope)
+VALUES (audit_actor(), $1, $2, $3, $4, audit_attribution('function_id'), audit_attribution('function'),
+        audit_attribution('scope_id'), audit_attribution('scope'))`, e.EntityType, e.EntityID, e.Action, changes); err != nil {
 			return fmt.Errorf("recording audit entry: %w", err)
 		}
 		return nil

@@ -57,7 +57,7 @@ func TestBackupInstances(t *testing.T) {
 	e := newEntityEnv(t)
 
 	const nas = `{"name":"NAS","url":"https://nas.example.org/","token":"secret-token","jobs":["db"," files ","db","","missing"]}`
-	wantDetail(t, e.json(false, http.MethodPost, "/api/v1/backup-instances", nas, 403), "missing required group")
+	wantDetail(t, e.json(false, http.MethodPost, "/api/v1/backup-instances", nas, 403), "needs permission")
 	e.json(false, http.MethodGet, "/api/v1/backup-instances", "", 403)
 	wantDetail(t, e.json(true, http.MethodPost, "/api/v1/backup-instances", `{"name":"x","url":"http://nas.example.org","token":"t"}`, 400), "https")
 	wantDetail(t, e.json(true, http.MethodPost, "/api/v1/backup-instances", `{"name":"x","url":"https://u:p@nas.example.org","token":"t"}`, 400), "https")

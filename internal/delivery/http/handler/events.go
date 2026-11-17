@@ -37,7 +37,17 @@ const (
 	// statusTooManyStreams: the principal has too many streams open. The
 	// client should not reconnect at once.
 	statusTooManyStreams websocket.StatusCode = 4429
+	// statusSessionEnded: the stream's session ended (the reason says why).
+	// The client lets the user choose a user function again.
+	statusSessionEnded websocket.StatusCode = 4403
 )
+
+// SessionKeeper keeps a principal's session alive while its event stream is
+// open (usecase.IdentityService.KeepAlive), failing with a
+// domain.SessionEndedError once it can no longer be used.
+type SessionKeeper interface {
+	KeepAlive(ctx context.Context, p domain.Principal, sessionID string) error
+}
 
 // event is a message the server sends.
 type event struct {
@@ -50,12 +60,16 @@ type event struct {
 type clientMessage struct {
 	Type  string `json:"type"`
 	Token string `json:"token"`
+	// Session is the session the stream keeps alive (also accepted as the
+	// session query parameter).
+	Session string `json:"session"`
 }
 
 // EventsHandler serves GET /api/v1/events.
 type EventsHandler struct {
 	auth     middleware.Authenticator
 	proxy    middleware.ProxyAuth
+	sessions SessionKeeper
 	feed     *usecase.ChangeFeed
 	origins  []string
 	shutdown context.Context //nolint:containedctx // ends open streams on shutdown
@@ -66,11 +80,11 @@ type EventsHandler struct {
 // NewEventsHandler creates an EventsHandler. origins are the browser origins
 // allowed to connect besides the API's own; streams end when shutdown is done.
 func NewEventsHandler(
-	shutdown context.Context, auth middleware.Authenticator, proxy middleware.ProxyAuth,
+	shutdown context.Context, auth middleware.Authenticator, proxy middleware.ProxyAuth, sessions SessionKeeper,
 	feed *usecase.ChangeFeed, origins []string, log *slog.Logger,
 ) *EventsHandler {
 	return &EventsHandler{
-		auth: auth, proxy: proxy, feed: feed, origins: origins, shutdown: shutdown, log: log,
+		auth: auth, proxy: proxy, sessions: sessions, feed: feed, origins: origins, shutdown: shutdown, log: log,
 		streams: &streamCounter{open: map[string]int{}},
 	}
 }
@@ -150,7 +164,10 @@ func (h *EventsHandler) Serve(c *gin.Context) {
 	stop := context.AfterFunc(h.shutdown, cancel)
 	defer stop()
 
-	s := &eventStream{h: h, conn: conn, sub: sub, principal: principal, auths: make(chan authResult)}
+	s := &eventStream{
+		h: h, conn: conn, sub: sub, principal: principal, auths: make(chan authResult),
+		session: c.Query("session"),
+	}
 	go s.read(ctx, cancel)
 	err = s.run(ctx)
 	if s.counted != "" {
@@ -173,6 +190,7 @@ func (h *EventsHandler) Serve(c *gin.Context) {
 
 type authResult struct {
 	principal domain.Principal
+	session   string
 	err       error
 }
 
@@ -196,6 +214,8 @@ type eventStream struct {
 	// counted is the subject the stream is counted for (streamCounter).
 	counted string
 	auths   chan authResult
+	// session is the session the stream keeps alive, empty for none.
+	session string
 }
 
 // read handles the client's messages until the connection fails, then
@@ -213,7 +233,7 @@ func (s *eventStream) read(ctx context.Context, cancel context.CancelFunc) {
 		}
 		p, err := s.h.auth.AuthenticateBearer(ctx, msg.Token)
 		select {
-		case s.auths <- authResult{principal: p, err: err}:
+		case s.auths <- authResult{principal: p, session: msg.Session, err: err}:
 		case <-ctx.Done():
 			return
 		}
@@ -249,6 +269,9 @@ func (s *eventStream) run(ctx context.Context) error {
 				}
 				return closeError{code: websocket.StatusTryAgainLater, reason: "identity backend unavailable"}
 			}
+			if r.session != "" {
+				s.session = r.session
+			}
 			if err := s.authenticated(ctx, r.principal, expiry); err != nil {
 				return err
 			}
@@ -260,6 +283,9 @@ func (s *eventStream) run(ctx context.Context) error {
 				return err
 			}
 		case <-ping.C:
+			if err := s.keepAlive(ctx); err != nil {
+				return err
+			}
 			pctx, cancel := context.WithTimeout(ctx, eventsWriteTimeout)
 			err := s.conn.Ping(pctx)
 			cancel()
@@ -275,6 +301,9 @@ func (s *eventStream) run(ctx context.Context) error {
 // while it authenticated.
 func (s *eventStream) authenticated(ctx context.Context, p domain.Principal, expiry *time.Timer) error {
 	s.principal = &p
+	if err := s.keepAlive(ctx); err != nil {
+		return err
+	}
 	if p.ExpiresAt.IsZero() {
 		expiry.Stop()
 	} else {
@@ -292,6 +321,23 @@ func (s *eventStream) authenticated(ctx context.Context, p domain.Principal, exp
 		return err
 	}
 	return s.sendChanges(ctx)
+}
+
+// keepAlive records that the stream's session is in use, so an open stream
+// keeps it from idling, and ends the stream once the session ended.
+func (s *eventStream) keepAlive(ctx context.Context) error {
+	if s.session == "" || s.principal == nil || s.h.sessions == nil {
+		return nil
+	}
+	err := s.h.sessions.KeepAlive(ctx, *s.principal, s.session)
+	var ended domain.SessionEndedError
+	switch {
+	case errors.As(err, &ended):
+		return closeError{code: statusSessionEnded, reason: string(ended.Reason)}
+	case err != nil:
+		s.h.log.WarnContext(ctx, "keeping a session alive failed", "error", err)
+	}
+	return nil
 }
 
 func (s *eventStream) sendChanges(ctx context.Context) error {

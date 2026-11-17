@@ -21,6 +21,27 @@ type AuditEntryResponse struct {
 	EntityID   string                        `json:"entity_id"`
 	Action     string                        `json:"action"`
 	Changes    map[string]domain.FieldChange `json:"changes"`
+	// Function and Scope are the user function and mission scope of the
+	// session the change was made in; "system" for the application itself,
+	// null without a session.
+	Function *AttributionResponse `json:"function"`
+	Scope    *AttributionResponse `json:"scope"`
+}
+
+// AttributionResponse names the user function or scope of a change as it
+// was at the time.
+type AttributionResponse struct {
+	// ID is empty for the Global scope.
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// attributionOf returns the response of an attribution, nil for none.
+func attributionOf(id, name string) *AttributionResponse {
+	if id == "" && name == "" {
+		return nil
+	}
+	return &AttributionResponse{ID: id, Name: name}
 }
 
 // AuditLogResponse is returned by GET /api/v1/audit-log.
@@ -76,6 +97,7 @@ func (h *AuditHandler) List(c *gin.Context) {
 		resp.Entries = append(resp.Entries, AuditEntryResponse{
 			ID: e.ID, OccurredAt: formatTime(e.OccurredAt), Actor: e.Actor,
 			EntityType: e.EntityType, EntityID: e.EntityID, Action: e.Action, Changes: changes,
+			Function: attributionOf(e.FunctionID, e.Function), Scope: attributionOf(e.ScopeID, e.Scope),
 		})
 	}
 	c.JSON(http.StatusOK, resp)

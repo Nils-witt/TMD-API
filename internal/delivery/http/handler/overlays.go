@@ -66,7 +66,9 @@ func NewOverlaysHandler(overlays Overlays, access OverlayAccessService, identity
 
 func (h *OverlaysHandler) caller(c *gin.Context) usecase.OverlayCaller {
 	p, _ := middleware.PrincipalFrom(c)
-	return usecase.OverlayCaller{Groups: p.Groups, IsAdmin: h.identity.IsAdmin(p)}
+	// overlays.manage grants access to the overlays, so it sees them all.
+	all := h.identity.IsAdmin(p) || domain.PermissionsFrom(c.Request.Context()).Has(domain.PermissionOverlaysManage)
+	return usecase.OverlayCaller{Groups: p.Groups, IsAdmin: all}
 }
 
 // allowed answers 404 and reports false if the caller may not see the

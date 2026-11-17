@@ -8,11 +8,13 @@ info:
     configured OpenID provider, sent as `Authorization: Bearer <token>`.
     The token's `preferred_username` must exist in the LDAP directory.
 
-    The admin endpoints (`/api/v1/audit-log`, group permissions) and all
-    changes to the catalogs (mission type groups, mission types, logbook
-    types, file types), map styles and export templates additionally
-    require membership in the configured admin group (`ADMIN_GROUP`); if
-    none is configured they reject every request with 403.
+    Permissions are personal (granted to users and groups; see
+    GET /api/v1/permissions) or functional (held only through the user
+    function of a session, for the data of its mission scope; see
+    POST /api/v1/sessions). Managing user functions and granting
+    permissions require membership in the configured admin group
+    (`ADMIN_GROUP`), which also holds every personal permission; if none is
+    configured they reject every request with 403.
 
     Lists are ordered newest first and paged with `before` (the
     `next_before` of the previous page) and `limit`.
@@ -48,8 +50,16 @@ tags:
   - name: api
   - name: directory
     description: Stored users and groups. Users are readable by every caller. Groups are visible to their members; the admin group sees every group.
+  - name: sessions
+    description: |
+      A signed-in user works as one user function in one mission scope (a
+      session). Functional permissions (missions with their logbook, tasks,
+      units and reports; patients; units) come only from the session's
+      function and apply only to data in its scope; personal permissions
+      (granted to users and groups) always apply. User functions and grants
+      are managed by the admin group.
   - name: audit
-    description: Change history of all entities. Requires the admin group.
+    description: Change history of all entities, with the user, user function and scope of each change. Requires `audit.view`.
   - name: missions
     description: Incidents being handled.
   - name: logbook
@@ -63,7 +73,7 @@ tags:
   - name: unit-scopes
     description: The mission scope each unit of the units server belongs to, at most one per unit; a unit without one is in the Global scope. Every caller may change them.
   - name: catalogs
-    description: Mission type groups, mission types, logbook types and file types. Changes require the admin group.
+    description: Mission type groups, mission types, logbook types and file types. Changes require `catalogs.manage`.
   - name: address
     description: |
       Suggestions from the address directory while an address is typed in.
@@ -73,10 +83,10 @@ tags:
     description: |
       Map styles (MapLibre basemaps) for the SPA's map widgets, and overlays
       proxied from the tile server configured by TILESERVER_URL. Map style
-      changes require the admin group.
+      changes require `maps.manage`.
   - name: backup
     description: |
-      The go-backup-tool instances, configured by the admin group, and the
+      The go-backup-tool instances, configured with `backups.manage`, and the
       job and target states of each one's shown jobs.
   - name: mcp-tokens
     description: |
@@ -97,16 +107,16 @@ tags:
   - name: layouts
     description: |
       The SPA's dashboard layouts and each caller's default layout. Global
-      layouts are seen by everyone and changed by the admin group; user
+      layouts are seen by everyone and changed with `layouts.manage`; user
       layouts exist only for their owner.
   - name: reports
     description: |
-      Export templates (pongo2 sources, changed by the admin group), printing
+      Export templates (pongo2 sources, changed with `export-templates.manage`), printing
       a mission as PDF with one, and mission reports: stored PDFs of done or
       closed missions, signed once. PDFs need GOTENBERG_URL.
   - name: workflows
     description: |
-      No-code rules the API runs on its own (admin group only): when the
+      No-code rules the API runs on its own (`workflows.view`, `.edit`, `.manage`): when the
       trigger of a workflow's graph happens (a mission created or its status
       changed, a task created, done, not done or due, a unit assigned to a
       mission, the last unit of a mission released, a unit's FMS status
@@ -168,7 +178,7 @@ paths:
       operationId: getCluster
       summary: Cluster status
       description: |
-        Requires the admin group. The instances running side by side (known
+        Requires `cluster.view`. The instances running side by side (known
         from their heartbeats in Redis) and which one holds the lease of each
         cluster job (workflow-engine, ldap-user-sync).
       responses:
@@ -185,12 +195,19 @@ paths:
       tags: [api]
       operationId: getWhoAmI
       summary: The authenticated caller
+      description: |
+        The caller with the effective permissions of the request: its personal
+        permissions (granted to it or its groups; every one for the admin
+        group) and, in a session (header `X-Session-ID`, see
+        POST /api/v1/sessions), the functional permissions of the session's
+        user function. Historic permissions take effect only while the
+        function grants the area's view permission.
       responses:
         "200":
           description: The caller derived from the access token.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Principal" }
+              schema: { $ref: "#/components/schemas/WhoAmI" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
@@ -208,6 +225,8 @@ paths:
         - `{"type":"ready"}` once authenticated.
         - `{"type":"changed","types":["missions","tasks"]}`: entities of these types changed. Changes are coalesced while the client reads slowly. `units` is not a table: the units of /api/v1/units, their status changes, or the connection to the units server changed. `connections` is not a table either: the state of a service of /api/v1/connections changed.
         - `{"type":"resync"}`: changes may have been missed (the API lost its database connection); reload everything.
+
+        A client working in a session (POST /api/v1/sessions) names it with the `session` query parameter or a `session` member of its auth message: an open stream keeps the session from idling. Once the session ended the stream closes with 4403 and the reason (`idle`, `function_revoked`, `switched`, `admin`, `logout`, `invalid`).
 
         Close codes: 4401 when no valid token arrived in time, the token was rejected or it expired without renewal (connect again with a fresh token); 4429 when the caller has too many streams open (`MAX_EVENT_STREAMS_PER_USER`; do not reconnect at once); 1013 when the identity backend is unavailable; 1001 when the server shuts down.
       responses:
@@ -361,7 +380,7 @@ paths:
       tags: [mcp-tokens]
       operationId: listMCPTokens
       summary: List every user's MCP tokens
-      description: Requires the admin group. Every active token, or those of `username`, newest first, unpaged. Secrets are never returned.
+      description: Requires `mcp-tokens.manage`. Every active token, or those of `username`, newest first, unpaged. Secrets are never returned.
       parameters:
         - name: username
           in: query
@@ -382,7 +401,7 @@ paths:
       tags: [mcp-tokens]
       operationId: getMCPToken
       summary: Get any user's MCP token
-      description: Requires the admin group.
+      description: Requires `mcp-tokens.manage`.
       parameters:
         - { $ref: "#/components/parameters/ID" }
       responses:
@@ -400,7 +419,7 @@ paths:
       tags: [mcp-tokens]
       operationId: revokeMCPToken
       summary: Revoke any user's MCP token
-      description: Requires the admin group. The token stops working at once.
+      description: Requires `mcp-tokens.manage`. The token stops working at once.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -506,9 +525,14 @@ paths:
       operationId: listPermissions
       summary: Grantable permissions
       description: |
-        The permissions admins can grant to groups. `admin` is not among them:
-        it is held by the admin group (ADMIN_GROUP), which also holds every
-        permission listed here.
+        The catalog of permissions, readable by every caller. `personal`
+        permissions are granted to users and groups and always apply;
+        `functional` ones are held only through the user function of a
+        session, and only for data in the session's scope. `implies` are the
+        permissions granting one grants too; `requires` those without which
+        it has no effect. `admin` is not among them: it is held by the admin
+        group (ADMIN_GROUP), which also holds every personal permission and
+        may work as the All permissions function.
       responses:
         "200":
           description: The grantable permissions.
@@ -566,6 +590,346 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/GroupNotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/users/{id}/permissions:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [directory]
+      operationId: getUserPermissions
+      summary: Permissions granted to a user
+      description: The personal permissions granted to the user directly, sorted (admin group only).
+      responses:
+        "200":
+          description: The user's own grants.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GroupPermissions" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      tags: [directory]
+      operationId: replaceUserPermissions
+      summary: Replace the permissions granted to a user
+      description: |
+        Makes the given personal permissions the user's own grants, revoking
+        the others (admin group only). Functional permissions fail with 400:
+        they are granted to user functions. Recorded in the audit log (entity
+        type `user_permissions`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GroupPermissions" }
+      responses:
+        "200":
+          description: The user's new grants, sorted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GroupPermissions" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/user-functions:
+    get:
+      tags: [sessions]
+      operationId: listUserFunctions
+      summary: User functions
+      description: Every user function with its functional permissions and the groups that may choose it (admin group only).
+      responses:
+        "200":
+          description: The user functions, ordered by name.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserFunctionList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [sessions]
+      operationId: createUserFunction
+      summary: Create a user function
+      description: A new function without permissions or groups (admin group only). The name "All permissions" is reserved.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserFunctionInput" }
+      responses:
+        "201":
+          description: The new function.
+          headers:
+            Location: { description: URL of the new entity., schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserFunction" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/user-functions/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [sessions]
+      operationId: getUserFunction
+      summary: A user function
+      responses:
+        "200":
+          description: The function.
+          headers:
+            ETag: { description: The version (updated_at) to send in If-Match., schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserFunction" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [sessions]
+      operationId: patchUserFunction
+      summary: Rename a user function
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserFunctionInput" }
+      responses:
+        "200":
+          description: The changed function.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserFunction" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [sessions]
+      operationId: deleteUserFunction
+      summary: Delete a user function
+      description: Deletes the function with its grants and ends its sessions (reason `function_revoked`).
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/user-functions/{id}/permissions:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      tags: [sessions]
+      operationId: replaceUserFunctionPermissions
+      summary: Replace the permissions of a user function
+      description: Functional permissions only; personal ones fail with 400. Active sessions follow at once.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/GroupPermissions" }
+      responses:
+        "200":
+          description: The function.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserFunction" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/user-functions/{id}/groups:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      tags: [sessions]
+      operationId: replaceUserFunctionGroups
+      summary: Replace the groups that may choose a user function
+      description: Group IDs (not DNs). A session whose user lost every group granting its function ends at its next request (reason `function_revoked`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [groups]
+              properties:
+                groups:
+                  type: array
+                  items: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The function.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserFunction" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/me/functions:
+    get:
+      tags: [sessions]
+      operationId: listSessionChoices
+      summary: User functions and scopes to start a session with
+      description: |
+        The user functions the caller's groups grant (for the admin group the
+        All permissions function `all` first) and every mission scope,
+        Global (`id` empty) first. Without any function the caller cannot
+        sign in.
+      responses:
+        "200":
+          description: The choices.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionChoices" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/me/sessions:
+    get:
+      tags: [sessions]
+      operationId: listOwnSessions
+      summary: Your active sessions
+      responses:
+        "200":
+          description: The caller's active sessions, newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/sessions:
+    get:
+      tags: [sessions]
+      operationId: listSessions
+      summary: Every user's active sessions
+      description: Needs `sessions.view`.
+      responses:
+        "200":
+          description: The active sessions, newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [sessions]
+      operationId: startSession
+      summary: Start a session
+      description: |
+        Starts a session working as a user function in a mission scope (null
+        or omitted for Global). Send its `id` in the `X-Session-ID` header of
+        every request: functional permissions (missions, patients, units)
+        come only from the session's function and apply only to data in its
+        scope. A request needing one without a session answers 403 with
+        problem type `urn:universam:problem:session-required`; a request
+        naming a session that ended answers 403 with problem type
+        `urn:universam:problem:session-ended` and its `reason`. A session
+        ends at Log Out, when not used for `SESSION_IDLE_TIMEOUT` (an open
+        event stream counts as use), when switched, or when the user may no
+        longer choose its function.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SessionChoice" }
+      responses:
+        "201":
+          description: The session with the identity working in it.
+          headers:
+            Location: { description: URL of the new entity., schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionStarted" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/sessions/current:
+    patch:
+      tags: [sessions]
+      operationId: switchSession
+      summary: Switch function or scope
+      description: Ends the session of `X-Session-ID` (reason `switched`) and starts one with the new choice. A refused choice keeps the current session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SessionChoice" }
+      responses:
+        "200":
+          description: The new session.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionStarted" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/sessions/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: A session's ID, or `current` for the session of `X-Session-ID`.
+        schema: { type: string }
+    delete:
+      tags: [sessions]
+      operationId: endSession
+      summary: End a session
+      description: "`current` ends the caller's own session (Log Out, reason `logout`); any other ID needs `sessions.manage` (reason `admin`)."
+      responses:
+        "204": { description: Ended. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/audit-log:
@@ -638,7 +1002,7 @@ paths:
       tags: [catalogs]
       operationId: createMissionTypeGroup
       summary: Create a mission type group
-      description: Requires the admin group.
+      description: Requires `catalogs.manage`.
       requestBody:
         required: true
         content:
@@ -681,7 +1045,7 @@ paths:
       tags: [catalogs]
       operationId: replaceMissionTypeGroup
       summary: Replace a mission type group
-      description: Requires the admin group.
+      description: Requires `catalogs.manage`.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -708,7 +1072,7 @@ paths:
       tags: [catalogs]
       operationId: patchMissionTypeGroup
       summary: Update a mission type group (JSON merge patch)
-      description: Requires the admin group.
+      description: Requires `catalogs.manage`.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -735,7 +1099,7 @@ paths:
       tags: [catalogs]
       operationId: deleteMissionTypeGroup
       summary: Delete a mission type group
-      description: Soft-deletes the mission type group (requires the admin group). Existing references to it are kept, new ones are rejected.
+      description: Soft-deletes the mission type group (requires `catalogs.manage`). Existing references to it are kept, new ones are rejected.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -771,7 +1135,7 @@ paths:
       tags: [catalogs]
       operationId: createLogbookType
       summary: Create a logbook type
-      description: Requires the admin group.
+      description: Requires `catalogs.manage`.
       requestBody:
         required: true
         content:
@@ -814,7 +1178,7 @@ paths:
       tags: [catalogs]
       operationId: replaceLogbookType
       summary: Replace a logbook type
-      description: Requires the admin group.
+      description: Requires `catalogs.manage`.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -841,7 +1205,7 @@ paths:
       tags: [catalogs]
       operationId: patchLogbookType
       summary: Update a logbook type (JSON merge patch)
-      description: Requires the admin group.
+      description: Requires `catalogs.manage`.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -868,7 +1232,7 @@ paths:
       tags: [catalogs]
       operationId: deleteLogbookType
       summary: Delete a logbook type
-      description: Soft-deletes the logbook type (requires the admin group). Existing references to it are kept, new ones are rejected.
+      description: Soft-deletes the logbook type (requires `catalogs.manage`). Existing references to it are kept, new ones are rejected.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -904,7 +1268,7 @@ paths:
       tags: [catalogs]
       operationId: createFileType
       summary: Create a file type
-      description: Requires the admin group.
+      description: Requires `catalogs.manage`.
       requestBody:
         required: true
         content:
@@ -947,7 +1311,7 @@ paths:
       tags: [catalogs]
       operationId: replaceFileType
       summary: Replace a file type
-      description: Requires the admin group.
+      description: Requires `catalogs.manage`.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -974,7 +1338,7 @@ paths:
       tags: [catalogs]
       operationId: patchFileType
       summary: Update a file type (JSON merge patch)
-      description: Requires the admin group.
+      description: Requires `catalogs.manage`.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -1001,7 +1365,7 @@ paths:
       tags: [catalogs]
       operationId: deleteFileType
       summary: Delete a file type
-      description: Soft-deletes the file type (requires the admin group). Existing references to it are kept, new ones are rejected.
+      description: Soft-deletes the file type (requires `catalogs.manage`). Existing references to it are kept, new ones are rejected.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -1037,7 +1401,7 @@ paths:
       tags: [catalogs]
       operationId: createScope
       summary: Create a mission scope
-      description: Requires the admin group.
+      description: Requires `scopes.manage`.
       requestBody:
         required: true
         content:
@@ -1080,7 +1444,7 @@ paths:
       tags: [catalogs]
       operationId: replaceScope
       summary: Replace a mission scope
-      description: Requires the admin group.
+      description: Requires `scopes.manage`.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -1107,7 +1471,7 @@ paths:
       tags: [catalogs]
       operationId: patchScope
       summary: Update a mission scope (JSON merge patch)
-      description: Requires the admin group.
+      description: Requires `scopes.manage`.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -1134,7 +1498,7 @@ paths:
       tags: [catalogs]
       operationId: deleteScope
       summary: Delete a mission scope
-      description: Soft-deletes the mission scope (requires the admin group). Missions keep referring to it; new references are rejected.
+      description: Soft-deletes the mission scope (requires `scopes.manage`). Missions keep referring to it; new references are rejected.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -1170,7 +1534,7 @@ paths:
       tags: [catalogs]
       operationId: createMissionType
       summary: Create a mission type
-      description: Requires the admin group. The group must be active.
+      description: Requires `catalogs.manage`. The group must be active.
       requestBody:
         required: true
         content:
@@ -1214,7 +1578,7 @@ paths:
       tags: [catalogs]
       operationId: replaceMissionType
       summary: Replace a mission type
-      description: Requires the admin group. A new group must be active.
+      description: Requires `catalogs.manage`. A new group must be active.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -1242,7 +1606,7 @@ paths:
       tags: [catalogs]
       operationId: patchMissionType
       summary: Update a mission type (JSON merge patch)
-      description: Requires the admin group. A new group must be active.
+      description: Requires `catalogs.manage`. A new group must be active.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -1270,7 +1634,7 @@ paths:
       tags: [catalogs]
       operationId: deleteMissionType
       summary: Delete a mission type
-      description: Soft-deletes the mission type (requires the admin group). Missions keep their reference to it.
+      description: Soft-deletes the mission type (requires `catalogs.manage`). Missions keep their reference to it.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -2608,7 +2972,7 @@ paths:
       tags: [maps]
       operationId: createMapStyle
       summary: Create a map style
-      description: Requires the admin group. A new default replaces the previous one.
+      description: Requires `maps.manage`. A new default replaces the previous one.
       requestBody:
         required: true
         content:
@@ -2651,7 +3015,7 @@ paths:
       tags: [maps]
       operationId: replaceMapStyle
       summary: Replace a map style
-      description: Requires the admin group. Making it the default replaces the previous one.
+      description: Requires `maps.manage`. Making it the default replaces the previous one.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -2678,7 +3042,7 @@ paths:
       tags: [maps]
       operationId: patchMapStyle
       summary: Update a map style (JSON merge patch)
-      description: Requires the admin group. Making it the default replaces the previous one.
+      description: Requires `maps.manage`. Making it the default replaces the previous one.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -2705,7 +3069,7 @@ paths:
       tags: [maps]
       operationId: deleteMapStyle
       summary: Delete a map style
-      description: Soft-deletes the map style (requires the admin group). Map widgets naming it show the default instead.
+      description: Soft-deletes the map style (requires `maps.manage`). Map widgets naming it show the default instead.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -2723,7 +3087,7 @@ paths:
       tags: [workflows]
       operationId: listWorkflows
       summary: List workflows
-      description: Requires the admin group. Active workflows, newest first. Names are unique (case-insensitive) among active workflows.
+      description: Requires `workflows.view`. Active workflows, newest first. Names are unique (case-insensitive) among active workflows.
       parameters:
         - { $ref: "#/components/parameters/Before" }
         - { $ref: "#/components/parameters/Limit" }
@@ -2742,7 +3106,7 @@ paths:
       tags: [workflows]
       operationId: createWorkflow
       summary: Create a workflow
-      description: Requires the admin group. The graph is validated and returned with its node parameters in their canonical form, defaults included.
+      description: Requires `workflows.edit`. The graph is validated and returned with its node parameters in their canonical form, defaults included.
       requestBody:
         required: true
         content:
@@ -2769,7 +3133,7 @@ paths:
       tags: [workflows]
       operationId: getWorkflowCatalog
       summary: The node kinds of workflows
-      description: Requires the admin group. The triggers, filters and actions workflows are built from, with their parameters, and the operators of compare filters.
+      description: Requires `workflows.view`. The triggers, filters and actions workflows are built from, with their parameters, and the operators of compare filters.
       responses:
         "200":
           description: The catalog.
@@ -2784,7 +3148,7 @@ paths:
       tags: [workflows]
       operationId: getWorkflow
       summary: Get a workflow
-      description: Requires the admin group.
+      description: Requires `workflows.view`.
       parameters:
         - { $ref: "#/components/parameters/ID" }
       responses:
@@ -2802,7 +3166,7 @@ paths:
       tags: [workflows]
       operationId: replaceWorkflow
       summary: Replace a workflow
-      description: Requires the admin group.
+      description: Requires `workflows.edit`.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -2829,7 +3193,7 @@ paths:
       tags: [workflows]
       operationId: patchWorkflow
       summary: Update a workflow (JSON merge patch)
-      description: Requires the admin group.
+      description: Requires `workflows.edit`.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -2856,7 +3220,7 @@ paths:
       tags: [workflows]
       operationId: deleteWorkflow
       summary: Delete a workflow
-      description: Soft-deletes the workflow (requires the admin group). It no longer runs.
+      description: Soft-deletes the workflow (requires `workflows.manage`). It no longer runs.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -2888,7 +3252,7 @@ paths:
       tags: [maps]
       operationId: replaceMapSettings
       summary: Replace the map settings
-      description: Requires the admin group. Overlay IDs are trimmed and deduplicated; they are not checked against the tile server.
+      description: Requires `maps.manage`. Overlay IDs are trimmed and deduplicated; they are not checked against the tile server.
       requestBody:
         required: true
         content:
@@ -2909,7 +3273,7 @@ paths:
       tags: [maps]
       operationId: patchMapSettings
       summary: Update the map settings (JSON merge patch)
-      description: Requires the admin group.
+      description: Requires `maps.manage`.
       requestBody:
         required: true
         content:
@@ -2931,13 +3295,13 @@ paths:
       tags: [layouts]
       operationId: listLayouts
       summary: List dashboard layouts
-      description: The global layouts, the group layouts shared with one of the caller's groups and the caller's own user layouts, newest first. Other users' layouts are listed only with `all=true`, which requires the admin group.
+      description: The global layouts, the group layouts shared with one of the caller's groups and the caller's own user layouts, newest first. Other users' layouts are listed only with `all=true`, which requires `layouts.manage`.
       parameters:
         - { $ref: "#/components/parameters/Before" }
         - { $ref: "#/components/parameters/Limit" }
         - name: all
           in: query
-          description: Also list every other user's layouts (admin group only; 403 otherwise).
+          description: Also list every other user's layouts (needs `layouts.manage`; 403 otherwise).
           schema: { type: boolean, default: false }
       responses:
         "200":
@@ -2954,7 +3318,7 @@ paths:
       tags: [layouts]
       operationId: createLayout
       summary: Create a dashboard layout
-      description: A user layout (the default scope) is owned by the caller; a global or group layout requires the admin group.
+      description: A user layout (the default scope) is owned by the caller; a global or group layout requires `layouts.manage`.
       requestBody:
         required: true
         content:
@@ -2980,7 +3344,7 @@ paths:
       tags: [layouts]
       operationId: getLayout
       summary: Get a dashboard layout
-      description: Another user's layout is not found, except for the admin group, which may read, change and delete every layout.
+      description: Another user's layout is not found, except with `layouts.manage`, which may read, change and delete every layout.
       parameters:
         - { $ref: "#/components/parameters/ID" }
       responses:
@@ -2998,7 +3362,7 @@ paths:
       tags: [layouts]
       operationId: replaceLayout
       summary: Replace a dashboard layout
-      description: A global layout requires the admin group. `scope` is optional; changing it requires the admin group (a layout made global loses its owner, one made `user` becomes the caller's). `owner` may be echoed but is ignored.
+      description: A global layout requires `layouts.manage`. `scope` is optional; changing it requires `layouts.manage` (a layout made global loses its owner, one made `user` becomes the caller's). `owner` may be echoed but is ignored.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -3024,7 +3388,7 @@ paths:
       tags: [layouts]
       operationId: patchLayout
       summary: Update a dashboard layout (JSON merge patch)
-      description: A global layout requires the admin group, and so does changing `scope` (a layout made global loses its owner and becomes usable by everyone; one made `user` becomes the caller's).
+      description: A global layout requires `layouts.manage`, and so does changing `scope` (a layout made global loses its owner and becomes usable by everyone; one made `user` becomes the caller's).
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -3050,7 +3414,7 @@ paths:
       tags: [layouts]
       operationId: deleteLayout
       summary: Delete a dashboard layout
-      description: Soft-deletes the layout (a global one requires the admin group). Users with it as their default get the built-in layout.
+      description: Soft-deletes the layout (a global one requires `layouts.manage`). Users with it as their default get the built-in layout.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -3234,7 +3598,7 @@ paths:
       tags: [backup]
       operationId: listBackupInstances
       summary: List backup instances
-      description: Requires the admin group. Every active instance by name, unpaged. Tokens are never returned.
+      description: Requires `backups.view`. Every active instance by name, unpaged. Tokens are never returned.
       responses:
         "200":
           description: The instances.
@@ -3249,7 +3613,7 @@ paths:
       tags: [backup]
       operationId: createBackupInstance
       summary: Create a backup instance
-      description: Requires the admin group. The token is stored apart from the instance and not recorded in the audit log.
+      description: Requires `backups.manage`. The token is stored apart from the instance and not recorded in the audit log.
       requestBody:
         required: true
         content:
@@ -3276,7 +3640,7 @@ paths:
       tags: [backup]
       operationId: getBackupInstance
       summary: Get a backup instance
-      description: Requires the admin group.
+      description: Requires `backups.view`.
       parameters:
         - { $ref: "#/components/parameters/ID" }
       responses:
@@ -3294,7 +3658,7 @@ paths:
       tags: [backup]
       operationId: patchBackupInstance
       summary: Update a backup instance (JSON merge patch)
-      description: Requires the admin group. A `token` replaces the stored one; without it the token is kept.
+      description: Requires `backups.manage`. A `token` replaces the stored one; without it the token is kept.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -3321,7 +3685,7 @@ paths:
       tags: [backup]
       operationId: deleteBackupInstance
       summary: Delete a backup instance
-      description: Requires the admin group. Its token is deleted with it.
+      description: Requires `backups.manage`. Its token is deleted with it.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -3339,7 +3703,7 @@ paths:
       operationId: listOverlayAccess
       summary: List the overlay grants
       description: |
-        Requires the admin group. Who may see each overlay besides the admin
+        Requires `overlays.manage`. Who may see each overlay besides the admin
         group, ordered by overlay ID. An overlay not listed is seen by the
         admin group only.
       responses:
@@ -3358,7 +3722,7 @@ paths:
       operationId: replaceOverlayAccess
       summary: Grant access to an overlay
       description: |
-        Requires the admin group. Lets every caller (`everyone`), or the
+        Requires `overlays.manage`. Lets every caller (`everyone`), or the
         users (user IDs) and members of the groups (names as in the token)
         given, see the overlay (its UUID) in `/api/v1/overlays` and get its
         bounds and tiles, replacing its previous grant. The admin group
@@ -3388,7 +3752,7 @@ paths:
       tags: [maps]
       operationId: deleteOverlayAccess
       summary: Revoke access to an overlay
-      description: Requires the admin group. Removes the overlay's grant, so only the admin group sees it; revoking an overlay without a grant changes nothing.
+      description: Requires `overlays.manage`. Removes the overlay's grant, so only the admin group sees it; revoking an overlay without a grant changes nothing.
       parameters:
         - { $ref: "#/components/parameters/ID" }
       responses:
@@ -3507,7 +3871,7 @@ paths:
       tags: [reports]
       operationId: createExportTemplate
       summary: Create an export template
-      description: Requires the admin group. The source must compile (400 names the line and column).
+      description: Requires `export-templates.manage`. The source must compile (400 names the line and column).
       requestBody:
         required: true
         content:
@@ -3533,7 +3897,7 @@ paths:
       tags: [reports]
       operationId: previewExportTemplate
       summary: Preview an unsaved template
-      description: Requires the admin group. Renders a mission with the source as the HTML page its export converts to PDF. Needs no PDF converter.
+      description: Requires `export-templates.manage`. Renders a mission with the source as the HTML page its export converts to PDF. Needs no PDF converter.
       requestBody:
         required: true
         content:
@@ -3572,7 +3936,7 @@ paths:
       tags: [reports]
       operationId: replaceExportTemplate
       summary: Replace an export template
-      description: Requires the admin group. The source must compile.
+      description: Requires `export-templates.manage`. The source must compile.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -3598,7 +3962,7 @@ paths:
       tags: [reports]
       operationId: patchExportTemplate
       summary: Update an export template (JSON merge patch)
-      description: Requires the admin group. A new source must compile.
+      description: Requires `export-templates.manage`. A new source must compile.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -3624,7 +3988,7 @@ paths:
       tags: [reports]
       operationId: deleteExportTemplate
       summary: Delete an export template
-      description: Soft-deletes the template (requires the admin group). Missions are no longer printed with it; reports made with it keep their PDFs.
+      description: Soft-deletes the template (requires `export-templates.manage`). Missions are no longer printed with it; reports made with it keep their PDFs.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -4172,19 +4536,94 @@ components:
           type: string
           format: date-time
           description: Token expiry; absent for proxy-authenticated callers.
-        permissions:
+    WhoAmI:
+      allOf:
+        - $ref: "#/components/schemas/Principal"
+        - type: object
+          required: [admin, permissions, session]
+          properties:
+            admin: { type: boolean, description: Member of the admin group (ADMIN_GROUP). }
+            permissions:
+              type: object
+              required: [personal, functional]
+              description: The effective permissions of the request, each sorted (see GET /api/v1/permissions).
+              properties:
+                personal: { type: array, items: { type: string } }
+                functional: { type: array, items: { type: string }, description: Empty without a session. }
+            session:
+              description: The request's session (header X-Session-ID); null without one.
+              oneOf:
+                - $ref: "#/components/schemas/Session"
+                - type: "null"
+    Attribution:
+      type: object
+      required: [id, name]
+      description: A user function or mission scope as it was named at the time.
+      properties:
+        id: { type: string, description: Empty for the Global scope; `all` for the All permissions function; `system` for the application itself. }
+        name: { type: string }
+    Session:
+      type: object
+      required: [id, username, function, scope, user_agent, created_at, last_seen]
+      properties:
+        id: { type: string, format: uuid }
+        username: { type: string }
+        function: { $ref: "#/components/schemas/Attribution" }
+        scope: { $ref: "#/components/schemas/Attribution" }
+        user_agent: { type: string }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        last_seen: { $ref: "#/components/schemas/Timestamp" }
+    SessionList:
+      type: object
+      required: [sessions]
+      properties:
+        sessions: { type: array, items: { $ref: "#/components/schemas/Session" } }
+    SessionChoice:
+      type: object
+      required: [function]
+      properties:
+        function: { type: string, description: A user function's ID, or `all` (admin group only). }
+        scope: { type: [string, "null"], format: uuid, description: A mission scope's ID; null or omitted for Global. }
+    SessionStarted:
+      type: object
+      required: [session, whoami]
+      properties:
+        session: { $ref: "#/components/schemas/Session" }
+        whoami: { $ref: "#/components/schemas/WhoAmI" }
+    SessionChoices:
+      type: object
+      required: [functions, scopes]
+      properties:
+        functions: { type: array, items: { $ref: "#/components/schemas/UserFunction" } }
+        scopes:
           type: array
-          description: |
-            What the caller may do, sorted after `admin`. `admin` (member of
-            the admin group) allows the admin endpoints and changing the
-            catalogs; the admin group also holds every grantable permission.
-            The others are granted to the caller's groups by the admins (see
-            `GET /api/v1/permissions`): `missions.closed.search` allows
-            searching and listing missions closed more than 24 hours ago
-            without their details, `missions.closed.details` also shows and
-            searches their details (and implies `missions.closed.search`),
-            `missions.closed.view` full access to them (and implies both).
-          items: { type: string, enum: [admin, missions.closed.details, missions.closed.search, missions.closed.view] }
+          items:
+            type: object
+            required: [id, name]
+            properties:
+              id: { type: string, description: Empty for Global. }
+              name: { type: string }
+    UserFunction:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, name, description, permissions, groups]
+          properties:
+            id: { type: string, description: A UUID, or `all` for the All permissions function. }
+            name: { type: string, maxLength: 100 }
+            description: { type: string, maxLength: 1000 }
+            permissions: { type: array, items: { type: string }, description: Functional permissions, sorted. }
+            groups: { type: array, items: { type: string, format: uuid }, description: The groups whose members may choose it. }
+    UserFunctionInput:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        description: { type: string, maxLength: 1000 }
+    UserFunctionList:
+      type: object
+      required: [functions]
+      properties:
+        functions: { type: array, items: { $ref: "#/components/schemas/UserFunction" } }
     PermissionCatalog:
       type: object
       required: [permissions]
@@ -4193,9 +4632,13 @@ components:
           type: array
           items:
             type: object
-            required: [name, description]
+            required: [name, area, kind, implies, requires, description]
             properties:
-              name: { type: string, enum: [missions.closed.search, missions.closed.details, missions.closed.view] }
+              name: { type: string, example: missions.view }
+              area: { type: string, example: missions }
+              kind: { type: string, enum: [personal, functional] }
+              implies: { type: array, items: { type: string } }
+              requires: { type: array, items: { type: string } }
               description: { type: string }
     GroupPermissions:
       type: object
@@ -4282,8 +4725,18 @@ components:
           items: { $ref: "#/components/schemas/Member" }
     AuditEntry:
       type: object
-      required: [id, occurred_at, actor, entity_type, entity_id, action, changes]
+      required: [id, occurred_at, actor, entity_type, entity_id, action, changes, function, scope]
       properties:
+        function:
+          description: The user function of the session the change was made in; null without a session.
+          oneOf:
+            - $ref: "#/components/schemas/Attribution"
+            - type: "null"
+        scope:
+          description: The mission scope of that session; null without a session.
+          oneOf:
+            - $ref: "#/components/schemas/Attribution"
+            - type: "null"
         id: { type: string, format: uuid }
         occurred_at: { $ref: "#/components/schemas/Timestamp" }
         actor: { type: string, description: Username the change is attributed to. }
@@ -4909,14 +5362,16 @@ components:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [id, name, username, scopes, expires_at, last_used_at]
+          required: [id, name, username, scopes, function, scope, expires_at, last_used_at]
           properties:
             id: { type: string, format: uuid }
             name: { type: string, example: Claude Desktop }
+            function: { type: [string, "null"], format: uuid, description: The user function the token works as; null for none (personal permissions only). }
+            scope: { type: [string, "null"], format: uuid, description: The token's mission scope; null for Global. }
             username: { type: string, description: The owner, whom the token acts as. }
             scopes:
               type: array
-              items: { type: string, example: missions.closed.search }
+              items: { type: string, example: missions.history.search }
               description: The permissions the token may use, as far as its owner holds them; empty for none.
             expires_at: { type: [string, "null"], format: date-time, description: Null for a token that never expires. }
             last_used_at: { type: [string, "null"], format: date-time, description: When the token last authenticated a request, updated at most every 5 minutes; null if never. }
@@ -4936,6 +5391,8 @@ components:
           type: array
           items: { type: string }
           description: Grantable permission names (see /api/v1/me/mcp-tokens/scopes). Omitted or empty grants none.
+        function: { type: [string, "null"], format: uuid, description: A user function the owner may choose (not `all`); its functional permissions apply in `scope`. }
+        scope: { type: [string, "null"], format: uuid, description: The mission scope of `function`; null for Global. }
         expires_at: { type: [string, "null"], format: date-time, description: Must be in the future. Omitted or null never expires. }
     MCPTokenList:
       type: object
@@ -5291,7 +5748,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [id, first_name, last_name, birth_date, event, missions, closed_at]
+          required: [id, first_name, last_name, birth_date, event, missions, other_missions, closed_at]
           properties:
             id: { type: string, format: uuid }
             first_name: { type: [string, "null"], description: Null if unknown. }
@@ -5300,8 +5757,17 @@ components:
             event: { type: [string, "null"], description: Free text; null if unknown. }
             missions:
               type: array
-              description: The linked missions, oldest link first; never empty.
+              description: The linked missions in the caller's scope, oldest link first.
               items: { type: string, format: uuid }
+            other_missions:
+              type: array
+              description: The linked missions outside the caller's scope, by ID and occurred event only.
+              items:
+                type: object
+                required: [id, name]
+                properties:
+                  id: { type: string, format: uuid }
+                  name: { type: string }
             closed_at:
               description: When the last linked mission closed; null while one is open.
               oneOf:

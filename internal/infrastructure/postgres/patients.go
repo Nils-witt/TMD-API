@@ -30,13 +30,16 @@ func NewPatientRepository(pool *pgxpool.Pool) *PatientRepository {
 // one is open.
 const selectPatients = `
 SELECT p.id::text, coalesce(p.first_name, ''), coalesce(p.last_name, ''), p.birth_date, coalesce(p.event, ''),
-       coalesce(l.link_ids, '{}'), coalesce(l.mission_ids, '{}'), coalesce(l.linked_at, '{}'), l.closed_at,
+       coalesce(l.link_ids, '{}'), coalesce(l.mission_ids, '{}'), coalesce(l.linked_at, '{}'),
+       coalesce(l.mission_scopes, '{}'), coalesce(l.mission_names, '{}'), l.closed_at,
        p.created_at, p.created_by, p.updated_at, p.updated_by
 FROM patients p
 LEFT JOIN LATERAL (
     SELECT array_agg(pm.id::text ORDER BY pm.id) AS link_ids,
            array_agg(pm.mission::text ORDER BY pm.id) AS mission_ids,
            array_agg(pm.created_at ORDER BY pm.id) AS linked_at,
+           array_agg(coalesce(m.scope::text, '') ORDER BY pm.id) AS mission_scopes,
+           array_agg(m.occurred_event ORDER BY pm.id) AS mission_names,
            CASE WHEN bool_and(m.status = 'closed') THEN max(m.updated_at) END AS closed_at
     FROM patient_missions pm JOIN missions m ON m.id = pm.mission AND m.deleted_at IS NULL
     WHERE pm.patient = p.id AND pm.deleted_at IS NULL
@@ -45,18 +48,24 @@ WHERE p.deleted_at IS NULL`
 
 func scanPatient(row pgx.Row) (domain.Patient, error) {
 	var p domain.Patient
-	var linkIDs, missionIDs []string
+	var linkIDs, missionIDs, scopes, names []string
 	var linkedAt []time.Time
-	dest := []any{&p.ID, &p.FirstName, &p.LastName, &p.BirthDate, &p.Event, &linkIDs, &missionIDs, &linkedAt, &p.ClosedAt}
+	dest := []any{
+		&p.ID, &p.FirstName, &p.LastName, &p.BirthDate, &p.Event, &linkIDs, &missionIDs, &linkedAt,
+		&scopes, &names, &p.ClosedAt,
+	}
 	if err := row.Scan(append(dest, metaDest(&p.Meta)...)...); err != nil {
 		return domain.Patient{}, fmt.Errorf("scanning patient: %w", err)
 	}
-	if len(linkIDs) != len(missionIDs) || len(linkIDs) != len(linkedAt) {
+	if len(linkIDs) != len(missionIDs) || len(linkIDs) != len(linkedAt) || len(linkIDs) != len(scopes) || len(linkIDs) != len(names) {
 		return domain.Patient{}, fmt.Errorf("scanning patient %q: mismatched links", p.ID)
 	}
 	p.Missions = make([]domain.PatientMission, len(linkIDs))
 	for i := range linkIDs {
-		p.Missions[i] = domain.PatientMission{ID: linkIDs[i], PatientID: p.ID, MissionID: missionIDs[i], CreatedAt: linkedAt[i]}
+		p.Missions[i] = domain.PatientMission{
+			ID: linkIDs[i], PatientID: p.ID, MissionID: missionIDs[i], CreatedAt: linkedAt[i],
+			MissionScopeID: scopes[i], MissionName: names[i],
+		}
 	}
 	return p, nil
 }

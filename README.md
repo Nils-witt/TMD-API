@@ -4,7 +4,7 @@ A small Go API built with gin and organized as clean architecture. It accepts OA
 
 | Path | Purpose |
 |---|---|
-| `/api/...` | API endpoints (`GET /api/health` is public; `GET /api/v1/whoami` needs a token; `GET /api/v1/users` and `/api/v1/users/{id}` need only a token; `/api/v1/groups` and `/api/v1/groups/{id}/members` show callers only the groups they are a member of (others answer 404), the admin group every group; the admin endpoint `/api/v1/audit-log` and group permissions also need membership in `ADMIN_GROUP`. The mission endpoints are described under [Missions](#missions), intermediate and final reports under [Reports](#reports). Every `{id}` is the entity's UUID) |
+| `/api/...` | API endpoints (`GET /api/health` is public; `GET /api/v1/whoami` needs a token; `GET /api/v1/users` and `/api/v1/users/{id}` need only a token; `/api/v1/groups` and `/api/v1/groups/{id}/members` show callers only the groups they are a member of (others answer 404), the admin group every group; the audit log needs `audit.view`; managing user functions and granting permissions need membership in `ADMIN_GROUP`. See [Permissions and sessions](#permissions-and-sessions). The mission endpoints are described under [Missions](#missions), intermediate and final reports under [Reports](#reports). Every `{id}` is the entity's UUID) |
 | `/auth/...` | Auth helpers for the SPA: `GET /auth/config` (public OIDC client settings) and `GET /auth/me` (claims of the validated token) |
 | `/docs/` | Swagger UI, with the spec at `/docs/openapi.yaml`. "Authorize" logs in through Authentik using PKCE |
 
@@ -30,7 +30,7 @@ With `MCP_ENABLED=true`, users can create long-lived tokens for MCP clients such
 - **Managing tokens**: `GET/POST /api/v1/me/mcp-tokens` and `GET/DELETE /api/v1/me/mcp-tokens/{id}`, called with a regular login. `GET /api/v1/me/mcp-tokens/scopes` lists the selectable permissions. The admin group lists every user's tokens (`GET /api/v1/mcp-tokens?username=`) and can read or revoke any of them (`/api/v1/mcp-tokens/{id}`).
 - **Secret**: `ugmcp_` + 32 random bytes (base64url). The secret is returned once, by POST. Only its SHA-256 hash is stored, in `mcp_token_secrets`, which is kept out of the audit log.
 - **Identity**: a token acts as the user who created it. Each request loads that user like a client certificate login: they must still be a known, enabled LDAP user, and their groups come from the stored LDAP user, not from a token claim.
-- **Scopes**: a token has a `name`, optional `scopes` (grantable permissions such as `missions.closed.search`) and an optional `expires_at` (null = never). On every request it gets the owner's *current* permissions intersected with its scopes. A token without scopes sees open missions only, and losing a group grant takes the permission away from the token as well.
+- **Scopes**: a token has a `name`, optional `scopes` (grantable permissions such as `missions.history.search`), an optional user `function` and `scope` it works as (never the admin's All permissions) and an optional `expires_at` (null = never). On every request it gets the owner's *current* permissions intersected with its scopes. A token without scopes sees open missions only, and losing a group grant takes the permission away from the token as well.
 - **Changes**: tokens are immutable. To change one, revoke it (a soft delete, audited like any entity) and create a new one. `last_used_at` is updated at most every 5 minutes and is not audited.
 
 Example Claude Desktop / Claude Code config:
@@ -84,9 +84,19 @@ Database triggers (migration `00003`) maintain the metadata columns and write ev
 
 Authentik setup: create an **LDAP Provider** plus outpost, and a service account with permission to search the directory. Its DN looks like `cn=<svc>,ou=users,dc=ldap,dc=goauthentik,dc=io`. Then set `LDAP_BIND_DN`/`LDAP_BIND_PASSWORD` and `LDAP_BASE_DN` (e.g. `dc=ldap,dc=goauthentik,dc=io`). Check that the attribute defaults match your outpost.
 
+
+## Permissions and sessions
+
+Permissions are **personal** or **functional** (catalog: `GET /api/v1/permissions`, with each one's `kind`, `implies` and `requires`):
+
+- Personal permissions (workflows, catalogs, scopes, maps, overlays, export templates, layouts, audit log, backups, cluster, MCP tokens of others, sessions, and the historic `missions.history.*` / `patients.history.view`) are granted to users (`PUT /api/v1/users/{id}/permissions`) or groups (`PUT /api/v1/groups/{id}/permissions`) and always apply. The historic ones take effect only while the session's function grants the area's view permission.
+- Functional permissions (`missions.*` with the logbook, tasks, mission units and reports, `patients.*`, `units.*`) are held only through a **user function** (`/api/v1/user-functions`), which groups may choose.
+
+After signing in, a user starts a **session** (`POST /api/v1/sessions` with a function from `GET /api/v1/me/functions` and a mission scope, null for Global) and sends its ID in `X-Session-ID`. Functional permissions apply only to the data of the session's scope; other data answers 404. A user without a function cannot sign in. Sessions end at Log Out, after `SESSION_IDLE_TIMEOUT`, when switched (`PATCH /api/v1/sessions/current`), when ended by someone with `sessions.manage`, or when the user may no longer choose the function. Every change records the session's function and scope next to the user (entity columns `created_function*`, `updated_function*`, … and the audit log). Members of `ADMIN_GROUP` hold every personal permission and may work as the implicit All permissions function (`all`).
+
 ## Missions
 
-The entities of `entities.md` live in migration `00004`. Each table is named after its entity in plural form (`missions`, `mission_type_groups`, `mission_types`, `logbook_types`, `file_types`, `scopes` (migration `00020`), `log_entries`, `log_files`, `tasks`). Every authenticated caller may use them. Changes to the catalogs (mission type groups, mission types, logbook types, file types, mission scopes) also need `ADMIN_GROUP`.
+The entities of `entities.md` live in migration `00004`. Each table is named after its entity in plural form (`missions`, `mission_type_groups`, `mission_types`, `logbook_types`, `file_types`, `scopes` (migration `00020`), `log_entries`, `log_files`, `tasks`). Using them needs the functional `missions.*` permissions of a session and is limited to the session's scope. Changes to the catalogs need `catalogs.manage` (`scopes.manage` for the mission scopes).
 
 | Resource | Routes |
 |---|---|
@@ -113,7 +123,7 @@ Migration `00008` adds `export_templates` and `reports` (see `entities.md`), `00
 
 | Resource | Routes |
 |---|---|
-| Export templates | `GET /api/v1/export-templates`, `GET /api/v1/export-templates/{id}`; with `ADMIN_GROUP`: `POST`, `PUT/PATCH/DELETE …/{id}`, `POST /api/v1/export-templates/preview` |
+| Export templates | `GET /api/v1/export-templates`, `GET /api/v1/export-templates/{id}`; with `export-templates.manage`: `POST`, `PUT/PATCH/DELETE …/{id}`, `POST /api/v1/export-templates/preview` |
 | Intermediate reports | `POST /api/v1/missions/{id}/intermediate-report` (`{"template"}`) |
 | Reports | `GET/POST /api/v1/reports` (filters `mission`, `signed`), `GET /api/v1/reports/{id}`, `POST /api/v1/reports/{id}/signed`, `PUT /api/v1/reports/{id}/shares`, `GET /api/v1/reports/{id}/pdf`, `GET /api/v1/reports/{id}/signed-pdf` |
 
@@ -161,7 +171,8 @@ Values come from environment variables. A `.env` file in the working directory i
 | `LDAP_ID_ATTR` | `entryUUID` | Stable unique user ID attribute |
 | `LDAP_USERNAME_ATTR` | `cn` | Username attribute (matched against `preferred_username` and the certificate CN) |
 | `LDAP_SYNC_INTERVAL` | `15m` | How often stored users are refreshed from LDAP |
-| `ADMIN_GROUP` | empty (admin endpoints closed) | Group name whose members may use `/api/v1/audit-log` and group permissions, see every group, change the catalogs, map styles and export templates, and see every report. Matched against `Principal.Groups` (token `groups` claim, or LDAP groups for certificate callers). Empty = 403 for everyone |
+| `ADMIN_GROUP` | empty (access management closed) | Group name whose members manage user functions and grant permissions, hold every personal permission, may work as the All permissions function, see every group and every report. Matched against `Principal.Groups` (token `groups` claim, or LDAP groups for certificate callers). Empty = 403 for everyone |
+| `SESSION_IDLE_TIMEOUT` | `30m` | A session not used for this long ends; an open event stream counts as use |
 | `BLOB_DIR` | `./data/blobs` (image: `/data/blobs`) | Directory for log file contents. Created if missing |
 | `MAX_UPLOAD_BYTES` | `52428800` (50 MiB) | Maximum request body when creating a log entry with files or uploading a signed report |
 | `ADDRESS_URL` | — | Address directory ([address-serv](https://address.nilswitt.dev/docs)) behind `GET /api/v1/address/{streets,house-numbers,cities,districts,geo-objects}`, which suggest addresses (and named objects, with their address) in the SPA's forms, and `GET /api/v1/address/reverse?lat=&lon=[&limit=]`, the addresses and geo objects nearest to a coordinate (1 of each by default, at most 20) (`https://…`; `http://` for loopback only). Unset: those routes answer 404 and the SPA offers no suggestions |

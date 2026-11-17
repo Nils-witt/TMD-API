@@ -2,77 +2,420 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"slices"
+	"strings"
+	"time"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
 )
 
 // PermissionAdmin is granted to members of the admin group: it allows the
-// admin endpoints and changing the catalogs.
+// access management (user functions, granting permissions), and the admin
+// group holds every personal permission and may choose the All permissions
+// function.
 const PermissionAdmin = "admin"
+
+// DefaultSessionIdleTimeout ends a session not used for this long.
+const DefaultSessionIdleTimeout = 30 * time.Minute
+
+// sessionTouchInterval is how often a session's last use is recorded at
+// most.
+const sessionTouchInterval = time.Minute
 
 // Identity is the authenticated caller with what it may do, so that clients
 // need not know the admin group's name.
 type Identity struct {
 	domain.Principal
-	// Never nil, so it is encoded as [] rather than null.
-	Permissions []string `json:"permissions"`
+	// Admin reports membership in the admin group.
+	Admin bool
+	// Personal and Functional are the effective permissions of each kind,
+	// sorted and never nil.
+	Personal   []string
+	Functional []string
+	// Session is the caller's session, nil without one.
+	Session *domain.Session
 }
 
-// IdentityService answers questions about the authenticated caller.
+// Access is what a request may do: its effective permissions and its
+// session (nil without one).
+type Access struct {
+	Permissions domain.PermissionSet
+	Session     *domain.Session
+}
+
+// IdentityDeps are the dependencies of an IdentityService.
+type IdentityDeps struct {
+	// AdminGroup names the admin group; empty grants admin to no one.
+	AdminGroup string
+	// Grants holds the permissions granted to groups.
+	Grants GroupPermissionRepository
+	// UserGrants holds the permissions granted to users directly.
+	UserGrants UserPermissionRepository
+	Functions  UserFunctionRepository
+	Sessions   SessionRepository
+	// Scopes is the mission scopes catalog.
+	Scopes CatalogRepository
+	// IdleTimeout ends sessions not used for that long; zero is
+	// DefaultSessionIdleTimeout, negative never.
+	IdleTimeout time.Duration
+}
+
+// IdentityService answers questions about the authenticated caller and
+// manages its sessions.
 type IdentityService struct {
-	adminGroup string
-	grants     GroupPermissionRepository
+	d   IdentityDeps
+	now func() time.Time
 }
 
-// NewIdentityService creates an IdentityService. An empty adminGroup grants
-// the admin permission to no one, matching the closed admin endpoints. grants
-// holds the permissions admins granted to groups.
-func NewIdentityService(adminGroup string, grants GroupPermissionRepository) *IdentityService {
-	return &IdentityService{adminGroup: adminGroup, grants: grants}
+// NewIdentityService creates an IdentityService.
+func NewIdentityService(d IdentityDeps) *IdentityService {
+	switch {
+	case d.IdleTimeout == 0:
+		d.IdleTimeout = DefaultSessionIdleTimeout
+	case d.IdleTimeout < 0:
+		d.IdleTimeout = 0
+	}
+	return &IdentityService{d: d, now: time.Now}
 }
 
-// WhoAmI returns the profile and permissions of the authenticated caller:
-// admin (if a member of the admin group) followed by the permissions of
-// Permissions.
-func (s *IdentityService) WhoAmI(ctx context.Context, p domain.Principal) (Identity, error) {
+// IsAdmin reports whether p is a member of the admin group.
+func (s *IdentityService) IsAdmin(p domain.Principal) bool {
+	return s.d.AdminGroup != "" && p.InGroup(s.d.AdminGroup)
+}
+
+// WhoAmI describes the caller of a request with the access a.
+func (s *IdentityService) WhoAmI(p domain.Principal, a Access) Identity {
 	if p.Groups == nil {
 		p.Groups = []string{}
 	}
-	set, err := s.Permissions(ctx, p)
-	if err != nil {
-		return Identity{}, err
+	return Identity{
+		Principal: p, Admin: s.IsAdmin(p), Session: a.Session,
+		Personal:   a.Permissions.NamesOfKind(domain.PermissionPersonal),
+		Functional: a.Permissions.NamesOfKind(domain.PermissionFunctional),
 	}
-	perms := []string{}
-	if s.IsAdmin(p) {
-		perms = append(perms, PermissionAdmin)
-	}
-	perms = append(perms, set.Names()...)
-	return Identity{Principal: p, Permissions: perms}, nil
 }
 
-// Permissions returns the grantable permissions of p: all of them for the
-// admin group, else those granted to p's groups, with the permissions they
-// imply.
-func (s *IdentityService) Permissions(ctx context.Context, p domain.Principal) (domain.PermissionSet, error) {
+// personal returns the personal permissions granted to p: every one for the
+// admin group, else those of its groups and its own.
+func (s *IdentityService) personal(ctx context.Context, p domain.Principal) ([]string, error) {
 	if s.IsAdmin(p) {
-		names := make([]string, 0, len(domain.GrantablePermissions))
-		for _, g := range domain.GrantablePermissions {
-			names = append(names, g.Name)
+		return domain.PermissionNames(domain.PermissionPersonal), nil
+	}
+	var names []string
+	if len(p.Groups) > 0 {
+		g, err := s.d.Grants.ForGroupNames(ctx, p.Groups)
+		if err != nil {
+			return nil, fmt.Errorf("loading group permissions of %q: %w", p.Username, err)
 		}
-		return domain.NewPermissionSet(names...), nil
+		names = append(names, g...)
 	}
-	if len(p.Groups) == 0 {
-		return domain.NewPermissionSet(), nil
+	if p.Username != "" && s.d.UserGrants != nil {
+		u, err := s.d.UserGrants.ForUsername(ctx, domain.NormalizeUsername(p.Username))
+		if err != nil {
+			return nil, fmt.Errorf("loading permissions of %q: %w", p.Username, err)
+		}
+		names = append(names, u...)
 	}
-	names, err := s.grants.ForGroupNames(ctx, p.Groups)
-	if err != nil {
-		return domain.PermissionSet{}, fmt.Errorf("loading permissions of %q: %w", p.Username, err)
-	}
-	return domain.NewPermissionSet(names...), nil
+	return names, nil
 }
 
-// IsAdmin reports whether p has the admin permission.
-func (s *IdentityService) IsAdmin(p domain.Principal) bool {
-	return s.adminGroup != "" && p.InGroup(s.adminGroup)
+// Functions returns the user functions p may choose, ordered by name; for
+// the admin group the All permissions function first.
+func (s *IdentityService) Functions(ctx context.Context, p domain.Principal) ([]domain.UserFunction, error) {
+	var out []domain.UserFunction
+	if s.IsAdmin(p) {
+		out = append(out, domain.UserFunction{
+			ID: domain.AllPermissionsFunctionID, Name: domain.AllPermissionsFunctionName,
+			Description: "Every functional permission (admin group only).",
+			Permissions: domain.PermissionNames(domain.PermissionFunctional), GroupIDs: []string{},
+		})
+	}
+	if len(p.Groups) == 0 || s.d.Functions == nil {
+		return out, nil
+	}
+	fns, err := s.d.Functions.ForGroupNames(ctx, p.Groups)
+	if err != nil {
+		return nil, fmt.Errorf("loading user functions of %q: %w", p.Username, err)
+	}
+	return append(out, fns...), nil
+}
+
+// function returns the user function id if p may choose it.
+func (s *IdentityService) function(ctx context.Context, p domain.Principal, id string) (domain.UserFunction, bool, error) {
+	fns, err := s.Functions(ctx, p)
+	if err != nil {
+		return domain.UserFunction{}, false, err
+	}
+	i := slices.IndexFunc(fns, func(f domain.UserFunction) bool { return f.ID == id })
+	if i < 0 {
+		return domain.UserFunction{}, false, nil
+	}
+	return fns[i], true, nil
+}
+
+// Access returns what a request of p may do. sessionID is the session the
+// request names, empty for none; an MCP token carries its own function and
+// scope instead. A session that ended (or idled, or whose function p may no
+// longer choose) yields a domain.SessionEndedError.
+func (s *IdentityService) Access(ctx context.Context, p domain.Principal, sessionID string) (Access, error) {
+	personal, err := s.personal(ctx, p)
+	if err != nil {
+		return Access{}, err
+	}
+	if p.Token != nil {
+		return s.tokenAccess(ctx, p, personal)
+	}
+	if sessionID == "" {
+		return Access{Permissions: domain.ResolvePermissions(personal, nil)}, nil
+	}
+	sess, fn, err := s.activeSession(ctx, p, sessionID)
+	if err != nil {
+		return Access{}, err
+	}
+	if err := s.d.Sessions.Touch(ctx, sess.ID, s.now(), sessionTouchInterval); err != nil {
+		return Access{}, fmt.Errorf("recording session use: %w", err)
+	}
+	return Access{Permissions: domain.ResolvePermissions(personal, fn.Permissions), Session: &sess}, nil
+}
+
+// activeSession loads the session id of p and checks it is still usable,
+// ending it if it idled or p may no longer choose its function.
+func (s *IdentityService) activeSession(ctx context.Context, p domain.Principal, id string) (domain.Session, domain.UserFunction, error) {
+	invalid := domain.SessionEndedError{Reason: domain.SessionInvalid}
+	if !validID(id) {
+		return domain.Session{}, domain.UserFunction{}, invalid
+	}
+	sess, err := s.d.Sessions.Get(ctx, id)
+	if errors.Is(err, domain.ErrNotFound) {
+		return domain.Session{}, domain.UserFunction{}, invalid
+	}
+	if err != nil {
+		return domain.Session{}, domain.UserFunction{}, fmt.Errorf("loading session: %w", err)
+	}
+	if sess.Username != domain.NormalizeUsername(p.Username) {
+		return domain.Session{}, domain.UserFunction{}, invalid
+	}
+	if sess.Ended() {
+		return domain.Session{}, domain.UserFunction{}, domain.SessionEndedError{Reason: sess.EndReason}
+	}
+	now := s.now()
+	if sess.Idle(now, s.d.IdleTimeout) {
+		return domain.Session{}, domain.UserFunction{}, s.end(ctx, sess.ID, domain.SessionIdle)
+	}
+	fn, ok, err := s.function(ctx, p, sess.FunctionID)
+	if err != nil {
+		return domain.Session{}, domain.UserFunction{}, err
+	}
+	if !ok {
+		return domain.Session{}, domain.UserFunction{}, s.end(ctx, sess.ID, domain.SessionFunctionRevoked)
+	}
+	return sess, fn, nil
+}
+
+// end ends the session id for reason and returns the error reporting it.
+func (s *IdentityService) end(ctx context.Context, id string, reason domain.SessionEndReason) error {
+	if err := s.d.Sessions.End(ctx, id, reason, s.now()); err != nil {
+		return fmt.Errorf("ending session: %w", err)
+	}
+	return domain.SessionEndedError{Reason: reason}
+}
+
+// tokenAccess is Access for a principal authenticated by an MCP token.
+func (s *IdentityService) tokenAccess(ctx context.Context, p domain.Principal, personal []string) (Access, error) {
+	t := p.Token
+	if t.FunctionID == "" {
+		return Access{Permissions: domain.ResolvePermissions(personal, nil).Intersect(t.Scopes)}, nil
+	}
+	fn, ok, err := s.function(ctx, p, t.FunctionID)
+	if err != nil {
+		return Access{}, err
+	}
+	if !ok || t.FunctionID == domain.AllPermissionsFunctionID {
+		return Access{}, domain.SessionEndedError{Reason: domain.SessionFunctionRevoked}
+	}
+	scopeName, err := s.scopeName(ctx, t.ScopeID)
+	if err != nil {
+		return Access{}, err
+	}
+	sess := domain.Session{
+		Username: domain.NormalizeUsername(p.Username), FunctionID: fn.ID, FunctionName: fn.Name,
+		ScopeID: t.ScopeID, ScopeName: scopeName,
+	}
+	return Access{Permissions: domain.ResolvePermissions(personal, fn.Permissions).Intersect(t.Scopes), Session: &sess}, nil
+}
+
+// SessionChoice is a user function and mission scope chosen by a user.
+type SessionChoice struct {
+	FunctionID string
+	// ScopeID is a scope's UUID, or empty (or domain.MissionScopeGlobal) for
+	// Global.
+	ScopeID string
+}
+
+// CheckChoice validates that p may work as c and returns the session it
+// would start (not stored). A function p may not choose is
+// domain.ErrForbidden, an unknown scope domain.ErrInvalidReference.
+func (s *IdentityService) CheckChoice(ctx context.Context, p domain.Principal, c SessionChoice) (domain.Session, error) {
+	if c.FunctionID == "" {
+		return domain.Session{}, fmt.Errorf("%w: function is required", domain.ErrInvalid)
+	}
+	fn, ok, err := s.function(ctx, p, c.FunctionID)
+	if err != nil {
+		return domain.Session{}, err
+	}
+	if !ok {
+		return domain.Session{}, fmt.Errorf("%w: you may not choose the user function %q", domain.ErrForbidden, c.FunctionID)
+	}
+	scopeID := strings.ToLower(strings.TrimSpace(c.ScopeID))
+	if scopeID == domain.MissionScopeGlobal {
+		scopeID = ""
+	}
+	scopeName, err := s.scopeName(ctx, scopeID)
+	if err != nil {
+		return domain.Session{}, err
+	}
+	return domain.Session{
+		Username: domain.NormalizeUsername(p.Username), FunctionID: fn.ID, FunctionName: fn.Name,
+		ScopeID: scopeID, ScopeName: scopeName,
+	}, nil
+}
+
+// scopeName returns the name of the mission scope id, domain.GlobalScopeName
+// for "".
+func (s *IdentityService) scopeName(ctx context.Context, id string) (string, error) {
+	if id == "" {
+		return domain.GlobalScopeName, nil
+	}
+	if !validID(id) || s.d.Scopes == nil {
+		return "", fmt.Errorf("%w: unknown scope %q", domain.ErrInvalidReference, id)
+	}
+	e, err := s.d.Scopes.Get(ctx, domain.CatalogScopes, id)
+	if errors.Is(err, domain.ErrNotFound) {
+		return "", fmt.Errorf("%w: unknown scope %q", domain.ErrInvalidReference, id)
+	}
+	if err != nil {
+		return "", fmt.Errorf("loading scope %q: %w", id, err)
+	}
+	return e.Name, nil
+}
+
+// StartSession starts a session of p working as c. Signing in needs a
+// function: without any to choose it is domain.ErrForbidden.
+func (s *IdentityService) StartSession(ctx context.Context, p domain.Principal, c SessionChoice, userAgent string) (domain.Session, Access, error) {
+	draft, err := s.CheckChoice(ctx, p, c)
+	if err != nil {
+		return domain.Session{}, Access{}, err
+	}
+	if len(userAgent) > 500 {
+		userAgent = userAgent[:500]
+	}
+	draft.UserAgent = userAgent
+	sess, err := s.d.Sessions.Create(ctx, draft)
+	if err != nil {
+		return domain.Session{}, Access{}, fmt.Errorf("starting session: %w", err)
+	}
+	a, err := s.Access(ctx, p, sess.ID)
+	if err != nil {
+		return domain.Session{}, Access{}, err
+	}
+	return sess, a, nil
+}
+
+// SwitchSession ends p's active session currentID (as switched) and starts
+// one working as c. The new choice is checked first, so a refused switch
+// keeps the current session.
+func (s *IdentityService) SwitchSession(ctx context.Context, p domain.Principal, currentID string, c SessionChoice, userAgent string) (domain.Session, Access, error) {
+	if _, _, err := s.activeSession(ctx, p, currentID); err != nil {
+		return domain.Session{}, Access{}, err
+	}
+	if _, err := s.CheckChoice(ctx, p, c); err != nil {
+		return domain.Session{}, Access{}, err
+	}
+	if err := s.d.Sessions.End(ctx, currentID, domain.SessionSwitched, s.now()); err != nil {
+		return domain.Session{}, Access{}, fmt.Errorf("ending session: %w", err)
+	}
+	return s.StartSession(ctx, p, c, userAgent)
+}
+
+// EndOwnSession ends p's session id (Log Out). An unknown or foreign one is
+// domain.ErrNotFound; an ended one is no error.
+func (s *IdentityService) EndOwnSession(ctx context.Context, p domain.Principal, id string) error {
+	if err := requireID(id); err != nil {
+		return err
+	}
+	sess, err := s.d.Sessions.Get(ctx, id)
+	if err != nil {
+		return fmt.Errorf("loading session: %w", err)
+	}
+	if sess.Username != domain.NormalizeUsername(p.Username) {
+		return fmt.Errorf("%w: session %q", domain.ErrNotFound, id)
+	}
+	if err := s.d.Sessions.End(ctx, id, domain.SessionLogout, s.now()); err != nil {
+		return fmt.Errorf("ending session: %w", err)
+	}
+	return nil
+}
+
+// KeepAlive records that p's session id is in use (an open event stream)
+// and fails like Access once it can no longer be used.
+func (s *IdentityService) KeepAlive(ctx context.Context, p domain.Principal, id string) error {
+	sess, _, err := s.activeSession(ctx, p, id)
+	if err != nil {
+		return err
+	}
+	if err := s.d.Sessions.Touch(ctx, sess.ID, s.now(), sessionTouchInterval); err != nil {
+		return fmt.Errorf("recording session use: %w", err)
+	}
+	return nil
+}
+
+// OwnSessions returns p's active sessions, newest first.
+func (s *IdentityService) OwnSessions(ctx context.Context, p domain.Principal) ([]domain.Session, error) {
+	return s.listSessions(ctx, domain.NormalizeUsername(p.Username))
+}
+
+// Sessions returns every user's active sessions, newest first. It needs
+// domain.PermissionSessionsView.
+func (s *IdentityService) Sessions(ctx context.Context) ([]domain.Session, error) {
+	if err := requirePermission(ctx, domain.PermissionSessionsView); err != nil {
+		return nil, err
+	}
+	return s.listSessions(ctx, "")
+}
+
+func (s *IdentityService) listSessions(ctx context.Context, username string) ([]domain.Session, error) {
+	list, err := s.d.Sessions.ListActive(ctx, username)
+	if err != nil {
+		return nil, fmt.Errorf("listing sessions: %w", err)
+	}
+	if list == nil {
+		list = []domain.Session{}
+	}
+	return list, nil
+}
+
+// EndSession ends any user's session id. It needs
+// domain.PermissionSessionsManage.
+func (s *IdentityService) EndSession(ctx context.Context, id string) error {
+	if err := requirePermission(ctx, domain.PermissionSessionsManage); err != nil {
+		return err
+	}
+	if err := requireID(id); err != nil {
+		return err
+	}
+	if _, err := s.d.Sessions.Get(ctx, id); err != nil {
+		return fmt.Errorf("loading session: %w", err)
+	}
+	if err := s.d.Sessions.End(ctx, id, domain.SessionEndedByAdmin, s.now()); err != nil {
+		return fmt.Errorf("ending session: %w", err)
+	}
+	return nil
+}
+
+// Resolve is Access for the HTTP middleware (middleware.AccessResolver).
+func (s *IdentityService) Resolve(ctx context.Context, p domain.Principal, sessionID string) (domain.PermissionSet, *domain.Session, error) {
+	a, err := s.Access(ctx, p, sessionID)
+	return a.Permissions, a.Session, err
 }

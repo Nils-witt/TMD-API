@@ -17,7 +17,7 @@ import (
 // attached to them.
 //
 // Missions closed long ago and everything belonging to them need
-// domain.PermissionMissionsClosedView (else domain.ErrForbidden).
+// domain.PermissionMissionsHistoryView (else domain.ErrForbidden).
 type LogbookService struct {
 	repo     LogbookRepository
 	missions MissionRepository
@@ -127,7 +127,7 @@ func (s *LogbookService) RevokeEntry(ctx context.Context, id, reason string) (do
 	if err != nil {
 		return domain.LogEntry{}, err
 	}
-	e, err := s.repo.RevokeEntry(ctx, id, r, openAndAccessible(ctx))
+	e, err := s.repo.RevokeEntry(ctx, id, r, openAndWritable(ctx, domain.PermissionMissionsManage))
 	if err != nil {
 		return domain.LogEntry{}, fmt.Errorf("revoking log entry %q: %w", id, err)
 	}
@@ -190,7 +190,7 @@ func (s *LogbookService) RevokeFile(ctx context.Context, id, reason string) (dom
 	if err != nil {
 		return domain.LogFile{}, err
 	}
-	f, err := s.repo.RevokeFile(ctx, id, r, openAndAccessible(ctx))
+	f, err := s.repo.RevokeFile(ctx, id, r, openAndWritable(ctx, domain.PermissionMissionsManage))
 	if err != nil {
 		return domain.LogFile{}, fmt.Errorf("revoking log file %q: %w", id, err)
 	}

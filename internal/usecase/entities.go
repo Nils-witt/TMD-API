@@ -106,24 +106,42 @@ func checkMaxLen(field, s string, maxLen int) error {
 	return nil
 }
 
-// requireMissionAccess fails with domain.ErrForbidden if m was closed long
-// ago (domain.Mission.ClosedLongAgo) and the caller of ctx lacks
-// domain.PermissionMissionsClosedView: its details and everything belonging
-// to it are hidden.
+// requireMissionAccess checks that the caller of ctx may read m and
+// everything belonging to it: m must be in the session's scope (else it does
+// not exist, domain.ErrNotFound), the caller needs
+// domain.PermissionMissionsView, and a mission closed long ago
+// (domain.Mission.ClosedLongAgo) needs domain.PermissionMissionsHistoryView
+// too (else domain.ErrForbidden).
 func requireMissionAccess(ctx context.Context, m domain.Mission) error {
-	if m.ClosedLongAgo(time.Now()) && !domain.PermissionsFrom(ctx).Has(domain.PermissionMissionsClosedView) {
+	if !domain.InScope(ctx, m.ScopeID) {
+		return fmt.Errorf("%w: mission %q", domain.ErrNotFound, m.ID)
+	}
+	if err := requirePermission(ctx, domain.PermissionMissionsView); err != nil {
+		return err
+	}
+	if m.ClosedLongAgo(time.Now()) && !domain.PermissionsFrom(ctx).Has(domain.PermissionMissionsHistoryView) {
 		return fmt.Errorf("%w: mission %q was closed more than %s ago (needs permission %s)",
-			domain.ErrForbidden, m.ID, domain.ClosedMissionRetention, domain.PermissionMissionsClosedView)
+			domain.ErrForbidden, m.ID, domain.ClosedMissionRetention, domain.PermissionMissionsHistoryView)
 	}
 	return nil
 }
 
-// openAndAccessible is the MissionGuard of every write below a mission: the
-// caller must have access to the mission (requireMissionAccess) and it must
-// be open (requireOpen), in this order.
+// openAndAccessible is the MissionGuard of the writes below a mission that
+// need domain.PermissionMissionsEdit (openAndWritable).
 func openAndAccessible(ctx context.Context) MissionGuard {
+	return openAndWritable(ctx, domain.PermissionMissionsEdit)
+}
+
+// openAndWritable is the MissionGuard of a write below a mission needing the
+// permission perm: the caller must have access to the mission
+// (requireMissionAccess), hold perm, and the mission must be open
+// (requireOpen), in this order.
+func openAndWritable(ctx context.Context, perm string) MissionGuard {
 	return func(m domain.Mission) error {
 		if err := requireMissionAccess(ctx, m); err != nil {
+			return err
+		}
+		if err := requirePermission(ctx, perm); err != nil {
 			return err
 		}
 		return requireOpen(m)
@@ -133,11 +151,21 @@ func openAndAccessible(ctx context.Context) MissionGuard {
 // loadAccessibleMission loads the mission missionID through repo and checks
 // requireMissionAccess.
 func loadAccessibleMission(ctx context.Context, repo MissionRepository, missionID string) error {
+	_, err := loadReadableMission(ctx, repo, missionID)
+	return err
+}
+
+// loadReadableMission loads the mission missionID through repo and checks
+// requireMissionAccess.
+func loadReadableMission(ctx context.Context, repo MissionRepository, missionID string) (domain.Mission, error) {
 	m, err := repo.Get(ctx, missionID)
 	if err != nil {
-		return fmt.Errorf("loading mission %q: %w", missionID, err)
+		return domain.Mission{}, fmt.Errorf("loading mission %q: %w", missionID, err)
 	}
-	return requireMissionAccess(ctx, m)
+	if err := requireMissionAccess(ctx, m); err != nil {
+		return domain.Mission{}, err
+	}
+	return m, nil
 }
 
 // requireOpen fails with domain.ErrMissionClosed if m is closed.

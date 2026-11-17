@@ -24,8 +24,8 @@ func TestWorkflowEndpoints(t *testing.T) {
 	e := newEntityEnv(t)
 
 	// Admins only, reads included.
-	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/workflows", "", 403), "missing required group")
-	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/workflows/catalog", "", 403), "missing required group")
+	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/workflows", "", 403), "needs permission")
+	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/workflows/catalog", "", 403), "needs permission")
 
 	catalog := e.json(true, http.MethodGet, "/api/v1/workflows/catalog", "", 200)
 	if nodes, _ := catalog["nodes"].([]any); len(nodes) != 26 || len(catalog["compare_ops"].([]any)) == 0 {

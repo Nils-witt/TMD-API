@@ -5,75 +5,260 @@ import (
 	"slices"
 )
 
-// Permissions granted to groups by the admins. The admin group holds all of
-// them; the admin permission itself is not grantable (see ADMIN_GROUP).
+// PermissionKind tells where a permission can come from.
+type PermissionKind string
+
 const (
-	// PermissionMissionsClosedSearch allows searching and listing missions
-	// closed longer than ClosedMissionRetention ago, without their details or
-	// anything belonging to them.
-	PermissionMissionsClosedSearch = "missions.closed.search"
-	// PermissionMissionsClosedDetails additionally shows the details (see
-	// Mission.WithoutDetails) of missions closed longer than
-	// ClosedMissionRetention ago in searches and lists, and lets search
-	// filters and sort keys use them. It implies PermissionMissionsClosedSearch
-	// and is held by no group unless an admin grants it.
-	PermissionMissionsClosedDetails = "missions.closed.details"
-	// PermissionMissionsClosedView allows full access to missions closed
-	// longer than ClosedMissionRetention ago. It implies
-	// PermissionMissionsClosedDetails and PermissionMissionsClosedSearch.
-	PermissionMissionsClosedView = "missions.closed.view"
-	// PermissionPatientsView allows reading patients whose missions are not
-	// all closed longer than ClosedMissionRetention ago.
-	PermissionPatientsView = "patients.view"
-	// PermissionPatientsEdit allows creating, changing, linking, unlinking
-	// and deleting patients. It implies PermissionPatientsView.
-	PermissionPatientsEdit = "patients.edit"
-	// PermissionPatientsArchiveView additionally allows access to the
-	// patients whose missions all closed longer than ClosedMissionRetention
-	// ago (see Patient.Hidden). It implies PermissionPatientsView.
-	PermissionPatientsArchiveView = "patients.archive.view"
+	// PermissionPersonal is granted to a user directly or to a group and
+	// always applies.
+	PermissionPersonal PermissionKind = "personal"
+	// PermissionFunctional is held only through the user function of the
+	// caller's session, and only for data in the session's scope.
+	PermissionFunctional PermissionKind = "functional"
+)
+
+// Permission areas.
+const (
+	AreaMissions        = "missions"
+	AreaPatients        = "patients"
+	AreaUnits           = "units"
+	AreaWorkflows       = "workflows"
+	AreaCatalogs        = "catalogs"
+	AreaScopes          = "scopes"
+	AreaMaps            = "maps"
+	AreaOverlays        = "overlays"
+	AreaExportTemplates = "export-templates"
+	AreaLayouts         = "layouts"
+	AreaAudit           = "audit"
+	AreaBackups         = "backups"
+	AreaCluster         = "cluster"
+	AreaMCPTokens       = "mcp-tokens"
+	AreaSessions        = "sessions"
+)
+
+// Functional permissions. The missions ones cover their logbook, tasks,
+// mission units, reports and intermediate reports too.
+const (
+	PermissionMissionsView   = "missions.view"
+	PermissionMissionsEdit   = "missions.edit"
+	PermissionMissionsManage = "missions.manage"
+	PermissionPatientsView   = "patients.view"
+	PermissionPatientsEdit   = "patients.edit"
+	PermissionPatientsManage = "patients.manage"
+	PermissionUnitsView      = "units.view"
+	PermissionUnitsEdit      = "units.edit"
+	PermissionUnitsManage    = "units.manage"
+)
+
+// Personal permissions. The historic ones (data of missions closed longer
+// than ClosedMissionRetention ago) take effect only while the session's
+// function grants the area's view permission (PermissionInfo.Requires).
+const (
+	// PermissionMissionsHistorySearch allows searching and listing historic
+	// missions, without their details or anything belonging to them.
+	PermissionMissionsHistorySearch = "missions.history.search"
+	// PermissionMissionsHistoryDetails additionally shows the details (see
+	// Mission.WithoutDetails) of historic missions in searches and lists,
+	// and lets search filters and sort keys use them.
+	PermissionMissionsHistoryDetails = "missions.history.details"
+	// PermissionMissionsHistoryView allows reading historic missions and
+	// everything belonging to them.
+	PermissionMissionsHistoryView = "missions.history.view"
+	// PermissionPatientsHistoryView allows reading the patients whose
+	// missions all closed longer than ClosedMissionRetention ago (see
+	// Patient.Hidden). They cannot be changed.
+	PermissionPatientsHistoryView = "patients.history.view"
+
+	PermissionWorkflowsView         = "workflows.view"
+	PermissionWorkflowsEdit         = "workflows.edit"
+	PermissionWorkflowsManage       = "workflows.manage"
+	PermissionCatalogsManage        = "catalogs.manage"
+	PermissionScopesManage          = "scopes.manage"
+	PermissionMapsManage            = "maps.manage"
+	PermissionOverlaysManage        = "overlays.manage"
+	PermissionExportTemplatesManage = "export-templates.manage"
+	PermissionLayoutsManage         = "layouts.manage"
+	PermissionAuditView             = "audit.view"
+	PermissionBackupsView           = "backups.view"
+	PermissionBackupsManage         = "backups.manage"
+	PermissionClusterView           = "cluster.view"
+	PermissionMCPTokensManage       = "mcp-tokens.manage" //nolint:gosec // a permission name, not a credential
+	PermissionSessionsView          = "sessions.view"
+	PermissionSessionsManage        = "sessions.manage"
 )
 
 // PermissionInfo describes a grantable permission.
 type PermissionInfo struct {
-	Name        string
+	Name string
+	Area string
+	Kind PermissionKind
+	// Implies are the permissions granting this one grants too (directly;
+	// NewPermissionSet computes the closure). Never of another kind.
+	Implies []string
+	// Requires are the permissions without which this one has no effect.
+	// They may be of the other kind.
+	Requires    []string
 	Description string
 }
 
-// GrantablePermissions lists the permissions admins can grant to groups.
+// GrantablePermissions is the catalog of the permissions admins grant: the
+// personal ones to users and groups, the functional ones to user functions.
+// The admin permission itself is not grantable (see ADMIN_GROUP).
 var GrantablePermissions = []PermissionInfo{
 	{
-		Name:        PermissionMissionsClosedSearch,
+		Name: PermissionMissionsView, Area: AreaMissions, Kind: PermissionFunctional,
+		Description: "Read missions that are open or closed at most 24 hours ago, with their logbook, tasks, units, " +
+			"reports (owner and share rules apply) and intermediate reports.",
+	},
+	{
+		Name: PermissionMissionsEdit, Area: AreaMissions, Kind: PermissionFunctional, Implies: []string{PermissionMissionsView},
+		Description: "Create and change missions, write logbook entries and files, pin files, manage tasks, " +
+			"assign and release units, create, sign and share reports.",
+	},
+	{
+		Name: PermissionMissionsManage, Area: AreaMissions, Kind: PermissionFunctional, Implies: []string{PermissionMissionsEdit},
+		Description: "Close missions, revoke logbook entries and files, move missions to another scope, delete draft missions.",
+	},
+	{
+		Name: PermissionMissionsHistorySearch, Area: AreaMissions, Kind: PermissionPersonal,
+		Requires:    []string{PermissionMissionsView},
 		Description: "Search missions closed more than 24 hours ago, without their details (address, coordinates, callee) and linked data.",
 	},
 	{
-		Name: PermissionMissionsClosedDetails,
-		Description: "Also show the details (address, coordinates, callee) of missions closed more than 24 hours ago in searches and lists, " +
-			"and search by them. Linked data still needs " + PermissionMissionsClosedView + ". Implies " + PermissionMissionsClosedSearch + ".",
+		Name: PermissionMissionsHistoryDetails, Area: AreaMissions, Kind: PermissionPersonal,
+		Implies: []string{PermissionMissionsHistorySearch}, Requires: []string{PermissionMissionsView},
+		Description: "Also show and search by the details (address, coordinates, callee) of missions closed more than 24 hours ago.",
 	},
 	{
-		Name: PermissionMissionsClosedView,
-		Description: "Full access to missions closed more than 24 hours ago, including their linked data. Implies " +
-			PermissionMissionsClosedDetails + " and " + PermissionMissionsClosedSearch + ".",
+		Name: PermissionMissionsHistoryView, Area: AreaMissions, Kind: PermissionPersonal,
+		Implies: []string{PermissionMissionsHistoryDetails}, Requires: []string{PermissionMissionsView},
+		Description: "Read missions closed more than 24 hours ago, including their linked data.",
 	},
 	{
-		Name:        PermissionPatientsView,
+		Name: PermissionPatientsView, Area: AreaPatients, Kind: PermissionFunctional,
 		Description: "Read patients (names, birth date, event, linked missions), except those whose missions all closed more than 24 hours ago.",
 	},
 	{
-		Name:        PermissionPatientsEdit,
-		Description: "Create, change, link, unlink and delete patients. Implies " + PermissionPatientsView + ".",
+		Name: PermissionPatientsEdit, Area: AreaPatients, Kind: PermissionFunctional, Implies: []string{PermissionPatientsView},
+		Description: "Create and change patients, link and unlink them.",
 	},
 	{
-		Name: PermissionPatientsArchiveView,
-		Description: "Also access the patients whose missions all closed more than 24 hours ago. Changing them still needs " +
-			PermissionPatientsEdit + ". Implies " + PermissionPatientsView + ".",
+		Name: PermissionPatientsManage, Area: AreaPatients, Kind: PermissionFunctional, Implies: []string{PermissionPatientsEdit},
+		Description: "Delete patients.",
 	},
+	{
+		Name: PermissionPatientsHistoryView, Area: AreaPatients, Kind: PermissionPersonal,
+		Requires:    []string{PermissionPatientsView},
+		Description: "Read the patients whose missions all closed more than 24 hours ago. They cannot be changed.",
+	},
+	{
+		Name: PermissionUnitsView, Area: AreaUnits, Kind: PermissionFunctional,
+		Description: "See the units, their status, status changes and pending requests.",
+	},
+	{
+		Name: PermissionUnitsEdit, Area: AreaUnits, Kind: PermissionFunctional, Implies: []string{PermissionUnitsView},
+		Description: "Acknowledge unit requests.",
+	},
+	{
+		Name: PermissionUnitsManage, Area: AreaUnits, Kind: PermissionFunctional, Implies: []string{PermissionUnitsEdit},
+		Description: "Move units to another scope.",
+	},
+	{
+		Name: PermissionWorkflowsView, Area: AreaWorkflows, Kind: PermissionPersonal,
+		Description: "Read the workflows and the node catalog.",
+	},
+	{
+		Name: PermissionWorkflowsEdit, Area: AreaWorkflows, Kind: PermissionPersonal, Implies: []string{PermissionWorkflowsView},
+		Description: "Create and change workflows, enable and disable them.",
+	},
+	{
+		Name: PermissionWorkflowsManage, Area: AreaWorkflows, Kind: PermissionPersonal, Implies: []string{PermissionWorkflowsEdit},
+		Description: "Delete workflows.",
+	},
+	{
+		Name: PermissionCatalogsManage, Area: AreaCatalogs, Kind: PermissionPersonal,
+		Description: "Create, change and delete mission type groups, mission types, logbook types and file types.",
+	},
+	{
+		Name: PermissionScopesManage, Area: AreaScopes, Kind: PermissionPersonal,
+		Description: "Create, rename and delete mission scopes.",
+	},
+	{
+		Name: PermissionMapsManage, Area: AreaMaps, Kind: PermissionPersonal,
+		Description: "Create, change and delete map styles, change the map settings.",
+	},
+	{
+		Name: PermissionOverlaysManage, Area: AreaOverlays, Kind: PermissionPersonal,
+		Description: "Change who may see the map overlays.",
+	},
+	{
+		Name: PermissionExportTemplatesManage, Area: AreaExportTemplates, Kind: PermissionPersonal,
+		Description: "Create, change, delete and preview export templates.",
+	},
+	{
+		Name: PermissionLayoutsManage, Area: AreaLayouts, Kind: PermissionPersonal,
+		Description: "Create, change and delete group and global dashboard layouts.",
+	},
+	{
+		Name: PermissionAuditView, Area: AreaAudit, Kind: PermissionPersonal,
+		Description: "Read the audit log.",
+	},
+	{
+		Name: PermissionBackupsView, Area: AreaBackups, Kind: PermissionPersonal,
+		Description: "Read the backup instances.",
+	},
+	{
+		Name: PermissionBackupsManage, Area: AreaBackups, Kind: PermissionPersonal, Implies: []string{PermissionBackupsView},
+		Description: "Create, change and delete backup instances.",
+	},
+	{
+		Name: PermissionClusterView, Area: AreaCluster, Kind: PermissionPersonal,
+		Description: "Read the cluster status.",
+	},
+	{
+		Name: PermissionMCPTokensManage, Area: AreaMCPTokens, Kind: PermissionPersonal,
+		Description: "List and revoke other users' MCP tokens.",
+	},
+	{
+		Name: PermissionSessionsView, Area: AreaSessions, Kind: PermissionPersonal,
+		Description: "List the active sessions of all users.",
+	},
+	{
+		Name: PermissionSessionsManage, Area: AreaSessions, Kind: PermissionPersonal, Implies: []string{PermissionSessionsView},
+		Description: "End other users' sessions.",
+	},
+}
+
+// LookupPermission returns the catalog entry of name.
+func LookupPermission(name string) (PermissionInfo, bool) {
+	i := slices.IndexFunc(GrantablePermissions, func(p PermissionInfo) bool { return p.Name == name })
+	if i < 0 {
+		return PermissionInfo{}, false
+	}
+	return GrantablePermissions[i], true
 }
 
 // IsGrantablePermission reports whether name is in GrantablePermissions.
 func IsGrantablePermission(name string) bool {
-	return slices.ContainsFunc(GrantablePermissions, func(p PermissionInfo) bool { return p.Name == name })
+	_, ok := LookupPermission(name)
+	return ok
+}
+
+// IsPermissionOfKind reports whether name is a grantable permission of kind.
+func IsPermissionOfKind(name string, kind PermissionKind) bool {
+	p, ok := LookupPermission(name)
+	return ok && p.Kind == kind
+}
+
+// PermissionNames returns the names of the grantable permissions of kind.
+func PermissionNames(kind PermissionKind) []string {
+	var out []string
+	for _, p := range GrantablePermissions {
+		if p.Kind == kind {
+			out = append(out, p.Name)
+		}
+	}
+	return out
 }
 
 // PermissionSet is the set of permissions of a caller. The zero value grants
@@ -83,20 +268,64 @@ type PermissionSet struct {
 }
 
 // NewPermissionSet returns the set of names plus the permissions they imply.
+// Requirements (PermissionInfo.Requires) are not applied; see
+// ResolvePermissions.
 func NewPermissionSet(names ...string) PermissionSet {
-	s := PermissionSet{names: make(map[string]struct{}, len(names)+1)}
-	for _, n := range names {
-		s.names[n] = struct{}{}
-	}
-	if _, ok := s.names[PermissionMissionsClosedView]; ok {
-		s.names[PermissionMissionsClosedDetails] = struct{}{}
-	}
-	if _, ok := s.names[PermissionMissionsClosedDetails]; ok {
-		s.names[PermissionMissionsClosedSearch] = struct{}{}
-	}
-	for _, n := range []string{PermissionPatientsEdit, PermissionPatientsArchiveView} {
+	s := PermissionSet{names: make(map[string]struct{}, len(names))}
+	var add func(string)
+	add = func(n string) {
 		if _, ok := s.names[n]; ok {
-			s.names[PermissionPatientsView] = struct{}{}
+			return
+		}
+		s.names[n] = struct{}{}
+		if p, ok := LookupPermission(n); ok {
+			for _, i := range p.Implies {
+				add(i)
+			}
+		}
+	}
+	for _, n := range names {
+		add(n)
+	}
+	return s
+}
+
+// ResolvePermissions returns the effective permissions of a caller: the
+// personal permissions of personal and the functional ones of functional
+// (names of the other kind are ignored), with the permissions they imply,
+// less those whose requirements (PermissionInfo.Requires) are not met.
+func ResolvePermissions(personal, functional []string) PermissionSet {
+	var names []string
+	for _, n := range personal {
+		if IsPermissionOfKind(n, PermissionPersonal) {
+			names = append(names, n)
+		}
+	}
+	for _, n := range functional {
+		if IsPermissionOfKind(n, PermissionFunctional) {
+			names = append(names, n)
+		}
+	}
+	return NewPermissionSet(names...).withRequirements()
+}
+
+// withRequirements removes the permissions whose requirements are missing,
+// until none is left to remove.
+func (s PermissionSet) withRequirements() PermissionSet {
+	for changed := true; changed; {
+		changed = false
+		for n := range s.names {
+			p, ok := LookupPermission(n)
+			if !ok {
+				continue
+			}
+			for _, r := range p.Requires {
+				if !s.Has(r) {
+					delete(s.names, n)
+					changed = true
+					break
+				}
+			}
 		}
 	}
 	return s
@@ -118,6 +347,17 @@ func (s PermissionSet) Names() []string {
 	return out
 }
 
+// NamesOfKind returns the permissions of the set of kind, sorted, never nil.
+func (s PermissionSet) NamesOfKind(kind PermissionKind) []string {
+	out := []string{}
+	for _, n := range s.Names() {
+		if IsPermissionOfKind(n, kind) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 type permissionsKey struct{}
 
 // WithPermissions returns a copy of ctx carrying the caller's permissions.
@@ -133,7 +373,8 @@ func PermissionsFrom(ctx context.Context) PermissionSet {
 }
 
 // Intersect returns the permissions of s that scopes, with the permissions
-// they imply, also grant. The result never exceeds s.
+// they imply, also grant, less those whose requirements are then missing.
+// The result never exceeds s.
 func (s PermissionSet) Intersect(scopes []string) PermissionSet {
 	allowed := NewPermissionSet(scopes...)
 	out := PermissionSet{names: make(map[string]struct{}, len(s.names))}
@@ -142,5 +383,5 @@ func (s PermissionSet) Intersect(scopes []string) PermissionSet {
 			out.names[n] = struct{}{}
 		}
 	}
-	return out
+	return out.withRequirements()
 }

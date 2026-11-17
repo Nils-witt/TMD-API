@@ -38,7 +38,7 @@ func TestMCPTokenRepository(t *testing.T) {
 
 	expires := time.Date(2999, 1, 2, 3, 4, 5, 678_000_000, time.UTC)
 	tok := must[domain.MCPToken](t)(repo.Create(ctx, domain.MCPToken{
-		Username: "alice", Name: "Claude", Scopes: []string{domain.PermissionMissionsClosedSearch}, ExpiresAt: &expires,
+		Username: "alice", Name: "Claude", Scopes: []string{domain.PermissionMissionsHistorySearch}, ExpiresAt: &expires,
 	}, hash("one")))
 	if !isUUIDv7(tok.ID) || tok.UserID != aliceID || tok.Username != "alice" || tok.CreatedBy != "alice" ||
 		len(tok.Scopes) != 1 || !tok.ExpiresAt.Equal(expires) || tok.LastUsedAt != nil {

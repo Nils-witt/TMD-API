@@ -1,0 +1,151 @@
+package domain
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// AllPermissionsFunctionID is the implicit user function holding every
+// functional permission. Only members of the admin group may choose it, and
+// MCP tokens never carry it.
+const AllPermissionsFunctionID = "all"
+
+// AllPermissionsFunctionName is the name of AllPermissionsFunctionID.
+const AllPermissionsFunctionName = "All permissions"
+
+// GlobalScopeName names the implicit Global scope (missions and units
+// without a scope).
+const GlobalScopeName = "Global"
+
+// UserFunction is a named set of functional permissions. A user chooses one
+// for each session; the groups of the function may choose it.
+type UserFunction struct {
+	ID          string
+	Name        string
+	Description string
+	// Permissions are functional permission names, sorted.
+	Permissions []string
+	// GroupIDs are the groups whose members may choose the function, sorted.
+	GroupIDs []string
+	Meta
+}
+
+// Limits of user functions.
+const (
+	MaxUserFunctionNameLength        = 100
+	MaxUserFunctionDescriptionLength = 1000
+)
+
+// ErrUserFunctionNotFound is returned for an unknown or deleted user function.
+var ErrUserFunctionNotFound = errors.New("user function not found")
+
+// SessionEndReason tells why a session ended.
+type SessionEndReason string
+
+// Session end reasons.
+const (
+	SessionLogout          SessionEndReason = "logout"
+	SessionIdle            SessionEndReason = "idle"
+	SessionFunctionRevoked SessionEndReason = "function_revoked"
+	SessionSwitched        SessionEndReason = "switched"
+	SessionEndedByAdmin    SessionEndReason = "admin"
+	// SessionInvalid is reported for a session ID that is unknown or belongs
+	// to another user; no session ends with it.
+	SessionInvalid SessionEndReason = "invalid"
+)
+
+// Session is what a signed-in user works as: one user function and one
+// mission scope, chosen at sign-in.
+type Session struct {
+	ID       string
+	Username string
+	// FunctionID is the user function, AllPermissionsFunctionID for the
+	// implicit one; FunctionName is its name when the session started.
+	FunctionID   string
+	FunctionName string
+	// ScopeID is the mission scope, empty for Global; ScopeName is its name
+	// when the session started.
+	ScopeID   string
+	ScopeName string
+	UserAgent string
+	CreatedAt time.Time
+	// LastSeen is when the session was last used (throttled).
+	LastSeen  time.Time
+	EndedAt   *time.Time
+	EndReason SessionEndReason
+}
+
+// Ended reports whether s has ended.
+func (s Session) Ended() bool { return s.EndedAt != nil }
+
+// Idle reports whether s has not been used for timeout at now. A zero
+// timeout never idles.
+func (s Session) Idle(now time.Time, timeout time.Duration) bool {
+	return timeout > 0 && !s.LastSeen.Add(timeout).After(now)
+}
+
+// ErrSessionRequired is returned for a request that needs a functional
+// permission but has no session.
+var ErrSessionRequired = errors.New("a session is required: choose a user function")
+
+// ErrSessionEnded is wrapped by SessionEndedError.
+var ErrSessionEnded = errors.New("session ended")
+
+// SessionEndedError reports that the session of a request has ended (or was
+// never valid: SessionInvalid).
+type SessionEndedError struct {
+	Reason SessionEndReason
+}
+
+func (e SessionEndedError) Error() string { return "session ended: " + string(e.Reason) }
+
+// Unwrap makes errors.Is(err, ErrSessionEnded) hold.
+func (e SessionEndedError) Unwrap() error { return ErrSessionEnded }
+
+type sessionKey struct{}
+
+// WithSession returns a copy of ctx carrying the caller's session; its scope
+// limits the data the caller sees (ScopeFrom).
+func WithSession(ctx context.Context, s Session) context.Context {
+	return context.WithValue(ctx, sessionKey{}, s)
+}
+
+// SessionFrom returns the session stored by WithSession.
+func SessionFrom(ctx context.Context) (Session, bool) {
+	s, ok := ctx.Value(sessionKey{}).(Session)
+	return s, ok
+}
+
+// ScopeFrom returns the mission scope the caller of ctx is limited to (empty
+// for Global). restricted is false without a session: the application
+// itself (e.g. the workflow engine) works in every scope, and a caller
+// without a session holds no functional permission anyway.
+func ScopeFrom(ctx context.Context) (scopeID string, restricted bool) {
+	s, ok := SessionFrom(ctx)
+	if !ok {
+		return "", false
+	}
+	return s.ScopeID, true
+}
+
+// InScope reports whether data in the scope scopeID (empty for Global) is
+// visible to the caller of ctx.
+func InScope(ctx context.Context, scopeID string) bool {
+	id, restricted := ScopeFrom(ctx)
+	return !restricted || id == scopeID
+}
+
+// ScopeFilterFrom returns the scope filter value (a scope ID or
+// MissionScopeGlobal) the caller of ctx is limited to, or "" for no limit.
+func ScopeFilterFrom(ctx context.Context) string {
+	id, restricted := ScopeFrom(ctx)
+	switch {
+	case !restricted:
+		return ""
+	case id == "":
+		return MissionScopeGlobal
+	default:
+		return id
+	}
+}

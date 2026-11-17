@@ -17,6 +17,7 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/handler"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/middleware"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/problem"
+	"github.com/nils-witt/universal-go-api/internal/domain"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -30,13 +31,16 @@ type Deps struct {
 	ProxyAuthHeader string
 	Identity        *usecase.IdentityService
 	Groups          handler.GroupService
-	// Permissions manages the permissions granted to groups (admin only).
+	// Permissions manages the permissions granted to groups and users
+	// (admin only).
 	Permissions handler.PermissionService
-	Users       handler.UserService
-	Audit       handler.AuditService
-	Missions    handler.MissionService
-	Logbook     handler.LogbookService
-	Tasks       handler.TaskService
+	// UserFunctions manages the user functions (admin only); required.
+	UserFunctions handler.UserFunctionService
+	Users         handler.UserService
+	Audit         handler.AuditService
+	Missions      handler.MissionService
+	Logbook       handler.LogbookService
+	Tasks         handler.TaskService
 	// MissionUnits assigns the units of the units server to missions.
 	MissionUnits handler.MissionUnitService
 	// UnitScopes puts the units of the units server into mission scopes.
@@ -223,7 +227,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	}
 	// The event stream authenticates itself: browsers cannot send the
 	// Authorization header on a WebSocket.
-	api.GET("/v1/events", handler.NewEventsHandler(d.Shutdown, d.Auth, proxyAuth, d.Changes, d.AllowedOrigins, d.Logger).
+	api.GET("/v1/events", handler.NewEventsHandler(d.Shutdown, d.Auth, proxyAuth, d.Identity, d.Changes, d.AllowedOrigins, d.Logger).
 		LimitStreams(d.MaxEventStreams).Serve)
 	if d.MCPEnabled {
 		// MCP requests are all POSTs, reads included, so they get the
@@ -243,7 +247,33 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 		middleware.OnlyWrites(middleware.RateLimiter(d.RateLimits.Writes)))
 	v1.GET("/whoami", handler.NewWhoAmIHandler(d.Identity).Get)
 
+	// Access management (user functions, granting permissions) stays with
+	// the admin group: whoever holds it can grant themselves anything.
 	admin := v1.Group("", requireAdmin(d.AdminGroup))
+	// need restricts a route to callers holding the permission name.
+	need := middleware.RequirePermission
+
+	// Sessions: a signed-in user works as one user function in one mission
+	// scope; the client sends the session's ID in middleware.SessionHeader.
+	sessionsH := handler.NewSessionsHandler(d.Identity, d.Scopes)
+	v1.GET("/me/functions", sessionsH.Choices)
+	v1.GET("/me/sessions", sessionsH.ListOwn)
+	v1.POST("/sessions", sessionsH.Start)
+	v1.PATCH("/sessions/current", sessionsH.Switch)
+	v1.DELETE("/sessions/:id", sessionsH.End)
+	v1.GET("/sessions", need(domain.PermissionSessionsView), sessionsH.List)
+
+	if d.UserFunctions == nil {
+		return nil, errors.New("user function service is required")
+	}
+	functionsH := handler.NewUserFunctionsHandler(d.UserFunctions)
+	admin.GET("/user-functions", functionsH.List)
+	admin.POST("/user-functions", functionsH.Create)
+	admin.GET("/user-functions/:id", functionsH.Get)
+	admin.PATCH("/user-functions/:id", ifMatch, functionsH.Patch)
+	admin.DELETE("/user-functions/:id", ifMatch, functionsH.Delete)
+	admin.PUT("/user-functions/:id/permissions", functionsH.ReplacePermissions)
+	admin.PUT("/user-functions/:id/groups", functionsH.ReplaceGroups)
 	if d.MCPEnabled && d.MCPTokens != nil {
 		// Static MCP tokens: callers manage their own, the admin group
 		// every user's. Managing them needs a real login, as these routes
@@ -254,9 +284,10 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 		v1.GET("/me/mcp-tokens/scopes", tokensH.Scopes)
 		v1.GET("/me/mcp-tokens/:id", tokensH.GetOwn)
 		v1.DELETE("/me/mcp-tokens/:id", ifMatch, tokensH.RevokeOwn)
-		admin.GET("/mcp-tokens", tokensH.List)
-		admin.GET("/mcp-tokens/:id", tokensH.Get)
-		admin.DELETE("/mcp-tokens/:id", ifMatch, tokensH.Revoke)
+		manage := need(domain.PermissionMCPTokensManage)
+		v1.GET("/mcp-tokens", manage, tokensH.List)
+		v1.GET("/mcp-tokens/:id", manage, tokensH.Get)
+		v1.DELETE("/mcp-tokens/:id", manage, ifMatch, tokensH.Revoke)
 	}
 	// Users are readable by every caller, so report creators can name the
 	// users signing a report.
@@ -268,14 +299,17 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	groupsH := handler.NewGroupsHandler(d.Groups, d.Identity)
 	v1.GET("/groups", groupsH.List)
 	v1.GET("/groups/:id/members", groupsH.Members)
-	admin.GET("/audit-log", handler.NewAuditHandler(d.Audit).List)
+	v1.GET("/audit-log", need(domain.PermissionAuditView), handler.NewAuditHandler(d.Audit).List)
 
-	// Permissions granted to groups, managed by the admin group. The admin
-	// group itself holds every permission.
+	// The permission catalog is readable by every caller, so the SPA can
+	// name missing permissions. Granting them is for the admin group, which
+	// itself holds every personal permission.
 	permsH := handler.NewPermissionsHandler(d.Permissions)
-	admin.GET("/permissions", permsH.Catalog)
+	v1.GET("/permissions", permsH.Catalog)
 	admin.GET("/groups/:id/permissions", permsH.Get)
 	admin.PUT("/groups/:id/permissions", permsH.Replace)
+	admin.GET("/users/:id/permissions", permsH.GetUser)
+	admin.PUT("/users/:id/permissions", permsH.ReplaceUser)
 
 	missionsH := handler.NewMissionsHandler(d.Missions)
 	v1.GET("/missions", missionsH.List)
@@ -318,7 +352,9 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/mission-units/:id", missionUnitsH.Get)
 	v1.POST("/mission-units/:id/release", missionUnitsH.Release)
 
-	// Patients need their own permissions (checked by the use case).
+	// Missions with everything belonging to them, patients and units need
+	// functional permissions and are limited to the session's scope
+	// (checked by the use cases).
 	patientsH := handler.NewPatientsHandler(d.Patients)
 	v1.GET("/patients", patientsH.List)
 	v1.POST("/patients", patientsH.Create)
@@ -332,46 +368,54 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/unit-scopes", unitScopesH.List)
 	v1.PUT("/unit-scopes/:unit_id", unitScopesH.Put)
 
-	// Catalogs: readable by every caller, changeable by the admin group.
+	// Catalogs: readable by every caller, changeable with catalogs.manage
+	// (scopes.manage for the mission scopes).
+	catalogs := need(domain.PermissionCatalogsManage)
 	typesH := handler.NewMissionTypesHandler(d.MissionTypes)
 	v1.GET("/mission-types", typesH.List)
 	v1.GET("/mission-types/:id", typesH.Get)
-	admin.POST("/mission-types", typesH.Create)
-	admin.PUT("/mission-types/:id", ifMatch, typesH.Replace)
-	admin.PATCH("/mission-types/:id", ifMatch, typesH.Patch)
-	admin.DELETE("/mission-types/:id", ifMatch, typesH.Delete)
-	for path, svc := range map[string]handler.CatalogService{
-		"/mission-type-groups": d.MissionTypeGroups,
-		"/logbook-types":       d.LogbookTypes,
-		"/file-types":          d.FileTypes,
-		"/scopes":              d.Scopes,
+	v1.POST("/mission-types", catalogs, typesH.Create)
+	v1.PUT("/mission-types/:id", catalogs, ifMatch, typesH.Replace)
+	v1.PATCH("/mission-types/:id", catalogs, ifMatch, typesH.Patch)
+	v1.DELETE("/mission-types/:id", catalogs, ifMatch, typesH.Delete)
+	for _, cat := range []struct {
+		path string
+		svc  handler.CatalogService
+		perm string
+	}{
+		{"/mission-type-groups", d.MissionTypeGroups, domain.PermissionCatalogsManage},
+		{"/logbook-types", d.LogbookTypes, domain.PermissionCatalogsManage},
+		{"/file-types", d.FileTypes, domain.PermissionCatalogsManage},
+		{"/scopes", d.Scopes, domain.PermissionScopesManage},
 	} {
-		h := handler.NewCatalogHandler(svc, "/api/v1"+path)
-		v1.GET(path, h.List)
-		v1.GET(path+"/:id", h.Get)
-		admin.POST(path, h.Create)
-		admin.PUT(path+"/:id", ifMatch, h.Replace)
-		admin.PATCH(path+"/:id", ifMatch, h.Patch)
-		admin.DELETE(path+"/:id", ifMatch, h.Delete)
+		h := handler.NewCatalogHandler(cat.svc, "/api/v1"+cat.path)
+		manage := need(cat.perm)
+		v1.GET(cat.path, h.List)
+		v1.GET(cat.path+"/:id", h.Get)
+		v1.POST(cat.path, manage, h.Create)
+		v1.PUT(cat.path+"/:id", manage, ifMatch, h.Replace)
+		v1.PATCH(cat.path+"/:id", manage, ifMatch, h.Patch)
+		v1.DELETE(cat.path+"/:id", manage, ifMatch, h.Delete)
 	}
 
-	// Map styles: readable by every caller, changeable by the admin group.
+	// Map styles and settings: readable by every caller, changeable with
+	// maps.manage.
+	maps := need(domain.PermissionMapsManage)
 	stylesH := handler.NewMapStylesHandler(d.MapStyles)
 	v1.GET("/map-styles", stylesH.List)
 	v1.GET("/map-styles/:id", stylesH.Get)
-	admin.POST("/map-styles", stylesH.Create)
-	admin.PUT("/map-styles/:id", ifMatch, stylesH.Replace)
-	admin.PATCH("/map-styles/:id", ifMatch, stylesH.Patch)
-	admin.DELETE("/map-styles/:id", ifMatch, stylesH.Delete)
-
-	// Map settings: readable by every caller, changeable by the admin group.
+	v1.POST("/map-styles", maps, stylesH.Create)
+	v1.PUT("/map-styles/:id", maps, ifMatch, stylesH.Replace)
+	v1.PATCH("/map-styles/:id", maps, ifMatch, stylesH.Patch)
+	v1.DELETE("/map-styles/:id", maps, ifMatch, stylesH.Delete)
 	mapSettingsH := handler.NewMapSettingsHandler(d.MapSettings)
 	v1.GET("/map-settings", mapSettingsH.Get)
-	admin.PUT("/map-settings", mapSettingsH.Replace)
-	admin.PATCH("/map-settings", mapSettingsH.Patch)
+	v1.PUT("/map-settings", maps, mapSettingsH.Replace)
+	v1.PATCH("/map-settings", maps, mapSettingsH.Patch)
 
-	// Layouts: global ones readable by every caller and changeable by the
-	// admin group (checked by the use case), user ones by their owner only.
+	// Layouts: global and group ones readable by their audience and
+	// changeable with layouts.manage (checked by the use case), user ones by
+	// their owner only.
 	layoutsH := handler.NewLayoutsHandler(d.Layouts, d.Identity)
 	v1.GET("/layouts", layoutsH.List)
 	v1.POST("/layouts", layoutsH.Create)
@@ -383,27 +427,31 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.PUT("/me/preferences", layoutsH.ReplacePreferences)
 	v1.PATCH("/me/preferences", layoutsH.PatchPreferences)
 
-	// Export templates: readable by every caller, changeable and previewed by
-	// the admin group. Any caller prints a mission with one.
+	// Export templates: readable by every caller, changeable and previewed
+	// with export-templates.manage. A caller who may read a mission prints it
+	// with one.
+	templates := need(domain.PermissionExportTemplatesManage)
 	templatesH := handler.NewExportTemplatesHandler(d.ExportTemplates, d.MissionExport)
 	v1.GET("/export-templates", templatesH.List)
 	v1.GET("/export-templates/:id", templatesH.Get)
-	admin.POST("/export-templates", templatesH.Create)
-	admin.POST("/export-templates/preview", export, expensive, templatesH.Preview)
-	admin.PUT("/export-templates/:id", ifMatch, templatesH.Replace)
-	admin.PATCH("/export-templates/:id", ifMatch, templatesH.Patch)
-	admin.DELETE("/export-templates/:id", ifMatch, templatesH.Delete)
+	v1.POST("/export-templates", templates, templatesH.Create)
+	v1.POST("/export-templates/preview", templates, export, expensive, templatesH.Preview)
+	v1.PUT("/export-templates/:id", templates, ifMatch, templatesH.Replace)
+	v1.PATCH("/export-templates/:id", templates, ifMatch, templatesH.Patch)
+	v1.DELETE("/export-templates/:id", templates, ifMatch, templatesH.Delete)
 	v1.POST("/missions/:id/intermediate-report", export, expensive, templatesH.IntermediateReport)
 
-	// Workflows: read and changed by the admin group only.
+	// Workflows: workflows.view reads, workflows.edit changes,
+	// workflows.manage deletes them.
 	workflowsH := handler.NewWorkflowsHandler(d.Workflows)
-	admin.GET("/workflows", workflowsH.List)
-	admin.GET("/workflows/catalog", workflowsH.Catalog)
-	admin.GET("/workflows/:id", workflowsH.Get)
-	admin.POST("/workflows", workflowsH.Create)
-	admin.PUT("/workflows/:id", ifMatch, workflowsH.Replace)
-	admin.PATCH("/workflows/:id", ifMatch, workflowsH.Patch)
-	admin.DELETE("/workflows/:id", ifMatch, workflowsH.Delete)
+	wfView, wfEdit := need(domain.PermissionWorkflowsView), need(domain.PermissionWorkflowsEdit)
+	v1.GET("/workflows", wfView, workflowsH.List)
+	v1.GET("/workflows/catalog", wfView, workflowsH.Catalog)
+	v1.GET("/workflows/:id", wfView, workflowsH.Get)
+	v1.POST("/workflows", wfEdit, workflowsH.Create)
+	v1.PUT("/workflows/:id", wfEdit, ifMatch, workflowsH.Replace)
+	v1.PATCH("/workflows/:id", wfEdit, ifMatch, workflowsH.Patch)
+	v1.DELETE("/workflows/:id", need(domain.PermissionWorkflowsManage), ifMatch, workflowsH.Delete)
 
 	// Reports are never deleted and their content never changes: no PATCH or
 	// DELETE. Callers see the reports they created, sign or that are shared
@@ -418,34 +466,36 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/reports/:id/pdf", transfer, expensive, reportsH.PDF)
 	v1.GET("/reports/:id/signed-pdf", transfer, expensive, reportsH.SignedPDF)
 
-	// Overlays are hidden from everyone but the admin group until it grants
-	// others access (checked by the handler).
+	// Overlays are hidden from everyone but the admin group and
+	// overlays.manage until access is granted (checked by the handler).
 	overlaysH := handler.NewOverlaysHandler(d.Overlays, d.OverlayAccess, d.Identity)
 	v1.GET("/overlays", overlaysH.List)
 	v1.GET("/overlays/:id/bounds", overlaysH.Bounds)
 	v1.GET("/overlays/:id/tiles/:z/:x/:y", overlaysH.Tile)
 	overlayAccessH := handler.NewOverlayAccessHandler(d.OverlayAccess)
-	admin.GET("/overlay-access", overlayAccessH.List)
-	admin.PUT("/overlay-access/:id", overlayAccessH.Replace)
-	admin.DELETE("/overlay-access/:id", overlayAccessH.Delete)
+	overlays := need(domain.PermissionOverlaysManage)
+	v1.GET("/overlay-access", overlays, overlayAccessH.List)
+	v1.PUT("/overlay-access/:id", overlays, overlayAccessH.Replace)
+	v1.DELETE("/overlay-access/:id", overlays, overlayAccessH.Delete)
 
 	v1.GET("/backup-status", handler.NewBackupStatusHandler(d.BackupStatus).Get)
-	unitsH := handler.NewUnitsHandler(d.Units)
+	unitsH := handler.NewUnitsHandler(d.Units, d.UnitScopes)
 	v1.GET("/units", unitsH.List)
 	v1.GET("/units/status-changes", unitsH.StatusChanges)
 	v1.POST("/units/:id/requests/:code/acknowledge", unitsH.Acknowledge)
 	v1.GET("/connections", handler.NewConnectionsHandler(d.Connections).List)
 	if d.BackupInstances != nil {
 		backupH := handler.NewBackupInstancesHandler(d.BackupInstances)
-		admin.GET("/backup-instances", backupH.List)
-		admin.GET("/backup-instances/:id", backupH.Get)
-		admin.POST("/backup-instances", backupH.Create)
-		admin.PATCH("/backup-instances/:id", ifMatch, backupH.Patch)
-		admin.DELETE("/backup-instances/:id", ifMatch, backupH.Delete)
+		view, manage := need(domain.PermissionBackupsView), need(domain.PermissionBackupsManage)
+		v1.GET("/backup-instances", view, backupH.List)
+		v1.GET("/backup-instances/:id", view, backupH.Get)
+		v1.POST("/backup-instances", manage, backupH.Create)
+		v1.PATCH("/backup-instances/:id", manage, ifMatch, backupH.Patch)
+		v1.DELETE("/backup-instances/:id", manage, ifMatch, backupH.Delete)
 	}
 
 	if d.Cluster != nil {
-		admin.GET("/cluster", handler.NewClusterHandler(d.Cluster).Get)
+		v1.GET("/cluster", need(domain.PermissionClusterView), handler.NewClusterHandler(d.Cluster).Get)
 	}
 
 	if d.Address != nil {

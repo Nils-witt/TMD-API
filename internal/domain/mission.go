@@ -89,7 +89,7 @@ type Mission struct {
 
 // WithoutDetails returns m without its details: the address (coordinates
 // included), callee and callee phone. Searches and lists show missions closed
-// long ago like this to callers without PermissionMissionsClosedDetails.
+// long ago like this to callers without PermissionMissionsHistoryDetails.
 func (m Mission) WithoutDetails() Mission {
 	m.Address = Address{}
 	m.Callee, m.CalleePhone = "", ""
@@ -109,6 +109,10 @@ type MissionFilter struct {
 	// closed mission is frozen, so its updated_at is when it was closed. The
 	// use case sets it from IncludeClosed.
 	ClosedSince time.Time
+	// Scope is a scope's ID, or MissionScopeGlobal for the missions without
+	// one; empty matches every scope. The use case sets it to the caller's
+	// session scope.
+	Scope string
 	Page
 }
 
@@ -142,13 +146,13 @@ type MissionSearch struct {
 	CreatedTo   time.Time
 	// ClosedSince, if set, omits closed missions last updated before it, as
 	// in MissionFilter. The use case sets it for callers without
-	// PermissionMissionsClosedSearch.
+	// PermissionMissionsHistorySearch.
 	ClosedSince time.Time
 	// DetailsSince, if set, keeps the filters and sort keys on details (the
 	// address and callee parts of Text, Street, City, District, ObjectName,
 	// Callee, Unit and the location and city sorts) from using closed
 	// missions last updated before it. The use case sets it for callers
-	// without PermissionMissionsClosedDetails.
+	// without PermissionMissionsHistoryDetails.
 	DetailsSince time.Time
 	// Sort orders the matches, newest first among equal keys.
 	Sort  MissionSort
@@ -216,7 +220,7 @@ func (m Mission) ClosedBefore(t time.Time) bool {
 
 // ClosedLongAgo reports whether m was closed longer than
 // ClosedMissionRetention before now. Access to such missions needs
-// PermissionMissionsClosedSearch or PermissionMissionsClosedView.
+// PermissionMissionsHistorySearch or PermissionMissionsHistoryView.
 func (m Mission) ClosedLongAgo(now time.Time) bool {
 	return m.ClosedBefore(now.Add(-ClosedMissionRetention))
 }

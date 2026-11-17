@@ -97,6 +97,9 @@ func (s *ReportService) List(ctx context.Context, f domain.ReportFilter) ([]doma
 	if f.MissionID != "" && !validID(f.MissionID) {
 		return nil, "", fmt.Errorf("%w: mission is not a UUID", ErrInvalidFilter)
 	}
+	if err := requirePermission(ctx, domain.PermissionMissionsView); err != nil {
+		return nil, "", err
+	}
 	if !f.Viewer.IsAdmin && f.Viewer.Username == "" && len(f.Viewer.Groups) == 0 {
 		return []domain.Report{}, "", nil
 	}
@@ -105,7 +108,27 @@ func (s *ReportService) List(ctx context.Context, f domain.ReportFilter) ([]doma
 		return nil, "", fmt.Errorf("listing reports: %w", err)
 	}
 	list, next := pageOf(list, want, func(r domain.Report) string { return r.ID })
-	return list, next, nil
+	// Filtered after paging, so the cursor stays valid; a page may be short.
+	readable := map[string]bool{}
+	out := list[:0]
+	for _, r := range list {
+		ok, seen := readable[r.MissionID]
+		if !seen {
+			_, err := loadReadableMission(ctx, s.missions, r.MissionID)
+			switch {
+			case err == nil:
+				ok = true
+			case errors.Is(err, domain.ErrNotFound), errors.Is(err, domain.ErrForbidden):
+			default:
+				return nil, "", err
+			}
+			readable[r.MissionID] = ok
+		}
+		if ok {
+			out = append(out, r)
+		}
+	}
+	return out, next, nil
 }
 
 // Get returns the report with the UUID id; domain.ErrNotFound unless v may see
@@ -120,6 +143,9 @@ func (s *ReportService) Get(ctx context.Context, id string, v domain.ReportViewe
 	}
 	if !v.CanSee(r) {
 		return domain.Report{}, fmt.Errorf("%w: report %q", domain.ErrNotFound, id)
+	}
+	if _, err := loadReadableMission(ctx, s.missions, r.MissionID); err != nil {
+		return domain.Report{}, err
 	}
 	return r, nil
 }
@@ -143,6 +169,9 @@ func (s *ReportService) Create(ctx context.Context, missionID, templateID string
 		return domain.Report{}, fmt.Errorf("loading mission %q: %w", missionID, err)
 	}
 	if err := requireMissionAccess(ctx, m); err != nil {
+		return domain.Report{}, err
+	}
+	if err := requirePermission(ctx, domain.PermissionMissionsEdit); err != nil {
 		return domain.Report{}, err
 	}
 	if !domain.MissionFinished(m) {
@@ -178,6 +207,9 @@ func (s *ReportService) Create(ctx context.Context, missionID, templateID string
 func (s *ReportService) Sign(ctx context.Context, id string, up SignedReport, v domain.ReportViewer) (domain.Report, error) {
 	r, err := s.Get(ctx, id, v)
 	if err != nil {
+		return domain.Report{}, err
+	}
+	if err := requirePermission(ctx, domain.PermissionMissionsEdit); err != nil {
 		return domain.Report{}, err
 	}
 	if !v.IsAdmin && r.CreatedBy != v.Username {
@@ -218,6 +250,9 @@ func (s *ReportService) Sign(ctx context.Context, id string, up SignedReport, v 
 func (s *ReportService) Share(ctx context.Context, id string, sh ReportShares, v domain.ReportViewer) (domain.Report, error) {
 	r, err := s.Get(ctx, id, v)
 	if err != nil {
+		return domain.Report{}, err
+	}
+	if err := requirePermission(ctx, domain.PermissionMissionsEdit); err != nil {
 		return domain.Report{}, err
 	}
 	if !v.CanShare(r) {

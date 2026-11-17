@@ -114,23 +114,52 @@ type UnitStatusChangesResponse struct {
 // units) it answers empty, disabled lists.
 type UnitsHandler struct {
 	units Units
+	// access tells which units a caller may see (its session's scope).
+	access UnitAccess
+}
+
+// UnitAccess tells which units the caller of ctx may see holding a units
+// permission (usecase.UnitScopeService.Visible).
+type UnitAccess interface {
+	Visible(ctx context.Context, perm string) (func(unitID string) bool, error)
 }
 
 // NewUnitsHandler creates a UnitsHandler; units may be nil.
-func NewUnitsHandler(units Units) *UnitsHandler {
-	return &UnitsHandler{units: units}
+func NewUnitsHandler(units Units, access UnitAccess) *UnitsHandler {
+	return &UnitsHandler{units: units, access: access}
+}
+
+// visible returns which units the caller may see holding perm, or writes
+// the error and returns nil.
+func (h *UnitsHandler) visible(c *gin.Context, perm string) func(string) bool {
+	if h.access == nil {
+		problem.Write(c, http.StatusForbidden, "forbidden")
+		return nil
+	}
+	v, err := h.access.Visible(c.Request.Context(), perm)
+	if err != nil {
+		writeError(c, err)
+		return nil
+	}
+	return v
 }
 
 // List returns every unit with its status.
 func (h *UnitsHandler) List(c *gin.Context) {
+	visible := h.visible(c, domain.PermissionUnitsView)
+	if visible == nil {
+		return
+	}
 	if h.units == nil {
 		c.JSON(http.StatusOK, UnitsResponse{Units: []UnitResponse{}})
 		return
 	}
 	units := h.units.Units()
-	out := UnitsResponse{Enabled: true, Connected: h.units.Connected(), Units: make([]UnitResponse, len(units))}
-	for i, u := range units {
-		out.Units[i] = toUnitResponse(u)
+	out := UnitsResponse{Enabled: true, Connected: h.units.Connected(), Units: make([]UnitResponse, 0, len(units))}
+	for _, u := range units {
+		if visible(u.ID) {
+			out.Units = append(out.Units, toUnitResponse(u))
+		}
 	}
 	c.JSON(http.StatusOK, out)
 }
@@ -148,19 +177,27 @@ func (h *UnitsHandler) StatusChanges(c *gin.Context) {
 		}
 		limit = n
 	}
+	visible := h.visible(c, domain.PermissionUnitsView)
+	if visible == nil {
+		return
+	}
 	if h.units == nil {
 		c.JSON(http.StatusOK, UnitStatusChangesResponse{Changes: []UnitStatusChangeResponse{}})
 		return
 	}
+	// Filtered after the limit: changes of other scopes leave gaps.
 	changes := h.units.StatusChanges(limit)
 	out := UnitStatusChangesResponse{
-		Enabled: true, Connected: h.units.Connected(), Changes: make([]UnitStatusChangeResponse, len(changes)),
+		Enabled: true, Connected: h.units.Connected(), Changes: make([]UnitStatusChangeResponse, 0, len(changes)),
 	}
-	for i, ch := range changes {
-		out.Changes[i] = UnitStatusChangeResponse{
+	for _, ch := range changes {
+		if !visible(ch.UnitID) {
+			continue
+		}
+		out.Changes = append(out.Changes, UnitStatusChangeResponse{
 			UnitID: ch.UnitID, Name: ch.Name, CallSign: ch.CallSign, From: ch.From, To: ch.To,
 			At: formatTime(ch.At), ReceivedAt: formatTime(ch.ReceivedAt), Request: ch.Request,
-		}
+		})
 	}
 	c.JSON(http.StatusOK, out)
 }
@@ -169,6 +206,14 @@ func (h *UnitsHandler) StatusChanges(c *gin.Context) {
 // path (0, 5 or 9) at the units server. The change arrives through its
 // event stream, so the answer is 204.
 func (h *UnitsHandler) Acknowledge(c *gin.Context) {
+	visible := h.visible(c, domain.PermissionUnitsEdit)
+	if visible == nil {
+		return
+	}
+	if !visible(c.Param("id")) {
+		problem.Write(c, http.StatusNotFound, "the unit has no such status request")
+		return
+	}
 	if h.units == nil {
 		problem.Write(c, http.StatusServiceUnavailable, "no units server is configured")
 		return

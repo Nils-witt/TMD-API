@@ -168,6 +168,9 @@ type repositories struct {
 	overlayAccess   *postgres.OverlayAccessRepository
 	layouts         *postgres.LayoutRepository
 	patients        *postgres.PatientRepository
+	userFunctions   *postgres.UserFunctionRepository
+	userGrants      *postgres.UserPermissionRepository
+	sessions        *postgres.SessionRepository
 }
 
 func newRepositories(pool *pgxpool.Pool) repositories {
@@ -193,6 +196,9 @@ func newRepositories(pool *pgxpool.Pool) repositories {
 		overlayAccess:   postgres.NewOverlayAccessRepository(pool),
 		layouts:         postgres.NewLayoutRepository(pool),
 		patients:        postgres.NewPatientRepository(pool),
+		userFunctions:   postgres.NewUserFunctionRepository(pool),
+		userGrants:      postgres.NewUserPermissionRepository(pool),
+		sessions:        postgres.NewSessionRepository(pool),
 	}
 }
 
@@ -316,6 +322,7 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 	logbookSvc := usecase.NewLogbookService(repos.logbook, repos.missions, blobs)
 	tasksSvc := usecase.NewTaskService(repos.tasks, repos.missions)
 	missionUnitsSvc := usecase.NewMissionUnitService(repos.missionUnits, repos.missions, in.unitLookup)
+	missionUnitsSvc.SetUnitScopes(repos.unitScopes)
 	patientsSvc := usecase.NewPatientService(repos.patients)
 	engine := usecase.NewWorkflowEngine(repos.workflows, repos.workflows, repos.missions, repos.tasks, repos.missionUnits,
 		usecase.WorkflowServices{Missions: missionsSvc, Logbook: logbookSvc, Tasks: tasksSvc, MissionUnits: missionUnitsSvc, Patients: patientsSvc},
@@ -367,17 +374,25 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		log.Info("MCP enabled", "path", "/api/v1/mcp")
 	}
 	authSvc := usecase.NewAuthService(verifier, repos.users, directory)
+	identity := usecase.NewIdentityService(usecase.IdentityDeps{
+		AdminGroup: cfg.Authz.AdminGroup, Grants: repos.grants, UserGrants: repos.userGrants,
+		Functions: repos.userFunctions, Sessions: repos.sessions, Scopes: repos.catalogs,
+		IdleTimeout: cfg.Authz.SessionIdleTimeout,
+	})
 	var mcpTokens httpdelivery.MCPTokens
 	if cfg.MCP.Enabled {
-		mcpTokens = usecase.NewMCPTokenService(repos.mcpTokens, authSvc)
+		tokens := usecase.NewMCPTokenService(repos.mcpTokens, authSvc)
+		tokens.SetChoices(identity)
+		mcpTokens = tokens
 	}
 	router, err := httpdelivery.NewRouter(httpdelivery.Deps{
 		Logger:            log,
 		Auth:              authSvc,
 		ProxyAuthHeader:   cfg.ProxyAuth.Header,
-		Identity:          usecase.NewIdentityService(cfg.Authz.AdminGroup, repos.grants),
+		Identity:          identity,
 		Groups:            usecase.NewGroupService(repos.groups),
-		Permissions:       usecase.NewPermissionService(repos.groups, repos.grants),
+		Permissions:       usecase.NewPermissionService(repos.groups, repos.grants, repos.users, repos.userGrants),
+		UserFunctions:     usecase.NewUserFunctionService(repos.userFunctions, repos.groups, repos.sessions),
 		Users:             usecase.NewUserService(repos.users),
 		Audit:             usecase.NewAuditService(repos.audit),
 		Missions:          missionsSvc,
@@ -492,7 +507,7 @@ func logStartupNotes(cfg config.Config, log *slog.Logger) {
 	if cfg.Authz.AdminGroup == "" {
 		log.Warn("ADMIN_GROUP is not set: /api/v1/audit-log, group permissions, catalog, map style, export template and workflow changes deny all requests")
 	} else {
-		log.Info("admin endpoints (audit-log, group permissions, catalog, map style, export template and workflow changes) require admin group", "admin_group", cfg.Authz.AdminGroup)
+		log.Info("access management (user functions, granting permissions) requires admin group", "admin_group", cfg.Authz.AdminGroup)
 	}
 	if len(cfg.CORS.AllowedOrigins) > 0 {
 		log.Info("CORS enabled", "allowed_origins", cfg.CORS.AllowedOrigins)

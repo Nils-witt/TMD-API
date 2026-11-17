@@ -26,6 +26,14 @@ type AuditEntry struct {
 	Action string
 	// Changes maps each changed field to its old and new value.
 	Changes map[string]FieldChange
+	// FunctionID and Function are the user function of the session the
+	// change was made in (ID and name at the time), ScopeID and Scope its
+	// mission scope; "system" for the application itself, empty without a
+	// session.
+	FunctionID string
+	Function   string
+	ScopeID    string
+	Scope      string
 }
 
 // FieldChange is the old and new value of a changed field. Values are

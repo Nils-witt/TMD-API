@@ -144,7 +144,7 @@ func TestMCPTokens_EndToEnd(t *testing.T) {
 
 	// svc-backup creates a token for itself.
 	rec, created := tokenCall(t, env, http.MethodPost, "/api/v1/me/mcp-tokens", "proxy",
-		`{"name":"Claude","scopes":["missions.closed.search"],"expires_at":"2999-01-01T00:00:00Z"}`)
+		`{"name":"Claude","scopes":["missions.history.search"],"expires_at":"2999-01-01T00:00:00Z"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
 	}

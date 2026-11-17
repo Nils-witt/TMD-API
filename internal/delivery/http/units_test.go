@@ -43,6 +43,7 @@ func (fakeUnits) Acknowledge(_ context.Context, id string, code int) error {
 func postAs(env testEnv, target string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, target, nil)
 	req.Header.Set(proxyHeader, "CN=svc-backup,O=Example")
+	req.Header.Set(sessionHeader, svcSession(env))
 	rec := httptest.NewRecorder()
 	env.router.ServeHTTP(rec, req)
 	return rec

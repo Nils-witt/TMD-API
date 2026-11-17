@@ -23,7 +23,7 @@ func TestMapStyleEndpoints(t *testing.T) {
 	}
 
 	const body = `{"name":"Topo","url":"https://tiles.example.org/style.json","is_default":true}`
-	wantDetail(t, e.json(false, http.MethodPost, "/api/v1/map-styles", body, 403), "missing required group")
+	wantDetail(t, e.json(false, http.MethodPost, "/api/v1/map-styles", body, 403), "needs permission")
 	wantDetail(t, e.json(true, http.MethodPost, "/api/v1/map-styles", `{"name":"x","url":"http://tiles.example.org/s.json"}`, 400), "https")
 	wantDetail(t, e.json(true, http.MethodPost, "/api/v1/map-styles", `{"name":"x","url":"https://u:p@tiles.example.org/s.json"}`, 400), "https")
 	wantDetail(t, e.json(true, http.MethodPost, "/api/v1/map-styles", `{"name":"x"}`, 400), "url is required")

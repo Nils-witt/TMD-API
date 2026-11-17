@@ -10,9 +10,11 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
-// withPerms returns ctx acting as actor with the permissions names.
+// withPerms returns ctx acting as actor with the permissions names and
+// every mission permission.
 func withPerms(ctx context.Context, actor string, names ...string) context.Context {
-	return domain.WithPermissions(domain.WithActor(ctx, actor), domain.NewPermissionSet(names...))
+	return domain.WithPermissions(domain.WithActor(ctx, actor),
+		domain.NewPermissionSet(append(names, domain.PermissionMissionsManage)...))
 }
 
 func TestPatients(t *testing.T) {
@@ -22,7 +24,7 @@ func TestPatients(t *testing.T) {
 	svc := usecase.NewPatientService(repo)
 	ctx := withPerms(t.Context(), "alice", domain.PermissionPatientsEdit)
 	viewer := withPerms(t.Context(), "bob", domain.PermissionPatientsView)
-	archive := withPerms(t.Context(), "carol", domain.PermissionPatientsArchiveView)
+	archive := withPerms(t.Context(), "carol", domain.PermissionPatientsView, domain.PermissionPatientsHistoryView)
 	nobody := asActor(t, "dave")
 
 	newMission := func(event string) domain.Mission {
@@ -135,7 +137,7 @@ VALUES ($1, $2, 'x', 'x')`, unknown.ID, b.ID); err == nil {
 	wantIDs("open only", list(viewer, domain.PatientFilter{}))
 	wantIDs("closed", list(viewer, domain.PatientFilter{IncludeClosed: true}), jane.ID, unknown.ID)
 
-	// Closed long ago: hidden without patients.archive.view.
+	// Closed long ago: hidden without patients.history.view, and read-only.
 	backdate(t, s, a.ID)
 	backdate(t, s, b.ID)
 	wantIDs("hidden", list(viewer, domain.PatientFilter{IncludeClosed: true}))
@@ -145,21 +147,30 @@ VALUES ($1, $2, 'x', 'x')`, unknown.ID, b.ID); err == nil {
 	must[domain.Patient](t)(svc.Get(archive, jane.ID))
 	_, err = svc.Update(ctx, jane.ID, usecase.PatientPatch{Event: usecase.Set("x")})
 	wantErr(t, err, domain.ErrNotFound)
-	both := withPerms(t.Context(), "erin", domain.PermissionPatientsEdit, domain.PermissionPatientsArchiveView)
-	must[domain.Patient](t)(svc.Update(both, jane.ID, usecase.PatientPatch{Event: usecase.Set("x")}))
+	both := withPerms(t.Context(), "erin", domain.PermissionPatientsManage, domain.PermissionPatientsHistoryView)
+	_, err = svc.Update(both, jane.ID, usecase.PatientPatch{Event: usecase.Set("x")})
+	wantErr(t, err, domain.ErrForbidden)
+	wantErr(t, svc.Delete(both, jane.ID), domain.ErrForbidden)
 
-	// Deleting removes the links too, even those to closed missions.
-	if err := svc.Delete(both, jane.ID); err != nil {
+	// Deleting needs patients.manage and removes the links too, even those
+	// to closed missions.
+	d := newMission("Quake")
+	john := must[domain.Patient](t)(svc.Create(ctx, domain.Patient{FirstName: "John"}, []string{c.ID, d.ID}))
+	closeMission(d.ID)
+	wantErr(t, svc.Delete(ctx, john.ID), domain.ErrForbidden)
+	if err := svc.Delete(both, john.ID); err != nil {
 		t.Fatal(err)
 	}
-	_, err = svc.Get(archive, jane.ID)
+	_, err = svc.Get(archive, john.ID)
 	wantErr(t, err, domain.ErrNotFound)
-	link := must[domain.PatientMission](t)(repo.Link(t.Context(), jane.Missions[0].ID))
-	if link.DeletedAt == nil || link.PatientID != jane.ID {
-		t.Fatalf("link after delete %+v", link)
+	for _, l := range john.Missions {
+		link := must[domain.PatientMission](t)(repo.Link(t.Context(), l.ID))
+		if link.DeletedAt == nil || link.PatientID != john.ID {
+			t.Fatalf("link after delete %+v", link)
+		}
 	}
-	entries, err := s.audit.List(t.Context(), domain.AuditFilter{EntityType: "patients", EntityID: jane.ID, Limit: 10})
-	if err != nil || len(entries) < 3 {
+	entries, err := s.audit.List(t.Context(), domain.AuditFilter{EntityType: "patients", EntityID: john.ID, Limit: 10})
+	if err != nil || len(entries) < 2 || entries[0].Action != domain.AuditDelete {
 		t.Errorf("audit log of the patient: %d entries, %v", len(entries), err)
 	}
 }

@@ -104,3 +104,23 @@ func mapUnitScopeErr(err error) error {
 	}
 	return mapWriteErr(err)
 }
+
+// Scopes returns the scope of every unit that has one (units missing are
+// Global).
+func (r *UnitScopeRepository) Scopes(ctx context.Context) (map[string]string, error) {
+	rows, err := r.pool.Query(ctx, `
+SELECT u.unit_id, u.scope::text FROM unit_scopes u JOIN scopes s ON s.id = u.scope AND s.deleted_at IS NULL
+WHERE u.deleted_at IS NULL`)
+	if err != nil {
+		return nil, fmt.Errorf("listing unit scopes: %w", err)
+	}
+	out := map[string]string{}
+	var unit, scope string
+	if _, err := pgx.ForEachRow(rows, []any{&unit, &scope}, func() error {
+		out[unit] = scope
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("listing unit scopes: %w", err)
+	}
+	return out, nil
+}

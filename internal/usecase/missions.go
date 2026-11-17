@@ -4,12 +4,16 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
 )
 
-// MissionService manages missions.
+// MissionService manages missions. Callers need domain.PermissionMissionsView
+// to read, domain.PermissionMissionsEdit to create and change and
+// domain.PermissionMissionsManage to close, delete or move missions to
+// another scope, and see only the missions of their session's scope.
 type MissionService struct {
 	repo MissionRepository
 }
@@ -47,11 +51,15 @@ func (s *MissionService) List(ctx context.Context, f domain.MissionFilter) ([]do
 		return nil, "", err
 	}
 	f.Page = page
+	if err := requirePermission(ctx, domain.PermissionMissionsView); err != nil {
+		return nil, "", err
+	}
+	f.Scope = domain.ScopeFilterFrom(ctx)
 	if f.Status != "" && !f.Status.Valid() {
 		return nil, "", fmt.Errorf("%w: unknown status %q", ErrInvalidFilter, f.Status)
 	}
-	if f.IncludeClosed && !domain.PermissionsFrom(ctx).Has(domain.PermissionMissionsClosedSearch) {
-		return nil, "", fmt.Errorf("%w: historic needs permission %s", domain.ErrForbidden, domain.PermissionMissionsClosedSearch)
+	if f.IncludeClosed && !domain.PermissionsFrom(ctx).Has(domain.PermissionMissionsHistorySearch) {
+		return nil, "", fmt.Errorf("%w: historic needs permission %s", domain.ErrForbidden, domain.PermissionMissionsHistorySearch)
 	}
 	cutoff := time.Now().Add(-domain.ClosedMissionRetention)
 	f.ClosedSince = time.Time{}
@@ -70,11 +78,11 @@ func (s *MissionService) List(ctx context.Context, f domain.MissionFilter) ([]do
 // hidesClosedDetails reports whether the caller sees missions closed long ago
 // without their details.
 func hidesClosedDetails(ctx context.Context) bool {
-	return !domain.PermissionsFrom(ctx).Has(domain.PermissionMissionsClosedDetails)
+	return !domain.PermissionsFrom(ctx).Has(domain.PermissionMissionsHistoryDetails)
 }
 
 // hideClosedDetails removes the details of the missions closed before cutoff
-// unless the caller has domain.PermissionMissionsClosedDetails.
+// unless the caller has domain.PermissionMissionsHistoryDetails.
 func hideClosedDetails(ctx context.Context, missions []domain.Mission, cutoff time.Time) {
 	if !hidesClosedDetails(ctx) {
 		return
@@ -90,16 +98,25 @@ func hideClosedDetails(ctx context.Context, missions []domain.Mission, cutoff ti
 // with q.PageSize (default DefaultPageLimit, at most MaxPageLimit) missions,
 // ordered by q.Sort (default created) in q.Order (default descending for
 // created, else ascending). Unlike List it includes missions closed long ago
-// if the caller has domain.PermissionMissionsClosedSearch; without
-// domain.PermissionMissionsClosedDetails they come without their details,
+// if the caller has domain.PermissionMissionsHistorySearch; without
+// domain.PermissionMissionsHistoryDetails they come without their details,
 // and the filters and sort keys on details do not use them.
 func (s *MissionService) Search(ctx context.Context, q domain.MissionSearch) (domain.MissionSearchPage, error) {
 	if err := normalizeSearch(&q); err != nil {
 		return domain.MissionSearchPage{}, err
 	}
+	if err := requirePermission(ctx, domain.PermissionMissionsView); err != nil {
+		return domain.MissionSearchPage{}, err
+	}
+	if scope := domain.ScopeFilterFrom(ctx); scope != "" {
+		if q.Scope != "" && !strings.EqualFold(q.Scope, scope) {
+			return domain.MissionSearchPage{Missions: []domain.Mission{}, Page: q.Page, PageSize: q.PageSize}, nil
+		}
+		q.Scope = scope
+	}
 	cutoff := time.Now().Add(-domain.ClosedMissionRetention)
 	q.ClosedSince, q.DetailsSince = time.Time{}, time.Time{}
-	if !domain.PermissionsFrom(ctx).Has(domain.PermissionMissionsClosedSearch) {
+	if !domain.PermissionsFrom(ctx).Has(domain.PermissionMissionsHistorySearch) {
 		q.ClosedSince = cutoff
 	}
 	if hidesClosedDetails(ctx) {
@@ -177,8 +194,17 @@ func (s *MissionService) Get(ctx context.Context, id string) (domain.Mission, er
 	return m, nil
 }
 
-// Create adds a mission. It always starts as draft.
+// Create adds a mission. It always starts as draft, in the session's scope.
 func (s *MissionService) Create(ctx context.Context, m domain.Mission) (domain.Mission, error) {
+	if err := requirePermission(ctx, domain.PermissionMissionsEdit); err != nil {
+		return domain.Mission{}, err
+	}
+	if scope, restricted := domain.ScopeFrom(ctx); restricted {
+		if m.ScopeID != "" && m.ScopeID != scope {
+			return domain.Mission{}, fmt.Errorf("%w: missions are created in your session's scope", domain.ErrInvalidReference)
+		}
+		m.ScopeID = scope
+	}
 	m.ID, m.TypeGroupID, m.Meta = "", "", domain.Meta{}
 	m.Status = domain.MissionDraft
 	m.Tags = domain.NormalizeTags(m.Tags)
@@ -202,6 +228,13 @@ func (s *MissionService) Update(ctx context.Context, id string, p MissionPatch) 
 	m, err := s.repo.Update(ctx, id, func(m *domain.Mission) error {
 		if err := guard(*m); err != nil {
 			return err
+		}
+		// Closing and moving to another scope need missions.manage.
+		if (p.Status.Set && p.Status.Value == domain.MissionClosed && m.Status != domain.MissionClosed) ||
+			(p.ScopeID.Set && p.ScopeID.Value != m.ScopeID) {
+			if err := requirePermission(ctx, domain.PermissionMissionsManage); err != nil {
+				return err
+			}
 		}
 		if p.Status.Set {
 			if err := domain.CheckStatusChange(m.Status, p.Status.Value); err != nil {
@@ -238,6 +271,9 @@ func (s *MissionService) Delete(ctx context.Context, id string) error {
 	}
 	err := s.repo.Delete(ctx, id, func(m domain.Mission) error {
 		if err := requireMissionAccess(ctx, m); err != nil {
+			return err
+		}
+		if err := requirePermission(ctx, domain.PermissionMissionsManage); err != nil {
 			return err
 		}
 		if m.Status != domain.MissionDraft {

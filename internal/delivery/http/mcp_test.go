@@ -13,23 +13,27 @@ import (
 )
 
 // bearerTransport adds a bearer token to every request.
-type bearerTransport struct{ token string }
+type bearerTransport struct{ token, session string }
 
 func (b bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Header.Set("Authorization", "Bearer "+b.token)
+	if b.session != "" {
+		r.Header.Set(sessionHeader, b.session)
+	}
 	return http.DefaultTransport.RoundTrip(r)
 }
 
-// mcpSession connects an MCP client to router's /api/v1/mcp as token.
-func mcpSession(t *testing.T, router http.Handler, token string) *mcp.ClientSession {
+// mcpSession connects an MCP client to router's /api/v1/mcp as token, in
+// the API session (user function and scope) session if given.
+func mcpSession(t *testing.T, router http.Handler, token string, apiSession ...string) *mcp.ClientSession {
 	t.Helper()
 	srv := httptest.NewServer(router)
 	t.Cleanup(srv.Close)
 	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, nil)
 	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{
 		Endpoint:   srv.URL + "/api/v1/mcp",
-		HTTPClient: &http.Client{Transport: bearerTransport{token: token}},
+		HTTPClient: &http.Client{Transport: bearerTransport{token: token, session: strings.Join(apiSession, "")}},
 	}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -83,7 +87,7 @@ func TestMCPTools_EndToEnd(t *testing.T) {
 	e := newEntityEnv(t)
 	id := e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"Kitchen fire"}`, 201)["id"].(string)
 	e.json(false, http.MethodPost, "/api/v1/tasks", `{"mission":"`+id+`","name":"Call back"}`, 201)
-	s := mcpSession(t, e.router, e.admin)
+	s := mcpSession(t, e.router, e.admin, e.sessions[true])
 
 	call := func(name string, args map[string]any) (map[string]any, bool) {
 		t.Helper()

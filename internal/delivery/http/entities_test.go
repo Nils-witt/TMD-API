@@ -45,6 +45,10 @@ type entityEnv struct {
 	// reads changes at once.
 	engine *usecase.WorkflowEngine
 	t      *testing.T
+	// sessions are the sessions of the admin (true) and svc-backup (false)
+	// requests: the admin works as All permissions, svc-backup as the
+	// operator function, both in the Global scope.
+	sessions map[bool]string
 }
 
 // fakePDF is a PDF converter that records the pages it converts.
@@ -88,6 +92,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 	}
 	var engine *usecase.WorkflowEngine
 	env := newEnvWithUsers(t, adminGroup, users, func(d *httpdelivery.Deps) {
+		accessDeps(adminGroup, users, catalogs)(d)
 		missions := postgres.NewMissionRepository(pool)
 		templates := postgres.NewExportTemplateRepository(pool)
 		export := usecase.NewMissionExportService(usecase.ExportSources{
@@ -128,8 +133,33 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.MaxUploadBytes = testMaxUpload
 		d.MCPEnabled = true
 	})
-	return entityEnv{testEnv: env, admin: env.provider.Token(t, env.provider.Claims()), pdf: pdf, audit: audit, engine: engine, t: t}
+	e := entityEnv{
+		testEnv: env, admin: env.provider.Token(t, env.provider.Claims()), pdf: pdf, audit: audit, engine: engine, t: t,
+		sessions: map[bool]string{},
+	}
+	e.sessions[true] = e.startSession(true, domain.AllPermissionsFunctionID, "")
+	e.sessions[false] = e.startSession(false, operatorFunctionID, "")
+	return e
 }
+
+// startSession starts a session (as the admin or svc-backup) and returns its
+// ID; scope "" is Global.
+func (e entityEnv) startSession(asAdmin bool, function, scope string) string {
+	e.t.Helper()
+	body := `{"function":"` + function + `"}`
+	if scope != "" {
+		body = `{"function":"` + function + `","scope":"` + scope + `"}`
+	}
+	rec := e.do(asAdmin, http.MethodPost, "/api/v1/sessions", "application/json", strings.NewReader(body), sessionHeader, "")
+	v := expect(e.t, rec, 201)
+	s, _ := v["session"].(map[string]any)
+	id, _ := s["id"].(string)
+	return id
+}
+
+// sessionHeader names the session of a request; do sends the caller's
+// session unless the headers name one (empty for none).
+const sessionHeader = "X-Session-ID"
 
 // do sends a request as the admin (asAdmin) or as svc-backup.
 func (e entityEnv) do(asAdmin bool, method, path, contentType string, body io.Reader, headers ...string) *httptest.ResponseRecorder {
@@ -142,7 +172,14 @@ func (e entityEnv) do(asAdmin bool, method, path, contentType string, body io.Re
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
+	if id := e.sessions[asAdmin]; id != "" {
+		req.Header.Set(sessionHeader, id)
+	}
 	for i := 0; i+1 < len(headers); i += 2 {
+		if headers[i+1] == "" {
+			req.Header.Del(headers[i])
+			continue
+		}
 		req.Header.Set(headers[i], headers[i+1])
 	}
 	rec := httptest.NewRecorder()
@@ -152,13 +189,13 @@ func (e entityEnv) do(asAdmin bool, method, path, contentType string, body io.Re
 
 // json sends body as JSON (as svc-backup unless asAdmin) and checks the
 // status. It returns the decoded response object.
-func (e entityEnv) json(asAdmin bool, method, path, body string, status int) map[string]any {
+func (e entityEnv) json(asAdmin bool, method, path, body string, status int, headers ...string) map[string]any {
 	e.t.Helper()
 	var r io.Reader
 	if body != "" {
 		r = strings.NewReader(body)
 	}
-	rec := e.do(asAdmin, method, path, "application/json", r)
+	rec := e.do(asAdmin, method, path, "application/json", r, headers...)
 	return expect(e.t, rec, status)
 }
 
@@ -188,7 +225,7 @@ func TestCatalogEndpoints(t *testing.T) {
 	e := newEntityEnv(t)
 
 	// Changes need the admin group, reads do not.
-	wantDetail(t, e.json(false, http.MethodPost, "/api/v1/mission-type-groups", `{"name":"Fire"}`, 403), "missing required group")
+	wantDetail(t, e.json(false, http.MethodPost, "/api/v1/mission-type-groups", `{"name":"Fire"}`, 403), "needs permission")
 	rec := e.do(true, http.MethodPost, "/api/v1/mission-type-groups", "application/json", strings.NewReader(`{"name":"Fire"}`))
 	group := expect(t, rec, 201)
 	id, _ := group["id"].(string)
@@ -255,7 +292,10 @@ func TestMissionEndpoints(t *testing.T) {
 	e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"x","mission_type":"`+missingID+`"}`, 422)
 	e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"x","scope":"`+missingID+`"}`, 422)
 	scope := e.json(true, http.MethodPost, "/api/v1/scopes", `{"name":"Festival"}`, 201)["id"].(string)
-	if v := e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"x","scope":"`+scope+`"}`, 201); v["scope"] != scope {
+	// Missions are created in the session's scope.
+	wantDetail(t, e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"x","scope":"`+scope+`"}`, 422), "session's scope")
+	festival := e.startSession(false, operatorFunctionID, scope)
+	if v := e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"x","scope":"`+scope+`"}`, 201, sessionHeader, festival); v["scope"] != scope {
 		t.Errorf("scoped mission %v", v)
 	}
 
@@ -292,8 +332,8 @@ func TestMissionEndpoints(t *testing.T) {
 		t.Errorf("filtered list %v", list)
 	}
 	e.json(false, http.MethodGet, "/api/v1/missions?status=bogus", "", 400)
-	// historic needs missions.closed.search, which the admin group holds.
-	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/missions?historic=true", "", 403), "missions.closed.search")
+	// historic needs missions.history.search, which the admin group holds.
+	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/missions?historic=true", "", 403), "missions.history.search")
 	e.json(true, http.MethodGet, "/api/v1/missions?historic=true", "", 200)
 	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/missions?historic=bogus", "", 400), "historic must be a boolean")
 
@@ -519,18 +559,24 @@ func TestUnitScopeEndpoints(t *testing.T) {
 	e := newEntityEnv(t)
 	scope := e.json(true, http.MethodPost, "/api/v1/scopes", `{"name":"Festival"}`, 201)["id"].(string)
 
+	e.json(false, http.MethodPut, "/api/v1/unit-scopes/u1", `{"scope":"`+missingID+`"}`, 422)
 	v := e.json(false, http.MethodPut, "/api/v1/unit-scopes/u1", `{"scope":"`+scope+`"}`, 200)
 	if v["unit_id"] != "u1" || v["scope"] != scope || v["created_by"] != "svc-backup" {
 		t.Fatalf("set %v", v)
 	}
 	e.json(false, http.MethodPut, "/api/v1/unit-scopes/nope", `{"scope":"`+scope+`"}`, 404)
-	e.json(false, http.MethodPut, "/api/v1/unit-scopes/u1", `{"scope":"`+missingID+`"}`, 422)
 	e.json(false, http.MethodPut, "/api/v1/unit-scopes/u1", `{}`, 400)
-	if v := e.json(false, http.MethodGet, "/api/v1/unit-scopes", "", 200); len(v["unit_scopes"].([]any)) != 1 {
+	// u1 left the Global scope of svc-backup's session.
+	e.json(false, http.MethodPut, "/api/v1/unit-scopes/u1", `{"scope":null}`, 404)
+	if v := e.json(false, http.MethodGet, "/api/v1/unit-scopes", "", 200); len(v["unit_scopes"].([]any)) != 0 {
+		t.Errorf("global list %v", v)
+	}
+	festival := e.startSession(false, operatorFunctionID, scope)
+	if v := e.json(false, http.MethodGet, "/api/v1/unit-scopes", "", 200, sessionHeader, festival); len(v["unit_scopes"].([]any)) != 1 {
 		t.Errorf("list %v", v)
 	}
-	e.json(false, http.MethodPut, "/api/v1/unit-scopes/u1", `{"scope":null}`, 204)
-	if v := e.json(false, http.MethodGet, "/api/v1/unit-scopes", "", 200); len(v["unit_scopes"].([]any)) != 0 {
+	e.json(false, http.MethodPut, "/api/v1/unit-scopes/u1", `{"scope":null}`, 204, sessionHeader, festival)
+	if v := e.json(false, http.MethodGet, "/api/v1/unit-scopes", "", 200, sessionHeader, festival); len(v["unit_scopes"].([]any)) != 0 {
 		t.Errorf("after clearing %v", v)
 	}
 }

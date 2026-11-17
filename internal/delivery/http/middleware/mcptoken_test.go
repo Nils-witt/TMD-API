@@ -27,8 +27,14 @@ func (f *fakeTokens) Authenticate(_ context.Context, raw string) (domain.Princip
 
 type fixedPermissions []string
 
-func (f fixedPermissions) Permissions(context.Context, domain.Principal) (domain.PermissionSet, error) {
-	return domain.NewPermissionSet(f...), nil
+// Resolve grants f, limited to the scopes of an MCP token as
+// usecase.IdentityService does.
+func (f fixedPermissions) Resolve(_ context.Context, p domain.Principal, _ string) (domain.PermissionSet, *domain.Session, error) {
+	set := domain.NewPermissionSet(f...)
+	if p.Token != nil {
+		set = set.Intersect(p.Token.Scopes)
+	}
+	return set, nil, nil
 }
 
 // newMCPEngine serves GET / behind AuthenticateMCP and Permissions, answering
@@ -61,7 +67,7 @@ func TestAuthenticate_RejectsMCPTokens(t *testing.T) {
 
 func TestAuthenticateMCP(t *testing.T) {
 	t.Parallel()
-	all := fixedPermissions{domain.PermissionMissionsClosedSearch, domain.PermissionMissionsClosedView}
+	all := fixedPermissions{domain.PermissionWorkflowsView, domain.PermissionWorkflowsManage}
 	for _, tc := range []struct {
 		name       string
 		authz      string
@@ -71,7 +77,7 @@ func TestAuthenticateMCP(t *testing.T) {
 	}{
 		{
 			name: "access token keeps every permission", authz: "Bearer jwt",
-			wantStatus: http.StatusOK, wantBody: "jwt-user missions.closed.details,missions.closed.search,missions.closed.view",
+			wantStatus: http.StatusOK, wantBody: "jwt-user workflows.edit,workflows.manage,workflows.view",
 		},
 		{
 			name: "MCP token without scopes", authz: "Bearer ugmcp_a",
@@ -82,9 +88,9 @@ func TestAuthenticateMCP(t *testing.T) {
 			name: "MCP token scoped to search", authz: "Bearer ugmcp_a",
 			tokens: fakeTokens{principal: domain.Principal{
 				Subject: "tok-user",
-				Token:   &domain.TokenAuth{ID: "t1", Scopes: []string{domain.PermissionMissionsClosedSearch}},
+				Token:   &domain.TokenAuth{ID: "t1", Scopes: []string{domain.PermissionWorkflowsView}},
 			}},
-			wantStatus: http.StatusOK, wantBody: "tok-user missions.closed.search",
+			wantStatus: http.StatusOK, wantBody: "tok-user workflows.view",
 		},
 		{
 			name: "rejected MCP token", authz: "Bearer ugmcp_a",
@@ -124,7 +130,7 @@ func TestPermissions_TokenScopesNeverExceedOwner(t *testing.T) {
 	t.Parallel()
 	tokens := &fakeTokens{principal: domain.Principal{
 		Subject: "tok-user",
-		Token:   &domain.TokenAuth{ID: "t1", Scopes: []string{domain.PermissionMissionsClosedView}},
+		Token:   &domain.TokenAuth{ID: "t1", Scopes: []string{domain.PermissionWorkflowsView}},
 	}}
 	rec := do(newMCPEngine(&fakeVerifier{}, tokens, nil), "Bearer ugmcp_a")
 	if rec.Code != http.StatusOK || rec.Body.String() != "tok-user " {

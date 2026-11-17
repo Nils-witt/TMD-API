@@ -12,8 +12,29 @@ import (
 
 // PermissionInfoResponse describes a grantable permission.
 type PermissionInfoResponse struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
+	Name string `json:"name"`
+	Area string `json:"area"`
+	// Kind is "personal" (granted to users and groups) or "functional"
+	// (held through a user function).
+	Kind string `json:"kind"`
+	// Implies are the permissions granting this one grants too, directly.
+	Implies []string `json:"implies"`
+	// Requires are the permissions without which this one has no effect.
+	Requires    []string `json:"requires"`
+	Description string   `json:"description"`
+}
+
+func toPermissionInfoResponse(i domain.PermissionInfo) PermissionInfoResponse {
+	implies, requires := i.Implies, i.Requires
+	if implies == nil {
+		implies = []string{}
+	}
+	if requires == nil {
+		requires = []string{}
+	}
+	return PermissionInfoResponse{
+		Name: i.Name, Area: i.Area, Kind: string(i.Kind), Implies: implies, Requires: requires, Description: i.Description,
+	}
 }
 
 // PermissionCatalogResponse is returned by GET /api/v1/permissions.
@@ -42,7 +63,7 @@ func (h *PermissionsHandler) Catalog(c *gin.Context) {
 	infos := h.permissions.Catalog()
 	resp := PermissionCatalogResponse{Permissions: make([]PermissionInfoResponse, 0, len(infos))}
 	for _, i := range infos {
-		resp.Permissions = append(resp.Permissions, PermissionInfoResponse{Name: i.Name, Description: i.Description})
+		resp.Permissions = append(resp.Permissions, toPermissionInfoResponse(i))
 	}
 	c.JSON(http.StatusOK, resp)
 }
@@ -73,6 +94,40 @@ func (h *PermissionsHandler) Replace(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, GroupPermissionsBody{Permissions: set})
+}
+
+// GetUser returns the permissions granted directly to the user with the UUID
+// id.
+func (h *PermissionsHandler) GetUser(c *gin.Context) {
+	perms, err := h.permissions.UserPermissions(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		writeUserPermissionsError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, GroupPermissionsBody{Permissions: perms})
+}
+
+// ReplaceUser makes the body's permissions those granted directly to the
+// user with the UUID id.
+func (h *PermissionsHandler) ReplaceUser(c *gin.Context) {
+	perms, ok := readStringList(c, "permissions")
+	if !ok {
+		return
+	}
+	set, err := h.permissions.SetUserPermissions(c.Request.Context(), c.Param("id"), perms)
+	if err != nil {
+		writeUserPermissionsError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, GroupPermissionsBody{Permissions: set})
+}
+
+func writeUserPermissionsError(c *gin.Context, err error) {
+	if errors.Is(err, domain.ErrUserNotFound) {
+		problem.Write(c, http.StatusNotFound, "user not found")
+		return
+	}
+	writeError(c, err)
 }
 
 func writeGroupPermissionsError(c *gin.Context, err error) {

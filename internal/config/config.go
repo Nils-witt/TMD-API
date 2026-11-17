@@ -154,11 +154,14 @@ type Blobs struct {
 
 // Authz configures authorization.
 type Authz struct {
-	// AdminGroup is the group name (as in Principal.Groups) whose members may
-	// use the admin endpoints (/api/v1/groups,
-	// /api/v1/audit-log) and change the catalogs. Empty denies them to
-	// everyone.
+	// AdminGroup is the group name (as in Principal.Groups) whose members
+	// manage the user functions and grant permissions, hold every personal
+	// permission and may work as the All permissions function. Empty denies
+	// that to everyone.
 	AdminGroup string `env:"ADMIN_GROUP"`
+	// SessionIdleTimeout ends a session (a user working as a user function)
+	// not used for that long; an open event stream keeps it in use.
+	SessionIdleTimeout time.Duration `env:"SESSION_IDLE_TIMEOUT" envDefault:"30m"`
 }
 
 // Database configures the PostgreSQL connection.

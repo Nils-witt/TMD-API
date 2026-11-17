@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
 // errPreconditionCode is the SQLSTATE entity_meta raises when the
@@ -34,6 +35,13 @@ func writeTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) err
 		if _, err := tx.Exec(ctx, `SELECT set_config('app.actor', $1, true)`, actor); err != nil {
 			return fmt.Errorf("setting actor: %w", err)
 		}
+		a := attributionOf(ctx, actor)
+		if _, err := tx.Exec(ctx, `
+SELECT set_config('app.function_id', $1, true), set_config('app.function', $2, true),
+       set_config('app.scope_id', $3, true), set_config('app.scope', $4, true)`,
+			a.functionID, a.function, a.scopeID, a.scope); err != nil {
+			return fmt.Errorf("setting attribution: %w", err)
+		}
 		if p, ok := domain.PreconditionFrom(ctx); ok {
 			if _, err := tx.Exec(ctx, `SELECT set_config('app.if_match', $1, true)`, ifMatchSetting(p)); err != nil {
 				return fmt.Errorf("setting precondition: %w", err)
@@ -49,6 +57,32 @@ func writeTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) err
 		return fmt.Errorf("write transaction: %w", err)
 	}
 	return nil
+}
+
+// attribution is the user function and scope a change is recorded with
+// (migration 00027).
+type attribution struct {
+	functionID, function, scopeID, scope string
+}
+
+// attributionOf returns the attribution of a change by actor in ctx: the
+// session's function and scope, "system" for the application itself (the
+// LDAP sync, workflows), and nothing for a caller without a session.
+func attributionOf(ctx context.Context, actor string) attribution {
+	if s, ok := domain.SessionFrom(ctx); ok {
+		scope := s.ScopeName
+		if s.ScopeID == "" {
+			scope = domain.GlobalScopeName
+		}
+		return attribution{functionID: s.FunctionID, function: s.FunctionName, scopeID: s.ScopeID, scope: scope}
+	}
+	if actor == domain.SystemActor || strings.HasPrefix(actor, usecase.WorkflowActorPrefix) {
+		return attribution{
+			functionID: domain.SystemActor, function: domain.SystemActor,
+			scopeID: domain.SystemActor, scope: domain.SystemActor,
+		}
+	}
+	return attribution{}
 }
 
 // ifMatchSetting renders p as app.if_match: "<id> <ts>[,<ts>...]".

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
@@ -13,8 +14,9 @@ import (
 const maxUnitIDLength = 200
 
 // UnitScopeService puts the units of the units server into mission scopes,
-// one per unit; a unit without one is in the Global scope. Every user may
-// change them.
+// one per unit; a unit without one is in the Global scope. Callers see the
+// units of their session's scope with domain.PermissionUnitsView and move
+// them to another scope with domain.PermissionUnitsManage.
 type UnitScopeService struct {
 	repo UnitScopeRepository
 	// units is nil without a units server: then any unit ID is accepted.
@@ -30,6 +32,9 @@ func NewUnitScopeService(repo UnitScopeRepository, units UnitLookup) *UnitScopeS
 // the next page (empty on the last one). Units in the Global scope are not
 // listed.
 func (s *UnitScopeService) List(ctx context.Context, p domain.Page) ([]domain.UnitScope, string, error) {
+	if err := requirePermission(ctx, domain.PermissionUnitsView); err != nil {
+		return nil, "", err
+	}
 	page, want, err := normalizePage(p)
 	if err != nil {
 		return nil, "", err
@@ -39,7 +44,27 @@ func (s *UnitScopeService) List(ctx context.Context, p domain.Page) ([]domain.Un
 		return nil, "", fmt.Errorf("listing unit scopes: %w", err)
 	}
 	list, next := pageOf(list, want, func(u domain.UnitScope) string { return u.ID })
+	// Filtered after paging, so the cursor stays valid; a page may be short.
+	list = slices.DeleteFunc(list, func(u domain.UnitScope) bool { return !domain.InScope(ctx, u.ScopeID) })
 	return list, next, nil
+}
+
+// Visible returns which units the caller of ctx may see holding the units
+// permission perm: those of its session's scope. Without perm it is
+// domain.ErrForbidden.
+func (s *UnitScopeService) Visible(ctx context.Context, perm string) (func(unitID string) bool, error) {
+	if err := requirePermission(ctx, perm); err != nil {
+		return nil, err
+	}
+	scope, restricted := domain.ScopeFrom(ctx)
+	if !restricted {
+		return func(string) bool { return true }, nil
+	}
+	scopes, err := s.repo.Scopes(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("loading unit scopes: %w", err)
+	}
+	return func(unitID string) bool { return scopes[unitID] == scope }, nil
 }
 
 // Set puts the unit unitID into the scope scopeID, or with an empty scopeID
@@ -50,6 +75,13 @@ func (s *UnitScopeService) Set(ctx context.Context, unitID, scopeID string) (dom
 	}
 	if err := checkRef("scope", scopeID); err != nil {
 		return domain.UnitScope{}, err
+	}
+	visible, err := s.Visible(ctx, domain.PermissionUnitsManage)
+	if err != nil {
+		return domain.UnitScope{}, err
+	}
+	if !visible(unitID) {
+		return domain.UnitScope{}, fmt.Errorf("%w: unit %q is not in your scope", domain.ErrNotFound, unitID)
 	}
 	if scopeID == "" {
 		// Global already is no change.
