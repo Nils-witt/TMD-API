@@ -5777,6 +5777,12 @@ components:
         address_district: { type: string }
         address_object_name: { type: string, description: A building or site name. }
         address_coordinates: { $ref: "#/components/schemas/Coordinates" }
+        destination_street: { type: string, description: "Where the mission leads to, e.g. a patient's hospital." }
+        destination_house_number: { type: string }
+        destination_city: { type: string }
+        destination_district: { type: string }
+        destination_object_name: { type: string, description: A building or site name. }
+        destination_coordinates: { $ref: "#/components/schemas/Coordinates" }
         callee: { type: string, description: The person who called the mission in. }
         callee_phone: { type: string }
         scope:
@@ -5790,7 +5796,9 @@ components:
         - type: object
           required: [id, occurred_event, status, tags, mission_type, mission_type_group,
                      address_street, address_house_number, address_city, address_district,
-                     address_object_name, address_coordinates, callee, callee_phone, scope]
+                     address_object_name, address_coordinates, destination_street,
+                     destination_house_number, destination_city, destination_district,
+                     destination_object_name, destination_coordinates, callee, callee_phone, scope]
           properties:
             id: { type: string, format: uuid }
             occurred_event: { type: string, example: Fire on 3rd floor }
@@ -5808,8 +5816,8 @@ components:
               description: |
                 Only present (true) on missions closed more than 24 hours ago
                 in searches and lists when the caller lacks
-                `missions.closed.details`: their address, coordinates, callee
-                and callee phone are then empty.
+                `missions.closed.details`: their address, destination,
+                coordinates, callee and callee phone are then empty.
     MissionCreate:
       allOf:
         - $ref: "#/components/schemas/MissionFields"
@@ -5826,6 +5834,8 @@ components:
         - type: object
           required: [occurred_event, status, tags, mission_type, address_street, address_house_number,
                      address_city, address_district, address_object_name, address_coordinates,
+                     destination_street, destination_house_number, destination_city,
+                     destination_district, destination_object_name, destination_coordinates,
                      callee, callee_phone, scope]
           properties:
             occurred_event: { type: string, minLength: 1 }

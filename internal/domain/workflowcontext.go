@@ -396,6 +396,8 @@ var missionContextPaths = []string{
 	ctxKeyID, ctxKeyOccurred, ctxKeyStatus, ctxKeyCallee, ctxKeyCalleePhone, "tags",
 	"type_id", "type_group_id", "scope_id", "address.street", "address.house_number", "address.city",
 	"address.district", "address.object_name", "address.lat", "address.lon",
+	"destination.street", "destination.house_number", "destination.city", "destination.district",
+	"destination.object_name", "destination.lat", "destination.lon",
 	ctxKeyCreatedBy, ctxKeyCreatedAt, "updated_at",
 }
 
@@ -405,20 +407,25 @@ func MissionContext(m Mission) map[string]any {
 	for i, t := range m.Tags {
 		tags[i] = t
 	}
-	address := map[string]any{
-		"street": m.Address.Street, "house_number": m.Address.HouseNumber, "city": m.Address.City,
-		"district": m.Address.District, ctxKeyObjectName: m.Address.ObjectName,
-	}
-	if c := m.Address.Coordinates; c != nil {
-		address["lat"], address["lon"] = c.Lat, c.Lon
-	}
 	return map[string]any{
 		ctxKeyID: m.ID, ctxKeyOccurred: m.OccurredEvent, ctxKeyStatus: string(m.Status),
 		ctxKeyCallee: m.Callee, ctxKeyCalleePhone: m.CalleePhone, "tags": tags,
-		"type_id": m.TypeID, "type_group_id": m.TypeGroupID, "scope_id": m.ScopeID, "address": address,
+		"type_id": m.TypeID, "type_group_id": m.TypeGroupID, "scope_id": m.ScopeID,
+		"address": addressContext(m.Address), "destination": addressContext(m.Destination),
 		ctxKeyCreatedBy: m.CreatedBy, ctxKeyCreatedAt: formatContextTime(m.CreatedAt),
 		"updated_at": formatContextTime(m.UpdatedAt),
 	}
+}
+
+func addressContext(a Address) map[string]any {
+	out := map[string]any{
+		"street": a.Street, "house_number": a.HouseNumber, "city": a.City,
+		"district": a.District, ctxKeyObjectName: a.ObjectName,
+	}
+	if c := a.Coordinates; c != nil {
+		out["lat"], out["lon"] = c.Lat, c.Lon
+	}
+	return out
 }
 
 // formatContextTime returns t as RFC 3339 in UTC, as the API returns times.

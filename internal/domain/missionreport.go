@@ -127,6 +127,7 @@ func (r MissionReport) mission() map[string]any {
 		"type_group":       r.typeRef(m.TypeGroupID),
 		"scope":            r.typeRef(m.ScopeID),
 		"address":          address(m.Address),
+		"destination":      address(m.Destination),
 		"callee":           m.Callee,
 		"callee_phone":     m.CalleePhone,
 		reportKeyCreatedBy: r.user(m.CreatedBy),

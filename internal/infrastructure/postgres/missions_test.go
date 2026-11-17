@@ -207,16 +207,33 @@ func TestMissions(t *testing.T) {
 		OccurredEvent: "Fire on 3rd floor", Status: domain.MissionClosed, Tags: []string{"b", "a", "b"},
 		TypeID:  building.ID,
 		Address: domain.Address{City: "Bonn", Coordinates: &domain.Coordinates{Lat: 50.73, Lon: 7.1}},
-		Callee:  "Jane",
+		Destination: domain.Address{
+			ObjectName: "Hospital", Street: "Venusberg", HouseNumber: "1",
+			Coordinates: &domain.Coordinates{Lat: 50.7, Lon: 7.09},
+		},
+		Callee: "Jane",
 	}))
 	if m.Status != domain.MissionDraft || !slices.Equal(m.Tags, []string{"a", "b"}) || m.TypeID != building.ID ||
 		m.TypeGroupID != group.ID || m.Address.City != "Bonn" || *m.Address.Coordinates != (domain.Coordinates{Lat: 50.73, Lon: 7.1}) ||
 		m.CreatedBy != "alice" || !isUUIDv7(m.ID) {
 		t.Fatalf("created %+v", m)
 	}
-	if got := must[domain.Mission](t)(s.missions.Get(ctx, m.ID)); got.Callee != "Jane" || got.TypeGroupID != group.ID {
+	if got := must[domain.Mission](t)(s.missions.Get(ctx, m.ID)); got.Callee != "Jane" || got.TypeGroupID != group.ID ||
+		got.Destination.ObjectName != "Hospital" || got.Destination.HouseNumber != "1" ||
+		got.Destination.Coordinates == nil || *got.Destination.Coordinates != (domain.Coordinates{Lat: 50.7, Lon: 7.09}) {
 		t.Errorf("get %+v", got)
 	}
+	m = must[domain.Mission](t)(s.missions.Update(ctx, m.ID, usecase.MissionPatch{
+		Destination: usecase.AddressPatch{City: usecase.Set("Bonn"), Coordinates: usecase.Set[*domain.Coordinates](nil)},
+	}))
+	if m.Destination.City != "Bonn" || m.Destination.ObjectName != "Hospital" || m.Destination.Coordinates != nil ||
+		m.Address.Coordinates == nil {
+		t.Errorf("destination patch %+v", m)
+	}
+	_, err = s.missions.Update(ctx, m.ID, usecase.MissionPatch{
+		Destination: usecase.AddressPatch{Coordinates: usecase.Set(&domain.Coordinates{Lon: 181})},
+	})
+	wantErr(t, err, domain.ErrInvalid)
 
 	// Tags: add wins over remove.
 	m = must[domain.Mission](t)(s.missions.Update(ctx, m.ID, usecase.MissionPatch{

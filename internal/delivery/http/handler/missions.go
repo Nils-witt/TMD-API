@@ -30,8 +30,15 @@ type MissionResponse struct {
 	AddressDistrict    string           `json:"address_district"`
 	AddressObjectName  string           `json:"address_object_name"`
 	AddressCoordinates *CoordinatesJSON `json:"address_coordinates"`
-	Callee             string           `json:"callee"`
-	CalleePhone        string           `json:"callee_phone"`
+	// The destination fields have the meaning of the address ones.
+	DestinationStreet      string           `json:"destination_street"`
+	DestinationHouseNumber string           `json:"destination_house_number"`
+	DestinationCity        string           `json:"destination_city"`
+	DestinationDistrict    string           `json:"destination_district"`
+	DestinationObjectName  string           `json:"destination_object_name"`
+	DestinationCoordinates *CoordinatesJSON `json:"destination_coordinates"`
+	Callee                 string           `json:"callee"`
+	CalleePhone            string           `json:"callee_phone"`
 	// Scope is the mission scope; null is the implicit Global scope.
 	Scope *string `json:"scope"`
 	// DetailsHidden is set on missions closed long ago whose address and
@@ -159,6 +166,11 @@ func (h *MissionsHandler) Create(c *gin.Context) {
 		Street: p.AddressStreet.Value, HouseNumber: p.AddressHouseNumber.Value, City: p.AddressCity.Value,
 		District: p.AddressDistrict.Value, ObjectName: p.AddressObjectName.Value, Coordinates: p.AddressCoordinates.Value,
 	}
+	dst := p.Destination
+	m.Destination = domain.Address{
+		Street: dst.Street.Value, HouseNumber: dst.HouseNumber.Value, City: dst.City.Value,
+		District: dst.District.Value, ObjectName: dst.ObjectName.Value, Coordinates: dst.Coordinates.Value,
+	}
 	m.Callee, m.CalleePhone = p.Callee.Value, p.CalleePhone.Value
 	m, err := h.missions.Create(c.Request.Context(), m)
 	if err != nil {
@@ -235,23 +247,41 @@ func decodeMissionFields(d *bodyDecoder) usecase.MissionPatch {
 	p.AddressCity = field[string](d, "address_city")
 	p.AddressDistrict = field[string](d, "address_district")
 	p.AddressObjectName = field[string](d, "address_object_name")
-	if coords := field[*CoordinatesJSON](d, "address_coordinates"); coords.Set {
-		var c *domain.Coordinates
-		if coords.Value != nil {
-			c = &domain.Coordinates{Lat: coords.Value.Lat, Lon: coords.Value.Lon}
-		}
-		p.AddressCoordinates = usecase.Set(c)
+	p.AddressCoordinates = coordinatesField(d, "address_coordinates")
+	p.Destination = usecase.AddressPatch{
+		Street:      field[string](d, "destination_street"),
+		HouseNumber: field[string](d, "destination_house_number"),
+		City:        field[string](d, "destination_city"),
+		District:    field[string](d, "destination_district"),
+		ObjectName:  field[string](d, "destination_object_name"),
+		Coordinates: coordinatesField(d, "destination_coordinates"),
 	}
 	p.Callee = field[string](d, "callee")
 	p.CalleePhone = field[string](d, "callee_phone")
 	return p
 }
 
-func toMissionResponse(m domain.Mission) MissionResponse {
-	var coords *CoordinatesJSON
-	if c := m.Address.Coordinates; c != nil {
-		coords = &CoordinatesJSON{Lat: c.Lat, Lon: c.Lon}
+// coordinatesField decodes the nullable coordinates field key.
+func coordinatesField(d *bodyDecoder, key string) usecase.Field[*domain.Coordinates] {
+	coords := field[*CoordinatesJSON](d, key)
+	if !coords.Set {
+		return usecase.Field[*domain.Coordinates]{}
 	}
+	var c *domain.Coordinates
+	if coords.Value != nil {
+		c = &domain.Coordinates{Lat: coords.Value.Lat, Lon: coords.Value.Lon}
+	}
+	return usecase.Set(c)
+}
+
+func toCoordinatesJSON(c *domain.Coordinates) *CoordinatesJSON {
+	if c == nil {
+		return nil
+	}
+	return &CoordinatesJSON{Lat: c.Lat, Lon: c.Lon}
+}
+
+func toMissionResponse(m domain.Mission) MissionResponse {
 	tags := m.Tags
 	if tags == nil {
 		tags = []string{}
@@ -261,8 +291,12 @@ func toMissionResponse(m domain.Mission) MissionResponse {
 		MissionType: optionalID(m.TypeID), MissionTypeGroup: optionalID(m.TypeGroupID),
 		AddressStreet: m.Address.Street, AddressHouseNumber: m.Address.HouseNumber,
 		AddressCity: m.Address.City, AddressDistrict: m.Address.District,
-		AddressObjectName: m.Address.ObjectName, AddressCoordinates: coords,
-		Callee: m.Callee, CalleePhone: m.CalleePhone, Scope: optionalID(m.ScopeID), DetailsHidden: m.DetailsHidden,
+		AddressObjectName: m.Address.ObjectName, AddressCoordinates: toCoordinatesJSON(m.Address.Coordinates),
+		DestinationStreet: m.Destination.Street, DestinationHouseNumber: m.Destination.HouseNumber,
+		DestinationCity: m.Destination.City, DestinationDistrict: m.Destination.District,
+		DestinationObjectName:  m.Destination.ObjectName,
+		DestinationCoordinates: toCoordinatesJSON(m.Destination.Coordinates),
+		Callee:                 m.Callee, CalleePhone: m.CalleePhone, Scope: optionalID(m.ScopeID), DetailsHidden: m.DetailsHidden,
 		MetaResponse: toMetaResponse(m.Meta),
 	}
 }

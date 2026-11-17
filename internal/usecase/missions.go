@@ -39,8 +39,28 @@ type MissionPatch struct {
 	AddressDistrict    Field[string]
 	AddressObjectName  Field[string]
 	AddressCoordinates Field[*domain.Coordinates]
+	Destination        AddressPatch
 	Callee             Field[string]
 	CalleePhone        Field[string]
+}
+
+// AddressPatch is a change of a domain.Address.
+type AddressPatch struct {
+	Street      Field[string]
+	HouseNumber Field[string]
+	City        Field[string]
+	District    Field[string]
+	ObjectName  Field[string]
+	Coordinates Field[*domain.Coordinates]
+}
+
+func (p AddressPatch) apply(a *domain.Address) {
+	p.Street.apply(&a.Street)
+	p.HouseNumber.apply(&a.HouseNumber)
+	p.City.apply(&a.City)
+	p.District.apply(&a.District)
+	p.ObjectName.apply(&a.ObjectName)
+	p.Coordinates.apply(&a.Coordinates)
 }
 
 // List returns a page of missions matching f, newest first, and the cursor of
@@ -253,6 +273,7 @@ func (s *MissionService) Update(ctx context.Context, id string, p MissionPatch) 
 		p.AddressDistrict.apply(&m.Address.District)
 		p.AddressObjectName.apply(&m.Address.ObjectName)
 		p.AddressCoordinates.apply(&m.Address.Coordinates)
+		p.Destination.apply(&m.Destination)
 		p.Callee.apply(&m.Callee)
 		p.CalleePhone.apply(&m.CalleePhone)
 		return validateMission(*m)
@@ -305,8 +326,8 @@ func validateMission(m domain.Mission) error {
 	if err := checkRef("scope", m.ScopeID); err != nil {
 		return err
 	}
-	if c := m.Address.Coordinates; c != nil {
-		if math.IsNaN(c.Lat) || math.IsNaN(c.Lon) || c.Lat < -90 || c.Lat > 90 || c.Lon < -180 || c.Lon > 180 {
+	for _, c := range []*domain.Coordinates{m.Address.Coordinates, m.Destination.Coordinates} {
+		if c != nil && (math.IsNaN(c.Lat) || math.IsNaN(c.Lon) || c.Lat < -90 || c.Lat > 90 || c.Lon < -180 || c.Lon > 180) {
 			return fmt.Errorf("%w: coordinates out of range", domain.ErrInvalid)
 		}
 	}

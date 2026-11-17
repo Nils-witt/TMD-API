@@ -34,6 +34,8 @@ SELECT m.id::text, m.occurred_event, m.status, m.tags,
        m.address_street, m.address_house_number, m.address_city, m.address_district,
        m.address_object_name, m.address_coordinates, m.callee, m.callee_phone,
        coalesce(m.scope::text, ''),
+       m.destination_street, m.destination_house_number, m.destination_city, m.destination_district,
+       m.destination_object_name, m.destination_coordinates,
        m.created_at, m.created_by, m.updated_at, m.updated_by
 FROM missions m LEFT JOIN mission_types mt ON mt.id = m.mission_type
 WHERE m.deleted_at IS NULL`
@@ -46,27 +48,40 @@ type coordinatesJSON struct {
 
 func scanMission(row pgx.Row) (domain.Mission, error) {
 	var (
-		m      domain.Mission
-		status string
-		coords []byte
+		m                 domain.Mission
+		status            string
+		coords, dstCoords []byte
 	)
 	dest := []any{
 		&m.ID, &m.OccurredEvent, &status, &m.Tags, &m.TypeID, &m.TypeGroupID,
 		&m.Address.Street, &m.Address.HouseNumber, &m.Address.City, &m.Address.District,
 		&m.Address.ObjectName, &coords, &m.Callee, &m.CalleePhone, &m.ScopeID,
+		&m.Destination.Street, &m.Destination.HouseNumber, &m.Destination.City, &m.Destination.District,
+		&m.Destination.ObjectName, &dstCoords,
 	}
 	if err := row.Scan(append(dest, metaDest(&m.Meta)...)...); err != nil {
 		return domain.Mission{}, fmt.Errorf("scanning mission: %w", err)
 	}
 	m.Status = domain.MissionStatus(status)
-	if coords != nil {
-		var c coordinatesJSON
-		if err := json.Unmarshal(coords, &c); err != nil {
-			return domain.Mission{}, fmt.Errorf("decoding coordinates of mission %q: %w", m.ID, err)
-		}
-		m.Address.Coordinates = &domain.Coordinates{Lat: c.Lat, Lon: c.Lon}
+	var err error
+	if m.Address.Coordinates, err = decodeCoordinates(coords); err != nil {
+		return domain.Mission{}, fmt.Errorf("address of mission %q: %w", m.ID, err)
+	}
+	if m.Destination.Coordinates, err = decodeCoordinates(dstCoords); err != nil {
+		return domain.Mission{}, fmt.Errorf("destination of mission %q: %w", m.ID, err)
 	}
 	return m, nil
+}
+
+func decodeCoordinates(b []byte) (*domain.Coordinates, error) {
+	if b == nil {
+		return nil, nil
+	}
+	var c coordinatesJSON
+	if err := json.Unmarshal(b, &c); err != nil {
+		return nil, fmt.Errorf("decoding coordinates: %w", err)
+	}
+	return &domain.Coordinates{Lat: c.Lat, Lon: c.Lon}, nil
 }
 
 func encodeCoordinates(c *domain.Coordinates) ([]byte, error) {
@@ -127,7 +142,9 @@ const searchConditions = `
   AND ($12::timestamptz IS NULL OR m.created_at < $12)
   AND ($13::text IS NULL OR concat_ws(E'\n', m.id::text, m.occurred_event, ` + missionTypeName + `,
         CASE WHEN ` + detailsVisible + ` THEN concat_ws(E'\n', m.address_street, m.address_house_number,
-          m.address_city, m.address_district, m.address_object_name, m.callee, m.callee_phone) END,
+          m.address_city, m.address_district, m.address_object_name, m.callee, m.callee_phone,
+          m.destination_street, m.destination_house_number, m.destination_city, m.destination_district,
+          m.destination_object_name) END,
         array_to_string(m.tags, E'\n')) ILIKE $13)
   AND ($14::timestamptz IS NULL OR m.status <> 'closed' OR m.updated_at >= $14)
   AND ($15::text IS NULL OR (` + detailsVisible + ` AND EXISTS (SELECT 1 FROM mission_units mu
@@ -237,6 +254,10 @@ func (r *MissionRepository) Create(ctx context.Context, m domain.Mission) (domai
 	if err != nil {
 		return domain.Mission{}, err
 	}
+	dstCoords, err := encodeCoordinates(m.Destination.Coordinates)
+	if err != nil {
+		return domain.Mission{}, err
+	}
 	var out domain.Mission
 	err = writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		if m.TypeID != "" {
@@ -253,12 +274,16 @@ func (r *MissionRepository) Create(ctx context.Context, m domain.Mission) (domai
 		if err := tx.QueryRow(ctx, `
 INSERT INTO missions (occurred_event, status, tags, mission_type,
     address_street, address_house_number, address_city, address_district,
-    address_object_name, address_coordinates, callee, callee_phone, scope)
-VALUES ($1, $2, $3, $4::uuid, $5, $6, $7, $8, $9, $10, $11, $12, $13::uuid)
+    address_object_name, address_coordinates, callee, callee_phone, scope,
+    destination_street, destination_house_number, destination_city, destination_district,
+    destination_object_name, destination_coordinates)
+VALUES ($1, $2, $3, $4::uuid, $5, $6, $7, $8, $9, $10, $11, $12, $13::uuid, $14, $15, $16, $17, $18, $19)
 RETURNING id::text`,
 			m.OccurredEvent, string(m.Status), m.Tags, nullIfEmpty(m.TypeID),
 			m.Address.Street, m.Address.HouseNumber, m.Address.City, m.Address.District,
 			m.Address.ObjectName, coords, m.Callee, m.CalleePhone, nullIfEmpty(m.ScopeID),
+			m.Destination.Street, m.Destination.HouseNumber, m.Destination.City, m.Destination.District,
+			m.Destination.ObjectName, dstCoords,
 		).Scan(&id); err != nil {
 			return mapWriteErr(err)
 		}
@@ -296,15 +321,23 @@ func (r *MissionRepository) Update(ctx context.Context, id string, fn func(*doma
 		if err != nil {
 			return err
 		}
+		dstCoords, err := encodeCoordinates(m.Destination.Coordinates)
+		if err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `
 UPDATE missions SET occurred_event = $2, status = $3, tags = $4, mission_type = $5::uuid,
     address_street = $6, address_house_number = $7, address_city = $8, address_district = $9,
     address_object_name = $10, address_coordinates = $11, callee = $12, callee_phone = $13,
-    scope = $14::uuid
+    scope = $14::uuid, destination_street = $15, destination_house_number = $16,
+    destination_city = $17, destination_district = $18, destination_object_name = $19,
+    destination_coordinates = $20
 WHERE id = $1::uuid`,
 			id, m.OccurredEvent, string(m.Status), m.Tags, nullIfEmpty(m.TypeID),
 			m.Address.Street, m.Address.HouseNumber, m.Address.City, m.Address.District,
 			m.Address.ObjectName, coords, m.Callee, m.CalleePhone, nullIfEmpty(m.ScopeID),
+			m.Destination.Street, m.Destination.HouseNumber, m.Destination.City, m.Destination.District,
+			m.Destination.ObjectName, dstCoords,
 		); err != nil {
 			return mapWriteErr(err)
 		}

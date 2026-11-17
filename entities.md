@@ -13,6 +13,7 @@ An incident that is being handled. Any node can write it.
 | Type | `mission_type` | MissionTypeRef \| null | The type and sub-type, synced as one value. |
 | Address.Street / HouseNumber / City / District / ObjectName | `address_street`, `address_house_number`, `address_city`, `address_district`, `address_object_name` | string | All optional. `ObjectName` is a building or site name. |
 | Address.Coordinates | `address_coordinates` | `{"lat","lon"}` \| null | WGS 84, synced as one value. |
+| Destination.Street / HouseNumber / City / District / ObjectName / Coordinates | `destination_street`, `destination_house_number`, `destination_city`, `destination_district`, `destination_object_name`, `destination_coordinates` | as Address | Where the mission leads to, e.g. a patient's hospital. All optional. |
 | Callee / CalleePhone | `callee`, `callee_phone` | string | The person who called the mission in. |
 | ScopeID | `scope` | UUID \| null | → Scope. Null is the implicit Global scope. The SPA sets it on creation from the scope the user selected. |
 

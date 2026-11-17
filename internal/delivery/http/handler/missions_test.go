@@ -234,7 +234,8 @@ func TestMissionsCreate(t *testing.T) {
 	f := &fakeMissions{mission: sampleMission()}
 	r := newMissionsRouter(f)
 	rec := send(r, http.MethodPost, "/missions",
-		`{"occurred_event":"Fire","tags":["x"],"address_coordinates":{"lat":50.7,"lon":7.1},"mission_type":null,"id":"ignored"}`)
+		`{"occurred_event":"Fire","tags":["x"],"address_coordinates":{"lat":50.7,"lon":7.1},"mission_type":null,"id":"ignored",`+
+			`"destination_object_name":"Hospital","destination_coordinates":{"lat":50.6,"lon":7.2}}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
@@ -245,7 +246,8 @@ func TestMissionsCreate(t *testing.T) {
 		t.Error("created entity has no ETag")
 	}
 	m := f.gotCreate
-	if m.OccurredEvent != "Fire" || len(m.Tags) != 1 || m.Address.Coordinates == nil || m.Address.Coordinates.Lat != 50.7 {
+	if m.OccurredEvent != "Fire" || len(m.Tags) != 1 || m.Address.Coordinates == nil || m.Address.Coordinates.Lat != 50.7 ||
+		m.Destination.ObjectName != "Hospital" || m.Destination.Coordinates == nil || m.Destination.Coordinates.Lon != 7.2 {
 		t.Errorf("created %+v", m)
 	}
 

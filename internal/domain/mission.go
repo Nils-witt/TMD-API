@@ -52,7 +52,7 @@ type Coordinates struct {
 	Lon float64
 }
 
-// Address is where a mission takes place. All fields are optional.
+// Address is a place of a mission. All fields are optional.
 type Address struct {
 	Street      string
 	HouseNumber string
@@ -78,7 +78,10 @@ type Mission struct {
 	// ScopeID is the mission scope (CatalogScopes), empty for the implicit
 	// Global scope.
 	ScopeID string
+	// Address is where the mission takes place.
 	Address Address
+	// Destination is where the mission leads to, e.g. a patient's hospital.
+	Destination Address
 	// Callee and CalleePhone identify the person who called the mission in.
 	Callee      string
 	CalleePhone string
@@ -87,11 +90,11 @@ type Mission struct {
 	Meta
 }
 
-// WithoutDetails returns m without its details: the address (coordinates
-// included), callee and callee phone. Searches and lists show missions closed
+// WithoutDetails returns m without its details: the address and destination
+// (coordinates included), callee and callee phone. Searches and lists show missions closed
 // long ago like this to callers without PermissionMissionsHistoryDetails.
 func (m Mission) WithoutDetails() Mission {
-	m.Address = Address{}
+	m.Address, m.Destination = Address{}, Address{}
 	m.Callee, m.CalleePhone = "", ""
 	m.DetailsHidden = true
 	return m
