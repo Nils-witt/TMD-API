@@ -35,6 +35,12 @@ type UserFunction struct {
 	// the data.
 	Views           []string
 	ResponsivePages []string
+	// UHSID is the UHS of an UHS function (empty for others), with its name
+	// and scope (empty for Global). Its sessions work in that scope and see
+	// only the patients currently in the UHS.
+	UHSID      string
+	UHSName    string
+	UHSScopeID string
 	Meta
 }
 
@@ -94,6 +100,9 @@ type Session struct {
 	LastSeen  time.Time
 	EndedAt   *time.Time
 	EndReason SessionEndReason
+	// UHSID is the UHS of the function when the session started (empty for
+	// a function without one); its sessions see only that UHS's patients.
+	UHSID string
 	// Views and ResponsivePages are those of the function, set only for the
 	// session of a request (not stored).
 	Views           []string

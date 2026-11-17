@@ -34,13 +34,18 @@ SELECT f.id::text, f.name, f.description,
        ARRAY(SELECT g.group_id::text FROM user_function_groups g JOIN groups gr ON gr.id = g.group_id
              WHERE g.function = f.id AND g.deleted_at IS NULL AND gr.deleted_at IS NULL ORDER BY g.group_id),
        f.views, f.responsive_pages,
+       coalesce(f.uhs::text, ''), coalesce(u.name, ''), coalesce(u.scope::text, ''),
        f.created_at, f.created_by, f.updated_at, f.updated_by
 FROM user_functions f
+LEFT JOIN uhs u ON u.id = f.uhs
 WHERE f.deleted_at IS NULL`
 
 func scanUserFunction(row pgx.Row) (domain.UserFunction, error) {
 	var f domain.UserFunction
-	if err := row.Scan(append([]any{&f.ID, &f.Name, &f.Description, &f.Permissions, &f.GroupIDs, &f.Views, &f.ResponsivePages},
+	if err := row.Scan(append([]any{
+		&f.ID, &f.Name, &f.Description, &f.Permissions, &f.GroupIDs, &f.Views, &f.ResponsivePages,
+		&f.UHSID, &f.UHSName, &f.UHSScopeID,
+	},
 		metaDest(&f.Meta)...)...); err != nil {
 		return domain.UserFunction{}, fmt.Errorf("scanning user function: %w", err)
 	}
@@ -201,11 +206,12 @@ WHERE NOT EXISTS (SELECT 1 FROM `+table+` t
 }
 
 // ForGroupNames returns the active functions the active groups named names
-// may choose, ordered by name.
+// may choose, ordered by name. The functions of inactive UHS are left out.
 func (r *UserFunctionRepository) ForGroupNames(ctx context.Context, names []string) ([]domain.UserFunction, error) {
 	rows, err := r.pool.Query(ctx, selectUserFunctions+` AND EXISTS (
     SELECT 1 FROM user_function_groups fg JOIN groups g ON g.id = fg.group_id
     WHERE fg.function = f.id AND fg.deleted_at IS NULL AND g.deleted_at IS NULL AND g.name = ANY($1))
+  AND (f.uhs IS NULL OR (u.active AND u.deleted_at IS NULL))
 ORDER BY lower(f.name), f.id`, names)
 	return collect(rows, err, scanUserFunction, "user functions of groups")
 }
@@ -279,14 +285,15 @@ func NewSessionRepository(pool *pgxpool.Pool) *SessionRepository {
 
 const selectSessions = `
 SELECT id::text, username, coalesce(function::text, '` + domain.AllPermissionsFunctionID + `'), function_name,
-       coalesce(scope::text, ''), scope_name, user_agent, created_at, last_seen, ended_at, coalesce(end_reason, '')
+       coalesce(scope::text, ''), scope_name, user_agent, created_at, last_seen, ended_at, coalesce(end_reason, ''),
+       coalesce(uhs::text, '')
 FROM sessions`
 
 func scanSession(row pgx.Row) (domain.Session, error) {
 	var s domain.Session
 	var reason string
 	if err := row.Scan(&s.ID, &s.Username, &s.FunctionID, &s.FunctionName, &s.ScopeID, &s.ScopeName,
-		&s.UserAgent, &s.CreatedAt, &s.LastSeen, &s.EndedAt, &reason); err != nil {
+		&s.UserAgent, &s.CreatedAt, &s.LastSeen, &s.EndedAt, &reason, &s.UHSID); err != nil {
 		return domain.Session{}, fmt.Errorf("scanning session: %w", err)
 	}
 	s.EndReason = domain.SessionEndReason(reason)
@@ -301,9 +308,9 @@ func (r *SessionRepository) Create(ctx context.Context, s domain.Session) (domai
 	}
 	var id string
 	if err := r.pool.QueryRow(ctx, `
-INSERT INTO sessions (username, function, function_name, scope, scope_name, user_agent)
-VALUES ($1, $2::uuid, $3, $4::uuid, $5, $6) RETURNING id::text`,
-		s.Username, function, s.FunctionName, nullIfEmpty(s.ScopeID), s.ScopeName, s.UserAgent).Scan(&id); err != nil {
+INSERT INTO sessions (username, function, function_name, scope, scope_name, user_agent, uhs)
+VALUES ($1, $2::uuid, $3, $4::uuid, $5, $6, $7::uuid) RETURNING id::text`,
+		s.Username, function, s.FunctionName, nullIfEmpty(s.ScopeID), s.ScopeName, s.UserAgent, nullIfEmpty(s.UHSID)).Scan(&id); err != nil {
 		return domain.Session{}, fmt.Errorf("creating session: %w", mapWriteErr(err))
 	}
 	return r.Get(ctx, id)

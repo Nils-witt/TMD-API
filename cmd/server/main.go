@@ -168,6 +168,7 @@ type repositories struct {
 	overlayAccess   *postgres.OverlayAccessRepository
 	layouts         *postgres.LayoutRepository
 	patients        *postgres.PatientRepository
+	uhs             *postgres.UHSRepository
 	userFunctions   *postgres.UserFunctionRepository
 	userGrants      *postgres.UserPermissionRepository
 	sessions        *postgres.SessionRepository
@@ -196,6 +197,7 @@ func newRepositories(pool *pgxpool.Pool) repositories {
 		overlayAccess:   postgres.NewOverlayAccessRepository(pool),
 		layouts:         postgres.NewLayoutRepository(pool),
 		patients:        postgres.NewPatientRepository(pool),
+		uhs:             postgres.NewUHSRepository(pool),
 		userFunctions:   postgres.NewUserFunctionRepository(pool),
 		userGrants:      postgres.NewUserPermissionRepository(pool),
 		sessions:        postgres.NewSessionRepository(pool),
@@ -400,6 +402,7 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		Tasks:             tasksSvc,
 		MissionUnits:      missionUnitsSvc,
 		Patients:          patientsSvc,
+		UHS:               usecase.NewUHSService(repos.uhs, repos.sessions),
 		UnitScopes:        usecase.NewUnitScopeService(repos.unitScopes, in.unitLookup),
 		MissionTypes:      usecase.NewMissionTypeService(repos.missionTypes),
 		MissionTypeGroups: usecase.NewCatalogService(repos.catalogs, domain.CatalogMissionTypeGroups),

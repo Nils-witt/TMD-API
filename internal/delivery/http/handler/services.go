@@ -193,11 +193,23 @@ type TaskService interface {
 type PatientService interface {
 	List(ctx context.Context, f domain.PatientFilter) ([]domain.Patient, string, error)
 	Get(ctx context.Context, id string) (domain.Patient, error)
-	Create(ctx context.Context, p domain.Patient, missionIDs []string) (domain.Patient, error)
+	Create(ctx context.Context, p domain.Patient, missionIDs []string, uhsID string) (domain.Patient, error)
 	Update(ctx context.Context, id string, p usecase.PatientPatch) (domain.Patient, error)
 	Delete(ctx context.Context, id string) error
 	Link(ctx context.Context, id, missionID string) (domain.Patient, error)
 	Unlink(ctx context.Context, id, missionID string) (domain.Patient, error)
+	AssignUHS(ctx context.Context, id, uhsID string) (domain.Patient, error)
+	ReleaseUHS(ctx context.Context, id string) (domain.Patient, error)
+	Stays(ctx context.Context, id string) ([]domain.PatientStay, error)
+}
+
+// UHSService manages the UHS (Unfallhilfsstellen).
+type UHSService interface {
+	List(ctx context.Context, all, activeOnly bool) ([]domain.UHS, error)
+	Get(ctx context.Context, id string) (domain.UHS, error)
+	Create(ctx context.Context, u domain.UHS, scopeSet bool) (domain.UHS, error)
+	Update(ctx context.Context, id string, p usecase.UHSPatch) (domain.UHS, error)
+	Delete(ctx context.Context, id string) error
 }
 
 // UnitScopeService puts units into mission scopes.

@@ -202,13 +202,42 @@ type PatientRepository interface {
 	Get(ctx context.Context, id string) (domain.Patient, error)
 	// Link returns the link with the UUID id, removed ones included.
 	Link(ctx context.Context, id string) (domain.PatientMission, error)
-	// Create inserts p linked to the missions missionIDs.
-	Create(ctx context.Context, p domain.Patient, missionIDs []string, guard MissionGuard) (domain.Patient, error)
+	// Create inserts p linked to the missions missionIDs and, if uhsID is
+	// set, its first stay in that UHS (after uhsGuard approved it).
+	Create(ctx context.Context, p domain.Patient, missionIDs []string, uhsID string, guard MissionGuard, uhsGuard UHSGuard) (domain.Patient, error)
 	Update(ctx context.Context, id string, fn func(*domain.Patient) error, check PatientCheck) (domain.Patient, error)
 	// Delete soft-deletes the patient and its links.
 	Delete(ctx context.Context, id string, check PatientCheck) error
 	AddMission(ctx context.Context, id, missionID string, check PatientCheck, guard MissionGuard) (domain.Patient, error)
 	RemoveMission(ctx context.Context, id, missionID string, check PatientCheck, guard MissionGuard) (domain.Patient, error)
+	// AssignUHS ends the patient's current stay and starts one in the UHS
+	// uhsID (locked and approved by guard); nothing changes if it is already
+	// there.
+	AssignUHS(ctx context.Context, id, uhsID string, check PatientCheck, guard UHSGuard) (domain.Patient, error)
+	// ReleaseUHS ends the patient's current stay; without one it fails with
+	// domain.ErrNotFound.
+	ReleaseUHS(ctx context.Context, id string, check PatientCheck) (domain.Patient, error)
+	// Stays returns the patient's stays, newest first.
+	Stays(ctx context.Context, id string) ([]domain.PatientStay, error)
+}
+
+// UHSGuard decides whether a patient may start a stay in the UHS (as loaded
+// and locked by the repository).
+type UHSGuard func(u domain.UHS) error
+
+// UHSRepository persists the UHS and their user functions.
+type UHSRepository interface {
+	// List returns the UHS matching f, ordered by name.
+	List(ctx context.Context, f domain.UHSFilter) ([]domain.UHS, error)
+	Get(ctx context.Context, id string) (domain.UHS, error)
+	// Create inserts u with its user function.
+	Create(ctx context.Context, u domain.UHS) (domain.UHS, error)
+	// Update changes the name and active flag through fn and renames the
+	// function with it.
+	Update(ctx context.Context, id string, fn func(*domain.UHS) error) (domain.UHS, error)
+	// Delete soft-deletes the UHS and its function unless patients are in it
+	// (domain.ErrConflict), and returns the function's ID.
+	Delete(ctx context.Context, id string) (string, error)
 }
 
 // BlobStore stores file contents addressed by their SHA-256 digest.

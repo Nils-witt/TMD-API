@@ -56,6 +56,16 @@ func (s *PatientService) List(ctx context.Context, f domain.PatientFilter) ([]do
 	if f.MissionID != "" && !validID(f.MissionID) {
 		return nil, "", fmt.Errorf("%w: mission is not a UUID", ErrInvalidFilter)
 	}
+	if f.UHSID != "" && !validID(f.UHSID) {
+		return nil, "", fmt.Errorf("%w: uhs is not a UUID", ErrInvalidFilter)
+	}
+	// An UHS session sees only the patients currently in its UHS.
+	if own := domain.SessionUHS(ctx); own != "" {
+		if f.UHSID != "" && f.UHSID != own {
+			return []domain.Patient{}, "", nil
+		}
+		f.UHSID = own
+	}
 	f.Scope = strings.ToLower(strings.TrimSpace(f.Scope))
 	if f.Scope != "" && f.Scope != domain.MissionScopeGlobal && !validID(f.Scope) {
 		return nil, "", fmt.Errorf("%w: scope is neither a UUID nor %q", ErrInvalidFilter, domain.MissionScopeGlobal)
@@ -84,16 +94,35 @@ func (s *PatientService) List(ctx context.Context, f domain.PatientFilter) ([]do
 }
 
 // markScope marks the links of p to missions outside the caller's session
-// scope.
+// scope. An UHS session holds no missions.view, so it sees every mission by
+// name only.
 func markScope(ctx context.Context, p *domain.Patient) {
+	uhs := domain.SessionUHS(ctx) != ""
 	for i, m := range p.Missions {
-		p.Missions[i].OutOfScope = !domain.InScope(ctx, m.MissionScopeID)
+		p.Missions[i].OutOfScope = uhs || !domain.InScope(ctx, m.MissionScopeID)
 	}
 }
 
-// inScope reports whether p is linked to a mission in the caller's scope.
+// inScope reports whether p is linked to a mission in the caller's scope or
+// its current (or last) UHS is in it.
 func inScope(ctx context.Context, p domain.Patient) bool {
+	if p.Stay != nil && domain.InScope(ctx, p.Stay.UHSScopeID) {
+		return true
+	}
 	return slices.ContainsFunc(p.Missions, func(m domain.PatientMission) bool { return domain.InScope(ctx, m.MissionScopeID) })
+}
+
+// errUHSSession refuses what an UHS session may not do.
+func errUHSSession(what string) error {
+	return fmt.Errorf("%w: an UHS function cannot %s", domain.ErrForbidden, what)
+}
+
+// refuseInUHSSession fails for an UHS session, which may not do what.
+func refuseInUHSSession(ctx context.Context, what string) error {
+	if domain.SessionUHS(ctx) != "" {
+		return errUHSSession(what)
+	}
+	return nil
 }
 
 // missionInScope is the MissionGuard part of linking: the mission must be in
@@ -130,9 +159,11 @@ func (s *PatientService) Get(ctx context.Context, id string) (domain.Patient, er
 	return p, nil
 }
 
-// Create adds a patient linked to the missions missionIDs: at least one, all
-// open.
-func (s *PatientService) Create(ctx context.Context, p domain.Patient, missionIDs []string) (domain.Patient, error) {
+// Create adds a patient linked to the missions missionIDs (all open) and,
+// if uhsID is set, in that UHS (active, in the caller's scope). One of the
+// two is required; with only the UHS it is a walk-in. An UHS session may
+// only add walk-ins to its own UHS.
+func (s *PatientService) Create(ctx context.Context, p domain.Patient, missionIDs []string, uhsID string) (domain.Patient, error) {
 	if err := requirePermission(ctx, domain.PermissionPatientsEdit); err != nil {
 		return domain.Patient{}, err
 	}
@@ -140,11 +171,24 @@ func (s *PatientService) Create(ctx context.Context, p domain.Patient, missionID
 	if err := s.normalize(&p); err != nil {
 		return domain.Patient{}, err
 	}
-	ids, err := checkPatientMissions(missionIDs)
+	if own := domain.SessionUHS(ctx); own != "" {
+		if len(missionIDs) > 0 {
+			return domain.Patient{}, errUHSSession("link patients to missions")
+		}
+		if uhsID != own {
+			return domain.Patient{}, errUHSSession("add patients to another UHS")
+		}
+	}
+	if uhsID != "" {
+		if err := checkRequiredRef("uhs", uhsID); err != nil {
+			return domain.Patient{}, err
+		}
+	}
+	ids, err := checkPatientMissions(missionIDs, uhsID != "")
 	if err != nil {
 		return domain.Patient{}, err
 	}
-	out, err := s.repo.Create(ctx, p, ids, func(m domain.Mission) error {
+	out, err := s.repo.Create(ctx, p, ids, uhsID, func(m domain.Mission) error {
 		if err := missionInScope(ctx, m); err != nil {
 			return err
 		}
@@ -152,12 +196,76 @@ func (s *PatientService) Create(ctx context.Context, p domain.Patient, missionID
 			return fmt.Errorf("%w: mission %q is closed", domain.ErrInvalidReference, m.ID)
 		}
 		return nil
-	})
+	}, uhsGuard(ctx))
 	if err != nil {
 		return domain.Patient{}, fmt.Errorf("creating patient: %w", err)
 	}
 	markScope(ctx, &out)
 	return out, nil
+}
+
+// uhsGuard is the UHSGuard of starting a stay: the UHS must be in the
+// caller's scope (else it does not exist for it) and active.
+func uhsGuard(ctx context.Context) UHSGuard {
+	return func(u domain.UHS) error {
+		if !domain.InScope(ctx, u.ScopeID) {
+			return fmt.Errorf("%w: UHS %q does not exist", domain.ErrInvalidReference, u.ID)
+		}
+		if !u.Active {
+			return fmt.Errorf("%w: UHS %q is inactive", domain.ErrConflict, u.Name)
+		}
+		return nil
+	}
+}
+
+// AssignUHS moves the patient with the UUID id into the UHS uhsID (active,
+// in the caller's scope), ending its current stay. Not for UHS sessions.
+func (s *PatientService) AssignUHS(ctx context.Context, id, uhsID string) (domain.Patient, error) {
+	if err := s.requireWrite(ctx, id); err != nil {
+		return domain.Patient{}, err
+	}
+	if err := refuseInUHSSession(ctx, "move patients to another UHS"); err != nil {
+		return domain.Patient{}, err
+	}
+	if err := checkRequiredRef("uhs", uhsID); err != nil {
+		return domain.Patient{}, err
+	}
+	p, err := s.repo.AssignUHS(ctx, id, uhsID, s.writable(ctx), uhsGuard(ctx))
+	if err != nil {
+		return domain.Patient{}, fmt.Errorf("assigning patient %q to an UHS: %w", id, err)
+	}
+	markScope(ctx, &p)
+	return p, nil
+}
+
+// ReleaseUHS ends the current stay of the patient with the UUID id, also in
+// an UHS of another scope. Without one it is domain.ErrNotFound.
+func (s *PatientService) ReleaseUHS(ctx context.Context, id string) (domain.Patient, error) {
+	if err := s.requireWrite(ctx, id); err != nil {
+		return domain.Patient{}, err
+	}
+	p, err := s.repo.ReleaseUHS(ctx, id, s.writable(ctx))
+	if err != nil {
+		return domain.Patient{}, fmt.Errorf("releasing patient %q from its UHS: %w", id, err)
+	}
+	markScope(ctx, &p)
+	return p, nil
+}
+
+// Stays returns the UHS stays of the patient with the UUID id, newest
+// first.
+func (s *PatientService) Stays(ctx context.Context, id string) ([]domain.PatientStay, error) {
+	if _, err := s.Get(ctx, id); err != nil {
+		return nil, err
+	}
+	stays, err := s.repo.Stays(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("loading the stays of patient %q: %w", id, err)
+	}
+	if stays == nil {
+		stays = []domain.PatientStay{}
+	}
+	return stays, nil
 }
 
 // Update changes the fields of the patient with the UUID id, whatever the
@@ -186,6 +294,9 @@ func (s *PatientService) Delete(ctx context.Context, id string) error {
 	if err := requirePermission(ctx, domain.PermissionPatientsManage); err != nil {
 		return err
 	}
+	if err := refuseInUHSSession(ctx, "delete patients"); err != nil {
+		return err
+	}
 	if err := s.requireWrite(ctx, id); err != nil {
 		return err
 	}
@@ -198,6 +309,9 @@ func (s *PatientService) Delete(ctx context.Context, id string) error {
 // Link links the patient with the UUID id to the open mission missionID.
 func (s *PatientService) Link(ctx context.Context, id, missionID string) (domain.Patient, error) {
 	if err := s.requireWrite(ctx, id); err != nil {
+		return domain.Patient{}, err
+	}
+	if err := refuseInUHSSession(ctx, "link patients to missions"); err != nil {
 		return domain.Patient{}, err
 	}
 	if err := checkRequiredRef("mission", missionID); err != nil {
@@ -221,9 +335,13 @@ func (s *PatientService) Link(ctx context.Context, id, missionID string) (domain
 }
 
 // Unlink removes the link of the patient with the UUID id to the open
-// mission missionID. The last link is never removed.
+// mission missionID. The last link is removed only while the patient is in
+// an UHS.
 func (s *PatientService) Unlink(ctx context.Context, id, missionID string) (domain.Patient, error) {
 	if err := s.requireWrite(ctx, id); err != nil {
+		return domain.Patient{}, err
+	}
+	if err := refuseInUHSSession(ctx, "unlink patients from missions"); err != nil {
 		return domain.Patient{}, err
 	}
 	if !validID(missionID) {
@@ -240,8 +358,8 @@ func (s *PatientService) Unlink(ctx context.Context, id, missionID string) (doma
 		if !ok || !domain.InScope(ctx, link.MissionScopeID) {
 			return fmt.Errorf("%w: the patient is not linked to mission %q", domain.ErrNotFound, missionID)
 		}
-		if len(p.Missions) == 1 {
-			return fmt.Errorf("%w: the last mission of a patient cannot be unlinked", domain.ErrConflict)
+		if len(p.Missions) == 1 && p.CurrentStay() == nil {
+			return fmt.Errorf("%w: the last mission of a patient outside an UHS cannot be unlinked", domain.ErrConflict)
 		}
 		return nil
 	}, s.linkGuard(ctx))
@@ -288,7 +406,7 @@ func (s *PatientService) writable(ctx context.Context) PatientCheck {
 			return err
 		}
 		if p.Hidden(s.now()) {
-			return fmt.Errorf("%w: the missions of patient %q closed more than %s ago: it cannot be changed",
+			return fmt.Errorf("%w: patient %q closed more than %s ago: it cannot be changed",
 				domain.ErrForbidden, p.ID, domain.ClosedMissionRetention)
 		}
 		return nil
@@ -296,10 +414,10 @@ func (s *PatientService) writable(ctx context.Context) PatientCheck {
 }
 
 // requireVisible hides p if it is hidden from the caller of ctx: outside
-// its session's scope, or historic without
+// its session's scope or UHS, or historic without
 // domain.PermissionPatientsHistoryView.
 func (s *PatientService) requireVisible(ctx context.Context, p domain.Patient) error {
-	if !inScope(ctx, p) {
+	if !inScope(ctx, p) || !domain.InUHS(ctx, p) {
 		return fmt.Errorf("%w: patient %q", domain.ErrNotFound, p.ID)
 	}
 	if p.Hidden(s.now()) && !domain.PermissionsFrom(ctx).Has(domain.PermissionPatientsHistoryView) {
@@ -333,8 +451,9 @@ func (s *PatientService) normalize(p *domain.Patient) error {
 }
 
 // checkPatientMissions validates the missions a patient is created with and
-// removes duplicates.
-func checkPatientMissions(ids []string) ([]string, error) {
+// removes duplicates. None are needed for a patient created in an UHS
+// (inUHS).
+func checkPatientMissions(ids []string, inUHS bool) ([]string, error) {
 	var out []string
 	for _, id := range ids {
 		if err := checkRequiredRef("missions", id); err != nil {
@@ -345,8 +464,8 @@ func checkPatientMissions(ids []string) ([]string, error) {
 		}
 	}
 	switch {
-	case len(out) == 0:
-		return nil, fmt.Errorf("%w: missions must name at least one mission", domain.ErrInvalidReference)
+	case len(out) == 0 && !inUHS:
+		return nil, fmt.Errorf("%w: missions must name at least one mission, or uhs an UHS", domain.ErrInvalidReference)
 	case len(out) > domain.MaxPatientMissions:
 		return nil, fmt.Errorf("%w: missions names more than %d missions", domain.ErrInvalid, domain.MaxPatientMissions)
 	}

@@ -26,12 +26,15 @@ func NewPatientRepository(pool *pgxpool.Pool) *PatientRepository {
 }
 
 // selectPatients selects the active patients with their active links to
-// active missions (l), and when the last of those missions closed, NULL while
-// one is open.
+// active missions (l), their current (or else last) UHS stay (s), and when
+// they closed (c): NULL while in an UHS or while one of their missions is
+// open, else when the last mission closed or the last stay ended, whichever
+// is later.
 const selectPatients = `
 SELECT p.id::text, coalesce(p.first_name, ''), coalesce(p.last_name, ''), p.birth_date, coalesce(p.event, ''),
        coalesce(l.link_ids, '{}'), coalesce(l.mission_ids, '{}'), coalesce(l.linked_at, '{}'),
-       coalesce(l.mission_scopes, '{}'), coalesce(l.mission_names, '{}'), l.closed_at,
+       coalesce(l.mission_scopes, '{}'), coalesce(l.mission_names, '{}'), c.closed_at,
+       s.stay_id, s.uhs_id, s.uhs_name, s.uhs_active, s.uhs_scope, s.assigned_at, s.released_at, s.created_by,
        p.created_at, p.created_by, p.updated_at, p.updated_by
 FROM patients p
 LEFT JOIN LATERAL (
@@ -44,15 +47,34 @@ LEFT JOIN LATERAL (
     FROM patient_missions pm JOIN missions m ON m.id = pm.mission AND m.deleted_at IS NULL
     WHERE pm.patient = p.id AND pm.deleted_at IS NULL
 ) l ON true
+LEFT JOIN LATERAL (
+    SELECT st.id::text AS stay_id, st.uhs::text AS uhs_id, u.name AS uhs_name, u.active AND u.deleted_at IS NULL AS uhs_active,
+           coalesce(u.scope::text, '') AS uhs_scope, st.assigned_at, st.released_at, st.created_by
+    FROM patient_uhs st JOIN uhs u ON u.id = st.uhs
+    WHERE st.patient = p.id AND st.deleted_at IS NULL
+    ORDER BY st.released_at IS NULL DESC, st.assigned_at DESC, st.id DESC
+    LIMIT 1
+) s ON true
+LEFT JOIN LATERAL (
+    SELECT CASE WHEN s.stay_id IS NOT NULL AND s.released_at IS NULL THEN NULL
+                WHEN l.link_ids IS NULL THEN s.released_at
+                WHEN l.closed_at IS NULL THEN NULL
+                ELSE greatest(l.closed_at, s.released_at) END AS closed_at
+) c ON true
 WHERE p.deleted_at IS NULL`
 
 func scanPatient(row pgx.Row) (domain.Patient, error) {
 	var p domain.Patient
 	var linkIDs, missionIDs, scopes, names []string
 	var linkedAt []time.Time
+	var stayID, uhsID, uhsName, uhsScope, stayBy *string
+	var uhsActive *bool
+	var assignedAt *time.Time
+	var releasedAt *time.Time
 	dest := []any{
 		&p.ID, &p.FirstName, &p.LastName, &p.BirthDate, &p.Event, &linkIDs, &missionIDs, &linkedAt,
 		&scopes, &names, &p.ClosedAt,
+		&stayID, &uhsID, &uhsName, &uhsActive, &uhsScope, &assignedAt, &releasedAt, &stayBy,
 	}
 	if err := row.Scan(append(dest, metaDest(&p.Meta)...)...); err != nil {
 		return domain.Patient{}, fmt.Errorf("scanning patient: %w", err)
@@ -65,6 +87,12 @@ func scanPatient(row pgx.Row) (domain.Patient, error) {
 		p.Missions[i] = domain.PatientMission{
 			ID: linkIDs[i], PatientID: p.ID, MissionID: missionIDs[i], CreatedAt: linkedAt[i],
 			MissionScopeID: scopes[i], MissionName: names[i],
+		}
+	}
+	if stayID != nil {
+		p.Stay = &domain.PatientStay{
+			ID: *stayID, PatientID: p.ID, UHSID: *uhsID, UHSName: *uhsName, UHSActive: *uhsActive,
+			UHSScopeID: *uhsScope, AssignedAt: *assignedAt, ReleasedAt: releasedAt, CreatedBy: *stayBy,
 		}
 	}
 	return p, nil
@@ -82,16 +110,18 @@ func (r *PatientRepository) List(ctx context.Context, f domain.PatientFilter) ([
   AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM patient_missions pm
         JOIN missions m ON m.id = pm.mission AND m.deleted_at IS NULL
         WHERE pm.patient = p.id AND pm.deleted_at IS NULL
-          AND (($2 = '`+domain.MissionScopeGlobal+`' AND m.scope IS NULL) OR m.scope::text = $2)))
+          AND (($2 = '`+domain.MissionScopeGlobal+`' AND m.scope IS NULL) OR m.scope::text = $2))
+        OR (s.stay_id IS NOT NULL AND (($2 = '`+domain.MissionScopeGlobal+`' AND s.uhs_scope = '') OR s.uhs_scope = $2)))
   AND ($3::text[] IS NULL OR NOT EXISTS (SELECT 1 FROM unnest($3::text[]) w
         WHERE NOT coalesce(p.first_name ILIKE w OR p.last_name ILIKE w, false)))
   AND ($4::text IS NULL OR p.event ILIKE $4)
-  AND ($5::boolean OR l.closed_at IS NULL)
-  AND ($6::timestamptz IS NULL OR l.closed_at IS NULL OR l.closed_at >= $6)
+  AND ($5::boolean OR c.closed_at IS NULL)
+  AND ($6::timestamptz IS NULL OR c.closed_at IS NULL OR c.closed_at >= $6)
   AND ($7::uuid IS NULL OR p.id < $7)
+  AND ($9::text IS NULL OR (s.uhs_id = $9 AND s.released_at IS NULL))
 ORDER BY p.id DESC LIMIT $8`,
 		nullIfEmpty(f.MissionID), nullIfEmpty(f.Scope), words, containsPattern(f.Event), f.IncludeClosed,
-		nullIfZero(f.VisibleSince), nullIfEmpty(f.Before), f.Limit)
+		nullIfZero(f.VisibleSince), nullIfEmpty(f.Before), f.Limit, nullIfEmpty(f.UHSID))
 	return collect(rows, err, scanPatient, "patients")
 }
 
@@ -114,12 +144,20 @@ SELECT id::text, patient::text, mission::text, created_at, deleted_at FROM patie
 }
 
 // Create inserts p linked to the missions missionIDs, after guard approved
-// each of them.
-func (r *PatientRepository) Create(ctx context.Context, p domain.Patient, missionIDs []string, guard usecase.MissionGuard) (domain.Patient, error) {
+// each of them, and with its first stay in the UHS uhsID if set, after
+// uhsGuard approved it.
+func (r *PatientRepository) Create(ctx context.Context, p domain.Patient, missionIDs []string, uhsID string,
+	guard usecase.MissionGuard, uhsGuard usecase.UHSGuard,
+) (domain.Patient, error) {
 	var out domain.Patient
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		for _, m := range missionIDs {
 			if err := lockMission(ctx, tx, m, guard); err != nil {
+				return err
+			}
+		}
+		if uhsID != "" {
+			if err := lockUHS(ctx, tx, uhsID, uhsGuard); err != nil {
 				return err
 			}
 		}
@@ -131,6 +169,11 @@ INSERT INTO patients (first_name, last_name, birth_date, event) VALUES ($1, $2, 
 		}
 		for _, m := range missionIDs {
 			if _, err := tx.Exec(ctx, `INSERT INTO patient_missions (patient, mission) VALUES ($1::uuid, $2::uuid)`, id, m); err != nil {
+				return mapWriteErr(err)
+			}
+		}
+		if uhsID != "" {
+			if _, err := tx.Exec(ctx, `INSERT INTO patient_uhs (patient, uhs) VALUES ($1::uuid, $2::uuid)`, id, uhsID); err != nil {
 				return mapWriteErr(err)
 			}
 		}
@@ -164,8 +207,8 @@ UPDATE patients SET first_name = $2, last_name = $3, birth_date = $4, event = $5
 	return out, err
 }
 
-// Delete soft-deletes the patient with the UUID id and its links, after
-// check approved it.
+// Delete soft-deletes the patient with the UUID id and its links and ends
+// its stay, after check approved it.
 func (r *PatientRepository) Delete(ctx context.Context, id string, check usecase.PatientCheck) error {
 	return writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		if _, err := r.lock(ctx, tx, id, check); err != nil {
@@ -177,6 +220,10 @@ func (r *PatientRepository) Delete(ctx context.Context, id string, check usecase
 		}
 		if _, err := tx.Exec(ctx, `UPDATE patient_missions SET deleted_at = now() WHERE patient = $1::uuid AND deleted_at IS NULL`, id); err != nil {
 			return fmt.Errorf("deleting the links of patient %q: %w", id, err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE patient_uhs SET released_at = now()
+WHERE patient = $1::uuid AND released_at IS NULL AND deleted_at IS NULL`, id); err != nil {
+			return fmt.Errorf("ending the stay of patient %q: %w", id, mapWriteErr(err))
 		}
 		return nil
 	})
@@ -226,6 +273,95 @@ func (r *PatientRepository) RemoveMission(ctx context.Context, id, missionID str
 		return err
 	})
 	return out, err
+}
+
+// AssignUHS ends the current stay of the patient with the UUID id and
+// starts one in the UHS uhsID, after check approved the patient and guard
+// the UHS. A patient already in that UHS stays as it is.
+func (r *PatientRepository) AssignUHS(ctx context.Context, id, uhsID string, check usecase.PatientCheck, guard usecase.UHSGuard) (domain.Patient, error) {
+	var out domain.Patient
+	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
+		p, err := r.lock(ctx, tx, id, check)
+		if err != nil {
+			return err
+		}
+		if cur := p.CurrentStay(); cur != nil && cur.UHSID == uhsID {
+			out = p
+			return nil
+		}
+		if err := lockUHS(ctx, tx, uhsID, guard); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE patient_uhs SET released_at = now()
+WHERE patient = $1::uuid AND released_at IS NULL AND deleted_at IS NULL`, id); err != nil {
+			return mapWriteErr(err)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO patient_uhs (patient, uhs) VALUES ($1::uuid, $2::uuid)`, id, uhsID); err != nil {
+			return mapWriteErr(err)
+		}
+		out, err = r.get(ctx, tx, id)
+		return err
+	})
+	return out, err
+}
+
+// ReleaseUHS ends the current stay of the patient with the UUID id, after
+// check approved it.
+func (r *PatientRepository) ReleaseUHS(ctx context.Context, id string, check usecase.PatientCheck) (domain.Patient, error) {
+	var out domain.Patient
+	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
+		p, err := r.lock(ctx, tx, id, check)
+		if err != nil {
+			return err
+		}
+		cur := p.CurrentStay()
+		if cur == nil {
+			return fmt.Errorf("%w: patient %q is in no UHS", domain.ErrNotFound, id)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE patient_uhs SET released_at = now() WHERE id = $1::uuid`, cur.ID); err != nil {
+			return mapWriteErr(err)
+		}
+		out, err = r.get(ctx, tx, id)
+		return err
+	})
+	return out, err
+}
+
+// Stays returns the stays of the patient with the UUID id, newest first.
+func (r *PatientRepository) Stays(ctx context.Context, id string) ([]domain.PatientStay, error) {
+	rows, err := r.pool.Query(ctx, `
+SELECT s.id::text, s.patient::text, s.uhs::text, u.name, u.active AND u.deleted_at IS NULL, coalesce(u.scope::text, ''),
+       s.assigned_at, s.released_at, s.created_by
+FROM patient_uhs s JOIN uhs u ON u.id = s.uhs
+WHERE s.patient = $1::uuid AND s.deleted_at IS NULL
+ORDER BY s.assigned_at DESC, s.id DESC`, id)
+	return collect(rows, err, func(row pgx.Row) (domain.PatientStay, error) {
+		var s domain.PatientStay
+		if err := row.Scan(&s.ID, &s.PatientID, &s.UHSID, &s.UHSName, &s.UHSActive, &s.UHSScopeID,
+			&s.AssignedAt, &s.ReleasedAt, &s.CreatedBy); err != nil {
+			return domain.PatientStay{}, fmt.Errorf("scanning stay: %w", err)
+		}
+		return s, nil
+	}, "stays")
+}
+
+// lockUHS locks the active UHS id against changes until the transaction
+// ends, after guard approved it. An unknown one is
+// domain.ErrInvalidReference.
+func lockUHS(ctx context.Context, tx pgx.Tx, id string, guard usecase.UHSGuard) error {
+	var one int
+	err := tx.QueryRow(ctx, `SELECT 1 FROM uhs WHERE id = $1::uuid AND deleted_at IS NULL FOR SHARE`, id).Scan(&one)
+	if notFound(err) {
+		return fmt.Errorf("%w: UHS %q does not exist", domain.ErrInvalidReference, id)
+	}
+	if err != nil {
+		return fmt.Errorf("locking UHS %q: %w", id, err)
+	}
+	u, err := scanOne(tx.QueryRow(ctx, selectUHS+` AND u.id = $1::uuid`, id), scanUHS, "UHS", id)
+	if err != nil {
+		return err
+	}
+	return guard(u)
 }
 
 // lock locks the active patient with the UUID id against changes until the

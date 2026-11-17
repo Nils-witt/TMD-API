@@ -46,7 +46,9 @@ type Deps struct {
 	// UnitScopes puts the units of the units server into mission scopes.
 	UnitScopes handler.UnitScopeService
 	// Patients manages the patients of missions; required.
-	Patients     handler.PatientService
+	Patients handler.PatientService
+	// UHS manages the UHS (Unfallhilfsstellen); required.
+	UHS          handler.UHSService
 	MissionTypes handler.MissionTypeService
 	// MissionTypeGroups, LogbookTypes, FileTypes and Scopes (mission scopes)
 	// manage the catalogs of these kinds.
@@ -364,6 +366,18 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.DELETE("/patients/:id", ifMatch, patientsH.Delete)
 	v1.POST("/patients/:id/missions", patientsH.Link)
 	v1.DELETE("/patients/:id/missions/:mission", patientsH.Unlink)
+	v1.PUT("/patients/:id/uhs", patientsH.AssignUHS)
+	v1.DELETE("/patients/:id/uhs", patientsH.ReleaseUHS)
+	v1.GET("/patients/:id/uhs-history", patientsH.Stays)
+
+	// UHS: the session scope's readable by every caller, all and changes
+	// with uhs.manage (checked by the use case).
+	uhsH := handler.NewUHSHandler(d.UHS)
+	v1.GET("/uhs", uhsH.List)
+	v1.GET("/uhs/:id", uhsH.Get)
+	v1.POST("/uhs", uhsH.Create)
+	v1.PATCH("/uhs/:id", ifMatch, uhsH.Patch)
+	v1.DELETE("/uhs/:id", ifMatch, uhsH.Delete)
 
 	unitScopesH := handler.NewUnitScopesHandler(d.UnitScopes)
 	v1.GET("/unit-scopes", unitScopesH.List)

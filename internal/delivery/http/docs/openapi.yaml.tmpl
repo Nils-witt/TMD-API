@@ -68,8 +68,10 @@ tags:
     description: Things to be done within a mission. Never deleted; archived instead.
   - name: mission-units
     description: Units of the units server assigned to missions, at most one mission per unit at a time. Never deleted; released instead, and closing a mission releases its units.
+  - name: uhs
+    description: UHS (Unfallhilfsstellen), places patients are cared for, each in one mission scope. Every UHS has its own user function, whose sessions see only the patients currently in it. Changing them needs uhs.manage. Soft-deleted.
   - name: patients
-    description: Patients cared for in missions, each linked to at least one mission; the links to a closed mission are frozen. Needs the permissions patients.view / patients.edit; patients whose missions all closed more than 24 hours ago need patients.archive.view. Soft-deleted.
+    description: Patients cared for in missions, each linked to at least one mission or in an UHS (a walk-in); the links to a closed mission are frozen. Needs the permissions patients.view / patients.edit; patients whose missions all closed more than 24 hours ago need patients.archive.view. Soft-deleted.
   - name: unit-scopes
     description: The mission scope each unit of the units server belongs to, at most one per unit; a unit without one is in the Global scope. Every caller may change them.
   - name: catalogs
@@ -2571,6 +2573,10 @@ paths:
           in: query
           description: Matches the event case-insensitively as a substring.
           schema: { type: string }
+        - name: uhs
+          in: query
+          description: Only the patients currently in this UHS. An UHS session always lists only its UHS's patients.
+          schema: { type: string, format: uuid }
         - name: closed
           in: query
           description: Also list the patients whose missions are all closed.
@@ -2593,8 +2599,11 @@ paths:
       operationId: createPatient
       summary: Create a patient
       description: |
-        Needs `patients.edit`. Every field is optional; `missions` names at
-        least one mission, all of them open (else 422).
+        Needs `patients.edit`. Every field is optional; `missions` names
+        open missions and `uhs` an active UHS of the session's scope, the
+        patient's first stay. At least one of them is required (else 422);
+        with only `uhs` the patient is a walk-in. An UHS session may only
+        create walk-ins in its own UHS (403).
       requestBody:
         required: true
         content:
@@ -2734,6 +2743,213 @@ paths:
         "403": { $ref: "#/components/responses/PatientsForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/patients/{id}/uhs:
+    put:
+      tags: [patients]
+      operationId: assignPatientUhs
+      summary: Move a patient into an UHS
+      description: |
+        Needs `patients.edit`. Ends the patient's current stay and starts one
+        in the UHS (of the session's scope, active: else 409; unknown 422).
+        Nothing changes if the patient is already there. Refused for UHS
+        sessions (403) and historic patients.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [uhs]
+              properties:
+                uhs: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The patient.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Patient" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PatientsForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [patients]
+      operationId: releasePatientUhs
+      summary: Remove a patient from its UHS
+      description: Needs `patients.edit`. Ends the current stay, also in an UHS of another scope; 404 outside an UHS.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The patient.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Patient" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PatientsForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/patients/{id}/uhs-history:
+    get:
+      tags: [patients]
+      operationId: listPatientStays
+      summary: List a patient's UHS stays
+      description: Needs `patients.view`. Newest first.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The stays.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [stays]
+                properties:
+                  stays: { type: array, items: { $ref: "#/components/schemas/PatientStay" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PatientsForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/uhs:
+    get:
+      tags: [uhs]
+      operationId: listUhs
+      summary: List UHS
+      description: The session scope's UHS by name (none without a session); with `all=true` (needs `uhs.manage`) every scope's.
+      parameters:
+        - name: all
+          in: query
+          schema: { type: boolean, default: false }
+        - name: active
+          in: query
+          description: Only the active ones.
+          schema: { type: boolean, default: false }
+      responses:
+        "200":
+          description: The UHS.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [uhs]
+                properties:
+                  uhs: { type: array, items: { $ref: "#/components/schemas/Uhs" } }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [uhs]
+      operationId: createUhs
+      summary: Create an UHS
+      description: Needs `uhs.manage`. Creates its user function too. 409 for a name taken in the scope.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100 }
+                scope: { type: [string, "null"], format: uuid, description: The mission scope; null for Global, omitted for the session's. }
+                active: { type: boolean, default: true }
+      responses:
+        "201":
+          description: The new UHS.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Uhs" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/uhs/{id}:
+    get:
+      tags: [uhs]
+      operationId: getUhs
+      summary: Get an UHS
+      description: One of the session scope's, or any with `uhs.manage`.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The UHS.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Uhs" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [uhs]
+      operationId: patchUhs
+      summary: Rename or (de)activate an UHS (JSON merge patch)
+      description: |
+        Needs `uhs.manage`. Renaming renames its user function; deactivating
+        ends the function's sessions and hides it from the choices. The scope
+        cannot change.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, minLength: 1, maxLength: 100 }
+                active: { type: boolean }
+      responses:
+        "200":
+          description: The updated UHS.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Uhs" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [uhs]
+      operationId: deleteUhs
+      summary: Delete an UHS
+      description: Needs `uhs.manage`. Soft-deletes it and its user function (ending its sessions); 409 while patients are in it.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/unit-scopes:
@@ -4618,6 +4834,11 @@ components:
         username: { type: string }
         function: { $ref: "#/components/schemas/Attribution" }
         scope: { $ref: "#/components/schemas/Attribution" }
+        uhs:
+          description: The UHS of an UHS function's session (named like the function); null for others.
+          oneOf:
+            - $ref: "#/components/schemas/Attribution"
+            - type: "null"
         user_agent: { type: string }
         created_at: { $ref: "#/components/schemas/Timestamp" }
         last_seen: { $ref: "#/components/schemas/Timestamp" }
@@ -4663,7 +4884,21 @@ components:
             permissions: { type: array, items: { type: string }, description: Functional permissions, sorted. }
             groups: { type: array, items: { type: string, format: uuid }, description: The groups whose members may choose it. }
             views: { type: array, items: { type: string, enum: [desktop, responsive] }, description: The frontend views a session of it may use; at least one. }
-            responsive_pages: { type: array, items: { type: string, enum: [missions, archive, map, reports] }, description: The pages its responsive view shows (settings always). }
+            responsive_pages: { type: array, items: { type: string, enum: [missions, archive, map, reports, uhs] }, description: The pages its responsive view shows (settings always); `uhs` only for an UHS function. }
+            uhs:
+              description: |
+                The UHS of an UHS function, null for others. Its sessions work in
+                the UHS's scope and see only the patients in it; its name follows
+                the UHS, it holds only patients.view / patients.edit, its views are
+                fixed (responsive, page `uhs`) and it is deleted with the UHS.
+              oneOf:
+                - type: object
+                  required: [id, name, scope]
+                  properties:
+                    id: { type: string, format: uuid }
+                    name: { type: string }
+                    scope: { type: [string, "null"], format: uuid }
+                - type: "null"
     UserFunctionInput:
       type: object
       properties:
@@ -5798,7 +6033,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [id, first_name, last_name, birth_date, event, missions, other_missions, closed_at]
+          required: [id, first_name, last_name, birth_date, event, missions, other_missions, uhs, closed_at]
           properties:
             id: { type: string, format: uuid }
             first_name: { type: [string, "null"], description: Null if unknown. }
@@ -5818,11 +6053,49 @@ components:
                 properties:
                   id: { type: string, format: uuid }
                   name: { type: string }
+            uhs:
+              description: The patient's current UHS; null outside one.
+              oneOf:
+                - type: object
+                  required: [id, name, active, since, in_scope]
+                  properties:
+                    id: { type: string, format: uuid }
+                    name: { type: string }
+                    active: { type: boolean }
+                    since: { $ref: "#/components/schemas/Timestamp" }
+                    in_scope: { type: boolean, description: False for an UHS outside the caller's scope. }
+                - type: "null"
             closed_at:
-              description: When the last linked mission closed; null while one is open.
+              description: When the last linked mission closed or the last UHS stay ended, whichever is later; null while a mission is open or the patient is in an UHS.
               oneOf:
                 - $ref: "#/components/schemas/Timestamp"
                 - type: "null"
+    PatientStay:
+      type: object
+      required: [id, uhs, uhs_name, assigned_at, released_at, created_by]
+      properties:
+        id: { type: string, format: uuid }
+        uhs: { type: string, format: uuid }
+        uhs_name: { type: string }
+        assigned_at: { $ref: "#/components/schemas/Timestamp" }
+        released_at:
+          description: Null for the current stay.
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        created_by: { type: string }
+    Uhs:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, name, active, scope, function, patient_count]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string, maxLength: 100 }
+            active: { type: boolean }
+            scope: { type: [string, "null"], format: uuid, description: The mission scope; null for Global. }
+            function: { type: [string, "null"], format: uuid, description: The UHS's user function. }
+            patient_count: { type: integer, description: The patients currently in it. }
     PatientFields:
       type: object
       description: Text is trimmed; empty text or null means unknown.
@@ -5835,13 +6108,12 @@ components:
       allOf:
         - $ref: "#/components/schemas/PatientFields"
         - type: object
-          required: [missions]
           properties:
             missions:
               type: array
-              minItems: 1
               maxItems: 50
               items: { type: string, format: uuid }
+            uhs: { type: [string, "null"], format: uuid, description: The UHS of the first stay. }
     PatientList:
       type: object
       required: [patients]

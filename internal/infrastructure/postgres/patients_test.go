@@ -38,24 +38,24 @@ func TestPatients(t *testing.T) {
 	a, b, c := newMission("Fire"), newMission("Flood"), newMission("Storm")
 
 	// Every field is optional; at least one open mission is required.
-	_, err := svc.Create(ctx, domain.Patient{}, nil)
+	_, err := svc.Create(ctx, domain.Patient{}, nil, "")
 	wantErr(t, err, domain.ErrInvalidReference)
-	_, err = svc.Create(ctx, domain.Patient{}, []string{missingID})
+	_, err = svc.Create(ctx, domain.Patient{}, []string{missingID}, "")
 	wantErr(t, err, domain.ErrInvalidReference)
-	_, err = svc.Create(viewer, domain.Patient{}, []string{a.ID})
+	_, err = svc.Create(viewer, domain.Patient{}, []string{a.ID}, "")
 	wantErr(t, err, domain.ErrForbidden)
 	future := time.Now().AddDate(0, 0, 3)
-	_, err = svc.Create(ctx, domain.Patient{BirthDate: &future}, []string{a.ID})
+	_, err = svc.Create(ctx, domain.Patient{BirthDate: &future}, []string{a.ID}, "")
 	wantErr(t, err, domain.ErrInvalid)
 
-	unknown := must[domain.Patient](t)(svc.Create(ctx, domain.Patient{FirstName: "  "}, []string{a.ID, a.ID}))
+	unknown := must[domain.Patient](t)(svc.Create(ctx, domain.Patient{FirstName: "  "}, []string{a.ID, a.ID}, ""))
 	if unknown.FirstName != "" || len(unknown.Missions) != 1 || unknown.CreatedBy != "alice" || unknown.ClosedAt != nil {
 		t.Fatalf("unknown patient %+v", unknown)
 	}
 	born := time.Date(1980, 5, 17, 15, 30, 0, 0, time.FixedZone("x", 3600))
 	jane := must[domain.Patient](t)(svc.Create(ctx, domain.Patient{
 		FirstName: " Jane ", LastName: "Doe", BirthDate: &born, Event: "City run",
-	}, []string{a.ID, b.ID}))
+	}, []string{a.ID, b.ID}, ""))
 	if jane.FirstName != "Jane" || jane.BirthDate.Format(time.DateOnly) != "1980-05-17" ||
 		len(jane.MissionIDs()) != 2 || jane.MissionIDs()[0] != a.ID {
 		t.Fatalf("jane %+v", jane)
@@ -116,7 +116,7 @@ func TestPatients(t *testing.T) {
 	wantErr(t, err, domain.ErrMissionClosed)
 	_, err = svc.Link(ctx, unknown.ID, b.ID)
 	wantErr(t, err, domain.ErrMissionClosed)
-	_, err = svc.Create(ctx, domain.Patient{}, []string{b.ID})
+	_, err = svc.Create(ctx, domain.Patient{}, []string{b.ID}, "")
 	wantErr(t, err, domain.ErrInvalidReference)
 	// The database refuses it too.
 	if _, err := s.pool.Exec(t.Context(), `INSERT INTO patient_missions (patient, mission, created_by, updated_by)
@@ -155,7 +155,7 @@ VALUES ($1, $2, 'x', 'x')`, unknown.ID, b.ID); err == nil {
 	// Deleting needs patients.manage and removes the links too, even those
 	// to closed missions.
 	d := newMission("Quake")
-	john := must[domain.Patient](t)(svc.Create(ctx, domain.Patient{FirstName: "John"}, []string{c.ID, d.ID}))
+	john := must[domain.Patient](t)(svc.Create(ctx, domain.Patient{FirstName: "John"}, []string{c.ID, d.ID}, ""))
 	closeMission(d.ID)
 	wantErr(t, svc.Delete(ctx, john.ID), domain.ErrForbidden)
 	if err := svc.Delete(both, john.ID); err != nil {

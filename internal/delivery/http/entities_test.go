@@ -110,6 +110,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.Missions, d.Logbook, d.Tasks, d.MissionUnits = missionsSvc, logbookSvc, tasksSvc, missionUnitsSvc
 		patientsSvc := usecase.NewPatientService(postgres.NewPatientRepository(pool))
 		d.Patients = patientsSvc
+		d.UHS = usecase.NewUHSService(postgres.NewUHSRepository(pool), postgres.NewSessionRepository(pool))
 		d.UnitScopes = usecase.NewUnitScopeService(postgres.NewUnitScopeRepository(pool), fakeUnits{})
 		d.MissionTypes = usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool))
 		d.MissionTypeGroups = usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups)

@@ -22,7 +22,7 @@ func TestPatientEndpoints(t *testing.T) {
 	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/patients", "", 403), "patients.view")
 	wantDetail(t, e.json(false, http.MethodPost, "/api/v1/patients", `{"missions":["`+a+`"]}`, 403), "patients.edit")
 
-	e.json(true, http.MethodPost, "/api/v1/patients", `{}`, 400)
+	e.json(true, http.MethodPost, "/api/v1/patients", `{}`, 422)
 	e.json(true, http.MethodPost, "/api/v1/patients", `{"missions":[]}`, 422)
 	e.json(true, http.MethodPost, "/api/v1/patients", `{"missions":["`+missingID+`"]}`, 422)
 	e.json(true, http.MethodPost, "/api/v1/patients", `{"missions":["`+a+`"],"birth_date":"17.05.1980"}`, 400)

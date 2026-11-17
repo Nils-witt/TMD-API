@@ -213,6 +213,7 @@ func (s *IdentityService) activeSession(ctx context.Context, p domain.Principal,
 		return domain.Session{}, domain.UserFunction{}, s.end(ctx, sess.ID, domain.SessionFunctionRevoked)
 	}
 	sess.Views, sess.ResponsivePages = fn.Views, fn.ResponsivePages
+	sess.UHSID = fn.UHSID
 	return sess, fn, nil
 }
 
@@ -243,7 +244,7 @@ func (s *IdentityService) tokenAccess(ctx context.Context, p domain.Principal, p
 	}
 	sess := domain.Session{
 		Username: domain.NormalizeUsername(p.Username), FunctionID: fn.ID, FunctionName: fn.Name,
-		ScopeID: t.ScopeID, ScopeName: scopeName,
+		ScopeID: t.ScopeID, ScopeName: scopeName, UHSID: fn.UHSID,
 		Views: fn.Views, ResponsivePages: fn.ResponsivePages,
 	}
 	return Access{Permissions: domain.ResolvePermissions(personal, fn.Permissions).Intersect(t.Scopes), Session: &sess}, nil
@@ -275,13 +276,17 @@ func (s *IdentityService) CheckChoice(ctx context.Context, p domain.Principal, c
 	if scopeID == domain.MissionScopeGlobal {
 		scopeID = ""
 	}
+	// An UHS function works in its UHS's scope only.
+	if fn.UHSID != "" && scopeID != fn.UHSScopeID {
+		return domain.Session{}, fmt.Errorf("%w: the user function %q works only in the scope of its UHS", domain.ErrInvalid, fn.Name)
+	}
 	scopeName, err := s.scopeName(ctx, scopeID)
 	if err != nil {
 		return domain.Session{}, err
 	}
 	return domain.Session{
 		Username: domain.NormalizeUsername(p.Username), FunctionID: fn.ID, FunctionName: fn.Name,
-		ScopeID: scopeID, ScopeName: scopeName,
+		ScopeID: scopeID, ScopeName: scopeName, UHSID: fn.UHSID,
 	}, nil
 }
 

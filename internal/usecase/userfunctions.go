@@ -73,6 +73,9 @@ func (s *UserFunctionService) Update(ctx context.Context, id string, p UserFunct
 		return domain.UserFunction{}, fmt.Errorf("%w: invalid id %q", domain.ErrUserFunctionNotFound, id)
 	}
 	out, err := s.repo.Update(ctx, id, func(f *domain.UserFunction) error {
+		if f.UHSID != "" && p.Name.Set && strings.TrimSpace(p.Name.Value) != f.Name {
+			return fmt.Errorf("%w: the name of an UHS function follows its UHS: rename the UHS", domain.ErrInvalid)
+		}
 		p.Name.apply(&f.Name)
 		p.Description.apply(&f.Description)
 		f.Name, f.Description = strings.TrimSpace(f.Name), strings.TrimSpace(f.Description)
@@ -86,8 +89,12 @@ func (s *UserFunctionService) Update(ctx context.Context, id string, p UserFunct
 
 // Delete deletes the user function id and ends its sessions.
 func (s *UserFunctionService) Delete(ctx context.Context, id string) error {
-	if !validID(id) {
-		return fmt.Errorf("%w: invalid id %q", domain.ErrUserFunctionNotFound, id)
+	f, err := s.Get(ctx, id)
+	if err != nil {
+		return err
+	}
+	if f.UHSID != "" {
+		return fmt.Errorf("%w: an UHS function is deleted with its UHS", domain.ErrConflict)
 	}
 	if err := s.repo.Delete(ctx, id); err != nil {
 		return fmt.Errorf("deleting user function %q: %w", id, err)
@@ -105,8 +112,17 @@ func (s *UserFunctionService) SetPermissions(ctx context.Context, id string, per
 	if err != nil {
 		return domain.UserFunction{}, err
 	}
-	if _, err := s.Get(ctx, id); err != nil {
+	f, err := s.Get(ctx, id)
+	if err != nil {
 		return domain.UserFunction{}, err
+	}
+	if f.UHSID != "" {
+		for _, p := range perms {
+			if p != domain.PermissionPatientsView && p != domain.PermissionPatientsEdit {
+				return domain.UserFunction{}, fmt.Errorf("%w: an UHS function may only hold %s and %s",
+					domain.ErrInvalid, domain.PermissionPatientsView, domain.PermissionPatientsEdit)
+			}
+		}
 	}
 	if err := s.repo.SetPermissions(ctx, id, perms); err != nil {
 		return domain.UserFunction{}, fmt.Errorf("setting permissions of user function %q: %w", id, err)
@@ -145,7 +161,17 @@ func (s *UserFunctionService) SetGroups(ctx context.Context, id string, groupIDs
 // id and returns it. Sessions of the function keep running; the frontend
 // applies the change when it next loads whoami.
 func (s *UserFunctionService) SetViews(ctx context.Context, id string, views, pages []string) (domain.UserFunction, error) {
-	views, err := normalizeChoices("view", views, domain.Views)
+	f, err := s.Get(ctx, id)
+	if err != nil {
+		return domain.UserFunction{}, err
+	}
+	if f.UHSID != "" {
+		if slices.Equal(views, f.Views) && slices.Equal(pages, f.ResponsivePages) {
+			return f, nil
+		}
+		return domain.UserFunction{}, fmt.Errorf("%w: the views of an UHS function are fixed", domain.ErrInvalid)
+	}
+	views, err = normalizeChoices("view", views, domain.Views)
 	if err != nil {
 		return domain.UserFunction{}, err
 	}
@@ -154,9 +180,6 @@ func (s *UserFunctionService) SetViews(ctx context.Context, id string, views, pa
 	}
 	pages, err = normalizeChoices("responsive page", pages, domain.ResponsivePages)
 	if err != nil {
-		return domain.UserFunction{}, err
-	}
-	if _, err := s.Get(ctx, id); err != nil {
 		return domain.UserFunction{}, err
 	}
 	if err := s.repo.SetViews(ctx, id, views, pages); err != nil {

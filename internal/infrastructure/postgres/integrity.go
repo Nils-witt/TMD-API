@@ -29,7 +29,7 @@ var (
 		"dashboard_layouts", "user_preferences", "export_templates", "reports",
 		"group_permissions", "map_settings", "workflows", "backup_instances",
 		"mission_units", "unit_scopes", "overlay_access", "mcp_tokens",
-		"patients", "patient_missions",
+		"patients", "patient_missions", "uhs", "patient_uhs",
 		"user_functions", "user_function_permissions", "user_function_groups", "user_permissions",
 	}
 	// plainTables are allowed without the entity convention.
@@ -47,7 +47,9 @@ var (
 		"log_immutable":          {Result: "trigger", Hash: "826b4bf8b55a6f84966dbb83515c8d1c0266366d77a27f873a8372d120060f90"},
 		"audit_notify":           {Result: "trigger", Hash: "4dcfd85a6cc4c737fb1be0d182cb1ad9879de18cc2837bd469de77cea605742e"},
 		"release_mission_units":  {Result: "trigger", Hash: "40b1091c976f6fb9e940902b52a544719a6d09e7c94dca8f33bd499644f50f5d"},
-		"patient_has_mission":    {Result: "trigger", Hash: "b7524601f5914623ca3afa2ddf9cf067f60c43d8e06536acf9e62fbcfe64dc08"},
+		"patient_has_place":      {Result: "trigger", Hash: "af7cab929af20ffbbfdca29329d432a200e2d038bbbee2210d4bd567d996ac5c"},
+		"uhs_guard":              {Result: "trigger", Hash: "3834b4c842c177257409089cc94a68f193b60c59820bd10fdf89d50fe021ccbc"},
+		"patient_uhs_guard":      {Result: "trigger", Hash: "f6a7c7942b045c7a0499cda8ed39be95feef34da658630288d59caccaea1261d"},
 		"patient_mission_frozen": {Result: "trigger", Hash: "53d93e87d52e7796b2376a99f28bd5f81b9ba5f438004e0e03ef6097155d3094"},
 	}
 
@@ -58,8 +60,11 @@ var (
 		{Name: "log_files_immutable", Table: "log_files", Function: "log_immutable", Type: beforeUpdateRow},
 		{Name: "audit_log_notify", Table: "audit_log", Function: "audit_notify", Type: afterInsertRow},
 		{Name: "missions_release_units", Table: "missions", Function: "release_mission_units", Type: afterUpdateRow},
-		{Name: "patients_has_mission", Table: "patients", Function: "patient_has_mission", Type: afterAllRow},
-		{Name: "patient_missions_has_mission", Table: "patient_missions", Function: "patient_has_mission", Type: afterAllRow},
+		{Name: "patients_has_place", Table: "patients", Function: "patient_has_place", Type: afterAllRow},
+		{Name: "patient_missions_has_place", Table: "patient_missions", Function: "patient_has_place", Type: afterAllRow},
+		{Name: "patient_uhs_has_place", Table: "patient_uhs", Function: "patient_has_place", Type: afterAllRow},
+		{Name: "patient_uhs_guard", Table: "patient_uhs", Function: "patient_uhs_guard", Type: beforeInsertUpdateRow},
+		{Name: "uhs_guard", Table: "uhs", Function: "uhs_guard", Type: beforeUpdateRow},
 		{Name: "patient_missions_frozen", Table: "patient_missions", Function: "patient_mission_frozen", Type: beforeInsertUpdateRow},
 	}
 )

@@ -1,0 +1,164 @@
+package postgres_test
+
+import (
+	"context"
+	"slices"
+	"testing"
+
+	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
+	"github.com/nils-witt/universal-go-api/internal/usecase"
+)
+
+// inSession returns ctx with a session of the function fn in the scope
+// scopeID (empty for Global), limited to the UHS uhsID if set.
+func inSession(ctx context.Context, fn, scopeID, uhsID string) context.Context {
+	return domain.WithSession(ctx, domain.Session{ID: "s", FunctionID: fn, FunctionName: fn, ScopeID: scopeID, UHSID: uhsID})
+}
+
+func TestUHS(t *testing.T) {
+	t.Parallel()
+	s := newServices(t)
+	sessions := postgres.NewSessionRepository(s.pool)
+	uhsSvc := usecase.NewUHSService(postgres.NewUHSRepository(s.pool), sessions)
+	patients := usecase.NewPatientService(postgres.NewPatientRepository(s.pool))
+	functions := usecase.NewUserFunctionService(postgres.NewUserFunctionRepository(s.pool), postgres.NewGroupRepository(s.pool), sessions)
+
+	admin := withPerms(t.Context(), "admin", domain.PermissionUHSManage, domain.PermissionPatientsManage)
+	north := must[domain.CatalogEntry](t)(s.scopes.Create(admin, "North"))
+	global := inSession(admin, domain.AllPermissionsFunctionID, "", "")
+	inNorth := inSession(admin, domain.AllPermissionsFunctionID, north.ID, "")
+
+	// Names are unique per scope; the scope defaults to the session's.
+	tent := must[domain.UHS](t)(uhsSvc.Create(global, domain.UHS{Name: " Tent ", Active: true}, false))
+	if tent.Name != "Tent" || tent.ScopeID != "" || tent.FunctionID == "" || tent.CreatedBy != "admin" {
+		t.Fatalf("created %+v", tent)
+	}
+	_, err := uhsSvc.Create(global, domain.UHS{Name: "tent", Active: true}, false)
+	wantErr(t, err, domain.ErrDuplicate)
+	northTent := must[domain.UHS](t)(uhsSvc.Create(global, domain.UHS{Name: "Tent", ScopeID: north.ID, Active: true}, true))
+	_, err = uhsSvc.Create(withPerms(t.Context(), "bob"), domain.UHS{Name: "X"}, false)
+	wantErr(t, err, domain.ErrForbidden)
+
+	// The session scope's list, or every one's with uhs.manage.
+	names := func(list []domain.UHS, err error) []string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, u := range list {
+			out = append(out, u.ID)
+		}
+		return out
+	}
+	if got := names(uhsSvc.List(inNorth, false, false)); !slices.Equal(got, []string{northTent.ID}) {
+		t.Errorf("north list %v", got)
+	}
+	if got := names(uhsSvc.List(global, true, false)); len(got) != 2 {
+		t.Errorf("all list %v", got)
+	}
+
+	// Its function: patients.edit, responsive UHS view only, name follows.
+	fn := must[domain.UserFunction](t)(functions.Get(t.Context(), tent.FunctionID))
+	if fn.UHSID != tent.ID || fn.Name != "Tent" || !slices.Equal(fn.Permissions, []string{domain.PermissionPatientsEdit}) ||
+		!slices.Equal(fn.Views, []string{domain.ViewResponsive}) || !slices.Equal(fn.ResponsivePages, []string{domain.ResponsivePageUHS}) {
+		t.Fatalf("function %+v", fn)
+	}
+	_, err = functions.Update(admin, fn.ID, usecase.UserFunctionPatch{Name: usecase.Set("Other")})
+	wantErr(t, err, domain.ErrInvalid)
+	wantErr(t, functions.Delete(admin, fn.ID), domain.ErrConflict)
+	_, err = functions.SetPermissions(admin, fn.ID, []string{domain.PermissionMissionsView})
+	wantErr(t, err, domain.ErrInvalid)
+	_, err = functions.SetViews(admin, fn.ID, domain.Views, nil)
+	wantErr(t, err, domain.ErrInvalid)
+	must[domain.UserFunction](t)(functions.SetPermissions(admin, fn.ID, []string{domain.PermissionPatientsView}))
+	must[domain.UserFunction](t)(functions.SetPermissions(admin, fn.ID, []string{domain.PermissionPatientsEdit}))
+	tent = must[domain.UHS](t)(uhsSvc.Update(admin, tent.ID, usecase.UHSPatch{Name: usecase.Set("Main tent")}))
+	if got := must[domain.UserFunction](t)(functions.Get(t.Context(), fn.ID)); got.Name != "Main tent" {
+		t.Errorf("function name %q", got.Name)
+	}
+
+	// Dispatch assigns a mission's patient; moving ends the old stay.
+	mission := must[domain.Mission](t)(s.missions.Create(global, domain.Mission{OccurredEvent: "Run", Status: domain.MissionOpen}))
+	jane := must[domain.Patient](t)(patients.Create(global, domain.Patient{FirstName: "Jane"}, []string{mission.ID}, ""))
+	_, err = patients.AssignUHS(global, jane.ID, northTent.ID)
+	wantErr(t, err, domain.ErrInvalidReference)
+	second := must[domain.UHS](t)(uhsSvc.Create(global, domain.UHS{Name: "Second", Active: true}, false))
+	jane = must[domain.Patient](t)(patients.AssignUHS(global, jane.ID, second.ID))
+	jane = must[domain.Patient](t)(patients.AssignUHS(global, jane.ID, tent.ID))
+	if cur := jane.CurrentStay(); cur == nil || cur.UHSID != tent.ID || cur.UHSName != "Main tent" {
+		t.Fatalf("stay %+v", jane.Stay)
+	}
+	stays := must[[]domain.PatientStay](t)(patients.Stays(global, jane.ID))
+	if len(stays) != 2 || stays[0].UHSID != tent.ID || stays[1].ReleasedAt == nil {
+		t.Fatalf("stays %+v", stays)
+	}
+	// Assigning the current UHS again changes nothing.
+	must[domain.Patient](t)(patients.AssignUHS(global, jane.ID, tent.ID))
+	if n := len(must[[]domain.PatientStay](t)(patients.Stays(global, jane.ID))); n != 2 {
+		t.Errorf("%d stays after a repeated assignment", n)
+	}
+	// The last mission may go while the patient is in an UHS.
+	jane = must[domain.Patient](t)(patients.Unlink(global, jane.ID, mission.ID))
+	if len(jane.Missions) != 0 || jane.ClosedAt != nil {
+		t.Fatalf("walk-in %+v", jane)
+	}
+
+	// An inactive UHS takes no patients; deleting needs it empty.
+	second = must[domain.UHS](t)(uhsSvc.Update(admin, second.ID, usecase.UHSPatch{Active: usecase.Set(false)}))
+	_, err = patients.AssignUHS(global, jane.ID, second.ID)
+	wantErr(t, err, domain.ErrConflict)
+	wantErr(t, uhsSvc.Delete(admin, tent.ID), domain.ErrConflict)
+
+	// An UHS session sees only the patients in its UHS.
+	staff := withPerms(t.Context(), "medic", domain.PermissionPatientsEdit)
+	inTent := inSession(staff, fn.ID, "", tent.ID)
+	walkIn := must[domain.Patient](t)(patients.Create(inTent, domain.Patient{LastName: "Doe"}, nil, tent.ID))
+	if walkIn.CurrentStay() == nil || len(walkIn.Missions) != 0 {
+		t.Fatalf("walk-in %+v", walkIn)
+	}
+	_, err = patients.Create(inTent, domain.Patient{}, []string{mission.ID}, tent.ID)
+	wantErr(t, err, domain.ErrForbidden)
+	_, err = patients.Create(inTent, domain.Patient{}, nil, second.ID)
+	wantErr(t, err, domain.ErrForbidden)
+	_, err = patients.Create(global, domain.Patient{}, nil, "")
+	wantErr(t, err, domain.ErrInvalidReference)
+	other := must[domain.Patient](t)(patients.Create(global, domain.Patient{FirstName: "Other"},
+		[]string{must[domain.Mission](t)(s.missions.Create(global, domain.Mission{OccurredEvent: "B", Status: domain.MissionOpen})).ID}, ""))
+	list, _, err := patients.List(inTent, domain.PatientFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("UHS session lists %d patients", len(list))
+	}
+	_, err = patients.Get(inTent, other.ID)
+	wantErr(t, err, domain.ErrNotFound)
+	_, err = patients.AssignUHS(inTent, walkIn.ID, tent.ID)
+	wantErr(t, err, domain.ErrForbidden)
+	_, err = patients.Update(inTent, walkIn.ID, usecase.PatientPatch{FirstName: usecase.Set("John")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	must[domain.Patient](t)(patients.ReleaseUHS(inTent, walkIn.ID))
+	_, err = patients.Get(inTent, walkIn.ID)
+	wantErr(t, err, domain.ErrNotFound)
+	// The released walk-in stays visible to dispatch of the UHS's scope.
+	released := must[domain.Patient](t)(patients.Get(global, walkIn.ID))
+	if released.ClosedAt == nil || released.CurrentStay() != nil {
+		t.Errorf("released walk-in %+v", released)
+	}
+	_, err = patients.Get(inNorth, walkIn.ID)
+	wantErr(t, err, domain.ErrNotFound)
+
+	// Deleting a patient ends its stay, so the UHS can go.
+	if err := patients.Delete(global, jane.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := uhsSvc.Delete(admin, tent.ID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = functions.Get(t.Context(), fn.ID)
+	wantErr(t, err, domain.ErrUserFunctionNotFound)
+}

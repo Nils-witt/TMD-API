@@ -12,7 +12,8 @@ const (
 
 // Patient is a person cared for in one or more missions. Every field is
 // optional ("" or nil = unknown), so an unknown patient can be recorded. A
-// patient is always linked to at least one mission.
+// patient is linked to at least one mission or has a stay in an UHS (a
+// walk-in has no mission).
 type Patient struct {
 	ID        string
 	FirstName string
@@ -23,8 +24,12 @@ type Patient struct {
 	Event string
 	// Missions are the active links, oldest first.
 	Missions []PatientMission
-	// ClosedAt is when the last of the linked missions closed, nil while one
-	// is open.
+	// Stay is the patient's current stay in an UHS, or without one its last,
+	// nil if it never was in one.
+	Stay *PatientStay
+	// ClosedAt is when the last of the linked missions closed or the last
+	// stay ended, whichever is later; nil while a mission is open or the
+	// patient is in an UHS.
 	ClosedAt *time.Time
 	Meta
 }
@@ -67,6 +72,14 @@ func (p Patient) Link(missionID string) (PatientMission, bool) {
 	return PatientMission{}, false
 }
 
+// CurrentStay returns the patient's current stay, nil outside an UHS.
+func (p Patient) CurrentStay() *PatientStay {
+	if p.Stay == nil || !p.Stay.Current() {
+		return nil
+	}
+	return p.Stay
+}
+
 // AllMissionsClosed reports whether every linked mission is closed.
 func (p Patient) AllMissionsClosed() bool {
 	return p.ClosedAt != nil
@@ -83,14 +96,17 @@ func (p Patient) Hidden(now time.Time) bool {
 type PatientFilter struct {
 	// MissionID, if set, selects the patients linked to that mission.
 	MissionID string
-	// Scope, if set, selects the patients linked to a mission in that scope:
-	// a scope ID, or MissionScopeGlobal for the missions without one.
+	// Scope, if set, selects the patients linked to a mission in that scope,
+	// or whose current (or last) UHS is in it: a scope ID, or
+	// MissionScopeGlobal for those without one.
 	Scope string
 	// Words, if set, each match the first or last name, case-insensitively
 	// as a substring.
 	Words []string
 	// Event, if set, matches the event case-insensitively as a substring.
 	Event string
+	// UHSID, if set, selects the patients currently in that UHS.
+	UHSID string
 	// IncludeClosed includes the patients whose missions are all closed.
 	IncludeClosed bool
 	// VisibleSince, if set, leaves out the patients whose last mission

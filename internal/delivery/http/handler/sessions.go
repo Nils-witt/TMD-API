@@ -21,10 +21,13 @@ type SessionResponse struct {
 	Username string              `json:"username"`
 	Function AttributionResponse `json:"function"`
 	// Scope.ID is empty for the Global scope.
-	Scope     AttributionResponse `json:"scope"`
-	UserAgent string              `json:"user_agent"`
-	CreatedAt string              `json:"created_at"`
-	LastSeen  string              `json:"last_seen"`
+	Scope AttributionResponse `json:"scope"`
+	// UHS is the UHS of an UHS function's session (its name is the
+	// function's), null for other sessions.
+	UHS       *AttributionResponse `json:"uhs"`
+	UserAgent string               `json:"user_agent"`
+	CreatedAt string               `json:"created_at"`
+	LastSeen  string               `json:"last_seen"`
 }
 
 func toSessionResponse(s domain.Session) SessionResponse {
@@ -32,8 +35,12 @@ func toSessionResponse(s domain.Session) SessionResponse {
 	if s.ScopeID == "" {
 		scope = domain.GlobalScopeName
 	}
+	var uhs *AttributionResponse
+	if s.UHSID != "" {
+		uhs = &AttributionResponse{ID: s.UHSID, Name: s.FunctionName}
+	}
 	return SessionResponse{
-		ID: s.ID, Username: s.Username,
+		ID: s.ID, Username: s.Username, UHS: uhs,
 		Function:  AttributionResponse{ID: s.FunctionID, Name: s.FunctionName},
 		Scope:     AttributionResponse{ID: s.ScopeID, Name: scope},
 		UserAgent: s.UserAgent, CreatedAt: formatTime(s.CreatedAt), LastSeen: formatTime(s.LastSeen),
@@ -51,7 +58,18 @@ type UserFunctionResponse struct {
 	// "missions", "archive", "map" and "reports".
 	Views           []string `json:"views"`
 	ResponsivePages []string `json:"responsive_pages"`
+	// UHS is the UHS of an UHS function, null for others. Its sessions work
+	// in the UHS's scope and see only the patients in it.
+	UHS *FunctionUHSResponse `json:"uhs"`
 	MetaResponse
+}
+
+// FunctionUHSResponse is the UHS of an UHS function.
+type FunctionUHSResponse struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Scope is the UHS's scope ID, null for Global.
+	Scope *string `json:"scope"`
 }
 
 func toUserFunctionResponse(f domain.UserFunction) UserFunctionResponse {
@@ -69,9 +87,13 @@ func toUserFunctionResponse(f domain.UserFunction) UserFunctionResponse {
 	if pages == nil {
 		pages = []string{}
 	}
+	var uhs *FunctionUHSResponse
+	if f.UHSID != "" {
+		uhs = &FunctionUHSResponse{ID: f.UHSID, Name: f.UHSName, Scope: optionalID(f.UHSScopeID)}
+	}
 	return UserFunctionResponse{
 		ID: f.ID, Name: f.Name, Description: f.Description, Permissions: perms, Groups: groups,
-		Views: views, ResponsivePages: pages,
+		Views: views, ResponsivePages: pages, UHS: uhs,
 		MetaResponse: toMetaResponse(f.Meta),
 	}
 }

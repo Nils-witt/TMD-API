@@ -34,6 +34,7 @@ const (
 	AreaCluster         = "cluster"
 	AreaMCPTokens       = "mcp-tokens"
 	AreaSessions        = "sessions"
+	AreaUHS             = "uhs"
 )
 
 // Functional permissions. The missions ones cover their logbook, tasks,
@@ -85,6 +86,7 @@ const (
 	PermissionMCPTokensManage       = "mcp-tokens.manage" //nolint:gosec // a permission name, not a credential
 	PermissionSessionsView          = "sessions.view"
 	PermissionSessionsManage        = "sessions.manage"
+	PermissionUHSManage             = "uhs.manage"
 )
 
 // PermissionInfo describes a grantable permission.
@@ -226,6 +228,10 @@ var GrantablePermissions = []PermissionInfo{
 	{
 		Name: PermissionSessionsManage, Area: AreaSessions, Kind: PermissionPersonal, Implies: []string{PermissionSessionsView},
 		Description: "End other users' sessions.",
+	},
+	{
+		Name: PermissionUHSManage, Area: AreaUHS, Kind: PermissionPersonal,
+		Description: "Create, rename, activate, deactivate and delete the UHS of every scope.",
 	},
 }
 

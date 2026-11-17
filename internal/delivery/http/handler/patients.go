@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"time"
 
@@ -25,15 +26,38 @@ type PatientResponse struct {
 	// OtherMissions are the linked missions outside the caller's scope, by
 	// ID and occurred event only.
 	OtherMissions []PatientOtherMissionResponse `json:"other_missions"`
-	// ClosedAt is when the last linked mission closed, null while one is
-	// open.
+	// UHS is the patient's current UHS, null outside one.
+	UHS *PatientUHSResponse `json:"uhs"`
+	// ClosedAt is when the last linked mission closed or the last stay
+	// ended, null while a mission is open or the patient is in an UHS.
 	ClosedAt *string `json:"closed_at"`
 	MetaResponse
 }
 
+// PatientUHSResponse is the current UHS of a patient.
+type PatientUHSResponse struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Active bool   `json:"active"`
+	// Since is when the stay began.
+	Since string `json:"since"`
+	// InScope is false for an UHS outside the caller's scope.
+	InScope bool `json:"in_scope"`
+}
+
+// PatientStayResponse is a stay of a patient in an UHS.
+type PatientStayResponse struct {
+	ID         string  `json:"id"`
+	UHS        string  `json:"uhs"`
+	UHSName    string  `json:"uhs_name"`
+	AssignedAt string  `json:"assigned_at"`
+	ReleasedAt *string `json:"released_at"`
+	CreatedBy  string  `json:"created_by"`
+}
+
 // patientReadOnly are patient fields that requests may echo back but not
 // change.
-var patientReadOnly = []string{"missions", "other_missions", "closed_at"}
+var patientReadOnly = []string{"missions", "other_missions", "closed_at", "uhs"}
 
 // PatientOtherMissionResponse is a linked mission outside the caller's
 // scope.
@@ -65,15 +89,16 @@ func (h *PatientsHandler) List(c *gin.Context) {
 	}
 	patients, next, err := h.patients.List(c.Request.Context(), domain.PatientFilter{
 		MissionID: c.Query("mission"), Scope: c.Query("scope"), Words: usecase.SearchWords(c.Query("q")),
-		Event: c.Query("event"), IncludeClosed: closed, Page: p,
+		Event: c.Query("event"), UHSID: c.Query("uhs"), IncludeClosed: closed, Page: p,
 	})
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+	ctx := c.Request.Context()
 	resp := make([]PatientResponse, 0, len(patients))
 	for _, pt := range patients {
-		resp = append(resp, toPatientResponse(pt))
+		resp = append(resp, toPatientResponseIn(ctx, pt))
 	}
 	writeList(c, "patients", resp, next)
 }
@@ -90,18 +115,23 @@ func (h *PatientsHandler) Create(c *gin.Context) {
 	if d == nil {
 		return
 	}
-	missions := requiredField[[]string](d, "missions")
+	missions := field[[]string](d, "missions")
+	uhs := field[*string](d, "uhs")
 	f := decodePatientFields(d)
 	if !d.finish(c) {
 		return
 	}
+	var uhsID string
+	if uhs.Value != nil {
+		uhsID = *uhs.Value
+	}
 	p := domain.Patient{FirstName: f.FirstName.Value, LastName: f.LastName.Value, BirthDate: f.BirthDate.Value, Event: f.Event.Value}
-	created, err := h.patients.Create(c.Request.Context(), p, missions.Value)
+	created, err := h.patients.Create(c.Request.Context(), p, missions.Value, uhsID)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
-	writeCreated(c, "/api/v1/patients/"+created.ID, toPatientResponse(created))
+	writeCreated(c, "/api/v1/patients/"+created.ID, toPatientResponseIn(c.Request.Context(), created))
 }
 
 // Patch (PATCH) applies a JSON merge patch to the patient's fields.
@@ -148,12 +178,49 @@ func (h *PatientsHandler) Unlink(c *gin.Context) {
 	h.write(c, p, err)
 }
 
+// AssignUHS (PUT .../uhs) moves the patient into the UHS of the body.
+func (h *PatientsHandler) AssignUHS(c *gin.Context) {
+	d := readBody(c, modeCreate)
+	if d == nil {
+		return
+	}
+	uhs := requiredField[string](d, "uhs")
+	if !d.finish(c) {
+		return
+	}
+	p, err := h.patients.AssignUHS(c.Request.Context(), c.Param("id"), uhs.Value)
+	h.write(c, p, err)
+}
+
+// ReleaseUHS (DELETE .../uhs) ends the patient's current stay.
+func (h *PatientsHandler) ReleaseUHS(c *gin.Context) {
+	p, err := h.patients.ReleaseUHS(c.Request.Context(), c.Param("id"))
+	h.write(c, p, err)
+}
+
+// Stays (GET .../uhs-history) returns the patient's stays, newest first.
+func (h *PatientsHandler) Stays(c *gin.Context) {
+	stays, err := h.patients.Stays(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	resp := make([]PatientStayResponse, 0, len(stays))
+	for _, s := range stays {
+		resp = append(resp, PatientStayResponse{
+			ID: s.ID, UHS: s.UHSID, UHSName: s.UHSName, AssignedAt: formatTime(s.AssignedAt),
+			ReleasedAt: optionalTime(s.ReleasedAt), CreatedBy: s.CreatedBy,
+		})
+	}
+	writeList(c, "stays", resp, "")
+}
+
 func (h *PatientsHandler) write(c *gin.Context, p domain.Patient, err error) {
 	if err != nil {
 		writeError(c, err)
 		return
 	}
-	writeEntity(c, http.StatusOK, toPatientResponse(p))
+	writeEntity(c, http.StatusOK, toPatientResponseIn(c.Request.Context(), p))
 }
 
 // decodePatientFields decodes the optional fields of a patient; null and
@@ -180,6 +247,16 @@ func nullableDate(d *bodyDecoder, key string, f usecase.Field[*string]) usecase.
 	return usecase.Set(&t)
 }
 
+// toPatientResponseIn is toPatientResponse for the caller of ctx, which
+// tells whether the patient's UHS is in its scope.
+func toPatientResponseIn(ctx context.Context, p domain.Patient) PatientResponse {
+	r := toPatientResponse(p)
+	if r.UHS != nil {
+		r.UHS.InScope = domain.InScope(ctx, p.Stay.UHSScopeID)
+	}
+	return r
+}
+
 func toPatientResponse(p domain.Patient) PatientResponse {
 	var birth *string
 	if p.BirthDate != nil {
@@ -194,9 +271,13 @@ func toPatientResponse(p domain.Patient) PatientResponse {
 			missions = append(missions, m.MissionID)
 		}
 	}
+	var uhs *PatientUHSResponse
+	if s := p.CurrentStay(); s != nil {
+		uhs = &PatientUHSResponse{ID: s.UHSID, Name: s.UHSName, Active: s.UHSActive, Since: formatTime(s.AssignedAt), InScope: true}
+	}
 	return PatientResponse{
 		ID: p.ID, FirstName: optionalID(p.FirstName), LastName: optionalID(p.LastName), BirthDate: birth,
-		Event: optionalID(p.Event), Missions: missions, OtherMissions: others, ClosedAt: optionalTime(p.ClosedAt),
+		Event: optionalID(p.Event), Missions: missions, OtherMissions: others, UHS: uhs, ClosedAt: optionalTime(p.ClosedAt),
 		MetaResponse: toMetaResponse(p.Meta),
 	}
 }
