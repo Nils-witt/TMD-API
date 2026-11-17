@@ -140,6 +140,48 @@ func (s *UserFunctionService) SetGroups(ctx context.Context, id string, groupIDs
 	return s.Get(ctx, id)
 }
 
+// SetViews makes views (at least one of domain.Views) and pages (of
+// domain.ResponsivePages) the views and responsive pages of the user function
+// id and returns it. Sessions of the function keep running; the frontend
+// applies the change when it next loads whoami.
+func (s *UserFunctionService) SetViews(ctx context.Context, id string, views, pages []string) (domain.UserFunction, error) {
+	views, err := normalizeChoices("view", views, domain.Views)
+	if err != nil {
+		return domain.UserFunction{}, err
+	}
+	if len(views) == 0 {
+		return domain.UserFunction{}, fmt.Errorf("%w: choose at least one view", domain.ErrInvalid)
+	}
+	pages, err = normalizeChoices("responsive page", pages, domain.ResponsivePages)
+	if err != nil {
+		return domain.UserFunction{}, err
+	}
+	if _, err := s.Get(ctx, id); err != nil {
+		return domain.UserFunction{}, err
+	}
+	if err := s.repo.SetViews(ctx, id, views, pages); err != nil {
+		return domain.UserFunction{}, fmt.Errorf("setting views of user function %q: %w", id, err)
+	}
+	return s.Get(ctx, id)
+}
+
+// normalizeChoices checks that every value is one of known and returns them
+// in the order of known without duplicates, never nil.
+func normalizeChoices(what string, values, known []string) ([]string, error) {
+	for _, v := range values {
+		if !slices.Contains(known, v) {
+			return nil, fmt.Errorf("%w: unknown %s %q", domain.ErrInvalid, what, v)
+		}
+	}
+	out := []string{}
+	for _, k := range known {
+		if slices.Contains(values, k) {
+			out = append(out, k)
+		}
+	}
+	return out, nil
+}
+
 func validateUserFunction(f domain.UserFunction) error {
 	if err := checkNotBlank("name", f.Name); err != nil {
 		return err

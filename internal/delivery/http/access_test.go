@@ -90,6 +90,7 @@ func newMemFunctions(groups memGroups) *memFunctions {
 			ID: operatorFunctionID, Name: "Operator",
 			Permissions: []string{domain.PermissionMissionsManage, domain.PermissionUnitsManage},
 			GroupIDs:    []string{servicesID},
+			Views:       slices.Clone(domain.Views), ResponsivePages: slices.Clone(domain.ResponsivePages),
 		},
 	}}
 }
@@ -130,6 +131,7 @@ func (f *memFunctions) Create(ctx context.Context, fn domain.UserFunction) (doma
 	f.next++
 	fn.ID = fmt.Sprintf("0196f3a0-0000-7000-8000-%012d", 0xf00+f.next)
 	fn.Permissions, fn.GroupIDs = []string{}, []string{}
+	fn.Views, fn.ResponsivePages = slices.Clone(domain.Views), slices.Clone(domain.ResponsivePages)
 	fn.Meta = domain.Meta{CreatedAt: storedAt, CreatedBy: actor, UpdatedAt: storedAt, UpdatedBy: actor}
 	f.byID[fn.ID] = fn
 	return fn, nil
@@ -179,6 +181,18 @@ func (f *memFunctions) SetGroups(_ context.Context, id string, groupIDs []string
 		return domain.ErrUserFunctionNotFound
 	}
 	fn.GroupIDs = slices.Clone(groupIDs)
+	f.byID[id] = fn
+	return nil
+}
+
+func (f *memFunctions) SetViews(_ context.Context, id string, views, pages []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fn, ok := f.byID[id]
+	if !ok {
+		return domain.ErrUserFunctionNotFound
+	}
+	fn.Views, fn.ResponsivePages = slices.Clone(views), slices.Clone(pages)
 	f.byID[id] = fn
 	return nil
 }

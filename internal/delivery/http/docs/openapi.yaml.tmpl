@@ -806,6 +806,44 @@ paths:
         "422": { $ref: "#/components/responses/InvalidReference" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/user-functions/{id}/views:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      tags: [sessions]
+      operationId: replaceUserFunctionViews
+      summary: Replace the frontend views and responsive pages of a user function
+      description: Only steers the frontend (which view a session may use and which pages its responsive view shows); permissions still guard the data. Running sessions get the change with their next whoami.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [views, responsive_pages]
+              properties:
+                views:
+                  type: array
+                  minItems: 1
+                  items: { type: string, enum: [desktop, responsive] }
+                responsive_pages:
+                  type: array
+                  items: { type: string, enum: [missions, archive, map, reports] }
+      responses:
+        "200":
+          description: The function.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserFunction" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/me/functions:
     get:
       tags: [sessions]
@@ -4540,7 +4578,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/Principal"
         - type: object
-          required: [admin, permissions, session]
+          required: [admin, permissions, session, views]
           properties:
             admin: { type: boolean, description: Member of the admin group (ADMIN_GROUP). }
             permissions:
@@ -4554,6 +4592,16 @@ components:
               description: The request's session (header X-Session-ID); null without one.
               oneOf:
                 - $ref: "#/components/schemas/Session"
+                - type: "null"
+            views:
+              description: The views of the session's user function; null without a session.
+              oneOf:
+                - type: object
+                  required: [desktop, responsive, responsive_pages]
+                  properties:
+                    desktop: { type: boolean }
+                    responsive: { type: boolean }
+                    responsive_pages: { type: array, items: { type: string, enum: [missions, archive, map, reports] } }
                 - type: "null"
     Attribution:
       type: object
@@ -4607,13 +4655,15 @@ components:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [id, name, description, permissions, groups]
+          required: [id, name, description, permissions, groups, views, responsive_pages]
           properties:
             id: { type: string, description: A UUID, or `all` for the All permissions function. }
             name: { type: string, maxLength: 100 }
             description: { type: string, maxLength: 1000 }
             permissions: { type: array, items: { type: string }, description: Functional permissions, sorted. }
             groups: { type: array, items: { type: string, format: uuid }, description: The groups whose members may choose it. }
+            views: { type: array, items: { type: string, enum: [desktop, responsive] }, description: The frontend views a session of it may use; at least one. }
+            responsive_pages: { type: array, items: { type: string, enum: [missions, archive, map, reports] }, description: The pages its responsive view shows (settings always). }
     UserFunctionInput:
       type: object
       properties:

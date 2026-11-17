@@ -274,6 +274,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	admin.DELETE("/user-functions/:id", ifMatch, functionsH.Delete)
 	admin.PUT("/user-functions/:id/permissions", functionsH.ReplacePermissions)
 	admin.PUT("/user-functions/:id/groups", functionsH.ReplaceGroups)
+	admin.PUT("/user-functions/:id/views", functionsH.ReplaceViews)
 	if d.MCPEnabled && d.MCPTokens != nil {
 		// Static MCP tokens: callers manage their own, the admin group
 		// every user's. Managing them needs a real login, as these routes

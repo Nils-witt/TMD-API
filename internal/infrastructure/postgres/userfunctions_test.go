@@ -27,6 +27,17 @@ func TestUserFunctionsAndGrants(t *testing.T) {
 	}
 	_, err := repo.Create(ctx, domain.UserFunction{Name: "medic"})
 	wantErr(t, err, domain.ErrDuplicate)
+	if !slices.Equal(fn.Views, domain.Views) || !slices.Equal(fn.ResponsivePages, domain.ResponsivePages) {
+		t.Errorf("default views %v %v", fn.Views, fn.ResponsivePages)
+	}
+	if err := repo.SetViews(ctx, fn.ID, []string{domain.ViewResponsive}, []string{"map"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := must[domain.UserFunction](t)(repo.Get(t.Context(), fn.ID)); !slices.Equal(got.Views, []string{domain.ViewResponsive}) ||
+		!slices.Equal(got.ResponsivePages, []string{"map"}) {
+		t.Errorf("views %v %v", got.Views, got.ResponsivePages)
+	}
+	wantErr(t, repo.SetViews(ctx, "0196f3a0-0000-7000-8000-0000000000ff", domain.Views, nil), domain.ErrUserFunctionNotFound)
 
 	if err := repo.SetPermissions(ctx, fn.ID, []string{domain.PermissionPatientsEdit, domain.PermissionMissionsView}); err != nil {
 		t.Fatal(err)

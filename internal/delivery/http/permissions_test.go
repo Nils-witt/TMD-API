@@ -1,6 +1,7 @@
 package http_test
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 )
@@ -88,6 +89,15 @@ func TestUserFunctionEndpoints(t *testing.T) {
 	if v := e.json(true, http.MethodPatch, fnPath, `{"name":"Paramedic"}`, 200); v["name"] != "Paramedic" || v["description"] != "Patients only" {
 		t.Errorf("patched %v", v)
 	}
+	if v := e.json(true, http.MethodGet, fnPath, "", 200); len(v["views"].([]any)) != 2 || len(v["responsive_pages"].([]any)) != 4 {
+		t.Errorf("default views %v", v)
+	}
+	wantDetail(t, e.json(true, http.MethodPut, fnPath+"/views", `{"views":[],"responsive_pages":[]}`, 400), "at least one view")
+	wantDetail(t, e.json(true, http.MethodPut, fnPath+"/views", `{"views":["responsive"],"responsive_pages":["admin"]}`, 400), "unknown responsive page")
+	e.json(true, http.MethodPut, fnPath+"/views", `{"views":["responsive"]}`, 400)
+	if v := e.json(true, http.MethodPut, fnPath+"/views", `{"views":["responsive","responsive"],"responsive_pages":["map","missions"]}`, 200); fmt.Sprint(v["views"], v["responsive_pages"]) != "[responsive] [missions map]" {
+		t.Errorf("views %v", v)
+	}
 
 	// svc-backup (group backup) may now choose it.
 	choices := e.json(false, http.MethodGet, "/api/v1/me/functions", "", 200)
@@ -99,6 +109,12 @@ func TestUserFunctionEndpoints(t *testing.T) {
 	}
 	sess := e.startSession(false, id, "")
 	e.json(false, http.MethodGet, "/api/v1/patients", "", 200, sessionHeader, sess)
+	if v := e.json(false, http.MethodGet, "/api/v1/whoami", "", 200, sessionHeader, sess)["views"]; fmt.Sprint(v) != "map[desktop:false responsive:true responsive_pages:[missions map]]" {
+		t.Errorf("whoami views %v", v)
+	}
+	if v := e.json(false, http.MethodGet, "/api/v1/whoami", "", 200, sessionHeader, "")["views"]; v != nil {
+		t.Errorf("whoami views without a session %v", v)
+	}
 	e.json(false, http.MethodGet, "/api/v1/missions", "", 403, sessionHeader, sess)
 
 	// The admin's choices start with All permissions.

@@ -130,6 +130,7 @@ func (s *IdentityService) Functions(ctx context.Context, p domain.Principal) ([]
 			ID: domain.AllPermissionsFunctionID, Name: domain.AllPermissionsFunctionName,
 			Description: "Every functional permission (admin group only).",
 			Permissions: domain.PermissionNames(domain.PermissionFunctional), GroupIDs: []string{},
+			Views: slices.Clone(domain.Views), ResponsivePages: slices.Clone(domain.ResponsivePages),
 		})
 	}
 	if len(p.Groups) == 0 || s.d.Functions == nil {
@@ -211,6 +212,7 @@ func (s *IdentityService) activeSession(ctx context.Context, p domain.Principal,
 	if !ok {
 		return domain.Session{}, domain.UserFunction{}, s.end(ctx, sess.ID, domain.SessionFunctionRevoked)
 	}
+	sess.Views, sess.ResponsivePages = fn.Views, fn.ResponsivePages
 	return sess, fn, nil
 }
 
@@ -242,6 +244,7 @@ func (s *IdentityService) tokenAccess(ctx context.Context, p domain.Principal, p
 	sess := domain.Session{
 		Username: domain.NormalizeUsername(p.Username), FunctionID: fn.ID, FunctionName: fn.Name,
 		ScopeID: t.ScopeID, ScopeName: scopeName,
+		Views: fn.Views, ResponsivePages: fn.ResponsivePages,
 	}
 	return Access{Permissions: domain.ResolvePermissions(personal, fn.Permissions).Intersect(t.Scopes), Session: &sess}, nil
 }

@@ -84,6 +84,7 @@ type UserFunctionService interface {
 	Delete(ctx context.Context, id string) error
 	SetPermissions(ctx context.Context, id string, perms []string) (domain.UserFunction, error)
 	SetGroups(ctx context.Context, id string, groupIDs []string) (domain.UserFunction, error)
+	SetViews(ctx context.Context, id string, views, pages []string) (domain.UserFunction, error)
 }
 
 // LayoutService manages dashboard layouts and user preferences.

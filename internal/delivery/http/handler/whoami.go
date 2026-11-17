@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 
@@ -19,6 +20,27 @@ type WhoAmIResponse struct {
 	Permissions PermissionsResponse `json:"permissions"`
 	// Session is the session the request named, null without one.
 	Session *SessionResponse `json:"session"`
+	// Views are those of the session's user function, null without a
+	// session.
+	Views *ViewsResponse `json:"views"`
+}
+
+// ViewsResponse are the frontend views a session may use and the pages of
+// its responsive view.
+type ViewsResponse struct {
+	Desktop         bool     `json:"desktop"`
+	Responsive      bool     `json:"responsive"`
+	ResponsivePages []string `json:"responsive_pages"`
+}
+
+func toViewsResponse(views, pages []string) *ViewsResponse {
+	if pages == nil {
+		pages = []string{}
+	}
+	return &ViewsResponse{
+		Desktop: slices.Contains(views, domain.ViewDesktop), Responsive: slices.Contains(views, domain.ViewResponsive),
+		ResponsivePages: pages,
+	}
 }
 
 // PermissionsResponse are the effective permissions of each kind.
@@ -65,6 +87,7 @@ func whoAmI(identity IdentityService, p domain.Principal, a usecase.Access) WhoA
 	if id.Session != nil {
 		s := toSessionResponse(*id.Session)
 		resp.Session = &s
+		resp.Views = toViewsResponse(id.Session.Views, id.Session.ResponsivePages)
 	}
 	return resp
 }

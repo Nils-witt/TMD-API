@@ -27,6 +27,9 @@ type UserFunctionRepository interface {
 	// SetGroups makes groupIDs (UUIDs of active groups) the groups that may
 	// choose the function; an unknown group is domain.ErrInvalidReference.
 	SetGroups(ctx context.Context, id string, groupIDs []string) error
+	// SetViews makes views and pages (validated) the views and responsive
+	// pages of the function.
+	SetViews(ctx context.Context, id string, views, pages []string) error
 	// ForGroupNames returns the active functions any of the active groups
 	// named names (as in domain.Principal.Groups) may choose, ordered by
 	// name.

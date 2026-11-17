@@ -28,8 +28,28 @@ type UserFunction struct {
 	Permissions []string
 	// GroupIDs are the groups whose members may choose the function, sorted.
 	GroupIDs []string
+	// Views are the frontend views (ViewDesktop, ViewResponsive) a session of
+	// the function may use, at least one, in that order; ResponsivePages are
+	// the pages of the responsive view it shows, in the order of
+	// ResponsivePages. Both only steer the frontend: permissions still guard
+	// the data.
+	Views           []string
+	ResponsivePages []string
 	Meta
 }
+
+// The frontend views of a user function.
+const (
+	ViewDesktop    = "desktop"
+	ViewResponsive = "responsive"
+)
+
+// Views lists the views in their canonical order.
+var Views = []string{ViewDesktop, ViewResponsive}
+
+// ResponsivePages lists the configurable pages of the responsive view in
+// their canonical order; its settings page is always shown.
+var ResponsivePages = []string{"missions", "archive", "map", "reports"}
 
 // Limits of user functions.
 const (
@@ -74,6 +94,10 @@ type Session struct {
 	LastSeen  time.Time
 	EndedAt   *time.Time
 	EndReason SessionEndReason
+	// Views and ResponsivePages are those of the function, set only for the
+	// session of a request (not stored).
+	Views           []string
+	ResponsivePages []string
 }
 
 // Ended reports whether s has ended.

@@ -47,6 +47,10 @@ type UserFunctionResponse struct {
 	Description string   `json:"description"`
 	Permissions []string `json:"permissions"`
 	Groups      []string `json:"groups"`
+	// Views are of "desktop" and "responsive"; ResponsivePages of
+	// "missions", "archive", "map" and "reports".
+	Views           []string `json:"views"`
+	ResponsivePages []string `json:"responsive_pages"`
 	MetaResponse
 }
 
@@ -58,8 +62,16 @@ func toUserFunctionResponse(f domain.UserFunction) UserFunctionResponse {
 	if groups == nil {
 		groups = []string{}
 	}
+	views, pages := f.Views, f.ResponsivePages
+	if views == nil {
+		views = []string{}
+	}
+	if pages == nil {
+		pages = []string{}
+	}
 	return UserFunctionResponse{
 		ID: f.ID, Name: f.Name, Description: f.Description, Permissions: perms, Groups: groups,
+		Views: views, ResponsivePages: pages,
 		MetaResponse: toMetaResponse(f.Meta),
 	}
 }
@@ -273,7 +285,7 @@ func (h *UserFunctionsHandler) Create(c *gin.Context) {
 	}
 	name := requiredField[string](d, "name")
 	desc := field[string](d, "description")
-	if !d.finish(c, "permissions", "groups") {
+	if !d.finish(c, "permissions", "groups", "views", "responsive_pages") {
 		return
 	}
 	f, err := h.functions.Create(c.Request.Context(), domain.UserFunction{Name: name.Value, Description: desc.Value})
@@ -326,6 +338,22 @@ func (h *UserFunctionsHandler) ReplaceGroups(c *gin.Context) {
 		return
 	}
 	f, err := h.functions.SetGroups(c.Request.Context(), c.Param("id"), groups)
+	h.write(c, f, err)
+}
+
+// ReplaceViews sets the views and responsive pages of a user function
+// ({"views": [...], "responsive_pages": [...]}).
+func (h *UserFunctionsHandler) ReplaceViews(c *gin.Context) {
+	d := readBody(c, modePut)
+	if d == nil {
+		return
+	}
+	views := requiredField[[]string](d, "views")
+	pages := requiredField[[]string](d, "responsive_pages")
+	if !d.finish(c) {
+		return
+	}
+	f, err := h.functions.SetViews(c.Request.Context(), c.Param("id"), views.Value, pages.Value)
 	h.write(c, f, err)
 }
 

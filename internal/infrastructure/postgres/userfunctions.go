@@ -33,13 +33,14 @@ SELECT f.id::text, f.name, f.description,
              WHERE p.function = f.id AND p.deleted_at IS NULL ORDER BY p.permission),
        ARRAY(SELECT g.group_id::text FROM user_function_groups g JOIN groups gr ON gr.id = g.group_id
              WHERE g.function = f.id AND g.deleted_at IS NULL AND gr.deleted_at IS NULL ORDER BY g.group_id),
+       f.views, f.responsive_pages,
        f.created_at, f.created_by, f.updated_at, f.updated_by
 FROM user_functions f
 WHERE f.deleted_at IS NULL`
 
 func scanUserFunction(row pgx.Row) (domain.UserFunction, error) {
 	var f domain.UserFunction
-	if err := row.Scan(append([]any{&f.ID, &f.Name, &f.Description, &f.Permissions, &f.GroupIDs},
+	if err := row.Scan(append([]any{&f.ID, &f.Name, &f.Description, &f.Permissions, &f.GroupIDs, &f.Views, &f.ResponsivePages},
 		metaDest(&f.Meta)...)...); err != nil {
 		return domain.UserFunction{}, fmt.Errorf("scanning user function: %w", err)
 	}
@@ -48,6 +49,12 @@ func scanUserFunction(row pgx.Row) (domain.UserFunction, error) {
 	}
 	if f.GroupIDs == nil {
 		f.GroupIDs = []string{}
+	}
+	if f.Views == nil {
+		f.Views = []string{}
+	}
+	if f.ResponsivePages == nil {
+		f.ResponsivePages = []string{}
 	}
 	return f, nil
 }
@@ -141,6 +148,25 @@ func (r *UserFunctionRepository) SetPermissions(ctx context.Context, id string, 
 // SetGroups makes groupIDs the groups that may choose the function id.
 func (r *UserFunctionRepository) SetGroups(ctx context.Context, id string, groupIDs []string) error {
 	return r.replace(ctx, id, "user_function_groups", "group_id", "uuid", groupIDs)
+}
+
+// SetViews makes views and pages the views and responsive pages of the
+// function id.
+func (r *UserFunctionRepository) SetViews(ctx context.Context, id string, views, pages []string) error {
+	if pages == nil {
+		pages = []string{}
+	}
+	return writeTx(ctx, r.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE user_functions SET views = $2, responsive_pages = $3
+WHERE id = $1::uuid AND deleted_at IS NULL`, id, views, pages)
+		if err != nil {
+			return fmt.Errorf("setting views of user function %q: %w", id, mapWriteErr(err))
+		}
+		if tag.RowsAffected() == 0 {
+			return fmt.Errorf("%w: %q", domain.ErrUserFunctionNotFound, id)
+		}
+		return nil
+	})
 }
 
 // replace revokes (soft-deletes) the rows of table for the function id whose
