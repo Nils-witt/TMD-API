@@ -2842,6 +2842,32 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/patients/{id}/uhs/checkout:
+    post:
+      tags: [patients]
+      operationId: checkoutPatientUhs
+      summary: Check a patient out of its UHS
+      description: |
+        Needs `patients.edit`; allowed for the UHS's session. Ends the current
+        stay as a checkout: the patient was there and leaves now (recorded as
+        the stay's `checked_out_by`, without a reason). For a patient
+        assigned in error or that never came, remove it instead
+        (`DELETE /api/v1/patients/{id}/uhs` with a reason). 404 outside an
+        UHS, 409 while the patient is inbound.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The patient.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Patient" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PatientsForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/patients/{id}/uhs-history:
     get:
       tags: [patients]
@@ -6137,7 +6163,7 @@ components:
                 - type: "null"
     PatientStay:
       type: object
-      required: [id, uhs, uhs_name, assigned_at, released_at, release_reason, arrived_at, arrived_by, created_by]
+      required: [id, uhs, uhs_name, assigned_at, released_at, release_reason, arrived_at, arrived_by, checked_out_by, created_by]
       properties:
         id: { type: string, format: uuid }
         uhs: { type: string, format: uuid }
@@ -6149,7 +6175,7 @@ components:
             - $ref: "#/components/schemas/Timestamp"
             - type: "null"
         release_reason:
-          description: Why the patient was removed from the UHS; null for the current stay or one ended by a move.
+          description: Why the patient was removed from the UHS; null for the current stay or one ended by a move or a checkout.
           type: [string, "null"]
         arrived_at:
           description: When the patient arrived; null while it is inbound, or if it was released before it arrived.
@@ -6157,6 +6183,7 @@ components:
             - $ref: "#/components/schemas/Timestamp"
             - type: "null"
         arrived_by: { type: [string, "null"], description: Who marked the arrival; null without one. }
+        checked_out_by: { type: [string, "null"], description: Who checked the patient out (it was there and left); null for a stay that is current, removed or ended by a move. }
         created_by: { type: string }
     Uhs:
       allOf:

@@ -223,6 +223,10 @@ type PatientRepository interface {
 	// domain.ErrNotFound.
 	// The stay keeps reason.
 	ReleaseUHS(ctx context.Context, id, reason string, check PatientCheck) (domain.Patient, error)
+	// CheckoutUHS ends the patient's current stay as a checkout; without one
+	// it fails with domain.ErrNotFound, while inbound with
+	// domain.ErrConflict.
+	CheckoutUHS(ctx context.Context, id string, check PatientCheck) (domain.Patient, error)
 	// Stays returns the patient's stays, newest first.
 	Stays(ctx context.Context, id string) ([]domain.PatientStay, error)
 }

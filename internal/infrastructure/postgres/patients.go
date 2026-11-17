@@ -364,19 +364,46 @@ func (r *PatientRepository) ReleaseUHS(ctx context.Context, id, reason string, c
 	return out, err
 }
 
+// CheckoutUHS ends the current stay of the patient with the UUID id as a
+// checkout, after check approved it. An inbound patient never arrived, so it
+// is removed instead.
+func (r *PatientRepository) CheckoutUHS(ctx context.Context, id string, check usecase.PatientCheck) (domain.Patient, error) {
+	var out domain.Patient
+	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
+		p, err := r.lock(ctx, tx, id, check)
+		if err != nil {
+			return err
+		}
+		cur := p.CurrentStay()
+		if cur == nil {
+			return fmt.Errorf("%w: patient %q is in no UHS", domain.ErrNotFound, id)
+		}
+		if cur.Inbound() {
+			return fmt.Errorf("%w: patient %q has not arrived in its UHS", domain.ErrConflict, id)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE patient_uhs SET released_at = now(), checked_out_by = audit_actor() WHERE id = $1::uuid`,
+			cur.ID); err != nil {
+			return mapWriteErr(err)
+		}
+		out, err = r.get(ctx, tx, id)
+		return err
+	})
+	return out, err
+}
+
 // Stays returns the stays of the patient with the UUID id, newest first.
 func (r *PatientRepository) Stays(ctx context.Context, id string) ([]domain.PatientStay, error) {
 	rows, err := r.pool.Query(ctx, `
 SELECT s.id::text, s.patient::text, s.uhs::text, u.name, u.active AND u.deleted_at IS NULL, coalesce(u.scope::text, ''),
        s.assigned_at, s.released_at, coalesce(s.release_reason, ''), s.arrived_at, coalesce(s.arrived_by, ''),
-       s.created_by
+       coalesce(s.checked_out_by, ''), s.created_by
 FROM patient_uhs s JOIN uhs u ON u.id = s.uhs
 WHERE s.patient = $1::uuid AND s.deleted_at IS NULL
 ORDER BY s.assigned_at DESC, s.id DESC`, id)
 	return collect(rows, err, func(row pgx.Row) (domain.PatientStay, error) {
 		var s domain.PatientStay
 		if err := row.Scan(&s.ID, &s.PatientID, &s.UHSID, &s.UHSName, &s.UHSActive, &s.UHSScopeID,
-			&s.AssignedAt, &s.ReleasedAt, &s.ReleaseReason, &s.ArrivedAt, &s.ArrivedBy, &s.CreatedBy); err != nil {
+			&s.AssignedAt, &s.ReleasedAt, &s.ReleaseReason, &s.ArrivedAt, &s.ArrivedBy, &s.CheckedOutBy, &s.CreatedBy); err != nil {
 			return domain.PatientStay{}, fmt.Errorf("scanning stay: %w", err)
 		}
 		return s, nil

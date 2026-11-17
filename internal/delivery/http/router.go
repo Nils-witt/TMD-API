@@ -369,6 +369,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.PUT("/patients/:id/uhs", patientsH.AssignUHS)
 	v1.DELETE("/patients/:id/uhs", patientsH.ReleaseUHS)
 	v1.POST("/patients/:id/uhs/arrival", patientsH.ArriveUHS)
+	v1.POST("/patients/:id/uhs/checkout", patientsH.CheckoutUHS)
 	v1.GET("/patients/:id/uhs-history", patientsH.Stays)
 
 	// UHS: the session scope's readable by every caller, all and changes

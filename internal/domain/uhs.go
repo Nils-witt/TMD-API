@@ -60,7 +60,10 @@ type PatientStay struct {
 	// who did.
 	ArrivedAt *time.Time
 	ArrivedBy string
-	CreatedBy string
+	// CheckedOutBy is who checked the patient out: it was there and left
+	// (then ReleaseReason is ""); "" for a stay ended otherwise or current.
+	CheckedOutBy string
+	CreatedBy    string
 }
 
 // Current reports whether the stay has not ended.

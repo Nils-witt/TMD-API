@@ -61,7 +61,10 @@ type PatientStayResponse struct {
 	// both null while it is (or was, until released) inbound.
 	ArrivedAt *string `json:"arrived_at"`
 	ArrivedBy *string `json:"arrived_by"`
-	CreatedBy string  `json:"created_by"`
+	// CheckedOutBy is who checked the patient out (it was there and left),
+	// null for a stay that is current, removed or ended by a move.
+	CheckedOutBy *string `json:"checked_out_by"`
+	CreatedBy    string  `json:"created_by"`
 }
 
 // patientReadOnly are patient fields that requests may echo back but not
@@ -227,6 +230,13 @@ func (h *PatientsHandler) ReleaseUHS(c *gin.Context) {
 	h.write(c, p, err)
 }
 
+// CheckoutUHS (POST .../uhs/checkout) ends the patient's current stay as a
+// checkout: it was there and leaves.
+func (h *PatientsHandler) CheckoutUHS(c *gin.Context) {
+	p, err := h.patients.CheckoutUHS(c.Request.Context(), c.Param("id"))
+	h.write(c, p, err)
+}
+
 // Stays (GET .../uhs-history) returns the patient's stays, newest first.
 func (h *PatientsHandler) Stays(c *gin.Context) {
 	stays, err := h.patients.Stays(c.Request.Context(), c.Param("id"))
@@ -239,7 +249,8 @@ func (h *PatientsHandler) Stays(c *gin.Context) {
 		resp = append(resp, PatientStayResponse{
 			ID: s.ID, UHS: s.UHSID, UHSName: s.UHSName, AssignedAt: formatTime(s.AssignedAt),
 			ReleasedAt: optionalTime(s.ReleasedAt), ReleaseReason: optionalID(s.ReleaseReason),
-			ArrivedAt: optionalTime(s.ArrivedAt), ArrivedBy: optionalID(s.ArrivedBy), CreatedBy: s.CreatedBy,
+			ArrivedAt: optionalTime(s.ArrivedAt), ArrivedBy: optionalID(s.ArrivedBy),
+			CheckedOutBy: optionalID(s.CheckedOutBy), CreatedBy: s.CreatedBy,
 		})
 	}
 	writeList(c, "stays", resp, "")

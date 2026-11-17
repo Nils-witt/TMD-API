@@ -272,6 +272,22 @@ func (s *PatientService) ReleaseUHS(ctx context.Context, id, reason string) (dom
 	return p, nil
 }
 
+// CheckoutUHS ends the current stay of the patient with the UUID id as a
+// checkout (also by its UHS session): the patient was there and leaves, as
+// against ReleaseUHS for one assigned in error. Without a stay it is
+// domain.ErrNotFound; an inbound patient is domain.ErrConflict.
+func (s *PatientService) CheckoutUHS(ctx context.Context, id string) (domain.Patient, error) {
+	if err := s.requireWrite(ctx, id); err != nil {
+		return domain.Patient{}, err
+	}
+	p, err := s.repo.CheckoutUHS(ctx, id, s.writable(ctx))
+	if err != nil {
+		return domain.Patient{}, fmt.Errorf("checking patient %q out of its UHS: %w", id, err)
+	}
+	markScope(ctx, &p)
+	return p, nil
+}
+
 // Stays returns the UHS stays of the patient with the UUID id, newest
 // first.
 func (s *PatientService) Stays(ctx context.Context, id string) ([]domain.PatientStay, error) {

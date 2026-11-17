@@ -143,6 +143,10 @@ func TestUHS(t *testing.T) {
 	_, err = patients.ArriveUHS(global, other.ID)
 	wantErr(t, err, domain.ErrNotFound)
 
+	// An inbound patient never arrived, so it cannot be checked out.
+	_, err = patients.CheckoutUHS(inTent, jane.ID)
+	wantErr(t, err, domain.ErrConflict)
+
 	// The UHS staff mark an inbound patient as arrived, once.
 	jane = must[domain.Patient](t)(patients.ArriveUHS(inTent, jane.ID))
 	arrived := jane.CurrentStay()
@@ -183,6 +187,31 @@ func TestUHS(t *testing.T) {
 	if _, err := s.pool.Exec(t.Context(), `DELETE FROM patient_uhs WHERE patient = $1`, walkIn.ID); err == nil {
 		t.Error("the database deleted a stay")
 	}
+	// A patient that was there leaves by a checkout, which keeps who did it
+	// and no reason, and is set once.
+	leaving := must[domain.Patient](t)(patients.Create(inTent, domain.Patient{LastName: "Roe"}, nil, tent.ID))
+	if out := must[domain.Patient](t)(patients.CheckoutUHS(inTent, leaving.ID)); out.CurrentStay() != nil {
+		t.Errorf("checked out %+v", out.Stay)
+	}
+	_, err = patients.CheckoutUHS(global, leaving.ID)
+	wantErr(t, err, domain.ErrNotFound)
+	_, err = patients.Get(inTent, leaving.ID)
+	wantErr(t, err, domain.ErrNotFound)
+	st := must[[]domain.PatientStay](t)(patients.Stays(global, leaving.ID))
+	if len(st) != 1 || st[0].CheckedOutBy != "medic" || st[0].ReleaseReason != "" || st[0].ReleasedAt == nil {
+		t.Fatalf("checked-out stays %+v", st)
+	}
+	err = pgx.BeginFunc(t.Context(), s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(t.Context(), `SELECT set_config('app.actor', 'test', true)`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(t.Context(), `UPDATE patient_uhs SET checked_out_by = NULL, release_reason = 'Error' WHERE id = $1`, st[0].ID)
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "cannot change") {
+		t.Errorf("changing a checkout: %v", err)
+	}
+
 	// The released walk-in stays visible to dispatch of the UHS's scope.
 	released := must[domain.Patient](t)(patients.Get(global, walkIn.ID))
 	if released.ClosedAt == nil || released.CurrentStay() != nil {

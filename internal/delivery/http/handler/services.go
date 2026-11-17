@@ -201,6 +201,7 @@ type PatientService interface {
 	AssignUHS(ctx context.Context, id, uhsID string) (domain.Patient, error)
 	ArriveUHS(ctx context.Context, id string) (domain.Patient, error)
 	ReleaseUHS(ctx context.Context, id, reason string) (domain.Patient, error)
+	CheckoutUHS(ctx context.Context, id string) (domain.Patient, error)
 	Stays(ctx context.Context, id string) ([]domain.PatientStay, error)
 }
 

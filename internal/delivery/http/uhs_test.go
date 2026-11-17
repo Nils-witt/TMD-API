@@ -40,6 +40,7 @@ func TestUHSEndpoints(t *testing.T) {
 		t.Fatalf("assigned %v", assigned["uhs"])
 	}
 	e.json(true, http.MethodPost, "/api/v1/patients/"+missingID+"/uhs/arrival", "", 404)
+	e.json(true, http.MethodPost, "/api/v1/patients/"+pid+"/uhs/checkout", "", 409)
 	arrived := e.json(true, http.MethodPost, "/api/v1/patients/"+pid+"/uhs/arrival", "", 200)
 	if u, _ := arrived["uhs"].(map[string]any); u["arrived_at"] == nil {
 		t.Fatalf("arrived %v", arrived["uhs"])
@@ -59,7 +60,15 @@ func TestUHSEndpoints(t *testing.T) {
 	if len(stays) != 1 || stays[0].(map[string]any)["released_at"] == nil || stays[0].(map[string]any)["arrived_by"] == nil {
 		t.Fatalf("stays %v", stays)
 	}
-	e.json(true, http.MethodDelete, "/api/v1/patients/"+walkIn["id"].(string)+"/uhs", `{"reason":"test"}`, 200)
+	walkInID := walkIn["id"].(string)
+	if out := e.json(true, http.MethodPost, "/api/v1/patients/"+walkInID+"/uhs/checkout", "", 200); out["uhs"] != nil {
+		t.Fatalf("checked out %v", out["uhs"])
+	}
+	e.json(true, http.MethodPost, "/api/v1/patients/"+walkInID+"/uhs/checkout", "", 404)
+	stays = e.json(true, http.MethodGet, "/api/v1/patients/"+walkInID+"/uhs-history", "", 200)["stays"].([]any)
+	if s := stays[0].(map[string]any); s["checked_out_by"] == nil || s["release_reason"] != nil {
+		t.Fatalf("checked-out stays %v", stays)
+	}
 	e.json(true, http.MethodDelete, "/api/v1/uhs/"+id, "", 204)
 	e.json(true, http.MethodGet, "/api/v1/uhs/"+id, "", 404)
 }
