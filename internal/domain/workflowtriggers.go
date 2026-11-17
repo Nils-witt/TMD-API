@@ -51,6 +51,9 @@ type WorkflowEvent struct {
 	// UnitRequest marks a report of a request code (0, 5, 9) as ToUnit,
 	// for TriggerUnitStatusChanged: the unit's status stays FromUnit.
 	UnitRequest bool
+	// Patient is the patient the event is about, for the patient triggers;
+	// Mission is the mission it was linked to or unlinked from.
+	Patient *Patient
 }
 
 // MissionCreatedEvent returns the creation of m.

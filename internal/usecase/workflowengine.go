@@ -34,7 +34,7 @@ const (
 )
 
 // workflowEntityTypes are the tables whose changes start workflows.
-var workflowEntityTypes = []string{"missions", "tasks", "mission_units"}
+var workflowEntityTypes = []string{"missions", "tasks", "mission_units", "patient_missions"}
 
 // workflowUnitPage is how many assignments of a mission the engine reads at
 // once, to tell whether a release was the last.
@@ -79,6 +79,7 @@ type WorkflowEngine struct {
 	missions  MissionRepository
 	tasks     TaskRepository
 	units     MissionUnitRepository
+	patients  PatientRepository
 	feed      WorkflowUnitFeed
 	svc       WorkflowServices
 	state     WorkflowEngineState
@@ -112,6 +113,13 @@ func NewWorkflowEngine(workflows WorkflowRepository, store WorkflowEngineStore, 
 // before Run.
 func (e *WorkflowEngine) SetUnitFeed(feed WorkflowUnitFeed) {
 	e.feed = feed
+}
+
+// SetPatients makes the engine run the workflows started by patients being
+// created, linked and unlinked. Without it, none are. It is meant for setup,
+// before Run.
+func (e *WorkflowEngine) SetPatients(patients PatientRepository) {
+	e.patients = patients
 }
 
 // SetClock replaces the engine's clock and how old an audit entry must be
@@ -313,7 +321,15 @@ func (e *WorkflowEngine) handleEntry(ctx context.Context, runner *workflowRunner
 	if err != nil || !ok {
 		return err
 	}
-	return runner.run(ctx, ev, depth)
+	// A workflow linking a patient does not start itself again.
+	skip := ""
+	if ev.Kind == domain.TriggerPatientLinked {
+		skip, _ = strings.CutPrefix(entry.Actor, WorkflowActorPrefix)
+		if skip == entry.Actor {
+			skip = ""
+		}
+	}
+	return runner.runExcept(ctx, ev, depth, skip)
 }
 
 // eventOf returns the event of the audit entry; ok is false if it is none,
@@ -397,9 +413,53 @@ func (e *WorkflowEngine) eventOf(ctx context.Context, entry domain.AuditEntry) (
 			}
 		}
 		return domain.UnitAssignmentEvent(kind, a, unit, m), true, nil
+	case "patient_missions":
+		return e.patientEventOf(ctx, entry)
 	default:
 		return domain.WorkflowEvent{}, false, nil
 	}
+}
+
+// patientEventOf returns the event of an audit entry of a patient link: a
+// link made with its patient is a creation, a later one a link, a removed
+// one an unlink unless the patient was deleted with it.
+func (e *WorkflowEngine) patientEventOf(ctx context.Context, entry domain.AuditEntry) (domain.WorkflowEvent, bool, error) {
+	if e.patients == nil {
+		return domain.WorkflowEvent{}, false, nil
+	}
+	kind := ""
+	switch entry.Action {
+	case domain.AuditCreate:
+		kind = domain.TriggerPatientLinked
+	case domain.AuditDelete: // a soft delete, see migration 00003
+		kind = domain.TriggerPatientUnlinked
+	}
+	if kind == "" {
+		return domain.WorkflowEvent{}, false, nil
+	}
+	none := func(err error) (domain.WorkflowEvent, bool, error) {
+		if errors.Is(err, domain.ErrNotFound) {
+			return domain.WorkflowEvent{}, false, nil
+		}
+		return domain.WorkflowEvent{}, false, err
+	}
+	link, err := e.patients.Link(ctx, entry.EntityID)
+	if err != nil {
+		return none(err)
+	}
+	// A deleted patient is gone: its links went with it.
+	p, err := e.patients.Get(ctx, link.PatientID)
+	if err != nil {
+		return none(err)
+	}
+	if kind == domain.TriggerPatientLinked && link.CreatedAt.Equal(p.CreatedAt) {
+		kind = domain.TriggerPatientCreated
+	}
+	m, err := e.missions.Get(ctx, link.MissionID)
+	if err != nil {
+		return none(err)
+	}
+	return domain.PatientEvent(kind, p, m), true, nil
 }
 
 // lastRelease reports whether the released assignment a left its mission
@@ -445,6 +505,11 @@ func (e *WorkflowEngine) newRunner() *workflowRunner {
 // run runs every workflow matching ev, started by a change made at the
 // cascade depth depth (0 for a user's).
 func (r *workflowRunner) run(ctx context.Context, ev domain.WorkflowEvent, depth int) error {
+	return r.runExcept(ctx, ev, depth, "")
+}
+
+// runExcept is run, leaving out the workflow named skip (none if empty).
+func (r *workflowRunner) runExcept(ctx context.Context, ev domain.WorkflowEvent, depth int, skip string) error {
 	if !r.loaded {
 		ws, err := r.e.workflows.ListEnabled(ctx)
 		if err != nil {
@@ -462,7 +527,7 @@ func (r *workflowRunner) run(ctx context.Context, ev domain.WorkflowEvent, depth
 	}
 	for i := range r.workflows {
 		w := &r.workflows[i]
-		if !w.Matches(ev) {
+		if !w.Matches(ev) || (skip != "" && w.Name == skip) {
 			continue
 		}
 		if depth >= maxWorkflowCascade {

@@ -81,6 +81,11 @@ type WorkflowEffects interface {
 	// ReleaseUnit releases the unit with the units server's ID unitID from
 	// the mission it is assigned to.
 	ReleaseUnit(ctx context.Context, unitID string) (MissionUnit, error)
+	// MissionPatients returns every patient linked to the mission, newest
+	// first.
+	MissionPatients(ctx context.Context, missionID string) ([]Patient, error)
+	// LinkPatient links the patient with the UUID patientID to the mission.
+	LinkPatient(ctx context.Context, patientID, missionID string) (Patient, error)
 }
 
 // WorkflowNodeCategory is what a node is: a trigger, filter or action.
@@ -197,8 +202,8 @@ func decodeNode[T WorkflowNode](newNode func() T) func(json.RawMessage) (Workflo
 
 // workflowNodeTypes is the catalog, in the order the editor lists it.
 var workflowNodeTypes = slices.Concat(
-	workflowTriggerTypes, workflowTaskTriggerTypes, workflowUnitTriggerTypes, workflowFilterTypes,
-	workflowActionTypes, workflowUnitActionTypes,
+	workflowTriggerTypes, workflowTaskTriggerTypes, workflowUnitTriggerTypes, workflowPatientTriggerTypes,
+	workflowFilterTypes, workflowActionTypes, workflowUnitActionTypes, workflowPatientActionTypes,
 )
 
 // WorkflowNodeTypes returns the catalog of node kinds: triggers, then

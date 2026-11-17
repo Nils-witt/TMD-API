@@ -22,6 +22,16 @@ const (
 	// longer than ClosedMissionRetention ago. It implies
 	// PermissionMissionsClosedDetails and PermissionMissionsClosedSearch.
 	PermissionMissionsClosedView = "missions.closed.view"
+	// PermissionPatientsView allows reading patients whose missions are not
+	// all closed longer than ClosedMissionRetention ago.
+	PermissionPatientsView = "patients.view"
+	// PermissionPatientsEdit allows creating, changing, linking, unlinking
+	// and deleting patients. It implies PermissionPatientsView.
+	PermissionPatientsEdit = "patients.edit"
+	// PermissionPatientsArchiveView additionally allows access to the
+	// patients whose missions all closed longer than ClosedMissionRetention
+	// ago (see Patient.Hidden). It implies PermissionPatientsView.
+	PermissionPatientsArchiveView = "patients.archive.view"
 )
 
 // PermissionInfo describes a grantable permission.
@@ -45,6 +55,19 @@ var GrantablePermissions = []PermissionInfo{
 		Name: PermissionMissionsClosedView,
 		Description: "Full access to missions closed more than 24 hours ago, including their linked data. Implies " +
 			PermissionMissionsClosedDetails + " and " + PermissionMissionsClosedSearch + ".",
+	},
+	{
+		Name:        PermissionPatientsView,
+		Description: "Read patients (names, birth date, event, linked missions), except those whose missions all closed more than 24 hours ago.",
+	},
+	{
+		Name:        PermissionPatientsEdit,
+		Description: "Create, change, link, unlink and delete patients. Implies " + PermissionPatientsView + ".",
+	},
+	{
+		Name: PermissionPatientsArchiveView,
+		Description: "Also access the patients whose missions all closed more than 24 hours ago. Changing them still needs " +
+			PermissionPatientsEdit + ". Implies " + PermissionPatientsView + ".",
 	},
 }
 
@@ -70,6 +93,11 @@ func NewPermissionSet(names ...string) PermissionSet {
 	}
 	if _, ok := s.names[PermissionMissionsClosedDetails]; ok {
 		s.names[PermissionMissionsClosedSearch] = struct{}{}
+	}
+	for _, n := range []string{PermissionPatientsEdit, PermissionPatientsArchiveView} {
+		if _, ok := s.names[n]; ok {
+			s.names[PermissionPatientsView] = struct{}{}
+		}
 	}
 	return s
 }

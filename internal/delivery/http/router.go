@@ -40,7 +40,9 @@ type Deps struct {
 	// MissionUnits assigns the units of the units server to missions.
 	MissionUnits handler.MissionUnitService
 	// UnitScopes puts the units of the units server into mission scopes.
-	UnitScopes   handler.UnitScopeService
+	UnitScopes handler.UnitScopeService
+	// Patients manages the patients of missions; required.
+	Patients     handler.PatientService
 	MissionTypes handler.MissionTypeService
 	// MissionTypeGroups, LogbookTypes, FileTypes and Scopes (mission scopes)
 	// manage the catalogs of these kinds.
@@ -225,7 +227,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 		// expensive limit rather than the write limit of the v1 group.
 		mcpH := handler.NewMCPHandler(handler.MCPDeps{
 			Missions: d.Missions, Logbook: d.Logbook, Tasks: d.Tasks,
-			MissionUnits: d.MissionUnits, Units: d.Units, Build: d.Build,
+			MissionUnits: d.MissionUnits, Units: d.Units, Patients: d.Patients, Build: d.Build,
 		})
 		mcpAuthn := authn
 		if d.MCPTokens != nil {
@@ -312,6 +314,16 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.POST("/mission-units", missionUnitsH.Create)
 	v1.GET("/mission-units/:id", missionUnitsH.Get)
 	v1.POST("/mission-units/:id/release", missionUnitsH.Release)
+
+	// Patients need their own permissions (checked by the use case).
+	patientsH := handler.NewPatientsHandler(d.Patients)
+	v1.GET("/patients", patientsH.List)
+	v1.POST("/patients", patientsH.Create)
+	v1.GET("/patients/:id", patientsH.Get)
+	v1.PATCH("/patients/:id", ifMatch, patientsH.Patch)
+	v1.DELETE("/patients/:id", ifMatch, patientsH.Delete)
+	v1.POST("/patients/:id/missions", patientsH.Link)
+	v1.DELETE("/patients/:id/missions/:mission", patientsH.Unlink)
 
 	unitScopesH := handler.NewUnitScopesHandler(d.UnitScopes)
 	v1.GET("/unit-scopes", unitScopesH.List)

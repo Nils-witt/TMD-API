@@ -186,6 +186,28 @@ type TaskRepository interface {
 	Update(ctx context.Context, id string, fn func(*domain.Task) error, guard MissionGuard) (domain.Task, error)
 }
 
+// PatientCheck decides whether a write to the patient (as loaded and locked
+// by the repository) may go ahead.
+type PatientCheck func(p domain.Patient) error
+
+// PatientRepository persists patients and their links to missions. Every
+// write locks the patient, has check approve it (except Create) and has
+// guard approve each mission it adds or removes a link to; the links of
+// deleted missions are left out.
+type PatientRepository interface {
+	List(ctx context.Context, f domain.PatientFilter) ([]domain.Patient, error)
+	Get(ctx context.Context, id string) (domain.Patient, error)
+	// Link returns the link with the UUID id, removed ones included.
+	Link(ctx context.Context, id string) (domain.PatientMission, error)
+	// Create inserts p linked to the missions missionIDs.
+	Create(ctx context.Context, p domain.Patient, missionIDs []string, guard MissionGuard) (domain.Patient, error)
+	Update(ctx context.Context, id string, fn func(*domain.Patient) error, check PatientCheck) (domain.Patient, error)
+	// Delete soft-deletes the patient and its links.
+	Delete(ctx context.Context, id string, check PatientCheck) error
+	AddMission(ctx context.Context, id, missionID string, check PatientCheck, guard MissionGuard) (domain.Patient, error)
+	RemoveMission(ctx context.Context, id, missionID string, check PatientCheck, guard MissionGuard) (domain.Patient, error)
+}
+
 // BlobStore stores file contents addressed by their SHA-256 digest.
 type BlobStore interface {
 	// Put stores the content read from r and returns its lowercase hex

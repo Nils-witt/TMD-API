@@ -166,6 +166,17 @@ type TaskService interface {
 	Update(ctx context.Context, id string, p usecase.TaskPatch) (domain.Task, error)
 }
 
+// PatientService manages patients and their links to missions.
+type PatientService interface {
+	List(ctx context.Context, f domain.PatientFilter) ([]domain.Patient, string, error)
+	Get(ctx context.Context, id string) (domain.Patient, error)
+	Create(ctx context.Context, p domain.Patient, missionIDs []string) (domain.Patient, error)
+	Update(ctx context.Context, id string, p usecase.PatientPatch) (domain.Patient, error)
+	Delete(ctx context.Context, id string) error
+	Link(ctx context.Context, id, missionID string) (domain.Patient, error)
+	Unlink(ctx context.Context, id, missionID string) (domain.Patient, error)
+}
+
 // UnitScopeService puts units into mission scopes.
 type UnitScopeService interface {
 	List(ctx context.Context, p domain.Page) ([]domain.UnitScope, string, error)

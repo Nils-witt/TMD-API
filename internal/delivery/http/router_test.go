@@ -407,7 +407,7 @@ func TestWhoAmIPermissions(t *testing.T) {
 	env := newEnv(t)
 	// jdoe's token has the admins group.
 	admin := env.get("/api/v1/whoami", env.provider.Token(t, env.provider.Claims()))
-	if got := permissions(t, admin); !slices.Equal(got, []string{"admin", "missions.closed.details", "missions.closed.search", "missions.closed.view"}) {
+	if got := permissions(t, admin); !slices.Equal(got, []string{"admin", "missions.closed.details", "missions.closed.search", "missions.closed.view", "patients.archive.view", "patients.edit", "patients.view"}) {
 		t.Errorf("admin permissions = %v", got)
 	}
 	// svc-backup (groups services, backup) is no admin.

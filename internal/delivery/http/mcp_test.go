@@ -117,9 +117,18 @@ func TestMCPTools_EndToEnd(t *testing.T) {
 	if _, isErr := call("get_mission", map[string]any{"id": "019a0000-0000-7000-8000-000000000000"}); !isErr {
 		t.Error("unknown mission: want a tool error")
 	}
+	e.json(false, http.MethodPatch, "/api/v1/missions/"+id, `{"status":"open"}`, 200)
+	patient := e.json(true, http.MethodPost, "/api/v1/patients", `{"last_name":"Doe","missions":["`+id+`"]}`, 201)["id"].(string)
+	patients, isErr := call("list_patients", map[string]any{"mission": id, "query": "do"})
+	if list, _ := patients["patients"].([]any); isErr || len(list) != 1 {
+		t.Errorf("patients: %v", patients)
+	}
+	if p, isErr := call("get_patient", map[string]any{"id": patient}); isErr || p["last_name"] != "Doe" {
+		t.Errorf("patient: %v", p)
+	}
 
 	// Reads change nothing: no audit entries beyond the two creations.
-	if got := len(e.auditOf("missions", id)); got != 1 {
-		t.Errorf("mission audit entries = %d, want 1", got)
+	if got := len(e.auditOf("missions", id)); got != 2 {
+		t.Errorf("mission audit entries = %d, want 2", got)
 	}
 }

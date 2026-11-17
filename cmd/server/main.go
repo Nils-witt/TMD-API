@@ -167,6 +167,7 @@ type repositories struct {
 	mapSettings     *postgres.MapSettingsRepository
 	overlayAccess   *postgres.OverlayAccessRepository
 	layouts         *postgres.LayoutRepository
+	patients        *postgres.PatientRepository
 }
 
 func newRepositories(pool *pgxpool.Pool) repositories {
@@ -191,6 +192,7 @@ func newRepositories(pool *pgxpool.Pool) repositories {
 		mapSettings:     postgres.NewMapSettingsRepository(pool),
 		overlayAccess:   postgres.NewOverlayAccessRepository(pool),
 		layouts:         postgres.NewLayoutRepository(pool),
+		patients:        postgres.NewPatientRepository(pool),
 	}
 }
 
@@ -306,9 +308,11 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 	logbookSvc := usecase.NewLogbookService(repos.logbook, repos.missions, blobs)
 	tasksSvc := usecase.NewTaskService(repos.tasks, repos.missions)
 	missionUnitsSvc := usecase.NewMissionUnitService(repos.missionUnits, repos.missions, in.unitLookup)
+	patientsSvc := usecase.NewPatientService(repos.patients)
 	engine := usecase.NewWorkflowEngine(repos.workflows, repos.workflows, repos.missions, repos.tasks, repos.missionUnits,
-		usecase.WorkflowServices{Missions: missionsSvc, Logbook: logbookSvc, Tasks: tasksSvc, MissionUnits: missionUnitsSvc},
+		usecase.WorkflowServices{Missions: missionsSvc, Logbook: logbookSvc, Tasks: tasksSvc, MissionUnits: missionUnitsSvc, Patients: patientsSvc},
 		rediscluster.NewWorkflowState(redisClient, prefix), changes, log)
+	engine.SetPatients(repos.patients)
 	if in.unitFeed != nil {
 		engine.SetUnitFeed(in.unitFeed)
 	}
@@ -372,6 +376,7 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		Logbook:           logbookSvc,
 		Tasks:             tasksSvc,
 		MissionUnits:      missionUnitsSvc,
+		Patients:          patientsSvc,
 		UnitScopes:        usecase.NewUnitScopeService(repos.unitScopes, in.unitLookup),
 		MissionTypes:      usecase.NewMissionTypeService(repos.missionTypes),
 		MissionTypeGroups: usecase.NewCatalogService(repos.catalogs, domain.CatalogMissionTypeGroups),

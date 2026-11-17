@@ -224,6 +224,14 @@ func (f *fakeEffects) ReleaseUnit(_ context.Context, unitID string) (domain.Miss
 	return domain.MissionUnit{ID: "assignment-1", MissionID: missionA, UnitID: unitID, ReleasedAt: &at, ReleasedBy: "workflow:test"}, nil
 }
 
+func (f *fakeEffects) MissionPatients(_ context.Context, missionID string) ([]domain.Patient, error) {
+	return []domain.Patient{{ID: "patient-1", Missions: []domain.PatientMission{{MissionID: missionID}}}}, nil
+}
+
+func (f *fakeEffects) LinkPatient(_ context.Context, patientID, missionID string) (domain.Patient, error) {
+	return domain.Patient{ID: patientID, Missions: []domain.PatientMission{{MissionID: missionID}}}, nil
+}
+
 func TestUnitWorkflows(t *testing.T) {
 	t.Parallel()
 	statusGraph := func(params *domain.UnitStatusChangedTrigger) *domain.Workflow {
@@ -483,8 +491,8 @@ func TestWorkflowNodeTypes(t *testing.T) {
 			t.Errorf("%s: params nil, encodes as null", nt.Kind)
 		}
 	}
-	if categories[domain.WorkflowCategoryTrigger] != 9 || categories[domain.WorkflowCategoryFilter] != 3 ||
-		categories[domain.WorkflowCategoryAction] != 9 {
+	if categories[domain.WorkflowCategoryTrigger] != 12 || categories[domain.WorkflowCategoryFilter] != 3 ||
+		categories[domain.WorkflowCategoryAction] != 11 {
 		t.Errorf("categories = %v", categories)
 	}
 }

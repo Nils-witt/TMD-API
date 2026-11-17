@@ -58,6 +58,8 @@ tags:
     description: Things to be done within a mission. Never deleted; archived instead.
   - name: mission-units
     description: Units of the units server assigned to missions, at most one mission per unit at a time. Never deleted; released instead, and closing a mission releases its units.
+  - name: patients
+    description: Patients cared for in missions, each linked to at least one mission; the links to a closed mission are frozen. Needs the permissions patients.view / patients.edit; patients whose missions all closed more than 24 hours ago need patients.archive.view. Soft-deleted.
   - name: unit-scopes
     description: The mission scope each unit of the units server belongs to, at most one per unit; a unit without one is in the Global scope. Every caller may change them.
   - name: catalogs
@@ -2136,6 +2138,198 @@ paths:
         "409": { $ref: "#/components/responses/Conflict" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/patients:
+    get:
+      tags: [patients]
+      operationId: listPatients
+      summary: List patients
+      description: |
+        Newest first. Needs the permission `patients.view` (403). Without
+        `closed=true`, patients whose missions are all closed are left out.
+        Patients whose missions all closed more than 24 hours ago are left
+        out unless the caller holds `patients.archive.view`.
+      parameters:
+        - name: mission
+          in: query
+          description: Only patients linked to this mission.
+          schema: { type: string, format: uuid }
+        - name: scope
+          in: query
+          description: Only patients linked to a mission in this mission scope; `global` for the missions without a scope (Default).
+          schema: { type: string }
+        - name: q
+          in: query
+          description: Name search. Every word (split at spaces and commas) must match the first or last name, case-insensitively as a substring.
+          schema: { type: string }
+        - name: event
+          in: query
+          description: Matches the event case-insensitively as a substring.
+          schema: { type: string }
+        - name: closed
+          in: query
+          description: Also list the patients whose missions are all closed.
+          schema: { type: boolean, default: false }
+        - { $ref: "#/components/parameters/Before" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: A page of patients.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PatientList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PatientsForbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [patients]
+      operationId: createPatient
+      summary: Create a patient
+      description: |
+        Needs `patients.edit`. Every field is optional; `missions` names at
+        least one mission, all of them open (else 422).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PatientCreate" }
+      responses:
+        "201":
+          description: The new patient.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Patient" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PatientsForbidden" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/patients/{id}:
+    get:
+      tags: [patients]
+      operationId: getPatient
+      summary: Get a patient
+      description: Needs `patients.view`; a patient hidden from the caller (see the list) answers 404.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The patient.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Patient" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PatientsForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [patients]
+      operationId: patchPatient
+      summary: Update a patient (JSON merge patch)
+      description: |
+        Needs `patients.edit`. Changes only the given fields; null or empty
+        text clears one. Allowed while all linked missions are closed.
+        Read-only fields (`missions`, `closed_at`, metadata) may be sent
+        and are ignored.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/PatientFields" }
+      responses:
+        "200":
+          description: The updated patient.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Patient" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PatientsForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [patients]
+      operationId: deletePatient
+      summary: Delete a patient
+      description: Needs `patients.edit`. Soft-deletes the patient and its links, also those to closed missions.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PatientsForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/patients/{id}/missions:
+    post:
+      tags: [patients]
+      operationId: linkPatient
+      summary: Link a patient to a mission
+      description: Needs `patients.edit`. 409 if the mission is closed or already linked; 422 if it does not exist.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mission]
+              properties:
+                mission: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The patient.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Patient" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PatientsForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/patients/{id}/missions/{mission}:
+    delete:
+      tags: [patients]
+      operationId: unlinkPatient
+      summary: Unlink a patient from a mission
+      description: Needs `patients.edit`. 409 for the patient's last link or a closed mission; 404 if not linked.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - name: mission
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: The patient.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Patient" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PatientsForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/unit-scopes:
     get:
       tags: [unit-scopes]
@@ -3774,6 +3968,11 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+    PatientsForbidden:
+      description: The caller lacks the permission the patient endpoint needs (`patients.view` to read, `patients.edit` to write).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
     GroupNotFound:
       description: No group with this ID (or the ID is not a UUID, or the group is deleted).
       content:
@@ -5037,6 +5236,56 @@ components:
         tasks:
           type: array
           items: { $ref: "#/components/schemas/Task" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.
+    Patient:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, first_name, last_name, birth_date, event, missions, closed_at]
+          properties:
+            id: { type: string, format: uuid }
+            first_name: { type: [string, "null"], description: Null if unknown. }
+            last_name: { type: [string, "null"], description: Null if unknown. }
+            birth_date: { type: [string, "null"], format: date, description: Null if unknown. }
+            event: { type: [string, "null"], description: Free text; null if unknown. }
+            missions:
+              type: array
+              description: The linked missions, oldest link first; never empty.
+              items: { type: string, format: uuid }
+            closed_at:
+              description: When the last linked mission closed; null while one is open.
+              oneOf:
+                - $ref: "#/components/schemas/Timestamp"
+                - type: "null"
+    PatientFields:
+      type: object
+      description: Text is trimmed; empty text or null means unknown.
+      properties:
+        first_name: { type: [string, "null"], maxLength: 200 }
+        last_name: { type: [string, "null"], maxLength: 200 }
+        birth_date: { type: [string, "null"], format: date, description: Not in the future. }
+        event: { type: [string, "null"], maxLength: 200 }
+    PatientCreate:
+      allOf:
+        - $ref: "#/components/schemas/PatientFields"
+        - type: object
+          required: [missions]
+          properties:
+            missions:
+              type: array
+              minItems: 1
+              maxItems: 50
+              items: { type: string, format: uuid }
+    PatientList:
+      type: object
+      required: [patients]
+      properties:
+        patients:
+          type: array
+          items: { $ref: "#/components/schemas/Patient" }
         next_before:
           type: string
           format: uuid

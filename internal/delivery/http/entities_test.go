@@ -103,6 +103,8 @@ func newEntityEnv(t *testing.T) entityEnv {
 		missionUnits := postgres.NewMissionUnitRepository(pool)
 		missionUnitsSvc := usecase.NewMissionUnitService(missionUnits, missions, fakeUnits{})
 		d.Missions, d.Logbook, d.Tasks, d.MissionUnits = missionsSvc, logbookSvc, tasksSvc, missionUnitsSvc
+		patientsSvc := usecase.NewPatientService(postgres.NewPatientRepository(pool))
+		d.Patients = patientsSvc
 		d.UnitScopes = usecase.NewUnitScopeService(postgres.NewUnitScopeRepository(pool), fakeUnits{})
 		d.MissionTypes = usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool))
 		d.MissionTypeGroups = usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups)
@@ -119,8 +121,9 @@ func newEntityEnv(t *testing.T) entityEnv {
 		workflows := postgres.NewWorkflowRepository(pool)
 		d.Workflows = usecase.NewWorkflowService(workflows)
 		engine = usecase.NewWorkflowEngine(workflows, workflows, missions, postgres.NewTaskRepository(pool), missionUnits,
-			usecase.WorkflowServices{Missions: missionsSvc, Logbook: logbookSvc, Tasks: tasksSvc, MissionUnits: missionUnitsSvc},
+			usecase.WorkflowServices{Missions: missionsSvc, Logbook: logbookSvc, Tasks: tasksSvc, MissionUnits: missionUnitsSvc, Patients: patientsSvc},
 			usecase.NewMemoryWorkflowState(time.Now), usecase.NewChangeFeed(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+		engine.SetPatients(postgres.NewPatientRepository(pool))
 		engine.SetClock(time.Now, 0)
 		d.MaxUploadBytes = testMaxUpload
 		d.MCPEnabled = true

@@ -18,7 +18,7 @@ func TestGroupPermissionEndpoints(t *testing.T) {
 	e.json(false, http.MethodPut, path, `{"permissions":[]}`, 403)
 
 	catalog := e.json(true, http.MethodGet, "/api/v1/permissions", "", 200)["permissions"].([]any)
-	if len(catalog) != 3 || catalog[0].(map[string]any)["name"] != "missions.closed.search" ||
+	if len(catalog) != 6 || catalog[0].(map[string]any)["name"] != "missions.closed.search" ||
 		catalog[1].(map[string]any)["name"] != "missions.closed.details" ||
 		catalog[2].(map[string]any)["name"] != "missions.closed.view" {
 		t.Errorf("catalog %v", catalog)

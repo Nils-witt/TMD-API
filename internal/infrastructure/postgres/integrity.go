@@ -29,6 +29,7 @@ var (
 		"dashboard_layouts", "user_preferences", "export_templates", "reports",
 		"group_permissions", "map_settings", "workflows", "backup_instances",
 		"mission_units", "unit_scopes", "overlay_access", "mcp_tokens",
+		"patients", "patient_missions",
 	}
 	// plainTables are allowed without the entity convention.
 	plainTables = []string{"audit_log", "backup_instance_tokens", "goose_db_version", "mcp_token_secrets", "user_groups", "workflow_cursor"}
@@ -38,13 +39,15 @@ var (
 	// migration changes a function, update its hash; the integrity test
 	// prints the new value.
 	functions = map[string]function{
-		"gen_uuid_v7":           {Result: "uuid", Hash: "b36d41d58118a319ad37b0a76f47b4dcb04a1384637b83839e0adf93824c3e00"},
-		"audit_actor":           {Result: "text", Hash: "0f063ac304170c6c1c24462250371d3fc73fe8d5889f96cf16fde1a78696866d"},
-		"entity_meta":           {Result: "trigger", Hash: "e7ed4f00d35e7207649345198d394c4182b169975c12d97df4b48142e41561e2"},
-		"audit_row_change":      {Result: "trigger", Hash: "6cec1c8b09d6e95e447d5710b2d720755600c38ac30b85f6a480d05f54b65ede"},
-		"log_immutable":         {Result: "trigger", Hash: "e9babe391c7295fc48dc0acbfb701d32d8b9ffeb98d6a48239d6b3e91331c960"},
-		"audit_notify":          {Result: "trigger", Hash: "4dcfd85a6cc4c737fb1be0d182cb1ad9879de18cc2837bd469de77cea605742e"},
-		"release_mission_units": {Result: "trigger", Hash: "40b1091c976f6fb9e940902b52a544719a6d09e7c94dca8f33bd499644f50f5d"},
+		"gen_uuid_v7":            {Result: "uuid", Hash: "b36d41d58118a319ad37b0a76f47b4dcb04a1384637b83839e0adf93824c3e00"},
+		"audit_actor":            {Result: "text", Hash: "0f063ac304170c6c1c24462250371d3fc73fe8d5889f96cf16fde1a78696866d"},
+		"entity_meta":            {Result: "trigger", Hash: "e7ed4f00d35e7207649345198d394c4182b169975c12d97df4b48142e41561e2"},
+		"audit_row_change":       {Result: "trigger", Hash: "6cec1c8b09d6e95e447d5710b2d720755600c38ac30b85f6a480d05f54b65ede"},
+		"log_immutable":          {Result: "trigger", Hash: "e9babe391c7295fc48dc0acbfb701d32d8b9ffeb98d6a48239d6b3e91331c960"},
+		"audit_notify":           {Result: "trigger", Hash: "4dcfd85a6cc4c737fb1be0d182cb1ad9879de18cc2837bd469de77cea605742e"},
+		"release_mission_units":  {Result: "trigger", Hash: "40b1091c976f6fb9e940902b52a544719a6d09e7c94dca8f33bd499644f50f5d"},
+		"patient_has_mission":    {Result: "trigger", Hash: "b7524601f5914623ca3afa2ddf9cf067f60c43d8e06536acf9e62fbcfe64dc08"},
+		"patient_mission_frozen": {Result: "trigger", Hash: "53d93e87d52e7796b2376a99f28bd5f81b9ba5f438004e0e03ef6097155d3094"},
 	}
 
 	// extraTriggers are required in addition to the per-entity triggers.
@@ -54,6 +57,9 @@ var (
 		{Name: "log_files_immutable", Table: "log_files", Function: "log_immutable", Type: beforeUpdateRow},
 		{Name: "audit_log_notify", Table: "audit_log", Function: "audit_notify", Type: afterInsertRow},
 		{Name: "missions_release_units", Table: "missions", Function: "release_mission_units", Type: afterUpdateRow},
+		{Name: "patients_has_mission", Table: "patients", Function: "patient_has_mission", Type: afterAllRow},
+		{Name: "patient_missions_has_mission", Table: "patient_missions", Function: "patient_has_mission", Type: afterAllRow},
+		{Name: "patient_missions_frozen", Table: "patient_missions", Function: "patient_mission_frozen", Type: beforeInsertUpdateRow},
 	}
 )
 

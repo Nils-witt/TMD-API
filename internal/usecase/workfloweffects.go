@@ -35,6 +35,12 @@ type WorkflowMissionUnits interface {
 	ReleaseUnit(ctx context.Context, unitID string) (domain.MissionUnit, error)
 }
 
+// WorkflowPatients reads and links patients for workflows (PatientService).
+type WorkflowPatients interface {
+	List(ctx context.Context, f domain.PatientFilter) ([]domain.Patient, string, error)
+	Link(ctx context.Context, id, missionID string) (domain.Patient, error)
+}
+
 // WorkflowServices are what workflows act through: the same use cases users
 // write through, so validation and the closed-mission rules apply alike.
 type WorkflowServices struct {
@@ -42,6 +48,7 @@ type WorkflowServices struct {
 	Logbook      WorkflowLogbook
 	Tasks        WorkflowTasks
 	MissionUnits WorkflowMissionUnits
+	Patients     WorkflowPatients
 }
 
 // workflowEffects implements domain.WorkflowEffects for one run of the
@@ -124,4 +131,32 @@ func (f *workflowEffects) ReleaseUnit(ctx context.Context, unitID string) (domai
 	}
 	f.changed("mission_units", mu.ID)
 	return mu, nil
+}
+
+func (f *workflowEffects) MissionPatients(ctx context.Context, missionID string) ([]domain.Patient, error) {
+	ctx = workflowContext(ctx, f.name)
+	filter := domain.PatientFilter{MissionID: missionID, IncludeClosed: true, Page: domain.Page{Limit: MaxPageLimit}}
+	var out []domain.Patient
+	for {
+		page, next, err := f.svc.Patients.List(ctx, filter)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, page...)
+		if next == "" {
+			return out, nil
+		}
+		filter.Before = next
+	}
+}
+
+func (f *workflowEffects) LinkPatient(ctx context.Context, patientID, missionID string) (domain.Patient, error) {
+	p, err := f.svc.Patients.Link(workflowContext(ctx, f.name), patientID, missionID)
+	if err != nil {
+		return domain.Patient{}, err
+	}
+	if link, ok := p.Link(missionID); ok {
+		f.changed("patient_missions", link.ID)
+	}
+	return p, nil
 }
