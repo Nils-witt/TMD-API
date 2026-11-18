@@ -1285,6 +1285,140 @@ paths:
         "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/medical-categories:
+    get:
+      tags: [catalogs]
+      operationId: listMedicalCategories
+      summary: List medical categories
+      description: Active medical categories, newest first, the admin defined list patients are given a category from. A category may have a parent (`parent_id`), forming a tree; names are unique (case-insensitive) among the active categories of one parent.
+      parameters:
+        - { $ref: "#/components/parameters/Before" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: A page of medical categories.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MedicalCategoryList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [catalogs]
+      operationId: createMedicalCategory
+      summary: Create a medical category
+      description: Requires `catalogs.manage`. The parent must be active.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MedicalCategoryInput" }
+      responses:
+        "201":
+          description: The new medical category.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MedicalCategory" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/medical-categories/{id}:
+    get:
+      tags: [catalogs]
+      operationId: getMedicalCategory
+      summary: Get a medical category
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The medical category.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MedicalCategory" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      tags: [catalogs]
+      operationId: replaceMedicalCategory
+      summary: Replace a medical category
+      description: Requires `catalogs.manage`. A new parent must be active and neither the category nor one below it.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MedicalCategoryInput" }
+      responses:
+        "200":
+          description: The updated medical category.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MedicalCategory" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [catalogs]
+      operationId: patchMedicalCategory
+      summary: Update a medical category (JSON merge patch)
+      description: Requires `catalogs.manage`. A new parent must be active and neither the category nor one below it; `parent_id` null moves it to the top level.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/MedicalCategoryPatch" }
+      responses:
+        "200":
+          description: The updated medical category.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MedicalCategory" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [catalogs]
+      operationId: deleteMedicalCategory
+      summary: Delete a medical category
+      description: Soft-deletes the medical category (requires `catalogs.manage`); refused (409) while it has active subcategories. Patients keep it, new ones cannot be given it.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "204":
+          description: Deleted.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/file-types:
     get:
       tags: [catalogs]
@@ -5247,6 +5381,37 @@ components:
           properties:
             id: { type: string, format: uuid }
             name: { type: string, example: Fire }
+    MedicalCategory:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, name, parent_id]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string, example: Trauma }
+            parent_id: { type: [string, "null"], format: uuid, description: The parent category; null at the top level. }
+    MedicalCategoryInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        parent_id: { type: [string, "null"], format: uuid }
+    MedicalCategoryPatch:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        parent_id: { type: [string, "null"], format: uuid }
+    MedicalCategoryList:
+      type: object
+      required: [medical_categories]
+      properties:
+        medical_categories:
+          type: array
+          items: { $ref: "#/components/schemas/MedicalCategory" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.
     CatalogEntryInput:
       type: object
       required: [name]
@@ -6239,13 +6404,15 @@ components:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [id, first_name, last_name, birth_date, event, missions, other_missions, uhs, closed_at]
+          required: [id, first_name, last_name, birth_date, event, critical_category, medical_category, missions, other_missions, uhs, closed_at]
           properties:
             id: { type: string, format: uuid }
             first_name: { type: [string, "null"], description: Null if unknown. }
             last_name: { type: [string, "null"], description: Null if unknown. }
             birth_date: { type: [string, "null"], format: date, description: Null if unknown. }
             event: { type: [string, "null"], description: Free text; null if unknown. }
+            critical_category: { type: string, enum: [red, yellow, green, not_set], description: The triage category. }
+            medical_category: { type: [string, "null"], format: uuid, description: The medical category (may have been deleted since); null without one. }
             missions:
               type: array
               description: The linked missions in the caller's scope, oldest link first.
@@ -6374,6 +6541,11 @@ components:
         last_name: { type: [string, "null"], maxLength: 200 }
         birth_date: { type: [string, "null"], format: date, description: Not in the future. }
         event: { type: [string, "null"], maxLength: 200 }
+        critical_category:
+          type: [string, "null"]
+          enum: [red, yellow, green, not_set, null]
+          description: The triage category; null resets it to not_set (the default).
+        medical_category: { type: [string, "null"], format: uuid, description: An active medical category; null clears it. }
     PatientCreate:
       allOf:
         - $ref: "#/components/schemas/PatientFields"

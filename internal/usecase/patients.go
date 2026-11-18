@@ -39,6 +39,10 @@ type PatientPatch struct {
 	LastName  Field[string]
 	BirthDate Field[*time.Time]
 	Event     Field[string]
+	// CriticalCategory: empty sets domain.PatientCriticalNotSet.
+	CriticalCategory Field[domain.PatientCriticalCategory]
+	// MedicalCategoryID: empty clears it.
+	MedicalCategoryID Field[string]
 }
 
 // List returns a page of the patients matching f, newest first, and the
@@ -167,7 +171,10 @@ func (s *PatientService) Create(ctx context.Context, p domain.Patient, missionID
 	if err := requirePermission(ctx, domain.PermissionPatientsEdit); err != nil {
 		return domain.Patient{}, err
 	}
-	p = domain.Patient{FirstName: p.FirstName, LastName: p.LastName, BirthDate: p.BirthDate, Event: p.Event}
+	p = domain.Patient{
+		FirstName: p.FirstName, LastName: p.LastName, BirthDate: p.BirthDate, Event: p.Event,
+		CriticalCategory: p.CriticalCategory, MedicalCategoryID: p.MedicalCategoryID,
+	}
 	if err := s.normalize(&p); err != nil {
 		return domain.Patient{}, err
 	}
@@ -315,6 +322,8 @@ func (s *PatientService) Update(ctx context.Context, id string, patch PatientPat
 		patch.LastName.apply(&p.LastName)
 		patch.BirthDate.apply(&p.BirthDate)
 		patch.Event.apply(&p.Event)
+		patch.CriticalCategory.apply(&p.CriticalCategory)
+		patch.MedicalCategoryID.apply(&p.MedicalCategoryID)
 		return s.normalize(p)
 	}, s.writable(ctx))
 	if err != nil {
@@ -484,8 +493,8 @@ func (s *PatientService) requireVisible(ctx context.Context, p domain.Patient) e
 	return nil
 }
 
-// normalize trims the text fields of p, truncates its birth date to the day
-// and validates them.
+// normalize trims the text fields of p, truncates its birth date to the day,
+// defaults its critical category and validates them.
 func (s *PatientService) normalize(p *domain.Patient) error {
 	for _, f := range []struct {
 		name  string
@@ -505,7 +514,13 @@ func (s *PatientService) normalize(p *domain.Patient) error {
 		}
 		p.BirthDate = &day
 	}
-	return nil
+	if p.CriticalCategory == "" {
+		p.CriticalCategory = domain.PatientCriticalNotSet
+	}
+	if !p.CriticalCategory.Valid() {
+		return fmt.Errorf("%w: critical_category must be red, yellow, green or not_set", domain.ErrInvalid)
+	}
+	return checkRef("medical_category", p.MedicalCategoryID)
 }
 
 // checkPatientMissions validates the missions a patient is created with and

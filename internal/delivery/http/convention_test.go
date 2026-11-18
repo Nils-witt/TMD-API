@@ -34,6 +34,7 @@ func TestEntityConvention(t *testing.T) {
 		{"scope", "/api/v1/scopes", "scopes", `{"name":"North"}`, `{"name":"South"}`, "name", true, true},
 		{"logbook type", "/api/v1/logbook-types", "logbook_types", `{"name":"Radio"}`, `{"name":"Phone"}`, "name", true, true},
 		{"file type", "/api/v1/file-types", "file_types", `{"name":"Photo"}`, `{"name":"Video"}`, "name", true, true},
+		{"medical category", "/api/v1/medical-categories", "medical_categories", `{"name":"Trauma"}`, `{"name":"Burns"}`, "name", true, true},
 		{"mission type group", "/api/v1/mission-type-groups", "mission_type_groups", `{"name":"Fire"}`, `{"name":"Water"}`, "name", true, true},
 		{"map style", "/api/v1/map-styles", "map_styles", `{"name":"OSM","url":"https://tiles.example.com/style.json"}`, `{"name":"Topo"}`, "name", true, true},
 		{"mission", "/api/v1/missions", "missions", `{"occurred_event":"Flood"}`, `{"occurred_event":"Flood, cellar"}`, "occurred_event", false, true},

@@ -108,7 +108,7 @@ The entities of `entities.md` live in migration `00004`. Each table is named aft
 | Log files | `GET /api/v1/log-files?mission=` (`entry`, `include_revoked`), `GET /api/v1/log-files/{id}`, `GET /api/v1/log-files/{id}/content`, `POST /api/v1/log-files/{id}/revoke`, `PUT`/`DELETE /api/v1/log-files/{id}/pin` (pin to the mission for every user) |
 | Tasks | `GET /api/v1/tasks?mission=`, `POST /api/v1/tasks`, `GET/PUT/PATCH /api/v1/tasks/{id}`, `POST/DELETE /api/v1/tasks/{id}/done`, `POST/DELETE /api/v1/tasks/{id}/archive` |
 | Unit scopes | `GET /api/v1/unit-scopes`, `PUT /api/v1/unit-scopes/{unit_id}` (`{"scope": id}`, or `null` for Global: 204) |
-| Catalogs | `GET/POST /api/v1/{mission-type-groups,mission-types,logbook-types,file-types,scopes}`, `GET/PUT/PATCH/DELETE …/{id}` |
+| Catalogs | `GET/POST /api/v1/{mission-type-groups,mission-types,logbook-types,file-types,scopes,medical-categories}`, `GET/PUT/PATCH/DELETE …/{id}` (a medical category has an optional `parent_id`; no cycles, and one with subcategories cannot be deleted) |
 
 The rules:
 

@@ -20,6 +20,10 @@ type PatientResponse struct {
 	// BirthDate is a date (YYYY-MM-DD).
 	BirthDate *string `json:"birth_date"`
 	Event     *string `json:"event"`
+	// CriticalCategory is red, yellow, green or not_set.
+	CriticalCategory string `json:"critical_category"`
+	// MedicalCategory is the ID of the medical category, null without one.
+	MedicalCategory *string `json:"medical_category"`
 	// Missions are the IDs of the linked missions in the caller's scope,
 	// oldest link first.
 	Missions []string `json:"missions"`
@@ -137,7 +141,10 @@ func (h *PatientsHandler) Create(c *gin.Context) {
 	if uhs.Value != nil {
 		uhsID = *uhs.Value
 	}
-	p := domain.Patient{FirstName: f.FirstName.Value, LastName: f.LastName.Value, BirthDate: f.BirthDate.Value, Event: f.Event.Value}
+	p := domain.Patient{
+		FirstName: f.FirstName.Value, LastName: f.LastName.Value, BirthDate: f.BirthDate.Value, Event: f.Event.Value,
+		CriticalCategory: f.CriticalCategory.Value, MedicalCategoryID: f.MedicalCategoryID.Value,
+	}
 	created, err := h.patients.Create(c.Request.Context(), p, missions.Value, uhsID)
 	if err != nil {
 		writeError(c, err)
@@ -268,11 +275,19 @@ func (h *PatientsHandler) write(c *gin.Context, p domain.Patient, err error) {
 // empty text clear one.
 func decodePatientFields(d *bodyDecoder) usecase.PatientPatch {
 	return usecase.PatientPatch{
-		FirstName: nullableID(field[*string](d, "first_name")),
-		LastName:  nullableID(field[*string](d, "last_name")),
-		BirthDate: nullableDate(d, "birth_date", field[*string](d, "birth_date")),
-		Event:     nullableID(field[*string](d, "event")),
+		FirstName:         nullableID(field[*string](d, "first_name")),
+		LastName:          nullableID(field[*string](d, "last_name")),
+		BirthDate:         nullableDate(d, "birth_date", field[*string](d, "birth_date")),
+		Event:             nullableID(field[*string](d, "event")),
+		CriticalCategory:  criticalCategory(nullableID(field[*string](d, "critical_category"))),
+		MedicalCategoryID: nullableID(field[*string](d, "medical_category")),
 	}
+}
+
+// criticalCategory converts a decoded critical category; null and empty
+// reset it to not_set (the use case validates it).
+func criticalCategory(f usecase.Field[string]) usecase.Field[domain.PatientCriticalCategory] {
+	return usecase.Field[domain.PatientCriticalCategory]{Set: f.Set, Value: domain.PatientCriticalCategory(f.Value)}
 }
 
 // nullableDate parses a decoded nullable date (YYYY-MM-DD).
@@ -321,7 +336,8 @@ func toPatientResponse(p domain.Patient) PatientResponse {
 	}
 	return PatientResponse{
 		ID: p.ID, FirstName: optionalID(p.FirstName), LastName: optionalID(p.LastName), BirthDate: birth,
-		Event: optionalID(p.Event), Missions: missions, OtherMissions: others, UHS: uhs, ClosedAt: optionalTime(p.ClosedAt),
+		Event: optionalID(p.Event), CriticalCategory: string(p.CriticalCategory),
+		MedicalCategory: optionalID(p.MedicalCategoryID), Missions: missions, OtherMissions: others, UHS: uhs, ClosedAt: optionalTime(p.ClosedAt),
 		MetaResponse: toMetaResponse(p.Meta),
 	}
 }

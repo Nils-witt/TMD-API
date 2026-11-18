@@ -13,6 +13,26 @@ const (
 	MaxRemovalReasonLength = 500
 )
 
+// PatientCriticalCategory is the triage category of a patient.
+type PatientCriticalCategory string
+
+// The critical categories of a patient.
+const (
+	PatientCriticalRed    PatientCriticalCategory = "red"
+	PatientCriticalYellow PatientCriticalCategory = "yellow"
+	PatientCriticalGreen  PatientCriticalCategory = "green"
+	PatientCriticalNotSet PatientCriticalCategory = "not_set"
+)
+
+// Valid reports whether c is one of the critical categories.
+func (c PatientCriticalCategory) Valid() bool {
+	switch c {
+	case PatientCriticalRed, PatientCriticalYellow, PatientCriticalGreen, PatientCriticalNotSet:
+		return true
+	}
+	return false
+}
+
 // Patient is a person cared for in one or more missions. Every field is
 // optional ("" or nil = unknown), so an unknown patient can be recorded. A
 // patient is linked to at least one mission or has a stay in an UHS (a
@@ -25,6 +45,12 @@ type Patient struct {
 	BirthDate *time.Time
 	// Event is free text, e.g. the event the patient was found at.
 	Event string
+	// CriticalCategory is the triage category, PatientCriticalNotSet until
+	// one is given.
+	CriticalCategory PatientCriticalCategory
+	// MedicalCategoryID is the patient's MedicalCategory, empty without one.
+	// It may have been deleted since it was given.
+	MedicalCategoryID string
 	// Missions are the active links, oldest first.
 	Missions []PatientMission
 	// Stay is the patient's current stay in an UHS, or without one its last,

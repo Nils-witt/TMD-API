@@ -52,6 +52,8 @@ type Deps struct {
 	// Transports handles the transport requests of UHS functions; required.
 	Transports   handler.TransportService
 	MissionTypes handler.MissionTypeService
+	// MedicalCategories manages the medical categories of patients; required.
+	MedicalCategories handler.MedicalCategoryService
 	// MissionTypeGroups, LogbookTypes, FileTypes and Scopes (mission scopes)
 	// manage the catalogs of these kinds.
 	MissionTypeGroups handler.CatalogService
@@ -404,6 +406,13 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.PUT("/mission-types/:id", catalogs, ifMatch, typesH.Replace)
 	v1.PATCH("/mission-types/:id", catalogs, ifMatch, typesH.Patch)
 	v1.DELETE("/mission-types/:id", catalogs, ifMatch, typesH.Delete)
+	medicalH := handler.NewMedicalCategoriesHandler(d.MedicalCategories)
+	v1.GET("/medical-categories", medicalH.List)
+	v1.GET("/medical-categories/:id", medicalH.Get)
+	v1.POST("/medical-categories", catalogs, medicalH.Create)
+	v1.PUT("/medical-categories/:id", catalogs, ifMatch, medicalH.Replace)
+	v1.PATCH("/medical-categories/:id", catalogs, ifMatch, medicalH.Patch)
+	v1.DELETE("/medical-categories/:id", catalogs, ifMatch, medicalH.Delete)
 	for _, cat := range []struct {
 		path string
 		svc  handler.CatalogService

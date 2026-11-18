@@ -59,7 +59,7 @@ func (*PatientTrigger) Seed(ev WorkflowEvent) map[string]any {
 // patientContextPaths are the paths of the values in a patient as put into a
 // workflow context.
 var patientContextPaths = []string{
-	ctxKeyID, "first_name", "last_name", "birth_date", "event", "missions", ctxKeyCreatedBy, ctxKeyCreatedAt,
+	ctxKeyID, "first_name", "last_name", "birth_date", "event", "critical_category", "medical_category", "missions", ctxKeyCreatedBy, ctxKeyCreatedAt,
 }
 
 // PatientContext returns p as a value of a workflow context: unknown fields
@@ -76,7 +76,8 @@ func PatientContext(p Patient) map[string]any {
 	}
 	return map[string]any{
 		ctxKeyID: p.ID, "first_name": p.FirstName, "last_name": p.LastName, "birth_date": birth,
-		"event": p.Event, "missions": missions,
+		"event": p.Event, "critical_category": string(p.CriticalCategory),
+		"medical_category": p.MedicalCategoryID, "missions": missions,
 		ctxKeyCreatedBy: p.CreatedBy, ctxKeyCreatedAt: formatContextTime(p.CreatedAt),
 	}
 }

@@ -153,6 +153,7 @@ type repositories struct {
 	audit           *postgres.AuditLogRepository
 	catalogs        *postgres.CatalogRepository
 	missionTypes    *postgres.MissionTypeRepository
+	medical         *postgres.MedicalCategoryRepository
 	missions        *postgres.MissionRepository
 	logbook         *postgres.LogbookRepository
 	tasks           *postgres.TaskRepository
@@ -183,6 +184,7 @@ func newRepositories(pool *pgxpool.Pool) repositories {
 		audit:           postgres.NewAuditLogRepository(pool),
 		catalogs:        postgres.NewCatalogRepository(pool),
 		missionTypes:    postgres.NewMissionTypeRepository(pool),
+		medical:         postgres.NewMedicalCategoryRepository(pool),
 		missions:        postgres.NewMissionRepository(pool),
 		logbook:         postgres.NewLogbookRepository(pool),
 		tasks:           postgres.NewTaskRepository(pool),
@@ -408,6 +410,7 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		Transports:        usecase.NewTransportService(repos.transports, patientsSvc),
 		UnitScopes:        usecase.NewUnitScopeService(repos.unitScopes, in.unitLookup),
 		MissionTypes:      usecase.NewMissionTypeService(repos.missionTypes),
+		MedicalCategories: usecase.NewMedicalCategoryService(repos.medical),
 		MissionTypeGroups: usecase.NewCatalogService(repos.catalogs, domain.CatalogMissionTypeGroups),
 		LogbookTypes:      usecase.NewCatalogService(repos.catalogs, domain.CatalogLogbookTypes),
 		FileTypes:         usecase.NewCatalogService(repos.catalogs, domain.CatalogFileTypes),

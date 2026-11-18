@@ -110,6 +110,20 @@ type CatalogRepository interface {
 	Delete(ctx context.Context, kind domain.CatalogKind, id string) error
 }
 
+// MedicalCategoryRepository persists medical categories.
+type MedicalCategoryRepository interface {
+	List(ctx context.Context, p domain.Page) ([]domain.MedicalCategory, error)
+	Get(ctx context.Context, id string) (domain.MedicalCategory, error)
+	// Create fails with domain.ErrInvalidReference for an inactive parent.
+	Create(ctx context.Context, c domain.MedicalCategory) (domain.MedicalCategory, error)
+	// Update fails with domain.ErrInvalidReference for an inactive parent and
+	// domain.ErrInvalid for a parent below the category itself.
+	Update(ctx context.Context, id string, fn func(*domain.MedicalCategory) error) (domain.MedicalCategory, error)
+	// Delete fails with domain.ErrConflict while the category has active
+	// children.
+	Delete(ctx context.Context, id string) error
+}
+
 // MissionTypeRepository persists mission types.
 type MissionTypeRepository interface {
 	List(ctx context.Context, p domain.Page) ([]domain.MissionType, error)

@@ -142,6 +142,15 @@ type MissionService interface {
 	Update(ctx context.Context, id string, p usecase.MissionPatch) (domain.Mission, error)
 }
 
+// MedicalCategoryService manages the medical categories.
+type MedicalCategoryService interface {
+	Create(ctx context.Context, c domain.MedicalCategory) (domain.MedicalCategory, error)
+	Delete(ctx context.Context, id string) error
+	Get(ctx context.Context, id string) (domain.MedicalCategory, error)
+	List(ctx context.Context, p domain.Page) ([]domain.MedicalCategory, string, error)
+	Update(ctx context.Context, id string, p usecase.MedicalCategoryPatch) (domain.MedicalCategory, error)
+}
+
 // MissionTypeService manages the mission types.
 type MissionTypeService interface {
 	Create(ctx context.Context, t domain.MissionType) (domain.MissionType, error)

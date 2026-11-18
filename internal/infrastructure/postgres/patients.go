@@ -31,7 +31,8 @@ func NewPatientRepository(pool *pgxpool.Pool) *PatientRepository {
 // open, else when the last mission closed or the last stay ended, whichever
 // is later.
 const selectPatients = `
-SELECT p.id::text, coalesce(p.first_name, ''), coalesce(p.last_name, ''), p.birth_date, coalesce(p.event, ''),
+SELECT p.id::text, coalesce(p.first_name, ''), coalesce(p.last_name, ''), p.birth_date, coalesce(p.event, ''), p.critical_category,
+       coalesce(p.medical_category::text, ''),
        coalesce(l.link_ids, '{}'), coalesce(l.mission_ids, '{}'), coalesce(l.linked_at, '{}'),
        coalesce(l.mission_scopes, '{}'), coalesce(l.mission_names, '{}'), c.closed_at,
        s.stay_id, s.uhs_id, s.uhs_name, s.uhs_active, s.uhs_scope, s.assigned_at, s.released_at, s.arrived_at,
@@ -75,7 +76,7 @@ func scanPatient(row pgx.Row) (domain.Patient, error) {
 	var releasedAt, arrivedAt *time.Time
 	var arrivedBy string
 	dest := []any{
-		&p.ID, &p.FirstName, &p.LastName, &p.BirthDate, &p.Event, &linkIDs, &missionIDs, &linkedAt,
+		&p.ID, &p.FirstName, &p.LastName, &p.BirthDate, &p.Event, &p.CriticalCategory, &p.MedicalCategoryID, &linkIDs, &missionIDs, &linkedAt,
 		&scopes, &names, &p.ClosedAt,
 		&stayID, &uhsID, &uhsName, &uhsActive, &uhsScope, &assignedAt, &releasedAt, &arrivedAt,
 		&arrivedBy, &stayBy,
@@ -166,10 +167,17 @@ func (r *PatientRepository) Create(ctx context.Context, p domain.Patient, missio
 				return err
 			}
 		}
+		if p.MedicalCategoryID != "" {
+			if err := requireActive(ctx, tx, "medical_categories", "medical_category", p.MedicalCategoryID); err != nil {
+				return err
+			}
+		}
 		var id string
 		if err := tx.QueryRow(ctx, `
-INSERT INTO patients (first_name, last_name, birth_date, event) VALUES ($1, $2, $3, $4) RETURNING id::text`,
-			nullIfEmpty(p.FirstName), nullIfEmpty(p.LastName), p.BirthDate, nullIfEmpty(p.Event)).Scan(&id); err != nil {
+INSERT INTO patients (first_name, last_name, birth_date, event, critical_category, medical_category)
+VALUES ($1, $2, $3, $4, $5, $6::uuid) RETURNING id::text`,
+			nullIfEmpty(p.FirstName), nullIfEmpty(p.LastName), p.BirthDate, nullIfEmpty(p.Event), string(p.CriticalCategory),
+			nullIfEmpty(p.MedicalCategoryID)).Scan(&id); err != nil {
 			return mapWriteErr(err)
 		}
 		for _, m := range missionIDs {
@@ -200,12 +208,22 @@ func (r *PatientRepository) Update(ctx context.Context, id string, fn func(*doma
 		if err != nil {
 			return err
 		}
+		oldCategory := p.MedicalCategoryID
 		if err := fn(&p); err != nil {
 			return err
 		}
+		// A category deleted since it was given stays until it is changed.
+		if p.MedicalCategoryID != oldCategory && p.MedicalCategoryID != "" {
+			if err := requireActive(ctx, tx, "medical_categories", "medical_category", p.MedicalCategoryID); err != nil {
+				return err
+			}
+		}
 		if _, err := tx.Exec(ctx, `
-UPDATE patients SET first_name = $2, last_name = $3, birth_date = $4, event = $5 WHERE id = $1::uuid`,
-			id, nullIfEmpty(p.FirstName), nullIfEmpty(p.LastName), p.BirthDate, nullIfEmpty(p.Event)); err != nil {
+UPDATE patients SET first_name = $2, last_name = $3, birth_date = $4, event = $5, critical_category = $6,
+    medical_category = $7::uuid
+WHERE id = $1::uuid`,
+			id, nullIfEmpty(p.FirstName), nullIfEmpty(p.LastName), p.BirthDate, nullIfEmpty(p.Event), string(p.CriticalCategory),
+			nullIfEmpty(p.MedicalCategoryID)); err != nil {
 			return mapWriteErr(err)
 		}
 		out, err = r.get(ctx, tx, id)
