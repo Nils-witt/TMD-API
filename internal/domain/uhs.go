@@ -97,3 +97,57 @@ func InUHS(ctx context.Context, p Patient) bool {
 	stay := p.CurrentStay()
 	return stay != nil && stay.UHSID == id
 }
+
+// MaxUHSStatisticsHours limits the window of the UHS statistics to a week.
+const MaxUHSStatisticsHours = 7 * 24
+
+// UHSStatisticsReport is the UHS statistics of the window [Since, Until).
+type UHSStatisticsReport struct {
+	Since time.Time
+	Until time.Time
+	UHS   []UHSStatistics
+}
+
+// UHSStatistics counts the patients of one UHS: those in it now and its
+// stays in the report's window. Stays of deleted patients do not count.
+type UHSStatistics struct {
+	UHSID  string
+	Name   string
+	Active bool
+	// Arrived and Inbound split the patients currently in it.
+	Arrived int
+	Inbound int
+	// Critical counts the current patients per critical category.
+	Critical map[PatientCriticalCategory]int
+	// Medical counts the current patients per medical category ID ("" for
+	// none), most first.
+	Medical []UHSCategoryCount
+	// Admitted counts the stays that began in the window.
+	Admitted int
+	// CheckedOut, MovedOut and Removed count the stays that ended in the
+	// window: by a checkout, by a move to another UHS, or otherwise
+	// (released with a reason, the patient deleted).
+	CheckedOut int
+	MovedOut   int
+	Removed    int
+	// Transports counts the transport requests made in the window.
+	Transports int
+	// AvgStay is the mean time from arrival to checkout of the window's
+	// checkouts, nil without one.
+	AvgStay *time.Duration
+	// ArrivalsPerHour counts the arrivals per hour of the window, from the
+	// hour Since falls in, every hour listed.
+	ArrivalsPerHour []UHSHourCount
+}
+
+// UHSCategoryCount is a number of patients with one medical category.
+type UHSCategoryCount struct {
+	CategoryID string
+	Count      int
+}
+
+// UHSHourCount is a number of arrivals in the hour starting at Hour.
+type UHSHourCount struct {
+	Hour  time.Time
+	Count int
+}

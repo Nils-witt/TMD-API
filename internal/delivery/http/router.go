@@ -391,6 +391,8 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.POST("/uhs", uhsH.Create)
 	v1.PATCH("/uhs/:id", ifMatch, uhsH.Patch)
 	v1.DELETE("/uhs/:id", ifMatch, uhsH.Delete)
+	// Counts only; patients.view (checked by the use case).
+	v1.GET("/uhs-statistics", uhsH.Statistics)
 
 	unitScopesH := handler.NewUnitScopesHandler(d.UnitScopes)
 	v1.GET("/unit-scopes", unitScopesH.List)

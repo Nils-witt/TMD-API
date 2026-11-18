@@ -142,3 +142,103 @@ func toUHSResponse(u domain.UHS) UHSResponse {
 		MetaResponse:       toMetaResponse(u.Meta),
 	}
 }
+
+// UHSStatisticsResponse is the JSON representation of the UHS statistics.
+type UHSStatisticsResponse struct {
+	Since string                   `json:"since"`
+	Until string                   `json:"until"`
+	UHS   []UHSStatisticsEntryJSON `json:"uhs"`
+}
+
+// UHSStatisticsEntryJSON counts the patients of one UHS.
+type UHSStatisticsEntryJSON struct {
+	UHS     string                   `json:"uhs"`
+	Name    string                   `json:"name"`
+	Active  bool                     `json:"active"`
+	Current UHSCurrentStatisticsJSON `json:"current"`
+	Window  UHSWindowStatisticsJSON  `json:"window"`
+}
+
+// UHSCurrentStatisticsJSON counts the patients currently in an UHS.
+type UHSCurrentStatisticsJSON struct {
+	Total    int                    `json:"total"`
+	Arrived  int                    `json:"arrived"`
+	Inbound  int                    `json:"inbound"`
+	Critical map[string]int         `json:"critical"`
+	Medical  []UHSCategoryCountJSON `json:"medical"`
+}
+
+// UHSCategoryCountJSON is a number of patients with a medical category
+// (null for none).
+type UHSCategoryCountJSON struct {
+	Category *string `json:"category"`
+	Count    int     `json:"count"`
+}
+
+// UHSWindowStatisticsJSON counts the stays of an UHS in the window.
+type UHSWindowStatisticsJSON struct {
+	Admitted        int                `json:"admitted"`
+	CheckedOut      int                `json:"checked_out"`
+	MovedOut        int                `json:"moved_out"`
+	Removed         int                `json:"removed"`
+	Transports      int                `json:"transports"`
+	AvgStayMinutes  *float64           `json:"avg_stay_minutes"`
+	ArrivalsPerHour []UHSHourCountJSON `json:"arrivals_per_hour"`
+}
+
+// UHSHourCountJSON is a number of arrivals in the hour starting at Hour.
+type UHSHourCountJSON struct {
+	Hour  string `json:"hour"`
+	Count int    `json:"count"`
+}
+
+// Statistics counts the patients of the session scope's UHS now and in the
+// last hours (query parameter, default 24).
+func (h *UHSHandler) Statistics(c *gin.Context) {
+	hours, ok := parsePositiveInt(c, "hours")
+	if !ok {
+		return
+	}
+	r, err := h.uhs.Statistics(c.Request.Context(), hours)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, toUHSStatisticsResponse(r))
+}
+
+func toUHSStatisticsResponse(r domain.UHSStatisticsReport) UHSStatisticsResponse {
+	out := UHSStatisticsResponse{Since: formatTime(r.Since), Until: formatTime(r.Until), UHS: make([]UHSStatisticsEntryJSON, 0, len(r.UHS))}
+	for _, s := range r.UHS {
+		critical := map[string]int{}
+		for _, c := range []domain.PatientCriticalCategory{
+			domain.PatientCriticalRed, domain.PatientCriticalYellow, domain.PatientCriticalGreen, domain.PatientCriticalNotSet,
+		} {
+			critical[string(c)] = s.Critical[c]
+		}
+		medical := make([]UHSCategoryCountJSON, 0, len(s.Medical))
+		for _, m := range s.Medical {
+			medical = append(medical, UHSCategoryCountJSON{Category: optionalID(m.CategoryID), Count: m.Count})
+		}
+		hours := make([]UHSHourCountJSON, 0, len(s.ArrivalsPerHour))
+		for _, hc := range s.ArrivalsPerHour {
+			hours = append(hours, UHSHourCountJSON{Hour: formatTime(hc.Hour), Count: hc.Count})
+		}
+		var avg *float64
+		if s.AvgStay != nil {
+			m := s.AvgStay.Minutes()
+			avg = &m
+		}
+		out.UHS = append(out.UHS, UHSStatisticsEntryJSON{
+			UHS: s.UHSID, Name: s.Name, Active: s.Active,
+			Current: UHSCurrentStatisticsJSON{
+				Total: s.Arrived + s.Inbound, Arrived: s.Arrived, Inbound: s.Inbound, Critical: critical, Medical: medical,
+			},
+			Window: UHSWindowStatisticsJSON{
+				Admitted: s.Admitted, CheckedOut: s.CheckedOut, MovedOut: s.MovedOut, Removed: s.Removed,
+				Transports: s.Transports, AvgStayMinutes: avg, ArrivalsPerHour: hours,
+			},
+		})
+	}
+	return out
+}

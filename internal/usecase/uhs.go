@@ -148,6 +148,41 @@ func (s *UHSService) Delete(ctx context.Context, id string) error {
 	return s.endSessions(ctx, fn)
 }
 
+// DefaultUHSStatisticsHours is the window of the UHS statistics when none is
+// asked for.
+const DefaultUHSStatisticsHours = 24
+
+// Statistics counts the patients of the session scope's UHS (an UHS
+// session: of its UHS only) now and in the last hours (0 for
+// DefaultUHSStatisticsHours, at most domain.MaxUHSStatisticsHours). It
+// needs domain.PermissionPatientsView; only counts leave the API.
+func (s *UHSService) Statistics(ctx context.Context, hours int) (domain.UHSStatisticsReport, error) {
+	if err := requirePermission(ctx, domain.PermissionPatientsView); err != nil {
+		return domain.UHSStatisticsReport{}, err
+	}
+	if hours == 0 {
+		hours = DefaultUHSStatisticsHours
+	}
+	if hours < 1 || hours > domain.MaxUHSStatisticsHours {
+		return domain.UHSStatisticsReport{}, fmt.Errorf("%w: hours must be between 1 and %d", domain.ErrInvalid, domain.MaxUHSStatisticsHours)
+	}
+	until := s.now().UTC()
+	report := domain.UHSStatisticsReport{Since: until.Add(-time.Duration(hours) * time.Hour), Until: until, UHS: []domain.UHSStatistics{}}
+	f := domain.UHSFilter{Scope: domain.ScopeFilterFrom(ctx)}
+	// Without a session there is no scope to count.
+	if f.Scope == "" {
+		return report, nil
+	}
+	list, err := s.repo.Statistics(ctx, f, domain.SessionUHS(ctx), report.Since, report.Until)
+	if err != nil {
+		return domain.UHSStatisticsReport{}, fmt.Errorf("counting the UHS statistics: %w", err)
+	}
+	if list != nil {
+		report.UHS = list
+	}
+	return report, nil
+}
+
 func (s *UHSService) endSessions(ctx context.Context, functionID string) error {
 	if functionID == "" || s.sessions == nil {
 		return nil

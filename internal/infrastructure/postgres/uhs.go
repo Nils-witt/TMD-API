@@ -3,6 +3,9 @@ package postgres
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -191,4 +194,211 @@ func (r *UHSRepository) lock(ctx context.Context, tx pgx.Tx, id string) (domain.
 		return domain.UHS{}, fmt.Errorf("locking UHS %q: %w", id, err)
 	}
 	return scanOne(tx.QueryRow(ctx, selectUHS+` AND u.id = $1::uuid`, id), scanUHS, "UHS", id)
+}
+
+// Statistics counts the patients of the UHS matching f (and only uhsID if
+// set): those in them now, and their stays and transport requests in
+// [since, until). Stays of deleted patients do not count. Read in one
+// snapshot so the figures agree.
+func (r *UHSRepository) Statistics(ctx context.Context, f domain.UHSFilter, uhsID string, since, until time.Time) ([]domain.UHSStatistics, error) {
+	var out []domain.UHSStatistics
+	err := pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, selectUHS+`
+  AND ($1::text IS NULL OR ($1 = '`+domain.MissionScopeGlobal+`' AND u.scope IS NULL) OR u.scope::text = $1)
+  AND ($2::uuid IS NULL OR u.id = $2::uuid)
+ORDER BY lower(u.name), u.id`, nullIfEmpty(f.Scope), nullIfEmpty(uhsID))
+		list, err := collect(rows, err, scanUHS, "UHS")
+		if err != nil {
+			return err
+		}
+		out = make([]domain.UHSStatistics, len(list))
+		byID := make(map[string]*domain.UHSStatistics, len(list))
+		ids := make([]string, len(list))
+		for i, u := range list {
+			out[i] = domain.UHSStatistics{
+				UHSID: u.ID, Name: u.Name, Active: u.Active,
+				Critical:        map[domain.PatientCriticalCategory]int{},
+				Medical:         []domain.UHSCategoryCount{},
+				ArrivalsPerHour: hourBuckets(since, until),
+			}
+			byID[u.ID] = &out[i]
+			ids[i] = u.ID
+		}
+		if len(ids) == 0 {
+			return nil
+		}
+		for _, step := range []func(context.Context, pgx.Tx, []string, map[string]*domain.UHSStatistics, time.Time, time.Time) error{
+			currentStatistics, stayStatistics, arrivalStatistics, transportStatistics,
+		} {
+			if err := step(ctx, tx, ids, byID, since, until); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("counting the UHS statistics: %w", err)
+	}
+	return out, nil
+}
+
+// hourBuckets returns a zero count for every hour from the one since falls
+// in up to until.
+func hourBuckets(since, until time.Time) []domain.UHSHourCount {
+	var out []domain.UHSHourCount
+	for h := since.UTC().Truncate(time.Hour); h.Before(until); h = h.Add(time.Hour) {
+		out = append(out, domain.UHSHourCount{Hour: h})
+	}
+	return out
+}
+
+// currentStatistics counts the patients in the UHS now.
+func currentStatistics(ctx context.Context, tx pgx.Tx, ids []string, byID map[string]*domain.UHSStatistics, _, _ time.Time) error {
+	rows, err := tx.Query(ctx, `
+SELECT s.uhs::text, s.arrived_at IS NULL, p.critical_category, coalesce(p.medical_category::text, ''), count(*)
+FROM patient_uhs s JOIN patients p ON p.id = s.patient AND p.deleted_at IS NULL
+WHERE s.uhs = ANY($1::uuid[]) AND s.released_at IS NULL AND s.deleted_at IS NULL
+GROUP BY 1, 2, 3, 4`, ids)
+	if err != nil {
+		return fmt.Errorf("counting the current patients: %w", err)
+	}
+	defer rows.Close()
+	medical := map[string]map[string]int{}
+	for rows.Next() {
+		var id, category, medicalID string
+		var inbound bool
+		var n int
+		if err := rows.Scan(&id, &inbound, &category, &medicalID, &n); err != nil {
+			return fmt.Errorf("scanning the current patients: %w", err)
+		}
+		st := byID[id]
+		if inbound {
+			st.Inbound += n
+		} else {
+			st.Arrived += n
+		}
+		st.Critical[domain.PatientCriticalCategory(category)] += n
+		if medical[id] == nil {
+			medical[id] = map[string]int{}
+		}
+		medical[id][medicalID] += n
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("reading the current patients: %w", err)
+	}
+	for id, counts := range medical {
+		st := byID[id]
+		for c, n := range counts {
+			st.Medical = append(st.Medical, domain.UHSCategoryCount{CategoryID: c, Count: n})
+		}
+		slices.SortFunc(st.Medical, func(a, b domain.UHSCategoryCount) int {
+			if a.Count != b.Count {
+				return b.Count - a.Count
+			}
+			return strings.Compare(a.CategoryID, b.CategoryID)
+		})
+	}
+	return nil
+}
+
+// stayStatistics counts the stays that began or ended in the window. A
+// move ends a stay and begins the next in one transaction, so the next
+// stay of the patient begins when it ended.
+func stayStatistics(ctx context.Context, tx pgx.Tx, ids []string, byID map[string]*domain.UHSStatistics, since, until time.Time) error {
+	rows, err := tx.Query(ctx, `
+WITH stays AS (
+    SELECT s.uhs, s.assigned_at, s.arrived_at, s.released_at, s.checked_out_by,
+           s.released_at >= $2 AND s.released_at < $3 AS ended,
+           EXISTS (SELECT 1 FROM patient_uhs n
+                   WHERE n.patient = s.patient AND n.id <> s.id AND n.deleted_at IS NULL
+                     AND n.assigned_at = s.released_at) AS moved
+    FROM patient_uhs s JOIN patients p ON p.id = s.patient AND p.deleted_at IS NULL
+    WHERE s.uhs = ANY($1::uuid[]) AND s.deleted_at IS NULL
+      AND ((s.assigned_at >= $2 AND s.assigned_at < $3) OR (s.released_at >= $2 AND s.released_at < $3))
+)
+SELECT uhs::text,
+       count(*) FILTER (WHERE assigned_at >= $2 AND assigned_at < $3),
+       count(*) FILTER (WHERE ended AND checked_out_by IS NOT NULL),
+       count(*) FILTER (WHERE ended AND checked_out_by IS NULL AND moved),
+       count(*) FILTER (WHERE ended AND checked_out_by IS NULL AND NOT moved),
+       avg(extract(epoch FROM released_at - arrived_at)) FILTER (WHERE ended AND checked_out_by IS NOT NULL)
+FROM stays
+GROUP BY 1`, ids, since, until)
+	if err != nil {
+		return fmt.Errorf("counting the stays: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var admitted, checkedOut, moved, removed int
+		var avgSeconds *float64
+		if err := rows.Scan(&id, &admitted, &checkedOut, &moved, &removed, &avgSeconds); err != nil {
+			return fmt.Errorf("scanning the stays: %w", err)
+		}
+		st := byID[id]
+		st.Admitted, st.CheckedOut, st.MovedOut, st.Removed = admitted, checkedOut, moved, removed
+		if avgSeconds != nil {
+			d := time.Duration(*avgSeconds * float64(time.Second))
+			st.AvgStay = &d
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("reading the stays: %w", err)
+	}
+	return nil
+}
+
+// arrivalStatistics counts the arrivals per hour of the window.
+func arrivalStatistics(ctx context.Context, tx pgx.Tx, ids []string, byID map[string]*domain.UHSStatistics, since, until time.Time) error {
+	rows, err := tx.Query(ctx, `
+SELECT s.uhs::text, date_trunc('hour', s.arrived_at AT TIME ZONE 'UTC'), count(*)
+FROM patient_uhs s JOIN patients p ON p.id = s.patient AND p.deleted_at IS NULL
+WHERE s.uhs = ANY($1::uuid[]) AND s.deleted_at IS NULL AND s.arrived_at >= $2 AND s.arrived_at < $3
+GROUP BY 1, 2`, ids, since, until)
+	if err != nil {
+		return fmt.Errorf("counting the arrivals: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var hour time.Time
+		var n int
+		if err := rows.Scan(&id, &hour, &n); err != nil {
+			return fmt.Errorf("scanning the arrivals: %w", err)
+		}
+		buckets := byID[id].ArrivalsPerHour
+		hour = time.Date(hour.Year(), hour.Month(), hour.Day(), hour.Hour(), 0, 0, 0, time.UTC)
+		if i := int(hour.Sub(buckets[0].Hour) / time.Hour); i >= 0 && i < len(buckets) {
+			buckets[i].Count += n
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("reading the arrivals: %w", err)
+	}
+	return nil
+}
+
+// transportStatistics counts the transport requests made in the window.
+func transportStatistics(ctx context.Context, tx pgx.Tx, ids []string, byID map[string]*domain.UHSStatistics, since, until time.Time) error {
+	rows, err := tx.Query(ctx, `
+SELECT t.uhs::text, count(*)
+FROM transport_requests t JOIN patients p ON p.id = t.patient AND p.deleted_at IS NULL
+WHERE t.uhs = ANY($1::uuid[]) AND t.deleted_at IS NULL AND t.created_at >= $2 AND t.created_at < $3
+GROUP BY 1`, ids, since, until)
+	if err != nil {
+		return fmt.Errorf("counting the transport requests: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return fmt.Errorf("scanning the transport requests: %w", err)
+		}
+		byID[id].Transports = n
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("reading the transport requests: %w", err)
+	}
+	return nil
 }

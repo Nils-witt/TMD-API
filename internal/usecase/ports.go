@@ -5,6 +5,7 @@ package usecase
 import (
 	"context"
 	"io"
+	"time"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
 )
@@ -287,6 +288,9 @@ type UHSRepository interface {
 	// Delete soft-deletes the UHS and its function unless patients are in it
 	// (domain.ErrConflict), and returns the function's ID.
 	Delete(ctx context.Context, id string) (string, error)
+	// Statistics counts the patients of the UHS matching f (only uhsID if
+	// set) now and in [since, until), ordered by name.
+	Statistics(ctx context.Context, f domain.UHSFilter, uhsID string, since, until time.Time) ([]domain.UHSStatistics, error)
 }
 
 // BlobStore stores file contents addressed by their SHA-256 digest.

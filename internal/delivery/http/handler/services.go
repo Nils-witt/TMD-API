@@ -228,6 +228,7 @@ type UHSService interface {
 	Create(ctx context.Context, u domain.UHS, scopeSet bool) (domain.UHS, error)
 	Update(ctx context.Context, id string, p usecase.UHSPatch) (domain.UHS, error)
 	Delete(ctx context.Context, id string) error
+	Statistics(ctx context.Context, hours int) (domain.UHSStatisticsReport, error)
 }
 
 // UnitScopeService puts units into mission scopes.

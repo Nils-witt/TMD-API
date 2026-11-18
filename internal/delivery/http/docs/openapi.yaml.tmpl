@@ -3273,6 +3273,32 @@ paths:
         "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/uhs-statistics:
+    get:
+      tags: [uhs]
+      operationId: getUhsStatistics
+      summary: Count the patients of the UHS
+      description: |
+        Needs `patients.view`. For each UHS of the session scope (an UHS
+        session: its own only; none without a session), the patients in it
+        now and its stays in the last `hours`. Counts only, no personal data.
+        Stays of deleted patients do not count.
+      parameters:
+        - name: hours
+          in: query
+          description: The window, ending now.
+          schema: { type: integer, minimum: 1, maximum: 168, default: 24 }
+      responses:
+        "200":
+          description: The statistics.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UhsStatistics" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/unit-scopes:
     get:
       tags: [unit-scopes]
@@ -6491,6 +6517,68 @@ components:
             address_district: { type: string }
             address_object_name: { type: string, description: A building or site name. }
             address_coordinates: { $ref: "#/components/schemas/Coordinates" }
+    UhsStatistics:
+      type: object
+      required: [since, until, uhs]
+      properties:
+        since: { type: string, format: date-time, description: The window's start. }
+        until: { type: string, format: date-time, description: The window's end (now). }
+        uhs:
+          type: array
+          description: By name, inactive UHS included.
+          items:
+            type: object
+            required: [uhs, name, active, current, window]
+            properties:
+              uhs: { type: string, format: uuid }
+              name: { type: string }
+              active: { type: boolean }
+              current:
+                type: object
+                description: The patients in it now.
+                required: [total, arrived, inbound, critical, medical]
+                properties:
+                  total: { type: integer }
+                  arrived: { type: integer }
+                  inbound: { type: integer, description: Assigned, not yet arrived. }
+                  critical:
+                    type: object
+                    description: Per critical category.
+                    required: [red, yellow, green, not_set]
+                    properties:
+                      red: { type: integer }
+                      yellow: { type: integer }
+                      green: { type: integer }
+                      not_set: { type: integer }
+                  medical:
+                    type: array
+                    description: Per medical category, most first.
+                    items:
+                      type: object
+                      required: [category, count]
+                      properties:
+                        category: { type: [string, "null"], format: uuid, description: null for none. }
+                        count: { type: integer }
+              window:
+                type: object
+                description: The stays in the window.
+                required: [admitted, checked_out, moved_out, removed, transports, avg_stay_minutes, arrivals_per_hour]
+                properties:
+                  admitted: { type: integer, description: Stays that began. }
+                  checked_out: { type: integer, description: Stays ended by a checkout. }
+                  moved_out: { type: integer, description: Stays ended by a move to another UHS. }
+                  removed: { type: integer, description: Stays ended otherwise (released, patient deleted). }
+                  transports: { type: integer, description: Transport requests made. }
+                  avg_stay_minutes: { type: [number, "null"], description: Mean arrival to checkout of the checkouts; null without one. }
+                  arrivals_per_hour:
+                    type: array
+                    description: Every hour from the one `since` falls in.
+                    items:
+                      type: object
+                      required: [hour, count]
+                      properties:
+                        hour: { type: string, format: date-time }
+                        count: { type: integer }
     TransportRequest:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
