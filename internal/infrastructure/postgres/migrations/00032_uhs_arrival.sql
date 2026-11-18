@@ -5,12 +5,15 @@
 -- started.
 ALTER TABLE patient_uhs ADD COLUMN arrived_at timestamptz;
 ALTER TABLE patient_uhs ADD COLUMN arrived_by text;
-SELECT set_config('app.actor', 'migration', true);
-UPDATE patient_uhs SET arrived_at = assigned_at, arrived_by = created_by;
+-- The constraints go in before the backfill: the UPDATE queues events for the
+-- deferred patient_uhs_has_place trigger, and no ALTER TABLE may follow it in
+-- this transaction (SQLSTATE 55006).
 ALTER TABLE patient_uhs ADD CONSTRAINT patient_uhs_arrived_after_assigned
     CHECK (arrived_at >= assigned_at AND (released_at IS NULL OR arrived_at <= released_at));
 ALTER TABLE patient_uhs ADD CONSTRAINT patient_uhs_arrived_by_set
     CHECK ((arrived_at IS NULL) = (arrived_by IS NULL));
+SELECT set_config('app.actor', 'migration', true);
+UPDATE patient_uhs SET arrived_at = assigned_at, arrived_by = created_by;
 
 -- A stay is never rewritten: only its arrival and its end (with the reason)
 -- are set, each once. Replaces patient_uhs_guard (00031).
