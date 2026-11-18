@@ -6561,13 +6561,12 @@ components:
                         count: { type: integer }
               window:
                 type: object
-                description: The stays in the window.
-                required: [admitted, checked_out, moved_out, removed, transports, avg_stay_minutes, arrivals_per_hour]
+                description: The stays in the window; removed stays (released with a reason) and those of deleted patients do not count.
+                required: [admitted, checked_out, moved_out, transports, avg_stay_minutes, arrivals_per_hour]
                 properties:
                   admitted: { type: integer, description: Stays that began. }
                   checked_out: { type: integer, description: Stays ended by a checkout. }
                   moved_out: { type: integer, description: Stays ended by a move to another UHS. }
-                  removed: { type: integer, description: Stays ended otherwise (released, patient deleted). }
                   transports: { type: integer, description: Transport requests made. }
                   avg_stay_minutes: { type: [number, "null"], description: Mean arrival to checkout of the checkouts; null without one. }
                   arrivals_per_hour:

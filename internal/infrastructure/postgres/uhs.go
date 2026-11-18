@@ -198,7 +198,8 @@ func (r *UHSRepository) lock(ctx context.Context, tx pgx.Tx, id string) (domain.
 
 // Statistics counts the patients of the UHS matching f (and only uhsID if
 // set): those in them now, and their stays and transport requests in
-// [since, until). Stays of deleted patients do not count. Read in one
+// [since, until). Stays of deleted patients and removed stays (released
+// with a reason: assigned in error or never came) do not count. Read in one
 // snapshot so the figures agree.
 func (r *UHSRepository) Statistics(ctx context.Context, f domain.UHSFilter, uhsID string, since, until time.Time) ([]domain.UHSStatistics, error) {
 	var out []domain.UHSStatistics
@@ -313,14 +314,13 @@ WITH stays AS (
                    WHERE n.patient = s.patient AND n.id <> s.id AND n.deleted_at IS NULL
                      AND n.assigned_at = s.released_at) AS moved
     FROM patient_uhs s JOIN patients p ON p.id = s.patient AND p.deleted_at IS NULL
-    WHERE s.uhs = ANY($1::uuid[]) AND s.deleted_at IS NULL
+    WHERE s.uhs = ANY($1::uuid[]) AND s.deleted_at IS NULL AND s.release_reason IS NULL
       AND ((s.assigned_at >= $2 AND s.assigned_at < $3) OR (s.released_at >= $2 AND s.released_at < $3))
 )
 SELECT uhs::text,
        count(*) FILTER (WHERE assigned_at >= $2 AND assigned_at < $3),
        count(*) FILTER (WHERE ended AND checked_out_by IS NOT NULL),
        count(*) FILTER (WHERE ended AND checked_out_by IS NULL AND moved),
-       count(*) FILTER (WHERE ended AND checked_out_by IS NULL AND NOT moved),
        avg(extract(epoch FROM released_at - arrived_at)) FILTER (WHERE ended AND checked_out_by IS NOT NULL)
 FROM stays
 GROUP BY 1`, ids, since, until)
@@ -330,13 +330,13 @@ GROUP BY 1`, ids, since, until)
 	defer rows.Close()
 	for rows.Next() {
 		var id string
-		var admitted, checkedOut, moved, removed int
+		var admitted, checkedOut, moved int
 		var avgSeconds *float64
-		if err := rows.Scan(&id, &admitted, &checkedOut, &moved, &removed, &avgSeconds); err != nil {
+		if err := rows.Scan(&id, &admitted, &checkedOut, &moved, &avgSeconds); err != nil {
 			return fmt.Errorf("scanning the stays: %w", err)
 		}
 		st := byID[id]
-		st.Admitted, st.CheckedOut, st.MovedOut, st.Removed = admitted, checkedOut, moved, removed
+		st.Admitted, st.CheckedOut, st.MovedOut = admitted, checkedOut, moved
 		if avgSeconds != nil {
 			d := time.Duration(*avgSeconds * float64(time.Second))
 			st.AvgStay = &d
@@ -353,7 +353,7 @@ func arrivalStatistics(ctx context.Context, tx pgx.Tx, ids []string, byID map[st
 	rows, err := tx.Query(ctx, `
 SELECT s.uhs::text, date_trunc('hour', s.arrived_at AT TIME ZONE 'UTC'), count(*)
 FROM patient_uhs s JOIN patients p ON p.id = s.patient AND p.deleted_at IS NULL
-WHERE s.uhs = ANY($1::uuid[]) AND s.deleted_at IS NULL AND s.arrived_at >= $2 AND s.arrived_at < $3
+WHERE s.uhs = ANY($1::uuid[]) AND s.deleted_at IS NULL AND s.release_reason IS NULL AND s.arrived_at >= $2 AND s.arrived_at < $3
 GROUP BY 1, 2`, ids, since, until)
 	if err != nil {
 		return fmt.Errorf("counting the arrivals: %w", err)

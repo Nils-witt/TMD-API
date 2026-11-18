@@ -180,7 +180,6 @@ type UHSWindowStatisticsJSON struct {
 	Admitted        int                `json:"admitted"`
 	CheckedOut      int                `json:"checked_out"`
 	MovedOut        int                `json:"moved_out"`
-	Removed         int                `json:"removed"`
 	Transports      int                `json:"transports"`
 	AvgStayMinutes  *float64           `json:"avg_stay_minutes"`
 	ArrivalsPerHour []UHSHourCountJSON `json:"arrivals_per_hour"`
@@ -235,7 +234,7 @@ func toUHSStatisticsResponse(r domain.UHSStatisticsReport) UHSStatisticsResponse
 				Total: s.Arrived + s.Inbound, Arrived: s.Arrived, Inbound: s.Inbound, Critical: critical, Medical: medical,
 			},
 			Window: UHSWindowStatisticsJSON{
-				Admitted: s.Admitted, CheckedOut: s.CheckedOut, MovedOut: s.MovedOut, Removed: s.Removed,
+				Admitted: s.Admitted, CheckedOut: s.CheckedOut, MovedOut: s.MovedOut,
 				Transports: s.Transports, AvgStayMinutes: avg, ArrivalsPerHour: hours,
 			},
 		})

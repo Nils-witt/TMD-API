@@ -42,7 +42,7 @@ func TestUHSStatistics(t *testing.T) {
 	// Moved to the other UHS.
 	moved := must[domain.Patient](t)(patients.Create(inTent, domain.Patient{FirstName: "Moved"}, nil, tent.ID))
 	must[domain.Patient](t)(patients.AssignUHS(global, moved.ID, other.ID))
-	// Released with a reason.
+	// Released with a reason: does not count at all.
 	gone := must[domain.Patient](t)(patients.Create(inTent, domain.Patient{FirstName: "Gone"}, nil, tent.ID))
 	must[domain.Patient](t)(patients.ReleaseUHS(inTent, gone.ID, "Went home"))
 	// Deleted: does not count at all.
@@ -65,14 +65,14 @@ func TestUHSStatistics(t *testing.T) {
 	if len(st.Medical) != 1 || st.Medical[0].CategoryID != "" || st.Medical[0].Count != 2 {
 		t.Errorf("medical %+v", st.Medical)
 	}
-	if st.Admitted != 5 || st.CheckedOut != 1 || st.MovedOut != 1 || st.Removed != 1 || st.Transports != 1 || st.AvgStay == nil {
+	if st.Admitted != 4 || st.CheckedOut != 1 || st.MovedOut != 1 || st.Transports != 1 || st.AvgStay == nil {
 		t.Errorf("window %+v", st)
 	}
 	arrivals := 0
 	for _, h := range st.ArrivalsPerHour {
 		arrivals += h.Count
 	}
-	if arrivals != 4 || len(st.ArrivalsPerHour) < 24 {
+	if arrivals != 3 || len(st.ArrivalsPerHour) < 24 {
 		t.Errorf("%d arrivals in %d hours", arrivals, len(st.ArrivalsPerHour))
 	}
 	if o := r.UHS[0]; o.Arrived+o.Inbound != 1 || o.Admitted != 1 {

@@ -122,14 +122,13 @@ type UHSStatistics struct {
 	// Medical counts the current patients per medical category ID ("" for
 	// none), most first.
 	Medical []UHSCategoryCount
-	// Admitted counts the stays that began in the window.
+	// Admitted counts the stays that began in the window. Removed stays
+	// (released with a reason) count nowhere.
 	Admitted int
-	// CheckedOut, MovedOut and Removed count the stays that ended in the
-	// window: by a checkout, by a move to another UHS, or otherwise
-	// (released with a reason, the patient deleted).
+	// CheckedOut and MovedOut count the stays that ended in the window: by a
+	// checkout or by a move to another UHS.
 	CheckedOut int
 	MovedOut   int
-	Removed    int
 	// Transports counts the transport requests made in the window.
 	Transports int
 	// AvgStay is the mean time from arrival to checkout of the window's
