@@ -54,6 +54,13 @@ type AddressPatch struct {
 	Coordinates Field[*domain.Coordinates]
 }
 
+// Values returns the address the patch sets, unset fields empty.
+func (p AddressPatch) Values() domain.Address {
+	var a domain.Address
+	p.apply(&a)
+	return a
+}
+
 func (p AddressPatch) apply(a *domain.Address) {
 	p.Street.apply(&a.Street)
 	p.HouseNumber.apply(&a.HouseNumber)
@@ -327,9 +334,17 @@ func validateMission(m domain.Mission) error {
 		return err
 	}
 	for _, c := range []*domain.Coordinates{m.Address.Coordinates, m.Destination.Coordinates} {
-		if c != nil && (math.IsNaN(c.Lat) || math.IsNaN(c.Lon) || c.Lat < -90 || c.Lat > 90 || c.Lon < -180 || c.Lon > 180) {
-			return fmt.Errorf("%w: coordinates out of range", domain.ErrInvalid)
+		if err := checkCoordinates(c); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+// checkCoordinates fails for coordinates outside WGS 84's range; nil passes.
+func checkCoordinates(c *domain.Coordinates) error {
+	if c != nil && (math.IsNaN(c.Lat) || math.IsNaN(c.Lon) || c.Lat < -90 || c.Lat > 90 || c.Lon < -180 || c.Lon > 180) {
+		return fmt.Errorf("%w: coordinates out of range", domain.ErrInvalid)
 	}
 	return nil
 }

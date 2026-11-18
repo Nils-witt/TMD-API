@@ -130,12 +130,12 @@ func NewMissionTypeRepository(pool *pgxpool.Pool) *MissionTypeRepository {
 	return &MissionTypeRepository{pool: pool}
 }
 
-const selectMissionTypes = `SELECT t.id::text, t.name, t.group_id::text, t.description, t.created_at, t.created_by, t.updated_at, t.updated_by` +
+const selectMissionTypes = `SELECT t.id::text, t.name, t.group_id::text, t.description, t.transport_request, t.created_at, t.created_by, t.updated_at, t.updated_by` +
 	` FROM mission_types t WHERE t.deleted_at IS NULL`
 
 func scanMissionType(row pgx.Row) (domain.MissionType, error) {
 	var t domain.MissionType
-	if err := row.Scan(append([]any{&t.ID, &t.Name, &t.GroupID, &t.Description}, metaDest(&t.Meta)...)...); err != nil {
+	if err := row.Scan(append([]any{&t.ID, &t.Name, &t.GroupID, &t.Description, &t.TransportRequest}, metaDest(&t.Meta)...)...); err != nil {
 		return domain.MissionType{}, fmt.Errorf("scanning mission type: %w", err)
 	}
 	return t, nil
@@ -162,8 +162,9 @@ func (r *MissionTypeRepository) Create(ctx context.Context, t domain.MissionType
 			return err
 		}
 		var id string
-		if err := tx.QueryRow(ctx, `INSERT INTO mission_types (name, group_id, description) VALUES ($1, $2::uuid, $3) RETURNING id::text`,
-			t.Name, t.GroupID, t.Description).Scan(&id); err != nil {
+		if err := tx.QueryRow(ctx, `
+INSERT INTO mission_types (name, group_id, description, transport_request) VALUES ($1, $2::uuid, $3, $4) RETURNING id::text`,
+			t.Name, t.GroupID, t.Description, t.TransportRequest).Scan(&id); err != nil {
 			return mapWriteErr(err)
 		}
 		var err error
@@ -191,8 +192,9 @@ func (r *MissionTypeRepository) Update(ctx context.Context, id string, fn func(*
 				return err
 			}
 		}
-		if _, err := tx.Exec(ctx, `UPDATE mission_types SET name = $2, group_id = $3::uuid, description = $4 WHERE id = $1::uuid`,
-			id, t.Name, t.GroupID, t.Description); err != nil {
+		if _, err := tx.Exec(ctx, `
+UPDATE mission_types SET name = $2, group_id = $3::uuid, description = $4, transport_request = $5 WHERE id = $1::uuid`,
+			id, t.Name, t.GroupID, t.Description, t.TransportRequest); err != nil {
 			return mapWriteErr(err)
 		}
 		out, err = scanOne(tx.QueryRow(ctx, selectMissionTypes+` AND t.id = $1::uuid`, id), scanMissionType, "mission type", id)

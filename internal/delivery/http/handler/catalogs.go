@@ -117,6 +117,9 @@ type MissionTypeResponse struct {
 	Name        string `json:"name"`
 	GroupID     string `json:"group_id"`
 	Description string `json:"description"`
+	// TransportRequest offers the type to UHS functions for transport
+	// requests.
+	TransportRequest bool `json:"transport_request"`
 	MetaResponse
 }
 
@@ -167,10 +170,13 @@ func (h *MissionTypesHandler) Create(c *gin.Context) {
 	name := requiredField[string](d, "name")
 	group := requiredField[string](d, "group_id")
 	description := field[string](d, "description")
+	transport := field[bool](d, "transport_request")
 	if !d.finish(c) {
 		return
 	}
-	t, err := h.types.Create(c.Request.Context(), domain.MissionType{Name: name.Value, GroupID: group.Value, Description: description.Value})
+	t, err := h.types.Create(c.Request.Context(), domain.MissionType{
+		Name: name.Value, GroupID: group.Value, Description: description.Value, TransportRequest: transport.Value,
+	})
 	if err != nil {
 		writeError(c, err)
 		return
@@ -190,9 +196,10 @@ func (h *MissionTypesHandler) update(c *gin.Context, mode decodeMode) {
 		return
 	}
 	p := usecase.MissionTypePatch{
-		Name:        field[string](d, "name"),
-		GroupID:     field[string](d, "group_id"),
-		Description: field[string](d, "description"),
+		Name:             field[string](d, "name"),
+		GroupID:          field[string](d, "group_id"),
+		Description:      field[string](d, "description"),
+		TransportRequest: field[bool](d, "transport_request"),
 	}
 	if !d.finish(c) {
 		return
@@ -215,5 +222,8 @@ func (h *MissionTypesHandler) Delete(c *gin.Context) {
 }
 
 func toMissionTypeResponse(t domain.MissionType) MissionTypeResponse {
-	return MissionTypeResponse{ID: t.ID, Name: t.Name, GroupID: t.GroupID, Description: t.Description, MetaResponse: toMetaResponse(t.Meta)}
+	return MissionTypeResponse{
+		ID: t.ID, Name: t.Name, GroupID: t.GroupID, Description: t.Description,
+		TransportRequest: t.TransportRequest, MetaResponse: toMetaResponse(t.Meta),
+	}
 }

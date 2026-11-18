@@ -72,3 +72,44 @@ func TestUHSEndpoints(t *testing.T) {
 	e.json(true, http.MethodDelete, "/api/v1/uhs/"+id, "", 204)
 	e.json(true, http.MethodGet, "/api/v1/uhs/"+id, "", 404)
 }
+
+func TestTransportEndpoints(t *testing.T) {
+	t.Parallel()
+	e := newEntityEnv(t)
+
+	group := e.json(true, http.MethodPost, "/api/v1/mission-type-groups", `{"name":"Transport"}`, 201)["id"].(string)
+	mtype := e.json(true, http.MethodPost, "/api/v1/mission-types",
+		`{"name":"Ambulance","group_id":"`+group+`","transport_request":true}`, 201)
+	if mtype["transport_request"] != true {
+		t.Fatalf("type %v", mtype)
+	}
+	typeID := mtype["id"].(string)
+	if v := e.json(true, http.MethodPatch, "/api/v1/mission-types/"+typeID, `{"description":"x"}`, 200); v["transport_request"] != true {
+		t.Errorf("patched type %v", v)
+	}
+
+	tent := e.json(true, http.MethodPost, "/api/v1/uhs",
+		`{"name":"Tent","address_city":"Bonn","address_coordinates":{"lat":50.7,"lon":7.1}}`, 201)
+	if tent["address_city"] != "Bonn" || tent["address_street"] != "" || tent["address_coordinates"] == nil {
+		t.Fatalf("UHS %v", tent)
+	}
+	id := tent["id"].(string)
+	if v := e.json(true, http.MethodPatch, "/api/v1/uhs/"+id, `{"address_street":"Main St"}`, 200); v["address_street"] != "Main St" || v["address_city"] != "Bonn" {
+		t.Errorf("patched UHS %v", v)
+	}
+	e.json(true, http.MethodPatch, "/api/v1/uhs/"+id, `{"address_coordinates":{"lat":91,"lon":0}}`, 400)
+
+	// The UHS session's part is covered by the repository tests: the test
+	// router keeps user functions in memory, without the UHS ones.
+	p := e.json(true, http.MethodPost, "/api/v1/patients", `{"uhs":"`+id+`"}`, 201)["id"].(string)
+	path := "/api/v1/patients/" + p + "/transport"
+	e.json(true, http.MethodGet, path, "", 404)
+	e.json(true, http.MethodPost, path, `{}`, 400)
+	e.json(true, http.MethodPost, path, `{"mission_type":"`+typeID+`"}`, 403)
+	e.json(true, http.MethodGet, "/api/v1/patients/"+missingID+"/transport", "", 404)
+
+	mission := e.json(true, http.MethodPost, "/api/v1/missions", `{"occurred_event":"Run"}`, 201)["id"].(string)
+	dst := "/api/v1/missions/" + mission + "/destination"
+	e.json(true, http.MethodPatch, dst, `{"address_city":"X"}`, 400)
+	e.json(true, http.MethodPatch, dst, `{"destination_city":"X"}`, 404)
+}

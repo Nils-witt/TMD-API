@@ -30,5 +30,8 @@ type MissionType struct {
 	Name        string
 	GroupID     string
 	Description string
+	// TransportRequest offers the type to UHS functions for requesting a
+	// patient's transport.
+	TransportRequest bool
 	Meta
 }

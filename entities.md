@@ -55,6 +55,7 @@ A type of mission, e.g. "Fire", "Rescue", "Traffic Accident".
 | Name | `name` | string | The name of the mission type. |
 | GroupID | `group_id` | UUID | → MissionTypeGroup. |
 | Description | `description` | string | When to pick the type; empty if none. |
+| TransportRequest | `transport_request` | bool | Offered to UHS functions for transport requests. Default false. |
 
 **Relations:**
 - ← Mission (via `Type`).

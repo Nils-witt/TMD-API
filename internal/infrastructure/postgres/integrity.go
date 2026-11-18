@@ -29,7 +29,7 @@ var (
 		"dashboard_layouts", "user_preferences", "export_templates", "reports",
 		"group_permissions", "map_settings", "workflows", "backup_instances",
 		"mission_units", "unit_scopes", "overlay_access", "mcp_tokens",
-		"patients", "patient_missions", "uhs", "patient_uhs",
+		"patients", "patient_missions", "uhs", "patient_uhs", "transport_requests",
 		"user_functions", "user_function_permissions", "user_function_groups", "user_permissions",
 	}
 	// plainTables are allowed without the entity convention.

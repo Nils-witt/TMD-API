@@ -2891,6 +2891,111 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/patients/{id}/transport:
+    get:
+      tags: [patients]
+      operationId: getPatientTransport
+      summary: Get a patient's transport request
+      description: |
+        Needs `patients.view`. The patient's newest transport request (an UHS
+        session sees only its UHS's), whatever the state of its mission; 404
+        without one.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The transport request.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransportRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PatientsForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [patients]
+      operationId: requestPatientTransport
+      summary: Request a patient's transport
+      description: |
+        Needs `patients.edit`, and only an UHS function's session may (else
+        403), for an arrived patient in its UHS (409 while inbound). The
+        mission type must be offered for it (`transport_request`, else 422),
+        and the patient may have no open request (its mission neither done
+        nor closed, else 409). Creates in one go an open mission of the type
+        (`occurred_event` its name, tags `transport` and the UHS's name, at
+        the UHS's address and in its scope), links the patient to it, logs
+        "Transport requested by UHS <name>" and records the request.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [mission_type]
+              properties:
+                mission_type: { type: string, format: uuid }
+      responses:
+        "201":
+          description: The new transport request.
+          headers:
+            Location:
+              description: URL of the patient's transport request.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransportRequest" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PatientsForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/missions/{id}/destination:
+    patch:
+      tags: [patients]
+      operationId: patchTransportDestination
+      summary: Change the destination of a transport request's mission (JSON merge patch)
+      description: |
+        Needs `patients.edit` and the request's patient being changeable by
+        the caller (an UHS session: in its UHS, and only its own requests);
+        404 otherwise or for a mission that is no transport request's. Only
+        the `destination_*` fields change; a closed mission cannot (409).
+        If-Match names the mission's version (`mission.updated_at`).
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema:
+              type: object
+              properties:
+                destination_street: { type: string }
+                destination_house_number: { type: string }
+                destination_city: { type: string }
+                destination_district: { type: string }
+                destination_object_name: { type: string }
+                destination_coordinates: { $ref: "#/components/schemas/Coordinates" }
+      responses:
+        "200":
+          description: The transport request.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransportRequest" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PatientsForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/uhs:
     get:
       tags: [uhs]
@@ -2936,6 +3041,12 @@ paths:
                 name: { type: string, minLength: 1, maxLength: 100 }
                 scope: { type: [string, "null"], format: uuid, description: The mission scope; null for Global, omitted for the session's. }
                 active: { type: boolean, default: true }
+                address_street: { type: string }
+                address_house_number: { type: string }
+                address_city: { type: string }
+                address_district: { type: string }
+                address_object_name: { type: string, description: A building or site name. }
+                address_coordinates: { $ref: "#/components/schemas/Coordinates" }
       responses:
         "201":
           description: The new UHS.
@@ -2974,7 +3085,7 @@ paths:
     patch:
       tags: [uhs]
       operationId: patchUhs
-      summary: Rename or (de)activate an UHS (JSON merge patch)
+      summary: Rename, (de)activate or change the address of an UHS (JSON merge patch)
       description: |
         Needs `uhs.manage`. Renaming renames its user function; deactivating
         ends the function's sessions and hides it from the choices. The scope
@@ -2991,6 +3102,12 @@ paths:
               properties:
                 name: { type: string, minLength: 1, maxLength: 100 }
                 active: { type: boolean }
+                address_street: { type: string }
+                address_house_number: { type: string }
+                address_city: { type: string }
+                address_district: { type: string }
+                address_object_name: { type: string, description: A building or site name. }
+                address_coordinates: { $ref: "#/components/schemas/Coordinates" }
       responses:
         "200":
           description: The updated UHS.
@@ -5790,12 +5907,13 @@ components:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [id, name, group_id, description]
+          required: [id, name, group_id, description, transport_request]
           properties:
             id: { type: string, format: uuid }
             name: { type: string, example: Traffic Accident }
             group_id: { type: string, format: uuid, description: The mission type group. }
             description: { type: string, description: When to pick the type; empty if none. }
+            transport_request: { type: boolean, description: Offered to UHS functions for transport requests. }
     MissionTypeInput:
       type: object
       required: [name, group_id]
@@ -5803,12 +5921,14 @@ components:
         name: { type: string, minLength: 1 }
         group_id: { type: string, format: uuid }
         description: { type: string, description: Required by PUT; empty if omitted on create. }
+        transport_request: { type: boolean, description: Offered to UHS functions for transport requests; false if omitted. }
     MissionTypePatch:
       type: object
       properties:
         name: { type: string, minLength: 1 }
         group_id: { type: string, format: uuid }
         description: { type: string }
+        transport_request: { type: boolean }
     MissionTypeList:
       type: object
       required: [mission_types]
@@ -6189,7 +6309,8 @@ components:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [id, name, active, scope, function, patient_count]
+          required: [id, name, active, scope, function, patient_count, address_street, address_house_number,
+                     address_city, address_district, address_object_name, address_coordinates]
           properties:
             id: { type: string, format: uuid }
             name: { type: string, maxLength: 100 }
@@ -6197,6 +6318,54 @@ components:
             scope: { type: [string, "null"], format: uuid, description: The mission scope; null for Global. }
             function: { type: [string, "null"], format: uuid, description: The UHS's user function. }
             patient_count: { type: integer, description: The patients currently in it. }
+            address_street: { type: string, description: Where the UHS is; the address of its transport requests' missions. }
+            address_house_number: { type: string }
+            address_city: { type: string }
+            address_district: { type: string }
+            address_object_name: { type: string, description: A building or site name. }
+            address_coordinates: { $ref: "#/components/schemas/Coordinates" }
+    TransportRequest:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, patient, uhs, uhs_name, mission]
+          properties:
+            id: { type: string, format: uuid }
+            patient: { type: string, format: uuid }
+            uhs: { type: string, format: uuid, description: The UHS that requested it. }
+            uhs_name: { type: string }
+            mission: { $ref: "#/components/schemas/TransportMission" }
+    TransportMission:
+      description: |
+        The part of a transport request's mission its UHS sees, with the
+        fields of a Mission. Its `updated_at` is the version that
+        `PATCH /api/v1/missions/{id}/destination` takes as If-Match.
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, occurred_event, status, mission_type, mission_type_group,
+                     address_street, address_house_number, address_city, address_district,
+                     address_object_name, address_coordinates, destination_street,
+                     destination_house_number, destination_city, destination_district,
+                     destination_object_name, destination_coordinates]
+          properties:
+            id: { type: string, format: uuid }
+            occurred_event: { type: string }
+            status: { $ref: "#/components/schemas/MissionStatus" }
+            mission_type: { type: [string, "null"], format: uuid }
+            mission_type_group: { type: [string, "null"], format: uuid }
+            address_street: { type: string }
+            address_house_number: { type: string }
+            address_city: { type: string }
+            address_district: { type: string }
+            address_object_name: { type: string }
+            address_coordinates: { $ref: "#/components/schemas/Coordinates" }
+            destination_street: { type: string }
+            destination_house_number: { type: string }
+            destination_city: { type: string }
+            destination_district: { type: string }
+            destination_object_name: { type: string }
+            destination_coordinates: { $ref: "#/components/schemas/Coordinates" }
     PatientFields:
       type: object
       description: Text is trimmed; empty text or null means unknown.

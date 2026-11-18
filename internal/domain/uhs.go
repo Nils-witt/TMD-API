@@ -25,6 +25,9 @@ type UHS struct {
 	ScopeID string
 	// FunctionID is the UHS's user function.
 	FunctionID string
+	// Address is where the UHS is: the mission address of its transport
+	// requests.
+	Address Address
 	// PatientCount is the number of patients currently in it.
 	PatientCount int
 	Meta

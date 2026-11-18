@@ -29,16 +29,20 @@ func NewMissionRepository(pool *pgxpool.Pool) *MissionRepository {
 // selectMissions selects active missions m with the group of their type.
 // Append conditions with AND; lock with FOR UPDATE/SHARE OF m.
 const selectMissions = `
-SELECT m.id::text, m.occurred_event, m.status, m.tags,
+SELECT ` + missionColumns + `
+FROM missions m LEFT JOIN mission_types mt ON mt.id = m.mission_type
+WHERE m.deleted_at IS NULL`
+
+// missionColumns are the columns scanMission reads, of missions m and their
+// mission type mt.
+const missionColumns = `m.id::text, m.occurred_event, m.status, m.tags,
        coalesce(m.mission_type::text, ''), coalesce(mt.group_id::text, ''),
        m.address_street, m.address_house_number, m.address_city, m.address_district,
        m.address_object_name, m.address_coordinates, m.callee, m.callee_phone,
        coalesce(m.scope::text, ''),
        m.destination_street, m.destination_house_number, m.destination_city, m.destination_district,
        m.destination_object_name, m.destination_coordinates,
-       m.created_at, m.created_by, m.updated_at, m.updated_by
-FROM missions m LEFT JOIN mission_types mt ON mt.id = m.mission_type
-WHERE m.deleted_at IS NULL`
+       m.created_at, m.created_by, m.updated_at, m.updated_by`
 
 // coordinatesJSON is the stored form of domain.Coordinates.
 type coordinatesJSON struct {
@@ -250,28 +254,41 @@ func (r *MissionRepository) Get(ctx context.Context, id string) (domain.Mission,
 
 // Create inserts m. Its mission type and scope, if any, must be active.
 func (r *MissionRepository) Create(ctx context.Context, m domain.Mission) (domain.Mission, error) {
+	var out domain.Mission
+	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
+		id, err := insertMission(ctx, tx, m)
+		if err != nil {
+			return err
+		}
+		out, err = scanOne(tx.QueryRow(ctx, selectMissions+` AND m.id = $1::uuid`, id), scanMission, "mission", id)
+		return err
+	})
+	return out, err
+}
+
+// insertMission inserts m and returns its ID. Its mission type and scope,
+// if any, must be active.
+func insertMission(ctx context.Context, tx pgx.Tx, m domain.Mission) (string, error) {
 	coords, err := encodeCoordinates(m.Address.Coordinates)
 	if err != nil {
-		return domain.Mission{}, err
+		return "", err
 	}
 	dstCoords, err := encodeCoordinates(m.Destination.Coordinates)
 	if err != nil {
-		return domain.Mission{}, err
+		return "", err
 	}
-	var out domain.Mission
-	err = writeTx(ctx, r.pool, func(tx pgx.Tx) error {
-		if m.TypeID != "" {
-			if err := requireActive(ctx, tx, "mission_types", "mission_type", m.TypeID); err != nil {
-				return err
-			}
+	if m.TypeID != "" {
+		if err := requireActive(ctx, tx, "mission_types", "mission_type", m.TypeID); err != nil {
+			return "", err
 		}
-		if m.ScopeID != "" {
-			if err := requireActive(ctx, tx, "scopes", "scope", m.ScopeID); err != nil {
-				return err
-			}
+	}
+	if m.ScopeID != "" {
+		if err := requireActive(ctx, tx, "scopes", "scope", m.ScopeID); err != nil {
+			return "", err
 		}
-		var id string
-		if err := tx.QueryRow(ctx, `
+	}
+	var id string
+	if err := tx.QueryRow(ctx, `
 INSERT INTO missions (occurred_event, status, tags, mission_type,
     address_street, address_house_number, address_city, address_district,
     address_object_name, address_coordinates, callee, callee_phone, scope,
@@ -279,19 +296,15 @@ INSERT INTO missions (occurred_event, status, tags, mission_type,
     destination_object_name, destination_coordinates)
 VALUES ($1, $2, $3, $4::uuid, $5, $6, $7, $8, $9, $10, $11, $12, $13::uuid, $14, $15, $16, $17, $18, $19)
 RETURNING id::text`,
-			m.OccurredEvent, string(m.Status), m.Tags, nullIfEmpty(m.TypeID),
-			m.Address.Street, m.Address.HouseNumber, m.Address.City, m.Address.District,
-			m.Address.ObjectName, coords, m.Callee, m.CalleePhone, nullIfEmpty(m.ScopeID),
-			m.Destination.Street, m.Destination.HouseNumber, m.Destination.City, m.Destination.District,
-			m.Destination.ObjectName, dstCoords,
-		).Scan(&id); err != nil {
-			return mapWriteErr(err)
-		}
-		var err error
-		out, err = scanOne(tx.QueryRow(ctx, selectMissions+` AND m.id = $1::uuid`, id), scanMission, "mission", id)
-		return err
-	})
-	return out, err
+		m.OccurredEvent, string(m.Status), m.Tags, nullIfEmpty(m.TypeID),
+		m.Address.Street, m.Address.HouseNumber, m.Address.City, m.Address.District,
+		m.Address.ObjectName, coords, m.Callee, m.CalleePhone, nullIfEmpty(m.ScopeID),
+		m.Destination.Street, m.Destination.HouseNumber, m.Destination.City, m.Destination.District,
+		m.Destination.ObjectName, dstCoords,
+	).Scan(&id); err != nil {
+		return "", mapWriteErr(err)
+	}
+	return id, nil
 }
 
 // Update changes the active mission with the UUID id as fn decides. A new

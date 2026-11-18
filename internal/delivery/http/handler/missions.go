@@ -166,11 +166,7 @@ func (h *MissionsHandler) Create(c *gin.Context) {
 		Street: p.AddressStreet.Value, HouseNumber: p.AddressHouseNumber.Value, City: p.AddressCity.Value,
 		District: p.AddressDistrict.Value, ObjectName: p.AddressObjectName.Value, Coordinates: p.AddressCoordinates.Value,
 	}
-	dst := p.Destination
-	m.Destination = domain.Address{
-		Street: dst.Street.Value, HouseNumber: dst.HouseNumber.Value, City: dst.City.Value,
-		District: dst.District.Value, ObjectName: dst.ObjectName.Value, Coordinates: dst.Coordinates.Value,
-	}
+	m.Destination = p.Destination.Values()
 	m.Callee, m.CalleePhone = p.Callee.Value, p.CalleePhone.Value
 	m, err := h.missions.Create(c.Request.Context(), m)
 	if err != nil {
@@ -248,17 +244,23 @@ func decodeMissionFields(d *bodyDecoder) usecase.MissionPatch {
 	p.AddressDistrict = field[string](d, "address_district")
 	p.AddressObjectName = field[string](d, "address_object_name")
 	p.AddressCoordinates = coordinatesField(d, "address_coordinates")
-	p.Destination = usecase.AddressPatch{
-		Street:      field[string](d, "destination_street"),
-		HouseNumber: field[string](d, "destination_house_number"),
-		City:        field[string](d, "destination_city"),
-		District:    field[string](d, "destination_district"),
-		ObjectName:  field[string](d, "destination_object_name"),
-		Coordinates: coordinatesField(d, "destination_coordinates"),
-	}
+	p.Destination = addressFields(d, "destination_")
 	p.Callee = field[string](d, "callee")
 	p.CalleePhone = field[string](d, "callee_phone")
 	return p
+}
+
+// addressFields decodes the fields of an address whose keys start with
+// prefix ("destination_street", …).
+func addressFields(d *bodyDecoder, prefix string) usecase.AddressPatch {
+	return usecase.AddressPatch{
+		Street:      field[string](d, prefix+"street"),
+		HouseNumber: field[string](d, prefix+"house_number"),
+		City:        field[string](d, prefix+"city"),
+		District:    field[string](d, prefix+"district"),
+		ObjectName:  field[string](d, prefix+"object_name"),
+		Coordinates: coordinatesField(d, prefix+"coordinates"),
+	}
 }
 
 // coordinatesField decodes the nullable coordinates field key.

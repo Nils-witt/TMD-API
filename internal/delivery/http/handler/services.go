@@ -205,6 +205,13 @@ type PatientService interface {
 	Stays(ctx context.Context, id string) ([]domain.PatientStay, error)
 }
 
+// TransportService handles the transport requests of UHS functions.
+type TransportService interface {
+	Request(ctx context.Context, patientID, typeID string) (domain.TransportRequest, error)
+	Latest(ctx context.Context, patientID string) (domain.TransportRequest, error)
+	UpdateDestination(ctx context.Context, missionID string, p usecase.AddressPatch) (domain.TransportRequest, error)
+}
+
 // UHSService manages the UHS (Unfallhilfsstellen).
 type UHSService interface {
 	List(ctx context.Context, all, activeOnly bool) ([]domain.UHS, error)

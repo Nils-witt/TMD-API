@@ -29,15 +29,26 @@ SELECT u.id::text, u.name, u.active, coalesce(u.scope::text, ''),
        coalesce((SELECT f.id::text FROM user_functions f WHERE f.uhs = u.id AND f.deleted_at IS NULL), ''),
        (SELECT count(*) FROM patient_uhs s JOIN patients p ON p.id = s.patient AND p.deleted_at IS NULL
         WHERE s.uhs = u.id AND s.released_at IS NULL AND s.deleted_at IS NULL),
+       u.address_street, u.address_house_number, u.address_city, u.address_district,
+       u.address_object_name, u.address_coordinates,
        u.created_at, u.created_by, u.updated_at, u.updated_by
 FROM uhs u
 WHERE u.deleted_at IS NULL`
 
 func scanUHS(row pgx.Row) (domain.UHS, error) {
 	var u domain.UHS
-	if err := row.Scan(append([]any{&u.ID, &u.Name, &u.Active, &u.ScopeID, &u.FunctionID, &u.PatientCount},
-		metaDest(&u.Meta)...)...); err != nil {
+	var coords []byte
+	dest := []any{
+		&u.ID, &u.Name, &u.Active, &u.ScopeID, &u.FunctionID, &u.PatientCount,
+		&u.Address.Street, &u.Address.HouseNumber, &u.Address.City, &u.Address.District,
+		&u.Address.ObjectName, &coords,
+	}
+	if err := row.Scan(append(dest, metaDest(&u.Meta)...)...); err != nil {
 		return domain.UHS{}, fmt.Errorf("scanning UHS: %w", err)
+	}
+	var err error
+	if u.Address.Coordinates, err = decodeCoordinates(coords); err != nil {
+		return domain.UHS{}, fmt.Errorf("address of UHS %q: %w", u.ID, err)
 	}
 	return u, nil
 }
@@ -59,16 +70,24 @@ func (r *UHSRepository) Get(ctx context.Context, id string) (domain.UHS, error) 
 // Create inserts u with its user function, which may edit patients and
 // shows only the responsive UHS view.
 func (r *UHSRepository) Create(ctx context.Context, u domain.UHS) (domain.UHS, error) {
+	coords, err := encodeCoordinates(u.Address.Coordinates)
+	if err != nil {
+		return domain.UHS{}, err
+	}
 	var out domain.UHS
-	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
+	err = writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		if u.ScopeID != "" {
 			if err := requireActive(ctx, tx, "scopes", "scope", u.ScopeID); err != nil {
 				return err
 			}
 		}
 		var id string
-		if err := tx.QueryRow(ctx, `INSERT INTO uhs (name, active, scope) VALUES ($1, $2, $3::uuid) RETURNING id::text`,
-			u.Name, u.Active, nullIfEmpty(u.ScopeID)).Scan(&id); err != nil {
+		if err := tx.QueryRow(ctx, `
+INSERT INTO uhs (name, active, scope, address_street, address_house_number, address_city, address_district,
+    address_object_name, address_coordinates)
+VALUES ($1, $2, $3::uuid, $4, $5, $6, $7, $8, $9) RETURNING id::text`,
+			u.Name, u.Active, nullIfEmpty(u.ScopeID), u.Address.Street, u.Address.HouseNumber, u.Address.City,
+			u.Address.District, u.Address.ObjectName, coords).Scan(&id); err != nil {
 			return mapWriteErr(err)
 		}
 		var fn string
@@ -89,8 +108,8 @@ VALUES ($1, '', $2::uuid, $3, $4) RETURNING id::text`,
 	return out, err
 }
 
-// Update changes the name and active flag of the UHS id through fn; its
-// function is renamed with it.
+// Update changes the name, active flag and address of the UHS id through
+// fn; its function is renamed with it.
 func (r *UHSRepository) Update(ctx context.Context, id string, fn func(*domain.UHS) error) (domain.UHS, error) {
 	var out domain.UHS
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
@@ -101,7 +120,16 @@ func (r *UHSRepository) Update(ctx context.Context, id string, fn func(*domain.U
 		if err := fn(&u); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE uhs SET name = $2, active = $3 WHERE id = $1::uuid`, id, u.Name, u.Active); err != nil {
+		coords, err := encodeCoordinates(u.Address.Coordinates)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+UPDATE uhs SET name = $2, active = $3, address_street = $4, address_house_number = $5, address_city = $6,
+    address_district = $7, address_object_name = $8, address_coordinates = $9
+WHERE id = $1::uuid`,
+			id, u.Name, u.Active, u.Address.Street, u.Address.HouseNumber, u.Address.City, u.Address.District,
+			u.Address.ObjectName, coords); err != nil {
 			return mapWriteErr(err)
 		}
 		if _, err := tx.Exec(ctx, `UPDATE user_functions SET name = $2 WHERE uhs = $1::uuid AND deleted_at IS NULL AND name <> $2`,

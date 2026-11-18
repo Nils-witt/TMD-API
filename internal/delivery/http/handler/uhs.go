@@ -20,6 +20,14 @@ type UHSResponse struct {
 	Function *string `json:"function"`
 	// PatientCount is the number of patients currently in it.
 	PatientCount int `json:"patient_count"`
+	// The address fields have the meaning of a mission's: where the UHS
+	// is, the address of its transport requests' missions.
+	AddressStreet      string           `json:"address_street"`
+	AddressHouseNumber string           `json:"address_house_number"`
+	AddressCity        string           `json:"address_city"`
+	AddressDistrict    string           `json:"address_district"`
+	AddressObjectName  string           `json:"address_object_name"`
+	AddressCoordinates *CoordinatesJSON `json:"address_coordinates"`
 	MetaResponse
 }
 
@@ -65,7 +73,7 @@ func (h *UHSHandler) Get(c *gin.Context) {
 	h.write(c, http.StatusOK, u, err)
 }
 
-// Create adds an UHS (name, scope, active).
+// Create adds an UHS (name, scope, active, address_*).
 func (h *UHSHandler) Create(c *gin.Context) {
 	d := readBody(c, modeCreate)
 	if d == nil {
@@ -74,10 +82,11 @@ func (h *UHSHandler) Create(c *gin.Context) {
 	name := requiredField[string](d, "name")
 	scope := field[*string](d, "scope")
 	active := field[bool](d, "active")
+	address := addressFields(d, "address_")
 	if !d.finish(c, "function", "patient_count") {
 		return
 	}
-	u := domain.UHS{Name: name.Value, Active: !active.Set || active.Value}
+	u := domain.UHS{Name: name.Value, Active: !active.Set || active.Value, Address: address.Values()}
 	if scope.Value != nil {
 		u.ScopeID = *scope.Value
 	}
@@ -89,14 +98,16 @@ func (h *UHSHandler) Create(c *gin.Context) {
 	writeCreated(c, "/api/v1/uhs/"+created.ID, toUHSResponse(created))
 }
 
-// Patch (PATCH) applies a JSON merge patch to the UHS's name and active
-// flag.
+// Patch (PATCH) applies a JSON merge patch to the UHS's name, active flag
+// and address.
 func (h *UHSHandler) Patch(c *gin.Context) {
 	d := readBody(c, modePatch)
 	if d == nil {
 		return
 	}
-	p := usecase.UHSPatch{Name: field[string](d, "name"), Active: field[bool](d, "active")}
+	p := usecase.UHSPatch{
+		Name: field[string](d, "name"), Active: field[bool](d, "active"), Address: addressFields(d, "address_"),
+	}
 	if !d.finish(c, uhsReadOnly...) {
 		return
 	}
@@ -124,6 +135,10 @@ func (h *UHSHandler) write(c *gin.Context, status int, u domain.UHS, err error) 
 func toUHSResponse(u domain.UHS) UHSResponse {
 	return UHSResponse{
 		ID: u.ID, Name: u.Name, Active: u.Active, Scope: optionalID(u.ScopeID), Function: optionalID(u.FunctionID),
-		PatientCount: u.PatientCount, MetaResponse: toMetaResponse(u.Meta),
+		PatientCount:  u.PatientCount,
+		AddressStreet: u.Address.Street, AddressHouseNumber: u.Address.HouseNumber, AddressCity: u.Address.City,
+		AddressDistrict: u.Address.District, AddressObjectName: u.Address.ObjectName,
+		AddressCoordinates: toCoordinatesJSON(u.Address.Coordinates),
+		MetaResponse:       toMetaResponse(u.Meta),
 	}
 }

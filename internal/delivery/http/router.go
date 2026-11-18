@@ -48,7 +48,9 @@ type Deps struct {
 	// Patients manages the patients of missions; required.
 	Patients handler.PatientService
 	// UHS manages the UHS (Unfallhilfsstellen); required.
-	UHS          handler.UHSService
+	UHS handler.UHSService
+	// Transports handles the transport requests of UHS functions; required.
+	Transports   handler.TransportService
 	MissionTypes handler.MissionTypeService
 	// MissionTypeGroups, LogbookTypes, FileTypes and Scopes (mission scopes)
 	// manage the catalogs of these kinds.
@@ -371,6 +373,13 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.POST("/patients/:id/uhs/arrival", patientsH.ArriveUHS)
 	v1.POST("/patients/:id/uhs/checkout", patientsH.CheckoutUHS)
 	v1.GET("/patients/:id/uhs-history", patientsH.Stays)
+
+	// Transport requests: patients.* (checked by the use case); the
+	// destination's If-Match names the mission.
+	transportsH := handler.NewTransportsHandler(d.Transports)
+	v1.POST("/patients/:id/transport", transportsH.Request)
+	v1.GET("/patients/:id/transport", transportsH.Latest)
+	v1.PATCH("/missions/:id/destination", ifMatch, transportsH.PatchDestination)
 
 	// UHS: the session scope's readable by every caller, all and changes
 	// with uhs.manage (checked by the use case).

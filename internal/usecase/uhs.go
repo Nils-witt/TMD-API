@@ -25,10 +25,11 @@ func NewUHSService(repo UHSRepository, sessions SessionRepository) *UHSService {
 	return &UHSService{repo: repo, sessions: sessions, now: time.Now}
 }
 
-// UHSPatch is a change of an UHS's name and active flag.
+// UHSPatch is a change of an UHS's name, active flag and address.
 type UHSPatch struct {
-	Name   Field[string]
-	Active Field[bool]
+	Name    Field[string]
+	Active  Field[bool]
+	Address AddressPatch
 }
 
 // List returns the UHS of the caller's session scope, or with all those of
@@ -80,7 +81,10 @@ func (s *UHSService) Create(ctx context.Context, u domain.UHS, scopeSet bool) (d
 	if err := requirePermission(ctx, domain.PermissionUHSManage); err != nil {
 		return domain.UHS{}, err
 	}
-	u = domain.UHS{Name: strings.TrimSpace(u.Name), Active: u.Active, ScopeID: strings.ToLower(strings.TrimSpace(u.ScopeID))}
+	u = domain.UHS{
+		Name: strings.TrimSpace(u.Name), Active: u.Active, ScopeID: strings.ToLower(strings.TrimSpace(u.ScopeID)),
+		Address: trimAddress(u.Address),
+	}
 	if !scopeSet {
 		u.ScopeID, _ = domain.ScopeFrom(ctx)
 	}
@@ -100,8 +104,8 @@ func (s *UHSService) Create(ctx context.Context, u domain.UHS, scopeSet bool) (d
 	return out, nil
 }
 
-// Update renames or (de)activates the UHS id. Deactivating it ends the
-// sessions of its function.
+// Update renames, (de)activates or moves the UHS id. Deactivating it ends
+// the sessions of its function.
 func (s *UHSService) Update(ctx context.Context, id string, p UHSPatch) (domain.UHS, error) {
 	if err := requirePermission(ctx, domain.PermissionUHSManage); err != nil {
 		return domain.UHS{}, err
@@ -112,7 +116,9 @@ func (s *UHSService) Update(ctx context.Context, id string, p UHSPatch) (domain.
 	out, err := s.repo.Update(ctx, id, func(u *domain.UHS) error {
 		p.Name.apply(&u.Name)
 		p.Active.apply(&u.Active)
+		p.Address.apply(&u.Address)
 		u.Name = strings.TrimSpace(u.Name)
+		u.Address = trimAddress(u.Address)
 		return validateUHS(*u)
 	})
 	if err != nil {
@@ -156,5 +162,16 @@ func validateUHS(u domain.UHS) error {
 	if err := checkNotBlank("name", u.Name); err != nil {
 		return err
 	}
-	return checkMaxLen("name", u.Name, domain.MaxUHSNameLength)
+	if err := checkMaxLen("name", u.Name, domain.MaxUHSNameLength); err != nil {
+		return err
+	}
+	return checkCoordinates(u.Address.Coordinates)
+}
+
+// trimAddress trims the text fields of a.
+func trimAddress(a domain.Address) domain.Address {
+	for _, f := range []*string{&a.Street, &a.HouseNumber, &a.City, &a.District, &a.ObjectName} {
+		*f = strings.TrimSpace(*f)
+	}
+	return a
 }

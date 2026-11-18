@@ -231,6 +231,31 @@ type PatientRepository interface {
 	Stays(ctx context.Context, id string) ([]domain.PatientStay, error)
 }
 
+// TransportPlan is the use case's part of a transport request: given the
+// locked patient, its current UHS, the mission type asked for and whether
+// the patient has an open request, it approves the request and returns the
+// mission to create and the text of its first log entry.
+type TransportPlan func(p domain.Patient, u domain.UHS, t domain.MissionType, open bool) (domain.Mission, string, error)
+
+// TransportRepository persists transport requests.
+type TransportRepository interface {
+	// Request locks the patient (approved by check), loads its current UHS
+	// (domain.ErrConflict without one) and the active mission type typeID
+	// (domain.ErrInvalidReference if missing) and, once plan approved them,
+	// creates in one transaction the mission, the patient's link to it, its
+	// log entry and the request.
+	Request(ctx context.Context, patientID, typeID string, check PatientCheck, plan TransportPlan) (domain.TransportRequest, error)
+	// Latest returns the patient's newest request, of the UHS uhsID if
+	// set; domain.ErrNotFound without one. Requests whose mission was
+	// deleted are left out.
+	Latest(ctx context.Context, patientID, uhsID string) (domain.TransportRequest, error)
+	// UpdateDestination locks the mission missionID, has fn approve the
+	// change with its request and patient, and writes the destination fn
+	// leaves; domain.ErrNotFound if the mission is no request's.
+	UpdateDestination(ctx context.Context, missionID string,
+		fn func(r domain.TransportRequest, p domain.Patient, dst *domain.Address) error) (domain.TransportRequest, error)
+}
+
 // UHSGuard decides whether a patient may start a stay in the UHS (as loaded
 // and locked by the repository).
 type UHSGuard func(u domain.UHS) error
