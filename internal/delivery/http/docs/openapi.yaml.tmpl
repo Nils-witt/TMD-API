@@ -835,7 +835,7 @@ paths:
                   items: { type: string, enum: [desktop, responsive] }
                 responsive_pages:
                   type: array
-                  items: { type: string, enum: [missions, archive, map, reports] }
+                  items: { type: string, enum: [missions, archive, map, reports, messages] }
       responses:
         "200":
           description: The function.
@@ -5461,7 +5461,7 @@ components:
                   properties:
                     desktop: { type: boolean }
                     responsive: { type: boolean }
-                    responsive_pages: { type: array, items: { type: string, enum: [missions, archive, map, reports] } }
+                    responsive_pages: { type: array, items: { type: string, enum: [missions, archive, map, reports, messages] } }
                 - type: "null"
     Attribution:
       type: object
@@ -5547,7 +5547,7 @@ components:
             permissions: { type: array, items: { type: string }, description: Functional permissions, sorted. }
             groups: { type: array, items: { type: string, format: uuid }, description: The groups whose members may choose it. }
             views: { type: array, items: { type: string, enum: [desktop, responsive] }, description: The frontend views a session of it may use; at least one. }
-            responsive_pages: { type: array, items: { type: string, enum: [missions, archive, map, reports, uhs] }, description: The pages its responsive view shows (settings always); `uhs` only for an UHS function. }
+            responsive_pages: { type: array, items: { type: string, enum: [missions, archive, map, reports, messages, uhs] }, description: The pages its responsive view shows (settings always); `uhs` only for an UHS function. }
             uhs:
               description: |
                 The UHS of an UHS function, null for others. Its sessions work in

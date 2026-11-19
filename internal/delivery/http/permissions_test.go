@@ -89,7 +89,7 @@ func TestUserFunctionEndpoints(t *testing.T) {
 	if v := e.json(true, http.MethodPatch, fnPath, `{"name":"Paramedic"}`, 200); v["name"] != "Paramedic" || v["description"] != "Patients only" {
 		t.Errorf("patched %v", v)
 	}
-	if v := e.json(true, http.MethodGet, fnPath, "", 200); len(v["views"].([]any)) != 2 || len(v["responsive_pages"].([]any)) != 4 {
+	if v := e.json(true, http.MethodGet, fnPath, "", 200); len(v["views"].([]any)) != 2 || len(v["responsive_pages"].([]any)) != 5 {
 		t.Errorf("default views %v", v)
 	}
 	wantDetail(t, e.json(true, http.MethodPut, fnPath+"/views", `{"views":[],"responsive_pages":[]}`, 400), "at least one view")

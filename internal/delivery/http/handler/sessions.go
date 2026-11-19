@@ -55,7 +55,7 @@ type UserFunctionResponse struct {
 	Permissions []string `json:"permissions"`
 	Groups      []string `json:"groups"`
 	// Views are of "desktop" and "responsive"; ResponsivePages of
-	// "missions", "archive", "map" and "reports".
+	// "missions", "archive", "map", "reports" and "messages".
 	Views           []string `json:"views"`
 	ResponsivePages []string `json:"responsive_pages"`
 	// UHS is the UHS of an UHS function, null for others. Its sessions work

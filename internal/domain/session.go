@@ -60,7 +60,7 @@ var Views = []string{ViewDesktop, ViewResponsive}
 
 // ResponsivePages lists the configurable pages of the responsive view in
 // their canonical order; its settings page is always shown.
-var ResponsivePages = []string{"missions", "archive", "map", "reports"}
+var ResponsivePages = []string{"missions", "archive", "map", "reports", "messages"}
 
 // Limits of user functions.
 const (
