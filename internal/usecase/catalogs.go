@@ -49,30 +49,52 @@ func (s *CatalogService) Get(ctx context.Context, id string) (domain.CatalogEntr
 	return e, nil
 }
 
+// CatalogPatch is a change of a catalog entry; ChatEnabled applies to
+// scopes only.
+type CatalogPatch struct {
+	Name        Field[string]
+	ChatEnabled Field[bool]
+}
+
 // Create adds an entry with the given name.
 func (s *CatalogService) Create(ctx context.Context, name string) (domain.CatalogEntry, error) {
-	if err := checkNotBlank("name", name); err != nil {
+	return s.CreateEntry(ctx, domain.CatalogEntry{Name: name})
+}
+
+// CreateEntry adds the entry e; its ChatEnabled is kept for scopes only.
+func (s *CatalogService) CreateEntry(ctx context.Context, e domain.CatalogEntry) (domain.CatalogEntry, error) {
+	if err := checkNotBlank("name", e.Name); err != nil {
 		return domain.CatalogEntry{}, err
 	}
-	e, err := s.repo.Create(ctx, s.kind, domain.CatalogEntry{Name: name})
+	e = domain.CatalogEntry{Name: e.Name, ChatEnabled: e.ChatEnabled && s.kind == domain.CatalogScopes}
+	e, err := s.repo.Create(ctx, s.kind, e)
 	if err != nil {
 		return domain.CatalogEntry{}, fmt.Errorf("creating %s: %w", s.kind, err)
 	}
 	return e, nil
 }
 
-// Update changes the entry with the UUID id.
+// Update changes the name of the entry with the UUID id.
 func (s *CatalogService) Update(ctx context.Context, id string, name Field[string]) (domain.CatalogEntry, error) {
+	return s.UpdateEntry(ctx, id, CatalogPatch{Name: name})
+}
+
+// UpdateEntry changes the entry with the UUID id.
+func (s *CatalogService) UpdateEntry(ctx context.Context, id string, p CatalogPatch) (domain.CatalogEntry, error) {
 	if err := requireID(id); err != nil {
 		return domain.CatalogEntry{}, err
 	}
-	if name.Set {
-		if err := checkNotBlank("name", name.Value); err != nil {
+	if p.Name.Set {
+		if err := checkNotBlank("name", p.Name.Value); err != nil {
 			return domain.CatalogEntry{}, err
 		}
 	}
+	if p.ChatEnabled.Set && s.kind != domain.CatalogScopes {
+		return domain.CatalogEntry{}, fmt.Errorf("%w: only scopes have chat_enabled", domain.ErrInvalid)
+	}
 	e, err := s.repo.Update(ctx, s.kind, id, func(e *domain.CatalogEntry) error {
-		name.apply(&e.Name)
+		p.Name.apply(&e.Name)
+		p.ChatEnabled.apply(&e.ChatEnabled)
 		return nil
 	})
 	if err != nil {

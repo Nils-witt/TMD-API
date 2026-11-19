@@ -42,9 +42,11 @@ by the admin group.
 |---|---|---|---|
 | ID | entity ID | UUIDv7 | |
 | Name | `name` | string | Unique case-insensitively among active scopes. |
+| ChatEnabled | `chat_enabled` | bool | The chat is on in the scope (default false; Global's flag is in MessageSettings). |
 
 **Relations:**
 - ← Mission (via `ScopeID`).
+- ← Message, MessageTag (via `ScopeID`).
 
 ### MissionType (`mission_type`, `missiontype.go`)
 A type of mission, e.g. "Fire", "Rescue", "Traffic Accident".
@@ -265,6 +267,65 @@ Revoking it deletes the row.
 | Everyone | `everyone` | bool | Every caller may see it. |
 | Users | `users` | UUID[] | ≤ 256 users (`users.id`, enabled when added). |
 | Groups | `groups` | string[] | ≤ 64 group names (≤ 200 characters), matched against `Principal.Groups`. |
+
+## Messages
+
+### Message (`messages`, `message.go`)
+A chat message written within a mission scope from the sender's session
+function to one or more receiving functions. Text, sender, receivers and
+priority never change (a trigger enforces it); only the tags do. Never
+deleted; kept until its scope is.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| ScopeID | `scope` | UUID | The sender's session scope; null for Global. |
+| SenderFunctionID | `sender_function_id` | string | The session's function: a UUID or `all`. The sending user is `created_by`. |
+| SenderFunctionName | `sender_function_name` | string | The function's name when sent. |
+| Priority | `priority` | int | 1 (I, highest) to 4 (IV); labels in MessageSettings. |
+| Text | `text` | string | Not blank, ≤ 4000 characters. |
+| TagIDs | `tags` | UUID[] | ≤ 20 MessageTags, global or of the scope; a deleted one may stay. |
+| Receivers | `message_receivers` | MessageReceiver[] | At least one To; see below. |
+
+### MessageReceiver (`message_receivers`, `message.go`)
+A function a message is addressed to: To (acknowledges) or CC (for
+information). A child table without meta of its own, inserted with the
+message and never deleted; the audit log records it under the message's ID.
+Functions with `always_cc` are added as CC to every message unless they are
+the sender or already receivers.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| MessageID | `message` | UUID | Primary key with `function`, so a function is To or CC, never both. |
+| FunctionID | `function` | UUID | A function with `can_receive_messages`; never `all`. |
+| FunctionName | `function_name` | string | The name when sent. |
+| Kind | `kind` | string | `to` or `cc`. |
+| AcknowledgedAt / AcknowledgedBy | `acknowledged_at` / `acknowledged_by` | time / string | Set once by a session of a To function (the username); a trigger allows nothing else. |
+
+### MessageTag (`message_tags`, `message.go`)
+A tag messages can be given. A global tag is offered in every scope and
+changed by the admin group only; a scope tag belongs to one scope (null for
+Global) and is changed by its sessions with `messages.view`. Soft-deleted:
+messages keep showing it.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| Name | `name` | string | ≤ 100 characters; unique case-insensitively among the active global tags, and among each scope's. |
+| Color | `color` | string | `#rrggbb`, lower case. |
+| Global | `global` | bool | Then `scope` is null. |
+| ScopeID | `scope` | UUID | The scope of a scope tag; null for Global. |
+
+### MessageSettings (`message_settings`, `message.go`)
+A single row, created by the migration, changed by the admin group.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| PriorityLabels | `priority_labels` | string[4] | Display labels of the priorities 1-4 (default I, II, III, IV). |
+| GlobalChatEnabled | `global_chat_enabled` | bool | The chat is on in the Global scope. |
+
+UserFunction gains `can_receive_messages` and `always_cc` (which needs
+`can_receive_messages`).
 
 ## Automation
 

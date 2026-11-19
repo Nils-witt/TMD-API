@@ -39,6 +39,10 @@ func writeError(c *gin.Context, err error) {
 		problem.Write(c, http.StatusBadGateway, usecase.ErrPDFConversion.Error())
 		return
 	}
+	if errors.Is(err, domain.ErrChatDisabled) {
+		problem.WriteTyped(c, http.StatusForbidden, problem.TypeChatDisabled, domain.ErrChatDisabled.Error(), "")
+		return
+	}
 	if errors.Is(err, domain.ErrSessionRequired) {
 		problem.WriteTyped(c, http.StatusForbidden, problem.TypeSessionRequired, detailOf(err, domain.ErrForbidden), "")
 		return

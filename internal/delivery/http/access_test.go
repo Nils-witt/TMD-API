@@ -25,11 +25,15 @@ const operatorFunctionID = "0196f3a0-0000-7000-8000-0000000000f1"
 // test router to in-memory repositories; scopes is the mission scopes
 // catalog (nil allows only Global).
 func accessDeps(admin string, users *memRepo, scopes usecase.CatalogRepository) func(*httpdelivery.Deps) {
+	return accessDepsWith(admin, users, scopes, newMemFunctions(memGroups{users: users}))
+}
+
+// accessDepsWith is accessDeps keeping the user functions in functions.
+func accessDepsWith(admin string, users *memRepo, scopes usecase.CatalogRepository, functions *memFunctions) func(*httpdelivery.Deps) {
 	return func(d *httpdelivery.Deps) {
 		groups := memGroups{users: users}
 		grants := newMemGrants(groups)
 		userGrants := newMemUserGrants()
-		functions := newMemFunctions(groups)
 		sessions := newMemSessions()
 		d.Identity = usecase.NewIdentityService(usecase.IdentityDeps{
 			AdminGroup: admin, Grants: grants, UserGrants: userGrants, Functions: functions,

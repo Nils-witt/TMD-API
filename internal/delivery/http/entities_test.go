@@ -91,8 +91,9 @@ func newEntityEnv(t *testing.T) entityEnv {
 		t.Fatal(err)
 	}
 	var engine *usecase.WorkflowEngine
+	functions := newMemFunctions(memGroups{users: users})
 	env := newEnvWithUsers(t, adminGroup, users, func(d *httpdelivery.Deps) {
-		accessDeps(adminGroup, users, catalogs)(d)
+		accessDepsWith(adminGroup, users, catalogs, functions)(d)
 		missions := postgres.NewMissionRepository(pool)
 		templates := postgres.NewExportTemplateRepository(pool)
 		export := usecase.NewMissionExportService(usecase.ExportSources{
@@ -121,6 +122,10 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.Scopes = usecase.NewCatalogService(catalogs, domain.CatalogScopes)
 		d.MapStyles = usecase.NewMapStyleService(postgres.NewMapStyleRepository(pool))
 		d.MapSettings = usecase.NewMapSettingsService(postgres.NewMapSettingsRepository(pool))
+		messageTags, messageSettings := postgres.NewMessageTagRepository(pool), postgres.NewMessageSettingsRepository(pool)
+		d.Messages = usecase.NewMessageService(postgres.NewMessageRepository(pool), messageTags, messageSettings, catalogs, functions)
+		d.MessageTags = usecase.NewMessageTagService(messageTags)
+		d.MessageSettings = usecase.NewMessageSettingsService(messageSettings)
 		d.OverlayAccess = usecase.NewOverlayAccessService(postgres.NewOverlayAccessRepository(pool), users)
 		d.Layouts = usecase.NewLayoutService(postgres.NewLayoutRepository(pool))
 		backups := postgres.NewBackupInstanceRepository(pool)

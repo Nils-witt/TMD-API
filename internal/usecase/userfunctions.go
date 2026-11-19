@@ -24,10 +24,13 @@ func NewUserFunctionService(repo UserFunctionRepository, groups GroupRepository,
 	return &UserFunctionService{repo: repo, groups: groups, sessions: sessions, now: time.Now}
 }
 
-// UserFunctionPatch is a change of a user function's name and description.
+// UserFunctionPatch is a change of a user function's name, description and
+// message flags. Clearing CanReceiveMessages clears AlwaysCC too.
 type UserFunctionPatch struct {
-	Name        Field[string]
-	Description Field[string]
+	Name               Field[string]
+	Description        Field[string]
+	CanReceiveMessages Field[bool]
+	AlwaysCC           Field[bool]
 }
 
 // List returns the user functions, ordered by name.
@@ -56,7 +59,10 @@ func (s *UserFunctionService) Get(ctx context.Context, id string) (domain.UserFu
 
 // Create adds a user function without permissions or groups.
 func (s *UserFunctionService) Create(ctx context.Context, f domain.UserFunction) (domain.UserFunction, error) {
-	f = domain.UserFunction{Name: strings.TrimSpace(f.Name), Description: strings.TrimSpace(f.Description)}
+	f = domain.UserFunction{
+		Name: strings.TrimSpace(f.Name), Description: strings.TrimSpace(f.Description),
+		CanReceiveMessages: f.CanReceiveMessages, AlwaysCC: f.AlwaysCC,
+	}
 	if err := validateUserFunction(f); err != nil {
 		return domain.UserFunction{}, err
 	}
@@ -78,6 +84,11 @@ func (s *UserFunctionService) Update(ctx context.Context, id string, p UserFunct
 		}
 		p.Name.apply(&f.Name)
 		p.Description.apply(&f.Description)
+		p.CanReceiveMessages.apply(&f.CanReceiveMessages)
+		p.AlwaysCC.apply(&f.AlwaysCC)
+		if p.CanReceiveMessages.Set && !f.CanReceiveMessages && !p.AlwaysCC.Set {
+			f.AlwaysCC = false
+		}
 		f.Name, f.Description = strings.TrimSpace(f.Name), strings.TrimSpace(f.Description)
 		return validateUserFunction(*f)
 	})
@@ -118,9 +129,9 @@ func (s *UserFunctionService) SetPermissions(ctx context.Context, id string, per
 	}
 	if f.UHSID != "" {
 		for _, p := range perms {
-			if p != domain.PermissionPatientsView && p != domain.PermissionPatientsEdit {
-				return domain.UserFunction{}, fmt.Errorf("%w: an UHS function may only hold %s and %s",
-					domain.ErrInvalid, domain.PermissionPatientsView, domain.PermissionPatientsEdit)
+			if !slices.Contains(uhsFunctionPermissions, p) {
+				return domain.UserFunction{}, fmt.Errorf("%w: an UHS function may only hold %s",
+					domain.ErrInvalid, strings.Join(uhsFunctionPermissions, ", "))
 			}
 		}
 	}
@@ -128,6 +139,12 @@ func (s *UserFunctionService) SetPermissions(ctx context.Context, id string, per
 		return domain.UserFunction{}, fmt.Errorf("setting permissions of user function %q: %w", id, err)
 	}
 	return s.Get(ctx, id)
+}
+
+// uhsFunctionPermissions are the permissions an UHS function may hold.
+var uhsFunctionPermissions = []string{
+	domain.PermissionPatientsView, domain.PermissionPatientsEdit,
+	domain.PermissionMessagesView, domain.PermissionMessagesSend,
 }
 
 // SetGroups makes groupIDs the groups that may choose the user function id
@@ -211,6 +228,9 @@ func validateUserFunction(f domain.UserFunction) error {
 	}
 	if err := checkMaxLen("name", f.Name, domain.MaxUserFunctionNameLength); err != nil {
 		return err
+	}
+	if f.AlwaysCC && !f.CanReceiveMessages {
+		return fmt.Errorf("%w: always_cc needs can_receive_messages", domain.ErrInvalid)
 	}
 	if strings.EqualFold(f.Name, domain.AllPermissionsFunctionName) {
 		return fmt.Errorf("%w: the name %q is reserved", domain.ErrInvalid, domain.AllPermissionsFunctionName)

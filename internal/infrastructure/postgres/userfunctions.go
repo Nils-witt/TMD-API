@@ -87,13 +87,14 @@ func getUserFunction(ctx context.Context, q interface {
 	return f, err
 }
 
-// Create stores the name and description of f.
+// Create stores the name, description and message flags of f.
 func (r *UserFunctionRepository) Create(ctx context.Context, f domain.UserFunction) (domain.UserFunction, error) {
 	var out domain.UserFunction
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		var id string
-		if err := tx.QueryRow(ctx, `INSERT INTO user_functions (name, description) VALUES ($1, $2) RETURNING id::text`,
-			f.Name, f.Description).Scan(&id); err != nil {
+		if err := tx.QueryRow(ctx, `
+INSERT INTO user_functions (name, description, can_receive_messages, always_cc) VALUES ($1, $2, $3, $4) RETURNING id::text`,
+			f.Name, f.Description, f.CanReceiveMessages, f.AlwaysCC).Scan(&id); err != nil {
 			return mapWriteErr(err)
 		}
 		var err error

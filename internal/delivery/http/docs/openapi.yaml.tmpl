@@ -74,6 +74,8 @@ tags:
     description: Patients cared for in missions, each linked to at least one mission or in an UHS (a walk-in); the links to a closed mission are frozen. Needs the permissions patients.view / patients.edit; patients whose missions all closed more than 24 hours ago need patients.archive.view. Soft-deleted.
   - name: unit-scopes
     description: The mission scope each unit of the units server belongs to, at most one per unit; a unit without one is in the Global scope. Every caller may change them.
+  - name: messages
+    description: The in-application chat. Messages are written within the session's mission scope from its user function to one or more functions that can receive messages (To) plus any number of CC functions; functions with `always_cc` are added as CC to every message. Each To function acknowledges a message once. Text, sender, receivers and priority never change, only the tags. The admin turns the chat on per scope (`chat_enabled`, `global_chat_enabled` for Global). Needs messages.view (what the function sent or receives), messages.send and messages.view_all (every message of the scope). Messages are never deleted. The event stream announces `messages`, `message_receivers`, `message_tags` and `message_settings` by type only.
   - name: catalogs
     description: Mission type groups, mission types, logbook types and file types. Changes require `catalogs.manage`.
   - name: address
@@ -3907,6 +3909,285 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/messages:
+    get:
+      tags: [messages]
+      operationId: listMessages
+      summary: List messages
+      description: |
+        The messages of the session's scope, newest first. `inbox` (default)
+        lists those the session's function receives (To or CC), `sent` those
+        it sent, `all` every message of the scope (messages.view_all).
+        Requires messages.view.
+      parameters:
+        - { $ref: "#/components/parameters/Before" }
+        - { $ref: "#/components/parameters/Limit" }
+        - name: box
+          in: query
+          schema: { type: string, enum: [inbox, sent, all], default: inbox }
+        - name: tag
+          in: query
+          description: Only the messages with this tag.
+          schema: { type: string, format: uuid }
+        - name: unacknowledged
+          in: query
+          description: Only the messages the session's function is a To receiver of and has not acknowledged.
+          schema: { type: boolean }
+      responses:
+        "200":
+          description: A page of messages.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MessageList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [messages]
+      operationId: createMessage
+      summary: Send a message
+      description: |
+        Sends a message from the session's function in its scope. Requires
+        messages.send and the chat enabled in the scope (else 403 with the
+        problem type `urn:universam:problem:chat-disabled`). At least one To
+        function; every To and CC function must be able to receive messages,
+        appear once and not be the `all` function. Tags must be global or of
+        the scope. Functions with `always_cc` are added as CC unless they are
+        the sender or already receivers.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MessageInput" }
+      responses:
+        "201":
+          description: The sent message.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Message" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/messages/{id}:
+    get:
+      tags: [messages]
+      operationId: getMessage
+      summary: Get a message
+      description: Requires messages.view; a message the session's function neither sent nor receives needs messages.view_all, else it does not exist.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The message.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Message" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [messages]
+      operationId: patchMessage
+      summary: Change the tags of a message (JSON merge patch)
+      description: The tags are the only mutable field. Requires messages.view and a readable message. New tags must be global or of the scope; tags the message has already may stay even when deleted.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/MessagePatch" }
+      responses:
+        "200":
+          description: The updated message.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Message" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/messages/{id}/acknowledge:
+    post:
+      tags: [messages]
+      operationId: acknowledgeMessage
+      summary: Acknowledge a message
+      description: Acknowledges the message for the session's function, which must be one of its To receivers (else 403). Records who and when; a function acknowledges once (else 409). Requires messages.view.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The acknowledged message.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Message" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/message-receivers:
+    get:
+      tags: [messages]
+      operationId: listMessageReceivers
+      summary: List the functions messages can be addressed to
+      description: The user functions with `can_receive_messages`, ordered by name, for the compose form. The `all` function is never listed. Requires messages.view.
+      responses:
+        "200":
+          description: The functions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MessageReceiverList" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/message-tags:
+    get:
+      tags: [messages]
+      operationId: listMessageTags
+      summary: List message tags
+      description: The global tags and those of the session's scope, global first, each by name. Requires messages.view or the admin group.
+      parameters:
+        - name: deleted
+          in: query
+          description: Include the deleted tags, which messages keep showing.
+          schema: { type: boolean }
+      responses:
+        "200":
+          description: The tags.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MessageTagList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [messages]
+      operationId: createMessageTag
+      summary: Create a message tag
+      description: A tag of the session's scope (messages.view), or with `global` a tag of every scope (admin group only). Names are unique (case-insensitive) among the global tags and among each scope's.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MessageTagInput" }
+      responses:
+        "201":
+          description: The new tag.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MessageTag" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/message-tags/{id}:
+    patch:
+      tags: [messages]
+      operationId: patchMessageTag
+      summary: Rename or recolor a message tag (JSON merge patch)
+      description: A global tag needs the admin group, a tag of the session's scope messages.view; other scopes' tags do not exist for the caller.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/MessageTagPatch" }
+      responses:
+        "200":
+          description: The updated tag.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MessageTag" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [messages]
+      operationId: deleteMessageTag
+      summary: Delete a message tag
+      description: Soft-deletes the tag; messages keep it and show its name. Same rights as changing it.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "204":
+          description: Deleted.
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/message-settings:
+    get:
+      tags: [messages]
+      operationId: getMessageSettings
+      summary: Get the message settings
+      description: The display labels of the priorities 1-4 (I-IV) and whether the chat is on in the Global scope. Readable by every caller.
+      responses:
+        "200":
+          description: The message settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MessageSettings" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      tags: [messages]
+      operationId: replaceMessageSettings
+      summary: Replace the message settings
+      description: Admin group only. The four labels are trimmed and must not be blank.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MessageSettingsReplace" }
+      responses:
+        "200":
+          description: The updated message settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MessageSettings" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/layouts:
     get:
       tags: [layouts]
@@ -5271,7 +5552,7 @@ components:
               description: |
                 The UHS of an UHS function, null for others. Its sessions work in
                 the UHS's scope and see only the patients in it; its name follows
-                the UHS, it holds only patients.view / patients.edit, its views are
+                the UHS, it holds only patients.view / patients.edit and messages.view / messages.send, its views are
                 fixed (responsive, page `uhs`) and it is deleted with the UHS.
               oneOf:
                 - type: object
@@ -5281,11 +5562,15 @@ components:
                     name: { type: string }
                     scope: { type: [string, "null"], format: uuid }
                 - type: "null"
+            can_receive_messages: { type: boolean, description: Messages can be addressed to the function. }
+            always_cc: { type: boolean, description: The function is added as CC to every message of every scope; needs can_receive_messages. }
     UserFunctionInput:
       type: object
       properties:
         name: { type: string, minLength: 1, maxLength: 100 }
         description: { type: string, maxLength: 1000 }
+        can_receive_messages: { type: boolean, description: Clearing it clears always_cc too. }
+        always_cc: { type: boolean, description: Needs can_receive_messages. }
     UserFunctionList:
       type: object
       required: [functions]
@@ -5442,6 +5727,7 @@ components:
           properties:
             id: { type: string, format: uuid }
             name: { type: string, example: Fire }
+            chat_enabled: { type: boolean, description: Mission scopes only; the chat is on in the scope. }
     MedicalCategory:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
@@ -5478,10 +5764,12 @@ components:
       required: [name]
       properties:
         name: { type: string, minLength: 1 }
+        chat_enabled: { type: boolean, description: Mission scopes only (optional, also in PUT); other catalogs reject it. }
     CatalogEntryPatch:
       type: object
       properties:
         name: { type: string, minLength: 1 }
+        chat_enabled: { type: boolean, description: Mission scopes only. }
     MissionTypeGroupList:
       type: object
       required: [mission_type_groups]
@@ -5714,6 +6002,131 @@ components:
           type: array
           maxItems: 64
           items: { type: string, minLength: 1, maxLength: 200 }
+    MessageFunction:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string, description: A UUID, or `all` for the All permissions function (as a sender only). }
+        name: { type: string, description: The function's name when the message was sent. }
+    MessageReceiver:
+      type: object
+      required: [kind, function, acknowledged_at, acknowledged_by]
+      properties:
+        kind: { type: string, enum: [to, cc] }
+        function: { $ref: "#/components/schemas/MessageFunction" }
+        acknowledged_at: { type: [string, "null"], format: date-time, description: When a To receiver acknowledged; null until then and for CC. }
+        acknowledged_by: { type: [string, "null"], description: The username that acknowledged. }
+    Message:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, scope, sender, priority, text, tags, receivers, acknowledged, acknowledgements]
+          properties:
+            id: { type: string, format: uuid }
+            scope: { type: [string, "null"], format: uuid, description: The sender's session scope; null for Global. }
+            sender: { $ref: "#/components/schemas/MessageFunction" }
+            priority: { type: integer, minimum: 1, maximum: 4, description: "1 (I, highest) to 4 (IV); labels in /api/v1/message-settings." }
+            text: { type: string, maxLength: 4000 }
+            tags: { type: array, items: { type: string, format: uuid } }
+            receivers:
+              type: array
+              description: The To receivers, then the CC receivers, each by name.
+              items: { $ref: "#/components/schemas/MessageReceiver" }
+            acknowledged: { type: boolean, description: Every To receiver acknowledged. }
+            acknowledgements:
+              type: object
+              required: [acknowledged, total]
+              properties:
+                acknowledged: { type: integer }
+                total: { type: integer }
+    MessageInput:
+      type: object
+      required: [to, priority, text]
+      additionalProperties: false
+      properties:
+        to: { type: array, minItems: 1, items: { type: string, format: uuid } }
+        cc: { type: array, items: { type: string, format: uuid } }
+        priority: { type: integer, minimum: 1, maximum: 4 }
+        text: { type: string, minLength: 1, maxLength: 4000 }
+        tags: { type: array, maxItems: 20, items: { type: string, format: uuid } }
+    MessagePatch:
+      type: object
+      additionalProperties: false
+      properties:
+        tags: { type: array, maxItems: 20, items: { type: string, format: uuid } }
+    MessageList:
+      type: object
+      required: [messages]
+      properties:
+        messages:
+          type: array
+          items: { $ref: "#/components/schemas/Message" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.
+    MessageReceiverList:
+      type: object
+      required: [receivers]
+      properties:
+        receivers:
+          type: array
+          items:
+            type: object
+            required: [id, name, always_cc]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              always_cc: { type: boolean, description: Added as CC to every message. }
+    MessageTag:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, name, color, global, scope, deleted]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string, maxLength: 100 }
+            color: { type: string, pattern: "^#[0-9a-f]{6}$" }
+            global: { type: boolean, description: Offered in every scope; changed by admins only. }
+            scope: { type: [string, "null"], format: uuid, description: The scope of a scope tag; null for global tags and the Global scope's. }
+            deleted: { type: boolean }
+    MessageTagInput:
+      type: object
+      required: [name, color]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        color: { type: string, pattern: "^#[0-9a-fA-F]{6}$" }
+        global: { type: boolean, default: false }
+    MessageTagPatch:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        color: { type: string, pattern: "^#[0-9a-fA-F]{6}$" }
+    MessageTagList:
+      type: object
+      required: [message_tags]
+      properties:
+        message_tags:
+          type: array
+          items: { $ref: "#/components/schemas/MessageTag" }
+    MessageSettings:
+      type: object
+      required: [priority_labels, global_chat_enabled]
+      properties:
+        priority_labels: { type: array, minItems: 4, maxItems: 4, items: { type: string }, description: The labels of the priorities 1-4. }
+        global_chat_enabled: { type: boolean, description: The chat is on in the Global scope. }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        created_by: { type: string }
+        updated_at: { $ref: "#/components/schemas/Timestamp" }
+        updated_by: { type: string }
+    MessageSettingsReplace:
+      type: object
+      required: [priority_labels, global_chat_enabled]
+      additionalProperties: false
+      properties:
+        priority_labels: { type: array, minItems: 4, maxItems: 4, items: { type: string, minLength: 1, maxLength: 20 } }
+        global_chat_enabled: { type: boolean }
     MapSettings:
       type: object
       required: [default_overlays]

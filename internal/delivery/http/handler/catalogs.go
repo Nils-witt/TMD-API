@@ -14,6 +14,8 @@ import (
 type CatalogEntryResponse struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// ChatEnabled is set for scopes only.
+	ChatEnabled *bool `json:"chat_enabled,omitempty"`
 	MetaResponse
 }
 
@@ -42,7 +44,7 @@ func (h *CatalogHandler) List(c *gin.Context) {
 	}
 	resp := make([]CatalogEntryResponse, 0, len(entries))
 	for _, e := range entries {
-		resp = append(resp, toCatalogEntryResponse(e))
+		resp = append(resp, h.response(e))
 	}
 	writeList(c, string(h.catalog.Kind()), resp, next)
 }
@@ -54,7 +56,28 @@ func (h *CatalogHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	writeEntity(c, http.StatusOK, toCatalogEntryResponse(e))
+	writeEntity(c, http.StatusOK, h.response(e))
+}
+
+// scopes reports whether the handler serves the mission scopes, which have
+// the chat flag.
+func (h *CatalogHandler) scopes() bool { return h.catalog.Kind() == domain.CatalogScopes }
+
+func (h *CatalogHandler) response(e domain.CatalogEntry) CatalogEntryResponse {
+	r := toCatalogEntryResponse(e)
+	if h.scopes() {
+		r.ChatEnabled = &e.ChatEnabled
+	}
+	return r
+}
+
+// chatField decodes chat_enabled for scopes; it is optional even in PUT, so
+// older clients keep working.
+func (h *CatalogHandler) chatField(d *bodyDecoder) usecase.Field[bool] {
+	if !h.scopes() {
+		return usecase.Field[bool]{}
+	}
+	return decodeField[bool](d, "chat_enabled", false)
 }
 
 // Create adds an entry.
@@ -64,15 +87,16 @@ func (h *CatalogHandler) Create(c *gin.Context) {
 		return
 	}
 	name := requiredField[string](d, "name")
+	chat := h.chatField(d)
 	if !d.finish(c) {
 		return
 	}
-	e, err := h.catalog.Create(c.Request.Context(), name.Value)
+	e, err := h.catalog.CreateEntry(c.Request.Context(), domain.CatalogEntry{Name: name.Value, ChatEnabled: chat.Value})
 	if err != nil {
 		writeError(c, err)
 		return
 	}
-	writeCreated(c, h.basePath+"/"+e.ID, toCatalogEntryResponse(e))
+	writeCreated(c, h.basePath+"/"+e.ID, h.response(e))
 }
 
 // Replace (PUT) replaces the entry with the id path parameter.
@@ -86,16 +110,16 @@ func (h *CatalogHandler) update(c *gin.Context, mode decodeMode) {
 	if d == nil {
 		return
 	}
-	name := field[string](d, "name")
+	p := usecase.CatalogPatch{Name: field[string](d, "name"), ChatEnabled: h.chatField(d)}
 	if !d.finish(c) {
 		return
 	}
-	e, err := h.catalog.Update(c.Request.Context(), c.Param("id"), name)
+	e, err := h.catalog.UpdateEntry(c.Request.Context(), c.Param("id"), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
-	writeEntity(c, http.StatusOK, toCatalogEntryResponse(e))
+	writeEntity(c, http.StatusOK, h.response(e))
 }
 
 // Delete soft-deletes the entry with the id path parameter.

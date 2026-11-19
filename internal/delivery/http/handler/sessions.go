@@ -61,6 +61,10 @@ type UserFunctionResponse struct {
 	// UHS is the UHS of an UHS function, null for others. Its sessions work
 	// in the UHS's scope and see only the patients in it.
 	UHS *FunctionUHSResponse `json:"uhs"`
+	// CanReceiveMessages lets messages be addressed to the function;
+	// AlwaysCC adds it as CC to every message.
+	CanReceiveMessages bool `json:"can_receive_messages"`
+	AlwaysCC           bool `json:"always_cc"`
 	MetaResponse
 }
 
@@ -94,6 +98,7 @@ func toUserFunctionResponse(f domain.UserFunction) UserFunctionResponse {
 	return UserFunctionResponse{
 		ID: f.ID, Name: f.Name, Description: f.Description, Permissions: perms, Groups: groups,
 		Views: views, ResponsivePages: pages, UHS: uhs,
+		CanReceiveMessages: f.CanReceiveMessages, AlwaysCC: f.AlwaysCC,
 		MetaResponse: toMetaResponse(f.Meta),
 	}
 }
@@ -339,10 +344,14 @@ func (h *UserFunctionsHandler) Create(c *gin.Context) {
 	}
 	name := requiredField[string](d, "name")
 	desc := field[string](d, "description")
+	receive := field[bool](d, "can_receive_messages")
+	alwaysCC := field[bool](d, "always_cc")
 	if !d.finish(c, "permissions", "groups", "views", "responsive_pages") {
 		return
 	}
-	f, err := h.functions.Create(c.Request.Context(), domain.UserFunction{Name: name.Value, Description: desc.Value})
+	f, err := h.functions.Create(c.Request.Context(), domain.UserFunction{
+		Name: name.Value, Description: desc.Value, CanReceiveMessages: receive.Value, AlwaysCC: alwaysCC.Value,
+	})
 	if err != nil {
 		writeUserFunctionError(c, err)
 		return
@@ -356,7 +365,10 @@ func (h *UserFunctionsHandler) Patch(c *gin.Context) {
 	if d == nil {
 		return
 	}
-	p := usecase.UserFunctionPatch{Name: field[string](d, "name"), Description: field[string](d, "description")}
+	p := usecase.UserFunctionPatch{
+		Name: field[string](d, "name"), Description: field[string](d, "description"),
+		CanReceiveMessages: field[bool](d, "can_receive_messages"), AlwaysCC: field[bool](d, "always_cc"),
+	}
 	if !d.finish(c, "permissions", "groups") {
 		return
 	}

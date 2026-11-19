@@ -1,9 +1,14 @@
 package domain
 
 import (
+	"errors"
 	"slices"
 	"time"
 )
+
+// ErrChatDisabled means the chat is off in the session's scope: no message
+// can be sent there.
+var ErrChatDisabled = errors.New("the chat is disabled in this scope")
 
 // Limits of messages and their tags.
 const (

@@ -28,12 +28,36 @@ type BackupInstanceService interface {
 
 // CatalogService manages one catalog.
 type CatalogService interface {
-	Create(ctx context.Context, name string) (domain.CatalogEntry, error)
+	CreateEntry(ctx context.Context, e domain.CatalogEntry) (domain.CatalogEntry, error)
 	Delete(ctx context.Context, id string) error
 	Get(ctx context.Context, id string) (domain.CatalogEntry, error)
 	Kind() domain.CatalogKind
 	List(ctx context.Context, p domain.Page) ([]domain.CatalogEntry, string, error)
-	Update(ctx context.Context, id string, name usecase.Field[string]) (domain.CatalogEntry, error)
+	UpdateEntry(ctx context.Context, id string, p usecase.CatalogPatch) (domain.CatalogEntry, error)
+}
+
+// MessageService manages the messages of the session's scope.
+type MessageService interface {
+	Acknowledge(ctx context.Context, id string) (domain.Message, error)
+	Create(ctx context.Context, d usecase.MessageDraft) (domain.Message, error)
+	Get(ctx context.Context, id string) (domain.Message, error)
+	List(ctx context.Context, q usecase.MessageQuery) ([]domain.Message, string, error)
+	Receivers(ctx context.Context) ([]domain.MessageReceiverOption, error)
+	UpdateTags(ctx context.Context, id string, tagIDs []string) (domain.Message, error)
+}
+
+// MessageTagService manages the message tags.
+type MessageTagService interface {
+	Create(ctx context.Context, isAdmin bool, t domain.MessageTag) (domain.MessageTag, error)
+	Delete(ctx context.Context, isAdmin bool, id string) error
+	List(ctx context.Context, isAdmin, includeDeleted bool) ([]domain.MessageTag, error)
+	Update(ctx context.Context, isAdmin bool, id string, p usecase.MessageTagPatch) (domain.MessageTag, error)
+}
+
+// MessageSettingsService manages the message settings.
+type MessageSettingsService interface {
+	Get(ctx context.Context) (domain.MessageSettings, error)
+	Update(ctx context.Context, p usecase.MessageSettingsPatch) (domain.MessageSettings, error)
 }
 
 // ExportTemplateService manages the export templates.
@@ -256,26 +280,29 @@ type WorkflowService interface {
 }
 
 var (
-	_ AuditService          = (*usecase.AuditService)(nil)
-	_ BackupInstanceService = (*usecase.BackupInstanceService)(nil)
-	_ MCPTokenService       = (*usecase.MCPTokenService)(nil)
-	_ CatalogService        = (*usecase.CatalogService)(nil)
-	_ ExportTemplateService = (*usecase.ExportTemplateService)(nil)
-	_ GroupService          = (*usecase.GroupService)(nil)
-	_ IdentityService       = (*usecase.IdentityService)(nil)
-	_ LayoutService         = (*usecase.LayoutService)(nil)
-	_ LogbookService        = (*usecase.LogbookService)(nil)
-	_ MapSettingsService    = (*usecase.MapSettingsService)(nil)
-	_ MapStyleService       = (*usecase.MapStyleService)(nil)
-	_ MissionExportService  = (*usecase.MissionExportService)(nil)
-	_ MissionService        = (*usecase.MissionService)(nil)
-	_ MissionTypeService    = (*usecase.MissionTypeService)(nil)
-	_ MissionUnitService    = (*usecase.MissionUnitService)(nil)
-	_ OverlayAccessService  = (*usecase.OverlayAccessService)(nil)
-	_ PermissionService     = (*usecase.PermissionService)(nil)
-	_ ReportService         = (*usecase.ReportService)(nil)
-	_ TaskService           = (*usecase.TaskService)(nil)
-	_ UnitScopeService      = (*usecase.UnitScopeService)(nil)
-	_ UserService           = (*usecase.UserService)(nil)
-	_ WorkflowService       = (*usecase.WorkflowService)(nil)
+	_ AuditService           = (*usecase.AuditService)(nil)
+	_ BackupInstanceService  = (*usecase.BackupInstanceService)(nil)
+	_ MCPTokenService        = (*usecase.MCPTokenService)(nil)
+	_ CatalogService         = (*usecase.CatalogService)(nil)
+	_ ExportTemplateService  = (*usecase.ExportTemplateService)(nil)
+	_ GroupService           = (*usecase.GroupService)(nil)
+	_ IdentityService        = (*usecase.IdentityService)(nil)
+	_ LayoutService          = (*usecase.LayoutService)(nil)
+	_ LogbookService         = (*usecase.LogbookService)(nil)
+	_ MapSettingsService     = (*usecase.MapSettingsService)(nil)
+	_ MessageService         = (*usecase.MessageService)(nil)
+	_ MessageTagService      = (*usecase.MessageTagService)(nil)
+	_ MessageSettingsService = (*usecase.MessageSettingsService)(nil)
+	_ MapStyleService        = (*usecase.MapStyleService)(nil)
+	_ MissionExportService   = (*usecase.MissionExportService)(nil)
+	_ MissionService         = (*usecase.MissionService)(nil)
+	_ MissionTypeService     = (*usecase.MissionTypeService)(nil)
+	_ MissionUnitService     = (*usecase.MissionUnitService)(nil)
+	_ OverlayAccessService   = (*usecase.OverlayAccessService)(nil)
+	_ PermissionService      = (*usecase.PermissionService)(nil)
+	_ ReportService          = (*usecase.ReportService)(nil)
+	_ TaskService            = (*usecase.TaskService)(nil)
+	_ UnitScopeService       = (*usecase.UnitScopeService)(nil)
+	_ UserService            = (*usecase.UserService)(nil)
+	_ WorkflowService        = (*usecase.WorkflowService)(nil)
 )

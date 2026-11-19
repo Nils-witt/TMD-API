@@ -64,6 +64,11 @@ type Deps struct {
 	MapStyles handler.MapStyleService
 	// MapSettings manages the defaults of the SPA's maps.
 	MapSettings handler.MapSettingsService
+	// Messages, MessageTags and MessageSettings run the in-application
+	// chat; required.
+	Messages        handler.MessageService
+	MessageTags     handler.MessageTagService
+	MessageSettings handler.MessageSettingsService
 	// Layouts manages the SPA's dashboard layouts and per-user preferences.
 	Layouts handler.LayoutService
 	// ExportTemplates manages the templates missions are printed with, and
@@ -450,6 +455,27 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/map-settings", mapSettingsH.Get)
 	v1.PUT("/map-settings", maps, mapSettingsH.Replace)
 	v1.PATCH("/map-settings", maps, mapSettingsH.Patch)
+
+	// Messages: messages.* of the session's scope (checked by the use
+	// cases). Text, sender, receivers and priority never change: PATCH
+	// changes the tags only, and there is no DELETE.
+	messagesH := handler.NewMessagesHandler(d.Messages)
+	v1.GET("/messages", messagesH.List)
+	v1.POST("/messages", messagesH.Create)
+	v1.GET("/messages/:id", messagesH.Get)
+	v1.PATCH("/messages/:id", ifMatch, messagesH.Patch)
+	v1.POST("/messages/:id/acknowledge", messagesH.Acknowledge)
+	v1.GET("/message-receivers", messagesH.Receivers)
+	// Tags: global ones changed by the admin group, a scope's by its
+	// sessions with messages.view (checked by the use case).
+	messageTagsH := handler.NewMessageTagsHandler(d.MessageTags, d.Identity)
+	v1.GET("/message-tags", messageTagsH.List)
+	v1.POST("/message-tags", messageTagsH.Create)
+	v1.PATCH("/message-tags/:id", ifMatch, messageTagsH.Patch)
+	v1.DELETE("/message-tags/:id", ifMatch, messageTagsH.Delete)
+	messageSettingsH := handler.NewMessageSettingsHandler(d.MessageSettings)
+	v1.GET("/message-settings", messageSettingsH.Get)
+	admin.PUT("/message-settings", messageSettingsH.Replace)
 
 	// Layouts: global and group ones readable by their audience and
 	// changeable with layouts.manage (checked by the use case), user ones by

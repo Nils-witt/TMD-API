@@ -30,6 +30,9 @@ const (
 	// TypeSessionEnded: the request's session ended (Reason says why); the
 	// client lets the user choose a user function again.
 	TypeSessionEnded = "urn:universam:problem:session-ended"
+	// TypeChatDisabled: the chat is off in the session's scope, so no
+	// message can be sent.
+	TypeChatDisabled = "urn:universam:problem:chat-disabled"
 )
 
 // WriteTyped aborts the request with a problem details response of type typ.

@@ -15,7 +15,7 @@ type UserFunctionRepository interface {
 	// List returns the active functions, ordered by name.
 	List(ctx context.Context) ([]domain.UserFunction, error)
 	Get(ctx context.Context, id string) (domain.UserFunction, error)
-	// Create stores the name and description of f.
+	// Create stores the name, description and message flags of f.
 	Create(ctx context.Context, f domain.UserFunction) (domain.UserFunction, error)
 	// Update changes the name, description and message flags of the function with the UUID
 	// id through fn.

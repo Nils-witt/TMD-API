@@ -166,6 +166,9 @@ type repositories struct {
 	mcpTokens       *postgres.MCPTokenRepository
 	mapStyles       *postgres.MapStyleRepository
 	mapSettings     *postgres.MapSettingsRepository
+	messages        *postgres.MessageRepository
+	messageTags     *postgres.MessageTagRepository
+	messageSettings *postgres.MessageSettingsRepository
 	overlayAccess   *postgres.OverlayAccessRepository
 	layouts         *postgres.LayoutRepository
 	patients        *postgres.PatientRepository
@@ -197,6 +200,9 @@ func newRepositories(pool *pgxpool.Pool) repositories {
 		mcpTokens:       postgres.NewMCPTokenRepository(pool),
 		mapStyles:       postgres.NewMapStyleRepository(pool),
 		mapSettings:     postgres.NewMapSettingsRepository(pool),
+		messages:        postgres.NewMessageRepository(pool),
+		messageTags:     postgres.NewMessageTagRepository(pool),
+		messageSettings: postgres.NewMessageSettingsRepository(pool),
 		overlayAccess:   postgres.NewOverlayAccessRepository(pool),
 		layouts:         postgres.NewLayoutRepository(pool),
 		patients:        postgres.NewPatientRepository(pool),
@@ -417,19 +423,23 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		Scopes:            usecase.NewCatalogService(repos.catalogs, domain.CatalogScopes),
 		MapStyles:         usecase.NewMapStyleService(repos.mapStyles),
 		MapSettings:       usecase.NewMapSettingsService(repos.mapSettings),
-		Layouts:           usecase.NewLayoutService(repos.layouts),
-		ExportTemplates:   usecase.NewExportTemplateService(repos.templates, renderer),
-		MissionExport:     export,
-		Reports:           usecase.NewReportService(repos.reports, blobs, export, repos.users, repos.missions),
-		Workflows:         usecase.NewWorkflowService(repos.workflows),
-		Overlays:          in.overlays,
-		OverlayAccess:     usecase.NewOverlayAccessService(repos.overlayAccess, repos.users),
-		BackupStatus:      backup,
-		Units:             in.units,
-		Connections:       in.connections,
-		BackupInstances:   usecase.NewBackupInstanceService(repos.backupInstances),
-		MaxUploadBytes:    cfg.Blobs.MaxUploadBytes,
-		AdminGroup:        cfg.Authz.AdminGroup,
+		Messages: usecase.NewMessageService(repos.messages, repos.messageTags, repos.messageSettings,
+			repos.catalogs, repos.userFunctions),
+		MessageTags:     usecase.NewMessageTagService(repos.messageTags),
+		MessageSettings: usecase.NewMessageSettingsService(repos.messageSettings),
+		Layouts:         usecase.NewLayoutService(repos.layouts),
+		ExportTemplates: usecase.NewExportTemplateService(repos.templates, renderer),
+		MissionExport:   export,
+		Reports:         usecase.NewReportService(repos.reports, blobs, export, repos.users, repos.missions),
+		Workflows:       usecase.NewWorkflowService(repos.workflows),
+		Overlays:        in.overlays,
+		OverlayAccess:   usecase.NewOverlayAccessService(repos.overlayAccess, repos.users),
+		BackupStatus:    backup,
+		Units:           in.units,
+		Connections:     in.connections,
+		BackupInstances: usecase.NewBackupInstanceService(repos.backupInstances),
+		MaxUploadBytes:  cfg.Blobs.MaxUploadBytes,
+		AdminGroup:      cfg.Authz.AdminGroup,
 		AuthConfig: handler.AuthConfig{
 			Issuer:                ep.Issuer,
 			ClientID:              cfg.OIDC.ClientID,
