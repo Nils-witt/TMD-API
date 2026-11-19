@@ -71,6 +71,7 @@ type IdentityService interface {
 	EndOwnSession(ctx context.Context, p domain.Principal, id string) error
 	OwnSessions(ctx context.Context, p domain.Principal) ([]domain.Session, error)
 	Sessions(ctx context.Context) ([]domain.Session, error)
+	ScopeSessions(ctx context.Context) ([]domain.Session, error)
 	EndSession(ctx context.Context, id string) error
 	KeepAlive(ctx context.Context, p domain.Principal, id string) error
 }

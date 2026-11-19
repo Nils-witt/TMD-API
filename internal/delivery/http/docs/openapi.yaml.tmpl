@@ -879,6 +879,22 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/sessions/current/scope:
+    get:
+      tags: [sessions]
+      operationId: listScopeSessions
+      summary: Who works in your scope
+      description: The active sessions in the mission scope of the caller's session, the caller's own included. Needs a session but no permission. Session IDs and browsers are left out.
+      responses:
+        "200":
+          description: The sessions in the scope, newest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ScopePeerList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/sessions:
     get:
       tags: [sessions]
@@ -5194,6 +5210,25 @@ components:
       required: [sessions]
       properties:
         sessions: { type: array, items: { $ref: "#/components/schemas/Session" } }
+    ScopePeer:
+      type: object
+      required: [username, function, own, created_at, last_seen]
+      properties:
+        username: { type: string }
+        function: { $ref: "#/components/schemas/Attribution" }
+        uhs:
+          description: The UHS of an UHS function's session (named like the function); null for others.
+          oneOf:
+            - $ref: "#/components/schemas/Attribution"
+            - type: "null"
+        own: { type: boolean, description: The caller's own session. }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        last_seen: { $ref: "#/components/schemas/Timestamp" }
+    ScopePeerList:
+      type: object
+      required: [sessions]
+      properties:
+        sessions: { type: array, items: { $ref: "#/components/schemas/ScopePeer" } }
     SessionChoice:
       type: object
       required: [function]

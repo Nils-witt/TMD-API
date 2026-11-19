@@ -161,6 +161,27 @@ func TestSessionEndpoints(t *testing.T) {
 	}
 	e.json(false, http.MethodGet, "/api/v1/missions/"+m["id"].(string), "", 404)
 
+	// A session sees the sessions in its own scope only.
+	admin := e.startSession(true, "all", scope)
+	peers := e.json(false, http.MethodGet, "/api/v1/sessions/current/scope", "", 200, sessionHeader, festival)["sessions"].([]any)
+	if len(peers) != 2 {
+		t.Fatalf("festival peers %v", peers)
+	}
+	for _, p := range peers {
+		p := p.(map[string]any)
+		if _, leaked := p["id"]; leaked {
+			t.Errorf("peer with session ID %v", p)
+		}
+		if own := p["username"] == "svc-backup"; p["own"] != own {
+			t.Errorf("peer own flag %v", p)
+		}
+	}
+	if list := e.json(false, http.MethodGet, "/api/v1/sessions/current/scope", "", 200)["sessions"].([]any); len(list) != 2 {
+		t.Errorf("global peers %v", list)
+	}
+	e.json(false, http.MethodGet, "/api/v1/sessions/current/scope", "", 403, sessionHeader, "")
+	e.json(true, http.MethodDelete, "/api/v1/sessions/current", "", 204, sessionHeader, admin)
+
 	// Switching ends the old session.
 	sw := e.json(false, http.MethodPatch, "/api/v1/sessions/current", `{"function":"`+operatorFunctionID+`"}`, 200, sessionHeader, festival)
 	next := sw["session"].(map[string]any)

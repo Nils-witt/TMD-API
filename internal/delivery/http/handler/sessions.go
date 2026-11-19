@@ -257,6 +257,38 @@ func (h *SessionsHandler) List(c *gin.Context) {
 	h.writeSessions(c, list, err)
 }
 
+// ScopePeerResponse is another session in the caller's scope, without what
+// only its own user needs (the session ID, the browser).
+type ScopePeerResponse struct {
+	Username string               `json:"username"`
+	Function AttributionResponse  `json:"function"`
+	UHS      *AttributionResponse `json:"uhs"`
+	// Own marks the caller's own session.
+	Own       bool   `json:"own"`
+	CreatedAt string `json:"created_at"`
+	LastSeen  string `json:"last_seen"`
+}
+
+// ScopeSessions returns the active sessions in the scope of the caller's
+// session.
+func (h *SessionsHandler) ScopeSessions(c *gin.Context) {
+	list, err := h.identity.ScopeSessions(c.Request.Context())
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	own, _ := domain.SessionFrom(c.Request.Context())
+	out := make([]ScopePeerResponse, len(list))
+	for i, s := range list {
+		r := toSessionResponse(s)
+		out[i] = ScopePeerResponse{
+			Username: r.Username, Function: r.Function, UHS: r.UHS, Own: s.ID == own.ID,
+			CreatedAt: r.CreatedAt, LastSeen: r.LastSeen,
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"sessions": out})
+}
+
 func (h *SessionsHandler) writeSessions(c *gin.Context, list []domain.Session, err error) {
 	if err != nil {
 		writeError(c, err)

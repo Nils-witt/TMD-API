@@ -393,6 +393,27 @@ func (s *IdentityService) Sessions(ctx context.Context) ([]domain.Session, error
 	return s.listSessions(ctx, "")
 }
 
+// ScopeSessions returns the active sessions in the mission scope of the
+// caller's own session (its own included), newest first. It needs no
+// permission: everyone may see who works in their own scope.
+func (s *IdentityService) ScopeSessions(ctx context.Context) ([]domain.Session, error) {
+	own, ok := domain.SessionFrom(ctx)
+	if !ok {
+		return nil, domain.ErrSessionRequired
+	}
+	list, err := s.listSessions(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	inScope := list[:0]
+	for _, sess := range list {
+		if sess.ScopeID == own.ScopeID {
+			inScope = append(inScope, sess)
+		}
+	}
+	return inScope, nil
+}
+
 func (s *IdentityService) listSessions(ctx context.Context, username string) ([]domain.Session, error) {
 	list, err := s.d.Sessions.ListActive(ctx, username)
 	if err != nil {

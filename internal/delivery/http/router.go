@@ -266,6 +266,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/me/sessions", sessionsH.ListOwn)
 	v1.POST("/sessions", sessionsH.Start)
 	v1.PATCH("/sessions/current", sessionsH.Switch)
+	v1.GET("/sessions/current/scope", sessionsH.ScopeSessions)
 	v1.DELETE("/sessions/:id", sessionsH.End)
 	v1.GET("/sessions", need(domain.PermissionSessionsView), sessionsH.List)
 
