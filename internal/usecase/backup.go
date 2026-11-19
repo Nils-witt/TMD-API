@@ -41,6 +41,9 @@ type BackupInstanceStatus struct {
 	Instance domain.BackupInstance
 	Jobs     []domain.BackupJob
 	Err      error
+	// Version is the instance's release (or short commit); empty when its
+	// source reports none (VersionReporter) or it could not be read.
+	Version string
 }
 
 // BackupStatusService provides the state of the configured go-backup-tool
@@ -89,6 +92,12 @@ func (s *BackupStatusService) Status(ctx context.Context) ([]BackupInstanceStatu
 				return
 			}
 			out[i].Jobs = shownJobs(jobs, inst.Jobs)
+			if r, ok := src.(VersionReporter); ok {
+				// An unknown version leaves it empty; the status still shows.
+				if v, err := r.Version(ctx); err == nil {
+					out[i].Version = v
+				}
+			}
 		})
 	}
 	wg.Wait()

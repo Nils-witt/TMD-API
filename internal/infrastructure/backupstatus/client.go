@@ -19,7 +19,10 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
-var _ usecase.BackupStatusSource = (*Client)(nil)
+var (
+	_ usecase.BackupStatusSource = (*Client)(nil)
+	_ usecase.VersionReporter    = (*Client)(nil)
+)
 
 const (
 	// timeout bounds a status request.
@@ -150,4 +153,27 @@ func (e *StatusError) Error() string {
 		return fmt.Sprintf("go-backup-tool answered %d", e.Status)
 	}
 	return fmt.Sprintf("go-backup-tool answered %d: %s", e.Status, e.Message)
+}
+
+// Version implements usecase.VersionReporter: GET /api/health, which is
+// public and tells the version.
+func (c *Client) Version(ctx context.Context) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base.JoinPath("api", "health").String(), nil)
+	if err != nil {
+		return "", fmt.Errorf("build request: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("request health: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	// A degraded instance answers 503 and still tells its version.
+	var v struct {
+		Version string `json:"version"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxMessageBytes)).Decode(&v); err != nil {
+		return "", &StatusError{Status: resp.StatusCode}
+	}
+	return usecase.ReleaseVersion(v.Version, ""), nil
 }

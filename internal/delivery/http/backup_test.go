@@ -13,16 +13,24 @@ import (
 )
 
 type fakeBackupSource struct {
-	jobs []domain.BackupJob
-	err  error
+	jobs    []domain.BackupJob
+	err     error
+	version string
 }
 
 func (f fakeBackupSource) Status(context.Context) ([]domain.BackupJob, error) { return f.jobs, f.err }
 
+func (f fakeBackupSource) Version(context.Context) (string, error) {
+	if f.version == "" {
+		return "", errors.New("no version")
+	}
+	return f.version, nil
+}
+
 // fakeBackupServers are the go-backup-tool instances fakeBackupClient
 // reaches; any other URL is unreachable.
 var fakeBackupServers = map[string]fakeBackupSource{
-	"https://nas.example.org": {jobs: []domain.BackupJob{
+	"https://nas.example.org": {version: "v0.9.2", jobs: []domain.BackupJob{
 		{Name: "files", State: "ok", Targets: []domain.BackupTarget{{Server: "nas", Bucket: "f", Kind: "local", State: "ok"}}},
 		{Name: "other", State: "failed"},
 		{Name: "db", State: "failed", Targets: []domain.BackupTarget{{Server: "nas", Bucket: "d", Kind: "local", State: "failed", Error: "disk full"}}},
@@ -85,10 +93,11 @@ func TestBackupInstances(t *testing.T) {
 		Enabled   bool    `json:"enabled"`
 		CheckedAt *string `json:"checked_at"`
 		Instances []struct {
-			ID    string `json:"id"`
-			Name  string `json:"name"`
-			Error string `json:"error"`
-			Jobs  []struct {
+			ID      string  `json:"id"`
+			Name    string  `json:"name"`
+			Error   string  `json:"error"`
+			Version *string `json:"version"`
+			Jobs    []struct {
 				Name    string  `json:"name"`
 				LastEnd *string `json:"last_end"`
 				Targets []struct {
@@ -104,10 +113,10 @@ func TestBackupInstances(t *testing.T) {
 		t.Fatalf("status = %s", rec.Body)
 	}
 	l, n := got.Instances[0], got.Instances[1]
-	if l.ID != localID || l.Error != usecase.ErrBackupUnavailable.Error() || len(l.Jobs) != 0 {
+	if l.ID != localID || l.Error != usecase.ErrBackupUnavailable.Error() || len(l.Jobs) != 0 || l.Version != nil {
 		t.Errorf("local = %+v", l)
 	}
-	if n.ID != id || n.Error != "" || len(n.Jobs) != 2 || n.Jobs[0].Name != "db" || n.Jobs[1].Name != "files" ||
+	if n.ID != id || n.Error != "" || n.Version == nil || *n.Version != "v0.9.2" || len(n.Jobs) != 2 || n.Jobs[0].Name != "db" || n.Jobs[1].Name != "files" ||
 		n.Jobs[0].LastEnd != nil || n.Jobs[0].Targets[0].Error != "disk full" {
 		t.Errorf("nas = %+v", n)
 	}

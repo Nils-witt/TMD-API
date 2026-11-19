@@ -49,6 +49,8 @@ type BackupInstanceStatusResponse struct {
 	Name  string              `json:"name"`
 	Error string              `json:"error,omitempty"`
 	Jobs  []BackupJobResponse `json:"jobs"`
+	// Version is go-backup-tool's release or short commit; null when unknown.
+	Version *string `json:"version"`
 }
 
 // BackupStatusResponse is GET /api/v1/backup-status: whether an instance is
@@ -92,6 +94,9 @@ func (h *BackupStatusHandler) Get(c *gin.Context) {
 	}
 	for i, st := range statuses {
 		r := BackupInstanceStatusResponse{ID: st.Instance.ID, Name: st.Instance.Name, Jobs: toBackupJobResponses(st.Jobs)}
+		if st.Version != "" {
+			r.Version = &st.Version
+		}
 		if st.Err != nil {
 			// The cause, which may name the backup server, stays in the log.
 			slog.WarnContext(c.Request.Context(), "backup status request failed",

@@ -36,4 +36,7 @@ type ServiceConnection struct {
 	// live connection, which reconnects by itself. It never holds the
 	// underlying error, which may name internal hosts.
 	Error string
+	// Version is the service's release (or short commit) from its last
+	// check; empty when it reports none or could not be read.
+	Version string
 }

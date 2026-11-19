@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -40,6 +41,28 @@ func (e *ServiceStatusError) Error() string {
 	return fmt.Sprintf("health check answered %d", e.Status)
 }
 
+// VersionReporter is a service that tells its version. A checked service
+// implementing it reports it after each successful check.
+type VersionReporter interface {
+	Version(ctx context.Context) (string, error)
+}
+
+// ReleaseVersion is how a build is shown: its release tag, else its short
+// commit, else empty.
+func ReleaseVersion(version, commit string) string {
+	version = strings.TrimSpace(version)
+	if version != "" && version != "dev" && version != "unknown" {
+		return version
+	}
+	commit = strings.TrimSpace(commit)
+	if len(commit) > shortCommit {
+		commit = commit[:shortCommit]
+	}
+	return commit
+}
+
+const shortCommit = 7
+
 // LiveConnection is a connection kept open by the API, such as the units
 // server's event stream.
 type LiveConnection interface {
@@ -62,10 +85,13 @@ type ConnectionMonitor struct {
 	log     *slog.Logger
 	now     func() time.Time
 
-	units LiveConnection
+	units        LiveConnection
+	unitsVersion VersionReporter
 
 	mu      sync.RWMutex
 	checked []*checkedService
+	// unitsVer is the units server's version from the last check.
+	unitsVer string
 }
 
 // NewConnectionMonitor returns a monitor that announces changes on changes.
@@ -73,9 +99,11 @@ func NewConnectionMonitor(changes *ChangeFeed, log *slog.Logger) *ConnectionMoni
 	return &ConnectionMonitor{changes: changes, log: log, now: time.Now}
 }
 
-// WatchUnits reports the units server's connection from units.
-func (m *ConnectionMonitor) WatchUnits(units LiveConnection) {
+// WatchUnits reports the units server's connection from units, and its
+// version from version (nil: none) while it is connected.
+func (m *ConnectionMonitor) WatchUnits(units LiveConnection, version VersionReporter) {
 	m.units = units
+	m.unitsVersion = version
 }
 
 // Watch probes the service name with checker.
@@ -89,7 +117,7 @@ func (m *ConnectionMonitor) Watch(name string, checker HealthChecker) {
 // Run probes the checked services at once and then periodically until ctx
 // is done. It is meant to run in its own goroutine.
 func (m *ConnectionMonitor) Run(ctx context.Context) {
-	if len(m.checked) == 0 {
+	if len(m.checked) == 0 && m.unitsVersion == nil {
 		return
 	}
 	ticker := time.NewTicker(connectionCheckInterval)
@@ -105,31 +133,56 @@ func (m *ConnectionMonitor) Run(ctx context.Context) {
 }
 
 // checkAll probes every checked service concurrently, so a slow one does not
-// delay the others, and announces the changes once.
+// delay the others, and announces the changes once. A service that answers
+// and reports a version is asked for it, too; failing to tell it never marks
+// the service down.
 func (m *ConnectionMonitor) checkAll(ctx context.Context) {
 	results := make([]error, len(m.checked))
+	versions := make([]string, len(m.checked))
+	versionKnown := make([]bool, len(m.checked))
+	var unitsVer string
+	unitsAsked := false
 	var wg sync.WaitGroup
 	for i, s := range m.checked {
 		wg.Go(func() {
 			pingCtx, cancel := context.WithTimeout(ctx, connectionCheckTimeout)
 			defer cancel()
-			results[i] = s.checker.Ping(pingCtx)
+			if results[i] = s.checker.Ping(pingCtx); results[i] == nil {
+				versions[i], versionKnown[i] = m.version(ctx, s.name, s.checker)
+			}
 		})
+	}
+	if m.unitsVersion != nil && m.units != nil {
+		if connected, _ := m.units.ConnectionState(); connected {
+			wg.Go(func() { unitsVer, unitsAsked = m.version(ctx, domain.ServiceUnits, m.unitsVersion) })
+		}
 	}
 	wg.Wait()
 	if ctx.Err() != nil {
 		return
 	}
 
-	changed := false
-	at := m.now().UTC()
 	m.mu.Lock()
+	// While the stream is down, or the version could not be read, the last
+	// one stays known.
+	changed := unitsAsked && unitsVer != m.unitsVer
+	if unitsAsked {
+		m.unitsVer = unitsVer
+	}
+	at := m.now().UTC()
 	for i, s := range m.checked {
-		next := domain.ServiceConnection{Service: s.name, State: domain.ConnectionUp}
+		next := domain.ServiceConnection{Service: s.name, State: domain.ConnectionUp, Version: s.state.Version}
+		if versionKnown[i] {
+			next.Version = versions[i]
+		}
 		if err := results[i]; err != nil {
 			next.State, next.Error = domain.ConnectionDown, connectionErrorReason(err)
 		}
 		if next.State == s.state.State && next.Error == s.state.Error {
+			if next.Version != s.state.Version {
+				s.state.Version = next.Version
+				changed = true
+			}
 			continue
 		}
 		if next.State == domain.ConnectionDown {
@@ -145,6 +198,23 @@ func (m *ConnectionMonitor) checkAll(ctx context.Context) {
 	if changed {
 		m.changes.Publish(ConnectionsChangeType)
 	}
+}
+
+// version asks checker for its version if it reports one; known is false
+// when it does not or could not tell, so the last one stays.
+func (m *ConnectionMonitor) version(ctx context.Context, name string, checker any) (v string, known bool) {
+	reporter, ok := checker.(VersionReporter)
+	if !ok {
+		return "", false
+	}
+	vCtx, cancel := context.WithTimeout(ctx, connectionCheckTimeout)
+	defer cancel()
+	v, err := reporter.Version(vCtx)
+	if err != nil {
+		m.log.Debug("service version unknown", "service", name, "error", err)
+		return "", false
+	}
+	return v, true
 }
 
 // connectionErrorReason is a short reason for err that names no hosts.
@@ -170,6 +240,9 @@ func (m *ConnectionMonitor) Connections() []domain.ServiceConnection {
 		if connected {
 			c.State = domain.ConnectionUp
 		}
+		m.mu.RLock()
+		c.Version = m.unitsVer
+		m.mu.RUnlock()
 		out = append(out, c)
 	}
 	m.mu.RLock()

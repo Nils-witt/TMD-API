@@ -56,7 +56,7 @@ func TestConnectionMonitor(t *testing.T) {
 
 	m := usecase.NewConnectionMonitor(changes, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	tiles, pdf := &fakeChecker{}, &fakeChecker{err: fmt.Errorf("dial: %w", errors.New("connection refused to 10.0.0.5"))}
-	m.WatchUnits(fakeLive{connected: true, since: t0})
+	m.WatchUnits(fakeLive{connected: true, since: t0}, nil)
 	m.Watch(domain.ServiceTiles, tiles)
 	m.Watch(domain.ServicePDF, pdf)
 
@@ -104,6 +104,83 @@ func TestConnectionMonitor(t *testing.T) {
 	}
 	if types := pending(sub); len(types) != 1 {
 		t.Errorf("announced %v", types)
+	}
+}
+
+// versionChecker is a checked service that tells its version.
+type versionChecker struct {
+	fakeChecker
+	mu      sync.Mutex
+	version string
+	err     error
+}
+
+func (v *versionChecker) Version(context.Context) (string, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.version, v.err
+}
+
+func (v *versionChecker) set(version string, err error) {
+	v.mu.Lock()
+	v.version, v.err = version, err
+	v.mu.Unlock()
+}
+
+func TestConnectionMonitor_Versions(t *testing.T) {
+	t.Parallel()
+	changes := usecase.NewChangeFeed()
+	sub := changes.Subscribe()
+	defer sub.Close()
+
+	m := usecase.NewConnectionMonitor(changes, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	units := &versionChecker{version: "v2.0.0"}
+	tiles := &versionChecker{version: "v1.0.0"}
+	m.WatchUnits(fakeLive{connected: true, since: t0}, units)
+	m.Watch(domain.ServiceTiles, tiles)
+	m.Watch(domain.ServicePDF, &fakeChecker{})
+
+	m.CheckAll(context.Background())
+	got := m.Connections()
+	if got[0].Version != "v2.0.0" || got[1].Version != "v1.0.0" || got[2].Version != "" {
+		t.Fatalf("versions = %+v", got)
+	}
+	_ = pending(sub)
+
+	// An upgrade is announced.
+	tiles.set("v1.1.0", nil)
+	m.CheckAll(context.Background())
+	if got = m.Connections(); got[1].Version != "v1.1.0" {
+		t.Errorf("tiles = %+v", got[1])
+	}
+	if types := pending(sub); len(types) != 1 || types[0] != usecase.ConnectionsChangeType {
+		t.Errorf("announced %v", types)
+	}
+
+	// A version that cannot be read keeps the last one, and is no outage.
+	tiles.set("", errors.New("404"))
+	units.set("", errors.New("404"))
+	m.CheckAll(context.Background())
+	got = m.Connections()
+	if got[0].Version != "v2.0.0" || got[1].Version != "v1.1.0" || got[1].State != domain.ConnectionUp {
+		t.Errorf("after failed reads = %+v", got)
+	}
+	if types := pending(sub); types != nil {
+		t.Errorf("announced %v without a change", types)
+	}
+}
+
+func TestReleaseVersion(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ version, commit, want string }{
+		{"v1.2.3", "abcdef0123", "v1.2.3"},
+		{"dev", "abcdef0123", "abcdef0"},
+		{" 8.21.1\n", "", "8.21.1"},
+		{"", "", ""},
+	} {
+		if got := usecase.ReleaseVersion(tc.version, tc.commit); got != tc.want {
+			t.Errorf("ReleaseVersion(%q, %q) = %q, want %q", tc.version, tc.commit, got, tc.want)
+		}
 	}
 }
 

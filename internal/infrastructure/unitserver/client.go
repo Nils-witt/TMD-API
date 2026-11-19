@@ -22,7 +22,10 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
-var _ usecase.UnitSource = (*Client)(nil)
+var (
+	_ usecase.UnitSource      = (*Client)(nil)
+	_ usecase.VersionReporter = (*Client)(nil)
+)
 
 const (
 	// timeout bounds a list request and dialing the event stream.
@@ -319,4 +322,31 @@ func (s *stream) Close() error {
 		return fmt.Errorf("close unit events: %w", err)
 	}
 	return nil
+}
+
+// Version implements usecase.VersionReporter: GET /api/version.
+func (c *Client) Version(ctx context.Context) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base.JoinPath("api", "version").String(), nil)
+	if err != nil {
+		return "", fmt.Errorf("build request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("request version: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode/100 != 2 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, maxMessageBytes))
+		return "", &StatusError{Status: resp.StatusCode, Message: strings.TrimSpace(string(msg))}
+	}
+	var v struct {
+		Version string `json:"version"`
+		Commit  string `json:"commit"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxMessageBytes)).Decode(&v); err != nil {
+		return "", fmt.Errorf("decode version: %w", err)
+	}
+	return usecase.ReleaseVersion(v.Version, v.Commit), nil
 }

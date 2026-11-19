@@ -258,7 +258,7 @@ func newIntegrations(cfg config.Config, log *slog.Logger, changes *usecase.Chang
 		feed := usecase.NewUnitFeed(src, changes, log)
 		start(feed.Run)
 		in.units, in.unitLookup, in.unitFeed = feed, feed, feed
-		in.connections.WatchUnits(feed)
+		in.connections.WatchUnits(feed, src)
 		log.Info("units enabled", "units_url", cfg.Units.URL)
 	}
 	if cfg.Reports.GotenbergURL != "" {

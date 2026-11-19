@@ -21,6 +21,8 @@ type ConnectionResponse struct {
 	Since   string `json:"since"`
 	// Error is a short reason while disconnected; null otherwise.
 	Error *string `json:"error"`
+	// Version is the service's release or short commit; null when unknown.
+	Version *string `json:"version"`
 }
 
 // ConnectionsResponse is GET /api/v1/connections.
@@ -47,6 +49,9 @@ func (h *ConnectionsHandler) List(c *gin.Context) {
 			r := ConnectionResponse{Service: s.Service, State: string(s.State), Since: formatTime(s.Since)}
 			if s.Error != "" {
 				r.Error = &s.Error
+			}
+			if s.Version != "" {
+				r.Version = &s.Version
 			}
 			out.Connections = append(out.Connections, r)
 		}

@@ -222,7 +222,10 @@ func (c *Client) getJSON(ctx context.Context, u *url.URL, out any) error {
 	return nil
 }
 
-var _ usecase.HealthChecker = (*Client)(nil)
+var (
+	_ usecase.HealthChecker   = (*Client)(nil)
+	_ usecase.VersionReporter = (*Client)(nil)
+)
 
 // Ping implements usecase.HealthChecker: GET /healthz.
 func (c *Client) Ping(ctx context.Context) error {
@@ -240,4 +243,16 @@ func (c *Client) Ping(ctx context.Context) error {
 		return &usecase.ServiceStatusError{Status: resp.StatusCode}
 	}
 	return nil
+}
+
+// Version implements usecase.VersionReporter: GET /version.
+func (c *Client) Version(ctx context.Context) (string, error) {
+	var v struct {
+		Version string `json:"version"`
+		Commit  string `json:"commit"`
+	}
+	if err := c.getJSON(ctx, c.base.JoinPath("version"), &v); err != nil {
+		return "", err
+	}
+	return usecase.ReleaseVersion(v.Version, v.Commit), nil
 }

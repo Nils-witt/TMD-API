@@ -17,8 +17,9 @@ import (
 )
 
 var (
-	_ usecase.PDFConverter  = (*Client)(nil)
-	_ usecase.HealthChecker = (*Client)(nil)
+	_ usecase.PDFConverter    = (*Client)(nil)
+	_ usecase.HealthChecker   = (*Client)(nil)
+	_ usecase.VersionReporter = (*Client)(nil)
 )
 
 const (
@@ -35,6 +36,8 @@ const (
 	convertPath = "/forms/chromium/convert/html"
 	// healthPath is Gotenberg's health check, which also checks Chromium.
 	healthPath = "/health"
+	// versionPath answers the version as plain text.
+	versionPath = "/version"
 )
 
 // Client is a Gotenberg client.
@@ -135,4 +138,25 @@ func (c *Client) Ping(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// Version implements usecase.VersionReporter: GET /version.
+func (c *Client) Version(ctx context.Context) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+versionPath, nil)
+	if err != nil {
+		return "", fmt.Errorf("build Gotenberg request: %w", err)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("gotenberg version: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxMessageBytes))
+	if err != nil {
+		return "", fmt.Errorf("read Gotenberg version: %w", err)
+	}
+	if resp.StatusCode/100 != 2 {
+		return "", &usecase.ServiceStatusError{Status: resp.StatusCode}
+	}
+	return usecase.ReleaseVersion(string(body), ""), nil
 }

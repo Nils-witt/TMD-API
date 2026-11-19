@@ -5883,6 +5883,10 @@ components:
         id: { type: string, format: uuid }
         name: { type: string }
         error: { type: string, description: Set when the instance could not be read; then jobs is empty. }
+        version:
+          type: string
+          nullable: true
+          description: go-backup-tool's release (or short commit), from its health check; null when unknown.
         jobs:
           type: array
           items: { $ref: "#/components/schemas/BackupJob" }
@@ -5988,7 +5992,7 @@ components:
         request: { type: boolean, description: "A report of a request code (`to`: 0, 5 or 9): the unit's status stays `from`." }
     Connection:
       type: object
-      required: [service, state, since, error]
+      required: [service, state, since, error, version]
       properties:
         service: { type: string, enum: [units, addresses, tiles, pdf] }
         state:
@@ -6000,6 +6004,10 @@ components:
           type: string
           nullable: true
           description: "A short reason while a probed service is disconnected (`unreachable`, `timed out`, `answered 503`); null otherwise. The units server reconnects by itself and reports none."
+        version:
+          type: string
+          nullable: true
+          description: The service's release, or its short commit for a build without one, from its last successful check; it stays while the service is down. Null when the service tells none (the address directory) or it was never read.
     ConnectionList:
       type: object
       required: [connections]
