@@ -35,12 +35,17 @@ func catalogTable(kind domain.CatalogKind) (string, error) {
 }
 
 func selectCatalog(table string) string {
-	return `SELECT c.id::text, c.name, ` + metaColumns("c") + ` FROM ` + table + ` c WHERE c.deleted_at IS NULL`
+	// Only scopes have the chat flag.
+	chat := "false"
+	if table == string(domain.CatalogScopes) {
+		chat = "c.chat_enabled"
+	}
+	return `SELECT c.id::text, c.name, ` + chat + `, ` + metaColumns("c") + ` FROM ` + table + ` c WHERE c.deleted_at IS NULL`
 }
 
 func scanCatalogEntry(row pgx.Row) (domain.CatalogEntry, error) {
 	var e domain.CatalogEntry
-	if err := row.Scan(append([]any{&e.ID, &e.Name}, metaDest(&e.Meta)...)...); err != nil {
+	if err := row.Scan(append([]any{&e.ID, &e.Name, &e.ChatEnabled}, metaDest(&e.Meta)...)...); err != nil {
 		return domain.CatalogEntry{}, fmt.Errorf("scanning catalog entry: %w", err)
 	}
 	return e, nil
@@ -76,7 +81,13 @@ func (r *CatalogRepository) Create(ctx context.Context, kind domain.CatalogKind,
 	var out domain.CatalogEntry
 	err = writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		var id string
-		if err := tx.QueryRow(ctx, `INSERT INTO `+table+` (name) VALUES ($1) RETURNING id::text`, e.Name).Scan(&id); err != nil {
+		var err error
+		if kind == domain.CatalogScopes {
+			err = tx.QueryRow(ctx, `INSERT INTO scopes (name, chat_enabled) VALUES ($1, $2) RETURNING id::text`, e.Name, e.ChatEnabled).Scan(&id)
+		} else {
+			err = tx.QueryRow(ctx, `INSERT INTO `+table+` (name) VALUES ($1) RETURNING id::text`, e.Name).Scan(&id)
+		}
+		if err != nil {
 			return mapWriteErr(err)
 		}
 		out, err = scanOne(tx.QueryRow(ctx, selectCatalog(table)+` AND c.id = $1::uuid`, id), scanCatalogEntry, table, id)
@@ -100,7 +111,12 @@ func (r *CatalogRepository) Update(ctx context.Context, kind domain.CatalogKind,
 		if err := fn(&e); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `UPDATE `+table+` SET name = $2 WHERE id = $1::uuid`, id, e.Name); err != nil {
+		if kind == domain.CatalogScopes {
+			_, err = tx.Exec(ctx, `UPDATE scopes SET name = $2, chat_enabled = $3 WHERE id = $1::uuid`, id, e.Name, e.ChatEnabled)
+		} else {
+			_, err = tx.Exec(ctx, `UPDATE `+table+` SET name = $2 WHERE id = $1::uuid`, id, e.Name)
+		}
+		if err != nil {
 			return mapWriteErr(err)
 		}
 		out, err = scanOne(tx.QueryRow(ctx, selectCatalog(table)+` AND c.id = $1::uuid`, id), scanCatalogEntry, table, id)

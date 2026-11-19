@@ -17,7 +17,7 @@ type UserFunctionRepository interface {
 	Get(ctx context.Context, id string) (domain.UserFunction, error)
 	// Create stores the name and description of f.
 	Create(ctx context.Context, f domain.UserFunction) (domain.UserFunction, error)
-	// Update changes the name and description of the function with the UUID
+	// Update changes the name, description and message flags of the function with the UUID
 	// id through fn.
 	Update(ctx context.Context, id string, fn func(*domain.UserFunction) error) (domain.UserFunction, error)
 	// Delete soft-deletes the function and its grants.

@@ -31,9 +31,10 @@ var (
 		"mission_units", "unit_scopes", "overlay_access", "mcp_tokens",
 		"patients", "patient_missions", "uhs", "patient_uhs", "transport_requests", "medical_categories",
 		"user_functions", "user_function_permissions", "user_function_groups", "user_permissions",
+		"message_settings", "message_tags", "messages",
 	}
 	// plainTables are allowed without the entity convention.
-	plainTables = []string{"audit_log", "backup_instance_tokens", "goose_db_version", "mcp_token_secrets", "sessions", "user_groups", "workflow_cursor"}
+	plainTables = []string{"audit_log", "backup_instance_tokens", "goose_db_version", "mcp_token_secrets", "message_receivers", "sessions", "user_groups", "workflow_cursor"}
 
 	// functions lists each required function (all take no arguments) with
 	// its result type and the SHA-256 of its body (see functionHash). When a
@@ -52,6 +53,8 @@ var (
 		"patient_uhs_guard":      {Result: "trigger", Hash: "01a2bdf8f80ca170a0a222fbc92c73000c98cd9a0e9f9acc7fcb2bd9910cb93b"},
 		"patient_mission_frozen": {Result: "trigger", Hash: "53d93e87d52e7796b2376a99f28bd5f81b9ba5f438004e0e03ef6097155d3094"},
 		"patient_no_delete":      {Result: "trigger", Hash: "3dff88882c3dcf91c7273eede1a2bf8cb6d97988893d845f1247f3c5edaf06a8"},
+		"message_immutable":      {Result: "trigger", Hash: "625d8045ef7a8bc32a4387ed9c2571a08d0b73b723a6acf3f120bdada65b9ff8"},
+		"message_receiver_guard": {Result: "trigger", Hash: "b4d5d0a1c1ce0148584a511fa29cff1127227e111ac94b985a5ac3183ad4532c"},
 	}
 
 	// extraTriggers are required in addition to the per-entity triggers.
@@ -70,6 +73,9 @@ var (
 		{Name: "patients_no_delete", Table: "patients", Function: "patient_no_delete", Type: beforeDeleteRow},
 		{Name: "patient_missions_no_delete", Table: "patient_missions", Function: "patient_no_delete", Type: beforeDeleteRow},
 		{Name: "patient_uhs_no_delete", Table: "patient_uhs", Function: "patient_no_delete", Type: beforeDeleteRow},
+		{Name: "messages_immutable", Table: "messages", Function: "message_immutable", Type: beforeUpdateRow},
+		{Name: "message_receivers_audit", Table: "message_receivers", Function: "audit_row_change", Type: afterAllRow, Args: []string{"message"}},
+		{Name: "message_receivers_guard", Table: "message_receivers", Function: "message_receiver_guard", Type: beforeUpdateDeleteRow},
 	}
 )
 
@@ -85,6 +91,7 @@ const (
 	afterAllRow           = tgRow | tgInsert | tgDelete | tgUpdate
 	beforeUpdateRow       = tgRow | tgBefore | tgUpdate
 	beforeDeleteRow       = tgRow | tgBefore | tgDelete
+	beforeUpdateDeleteRow = tgRow | tgBefore | tgUpdate | tgDelete
 	afterInsertRow        = tgRow | tgInsert
 	afterUpdateRow        = tgRow | tgUpdate
 )

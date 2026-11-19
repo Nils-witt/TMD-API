@@ -19,6 +19,8 @@ const (
 type CatalogEntry struct {
 	ID   string
 	Name string
+	// ChatEnabled turns the chat on in a scope (CatalogScopes only).
+	ChatEnabled bool
 	Meta
 }
 

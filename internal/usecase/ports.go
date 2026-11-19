@@ -125,6 +125,43 @@ type MedicalCategoryRepository interface {
 	Delete(ctx context.Context, id string) error
 }
 
+// MessageRepository persists messages with their receivers.
+type MessageRepository interface {
+	// List returns a page of the messages matching f, newest first.
+	List(ctx context.Context, f domain.MessageFilter) ([]domain.Message, error)
+	Get(ctx context.Context, id string) (domain.Message, error)
+	// Create stores m with its receivers in one transaction; an inactive
+	// scope is domain.ErrInvalidReference.
+	Create(ctx context.Context, m domain.Message) (domain.Message, error)
+	// UpdateTags changes the tags of the message id as fn decides.
+	UpdateTags(ctx context.Context, id string, fn func(*domain.Message) error) (domain.Message, error)
+	// Acknowledge records that username acknowledged the message id for its
+	// To receiver functionID, now. It fails with domain.ErrConflict if that
+	// receiver acknowledged it already.
+	Acknowledge(ctx context.Context, id, functionID, username string) (domain.Message, error)
+}
+
+// MessageTagRepository persists the message tags.
+type MessageTagRepository interface {
+	// List returns the global tags and those of scope (a scope's ID or
+	// domain.MissionScopeGlobal), global first, each by name, with the
+	// deleted ones if includeDeleted.
+	List(ctx context.Context, scope string, includeDeleted bool) ([]domain.MessageTag, error)
+	// Get returns the active tag id.
+	Get(ctx context.Context, id string) (domain.MessageTag, error)
+	Create(ctx context.Context, t domain.MessageTag) (domain.MessageTag, error)
+	// Update changes the name and color of the tag id as fn decides.
+	Update(ctx context.Context, id string, fn func(*domain.MessageTag) error) (domain.MessageTag, error)
+	// Delete soft-deletes the tag id if check, given the tag, allows it.
+	Delete(ctx context.Context, id string, check func(domain.MessageTag) error) error
+}
+
+// MessageSettingsRepository persists the message settings.
+type MessageSettingsRepository interface {
+	Get(ctx context.Context) (domain.MessageSettings, error)
+	Update(ctx context.Context, fn func(*domain.MessageSettings) error) (domain.MessageSettings, error)
+}
+
 // MissionTypeRepository persists mission types.
 type MissionTypeRepository interface {
 	List(ctx context.Context, p domain.Page) ([]domain.MissionType, error)

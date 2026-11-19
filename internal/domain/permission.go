@@ -35,6 +35,7 @@ const (
 	AreaMCPTokens       = "mcp-tokens"
 	AreaSessions        = "sessions"
 	AreaUHS             = "uhs"
+	AreaMessages        = "messages"
 )
 
 // Functional permissions. The missions ones cover their logbook, tasks,
@@ -49,6 +50,13 @@ const (
 	PermissionUnitsView      = "units.view"
 	PermissionUnitsEdit      = "units.edit"
 	PermissionUnitsManage    = "units.manage"
+	// PermissionMessagesView reads the messages the session's function sent
+	// or receives.
+	PermissionMessagesView = "messages.view"
+	// PermissionMessagesSend writes messages.
+	PermissionMessagesSend = "messages.send"
+	// PermissionMessagesViewAll reads every message of the session's scope.
+	PermissionMessagesViewAll = "messages.view_all"
 )
 
 // Personal permissions. The historic ones (data of missions closed longer
@@ -164,6 +172,18 @@ var GrantablePermissions = []PermissionInfo{
 	{
 		Name: PermissionUnitsManage, Area: AreaUnits, Kind: PermissionFunctional, Implies: []string{PermissionUnitsEdit},
 		Description: "Move units to another scope.",
+	},
+	{
+		Name: PermissionMessagesView, Area: AreaMessages, Kind: PermissionFunctional,
+		Description: "Read the messages the function sent or receives, acknowledge them, change their tags and the scope's tags.",
+	},
+	{
+		Name: PermissionMessagesSend, Area: AreaMessages, Kind: PermissionFunctional, Requires: []string{PermissionMessagesView},
+		Description: "Write messages.",
+	},
+	{
+		Name: PermissionMessagesViewAll, Area: AreaMessages, Kind: PermissionFunctional, Implies: []string{PermissionMessagesView},
+		Description: "Read every message of the scope.",
 	},
 	{
 		Name: PermissionWorkflowsView, Area: AreaWorkflows, Kind: PermissionPersonal,

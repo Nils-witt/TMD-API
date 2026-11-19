@@ -41,6 +41,11 @@ type UserFunction struct {
 	UHSID      string
 	UHSName    string
 	UHSScopeID string
+	// CanReceiveMessages lets messages be addressed to the function;
+	// AlwaysCC (only with CanReceiveMessages) adds it as CC to every
+	// message of every scope.
+	CanReceiveMessages bool
+	AlwaysCC           bool
 	Meta
 }
 
