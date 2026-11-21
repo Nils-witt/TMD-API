@@ -372,20 +372,6 @@ type MapSettingsRepository interface {
 	Update(ctx context.Context, fn func(*domain.MapSettings) error) (domain.MapSettings, error)
 }
 
-// OverlayAccessRepository persists the overlay grants, at most one per
-// overlay.
-type OverlayAccessRepository interface {
-	// List returns every grant.
-	List(ctx context.Context) ([]domain.OverlayAccess, error)
-	// Get returns the grant of the overlay with the UUID overlayID,
-	// domain.ErrNotFound without one.
-	Get(ctx context.Context, overlayID string) (domain.OverlayAccess, error)
-	// Put creates or replaces the grant of a.OverlayID.
-	Put(ctx context.Context, a domain.OverlayAccess) (domain.OverlayAccess, error)
-	// Delete removes the grant of the overlay, if it has one.
-	Delete(ctx context.Context, overlayID string) error
-}
-
 // LayoutRepository persists the dashboard layouts and the per-user
 // preferences. Get returns deleted layouts as not found.
 type LayoutRepository interface {

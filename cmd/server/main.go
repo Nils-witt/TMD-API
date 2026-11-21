@@ -34,7 +34,6 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/pongo2tpl"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/rediscluster"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/tileserver"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/unitserver"
 	"github.com/nils-witt/universal-go-api/internal/logctx"
 	"github.com/nils-witt/universal-go-api/internal/observability"
@@ -168,7 +167,6 @@ type repositories struct {
 	messages        *postgres.MessageRepository
 	messageTags     *postgres.MessageTagRepository
 	messageSettings *postgres.MessageSettingsRepository
-	overlayAccess   *postgres.OverlayAccessRepository
 	layouts         *postgres.LayoutRepository
 	patients        *postgres.PatientRepository
 	transports      *postgres.TransportRepository
@@ -202,7 +200,6 @@ func newRepositories(pool *pgxpool.Pool) repositories {
 		messages:        postgres.NewMessageRepository(pool),
 		messageTags:     postgres.NewMessageTagRepository(pool),
 		messageSettings: postgres.NewMessageSettingsRepository(pool),
-		overlayAccess:   postgres.NewOverlayAccessRepository(pool),
 		layouts:         postgres.NewLayoutRepository(pool),
 		patients:        postgres.NewPatientRepository(pool),
 		transports:      postgres.NewTransportRepository(pool),
@@ -217,8 +214,7 @@ func newRepositories(pool *pgxpool.Pool) repositories {
 // when not configured, not a nil pointer, so the router leaves its routes out
 // or answers them as disabled.
 type integrations struct {
-	overlays handler.Overlays
-	units    handler.Units
+	units handler.Units
 	// unitLookup is nil without a units server, so units cannot be assigned.
 	unitLookup usecase.UnitLookup
 	unitFeed   *usecase.UnitFeed
@@ -241,14 +237,10 @@ func newIntegrations(cfg config.Config, log *slog.Logger, changes *usecase.Chang
 		// config.json), so a leftover setting would silently do nothing.
 		log.Warn("ADDRESS_URL and ADDRESS_TOKEN are no longer used: the SPA calls address-serv itself; remove them and revoke the token")
 	}
-	if cfg.Tiles.URL != "" {
-		tiles, err := tileserver.New(cfg.Tiles.URL, cfg.Tiles.Token)
-		if err != nil {
-			return in, err
-		}
-		in.overlays = usecase.NewOverlayService(tiles)
-		in.connections.Watch(domain.ServiceTiles, tiles)
-		log.Info("map overlays enabled", "tileserver_url", cfg.Tiles.URL)
+	if os.Getenv("TILESERVER_URL") != "" || os.Getenv("TILESERVER_TOKEN") != "" {
+		// The SPA asks the tile server itself now (tilesBaseUrl in its
+		// config.json), so a leftover setting would silently do nothing.
+		log.Warn("TILESERVER_URL and TILESERVER_TOKEN are no longer used: the SPA calls the tile server itself; remove them and revoke the token")
 	}
 	if cfg.Units.URL != "" {
 		src, err := unitserver.New(cfg.Units.URL, cfg.Units.Token)
@@ -427,8 +419,6 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		MissionExport:   export,
 		Reports:         usecase.NewReportService(repos.reports, blobs, export, repos.users, repos.missions),
 		Workflows:       usecase.NewWorkflowService(repos.workflows),
-		Overlays:        in.overlays,
-		OverlayAccess:   usecase.NewOverlayAccessService(repos.overlayAccess, repos.users),
 		BackupStatus:    backup,
 		Units:           in.units,
 		Connections:     in.connections,

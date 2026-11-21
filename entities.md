@@ -251,22 +251,9 @@ seeds the basemap.de Color (default), Gray and Black and white styles.
 | URL | `url` | string | Absolute `https://` URL without credentials, ≤ 2048 characters; loaded by the browser. |
 | IsDefault | `is_default` | bool | At most one; making a style the default clears the others. |
 
-Overlays (`/api/v1/overlays`) are not stored: they are the maps of the tile
-server configured by `TILESERVER_URL`, proxied with its token.
-
-### OverlayAccess (`overlay_access`, `overlay.go`)
-Who may see an overlay besides the admin group, granted by it
-(`/api/v1/overlay-access`). An overlay without one is seen by the admin group
-only; with one, also by every caller (`everyone`) or by the users and groups
-listed, in `/api/v1/overlays` and its bounds and tiles (404 for others).
-Revoking it deletes the row.
-
-| Field | Stored as | Type | Notes |
-|---|---|---|---|
-| OverlayID | `overlay_id` | UUID | The tile server's map; unique among active rows, not checked against the tile server. |
-| Everyone | `everyone` | bool | Every caller may see it. |
-| Users | `users` | UUID[] | ≤ 256 users (`users.id`, enabled when added). |
-| Groups | `groups` | string[] | ≤ 64 group names (≤ 200 characters), matched against `Principal.Groups`. |
+Overlays are not stored: they are the maps of the tile server, which the SPA
+loads itself (`tilesBaseUrl` in its `config.json`). The tile server decides who
+sees which map.
 
 ## Messages
 

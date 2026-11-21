@@ -127,7 +127,6 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.Messages = usecase.NewMessageService(postgres.NewMessageRepository(pool), messageTags, messageSettings, catalogs, functions, blobs)
 		d.MessageTags = usecase.NewMessageTagService(messageTags)
 		d.MessageSettings = usecase.NewMessageSettingsService(messageSettings)
-		d.OverlayAccess = usecase.NewOverlayAccessService(postgres.NewOverlayAccessRepository(pool), users)
 		d.Layouts = usecase.NewLayoutService(postgres.NewLayoutRepository(pool))
 		backups := postgres.NewBackupInstanceRepository(pool)
 		d.BackupInstances = usecase.NewBackupInstanceService(backups)

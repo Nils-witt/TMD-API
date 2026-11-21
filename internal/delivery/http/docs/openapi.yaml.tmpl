@@ -80,9 +80,9 @@ tags:
     description: Mission type groups, mission types, logbook types, file types and transmission ways. Changes require `catalogs.manage` (transmission ways, the admin group).
   - name: maps
     description: |
-      Map styles (MapLibre basemaps) for the SPA's map widgets, and overlays
-      proxied from the tile server configured by TILESERVER_URL. Map style
-      changes require `maps.manage`.
+      Map styles (MapLibre basemaps) and map settings for the SPA's map
+      widgets. The SPA loads the overlays from the tile server itself.
+      Changes require `maps.manage`.
   - name: backup
     description: |
       The go-backup-tool instances, configured with `backups.manage`, and the
@@ -4454,8 +4454,8 @@ paths:
       summary: Connections to the external services
       description: |
         One entry per configured external service, in a fixed order: the
-        units server (`units`, `UNITS_URL`), the tile server (`tiles`,
-        `TILESERVER_URL`) and Gotenberg (`pdf`, `GOTENBERG_URL`); services
+        units server (`units`, `UNITS_URL`) and Gotenberg (`pdf`,
+        `GOTENBERG_URL`); services
         that are not configured are left out. The units server's state is
         its live event stream; the others are probed every 30 seconds
         (5 second timeout) on their health check. Each API instance keeps
@@ -4571,132 +4571,6 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
-        "503": { $ref: "#/components/responses/Unavailable" }
-  /api/v1/overlay-access:
-    get:
-      tags: [maps]
-      operationId: listOverlayAccess
-      summary: List the overlay grants
-      description: |
-        Requires `overlays.manage`. Who may see each overlay besides the admin
-        group, ordered by overlay ID. An overlay not listed is seen by the
-        admin group only.
-      responses:
-        "200":
-          description: The grants.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/OverlayAccessList" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "500": { $ref: "#/components/responses/InternalError" }
-        "503": { $ref: "#/components/responses/Unavailable" }
-  /api/v1/overlay-access/{id}:
-    put:
-      tags: [maps]
-      operationId: replaceOverlayAccess
-      summary: Grant access to an overlay
-      description: |
-        Requires `overlays.manage`. Lets every caller (`everyone`), or the
-        users (user IDs) and members of the groups (names as in the token)
-        given, see the overlay (its UUID) in `/api/v1/overlays` and get its
-        bounds and tiles, replacing its previous grant. The admin group
-        always sees it, so a grant of nobody leaves it to the admin group.
-        Users added must be enabled; the overlay is not checked against the
-        tile server.
-      parameters:
-        - { $ref: "#/components/parameters/ID" }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/OverlayAccessReplace" }
-      responses:
-        "200":
-          description: The grant.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/OverlayAccess" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "422": { $ref: "#/components/responses/InvalidReference" }
-        "500": { $ref: "#/components/responses/InternalError" }
-        "503": { $ref: "#/components/responses/Unavailable" }
-    delete:
-      tags: [maps]
-      operationId: deleteOverlayAccess
-      summary: Revoke access to an overlay
-      description: Requires `overlays.manage`. Removes the overlay's grant, so only the admin group sees it; revoking an overlay without a grant changes nothing.
-      parameters:
-        - { $ref: "#/components/parameters/ID" }
-      responses:
-        "204": { description: Revoked. }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "500": { $ref: "#/components/responses/InternalError" }
-        "503": { $ref: "#/components/responses/Unavailable" }
-  /api/v1/overlays:
-    get:
-      tags: [maps]
-      operationId: listOverlays
-      summary: List map overlays
-      description: The tile server's maps with a current version that the caller may see (the admin group every one, others those granted to them, see `/api/v1/overlay-access`), sorted by name. Without a tile server `enabled` is false and the list empty.
-      responses:
-        "200":
-          description: The overlays.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Overlays" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "502": { $ref: "#/components/responses/BadGateway" }
-        "503": { $ref: "#/components/responses/Unavailable" }
-  /api/v1/overlays/{id}/bounds:
-    get:
-      tags: [maps]
-      operationId: getOverlayBounds
-      summary: Extent of an overlay
-      description: The bounding box and zoom levels of the tiles of the overlay's current version. 404 for an overlay not granted to the caller.
-      parameters:
-        - { $ref: "#/components/parameters/ID" }
-      responses:
-        "200":
-          description: The extent.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/OverlayBounds" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "502": { $ref: "#/components/responses/BadGateway" }
-        "503": { $ref: "#/components/responses/Unavailable" }
-  /api/v1/overlays/{id}/tiles/{z}/{x}/{y}:
-    get:
-      tags: [maps]
-      operationId: getOverlayTile
-      summary: A tile of an overlay
-      description: |
-        A raster tile of the overlay's current version, proxied from the tile
-        server with its ETag, Last-Modified and Cache-Control; If-None-Match
-        and If-Modified-Since are passed on. `y` may end in `.png`. 404 for
-        an overlay not granted to the caller.
-      parameters:
-        - { $ref: "#/components/parameters/ID" }
-        - { name: z, in: path, required: true, schema: { type: integer, minimum: 0, maximum: 30 } }
-        - { name: x, in: path, required: true, schema: { type: integer, minimum: 0 } }
-        - { name: y, in: path, required: true, schema: { type: string, example: "10.png" } }
-      responses:
-        "200":
-          description: The tile image.
-          content:
-            image/*:
-              schema: { type: string, format: binary }
-        "304":
-          description: The client's copy is current.
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "404": { $ref: "#/components/responses/NotFound" }
-        "502": { $ref: "#/components/responses/BadGateway" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /auth/config:
     get:
@@ -5884,42 +5758,6 @@ components:
           type: string
           format: uuid
           description: Cursor for the next page (`before`); absent on the last page.
-    OverlayAccess:
-      allOf:
-        - $ref: "#/components/schemas/EntityMeta"
-        - type: object
-          required: [overlay_id, everyone, users, groups]
-          properties:
-            overlay_id: { type: string, format: uuid }
-            everyone: { type: boolean, description: Every caller may see the overlay. }
-            users:
-              type: array
-              description: IDs of the users (`/api/v1/users`) who may see the overlay.
-              items: { type: string, format: uuid }
-            groups:
-              type: array
-              description: Names of the groups whose members may see the overlay.
-              items: { type: string }
-    OverlayAccessList:
-      type: object
-      required: [overlay_access]
-      properties:
-        overlay_access:
-          type: array
-          items: { $ref: "#/components/schemas/OverlayAccess" }
-    OverlayAccessReplace:
-      type: object
-      required: [everyone, users, groups]
-      properties:
-        everyone: { type: boolean }
-        users:
-          type: array
-          maxItems: 256
-          items: { type: string, format: uuid }
-        groups:
-          type: array
-          maxItems: 64
-          items: { type: string, minLength: 1, maxLength: 200 }
     MessageFunction:
       type: object
       required: [id, name]
@@ -6075,7 +5913,7 @@ components:
       properties:
         default_overlays:
           type: array
-          description: IDs of the overlays (`/api/v1/overlays`) switched on by default. IDs the tile server no longer has are kept; the SPA skips them.
+          description: IDs of the overlays (the tile server's map UUIDs) switched on by default. IDs the tile server no longer has are kept; the SPA skips them.
           items: { type: string }
         created_at: { $ref: "#/components/schemas/Timestamp" }
         created_by: { type: string }
@@ -6195,13 +6033,6 @@ components:
           type: [string, "null"]
           format: uuid
           description: The layout the SPA shows by default in every browser of the caller, a global one or the caller's own; null for the built-in layout.
-    Overlay:
-      type: object
-      required: [id, name, description]
-      properties:
-        id: { type: string, format: uuid }
-        name: { type: string }
-        description: { type: string }
     BackupState:
       type: string
       enum: [idle, running, ok, incomplete, failed]
@@ -6474,24 +6305,6 @@ components:
             properties:
               name: { type: string }
               description: { type: string }
-    Overlays:
-      type: object
-      required: [enabled, overlays]
-      properties:
-        enabled: { type: boolean, description: Whether a tile server is configured. }
-        overlays:
-          type: array
-          items: { $ref: "#/components/schemas/Overlay" }
-    OverlayBounds:
-      type: object
-      required: [west, south, east, north, min_zoom, max_zoom]
-      properties:
-        west: { type: number }
-        south: { type: number }
-        east: { type: number }
-        north: { type: number }
-        min_zoom: { type: integer }
-        max_zoom: { type: integer }
     MissionType:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"

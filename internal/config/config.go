@@ -32,7 +32,6 @@ type Config struct {
 	ProxyAuth   ProxyAuth
 	Authz       Authz
 	Blobs       Blobs
-	Tiles       Tiles
 	Units       Units
 	Reports     Reports
 	Cluster     Cluster
@@ -100,17 +99,6 @@ type Reports struct {
 	TimeZone string `env:"REPORT_TIME_ZONE" envDefault:"Europe/Berlin"`
 	// Location is TimeZone, loaded.
 	Location *time.Location `env:"-"`
-}
-
-// Tiles configures the tileserve-go tile server whose maps the map widgets
-// offer as overlays, proxied by /api/v1/overlays. Both empty disables the
-// overlays.
-type Tiles struct {
-	// URL is https://host[:port]; plain http only for loopback hosts.
-	URL string `env:"TILESERVER_URL"`
-	// Token is the tile server's API token for URL. It is never sent to the
-	// browser.
-	Token string `env:"TILESERVER_TOKEN"`
 }
 
 // Units configures the go-unit-mangement server whose units' FMS statuses
@@ -225,11 +213,6 @@ func Load(envFile string) (Config, error) {
 		return Config{}, fmt.Errorf("parsing environment: %w", err)
 	}
 	cfg.CORS.AllowedOrigins = trimList(cfg.CORS.AllowedOrigins)
-	cfg.Tiles.URL = strings.TrimSpace(cfg.Tiles.URL)
-	cfg.Tiles.Token = strings.TrimSpace(cfg.Tiles.Token)
-	if (cfg.Tiles.URL == "") != (cfg.Tiles.Token == "") {
-		return Config{}, errors.New("TILESERVER_URL and TILESERVER_TOKEN must be set together")
-	}
 	cfg.Units.URL = strings.TrimSpace(cfg.Units.URL)
 	cfg.Units.Token = strings.TrimSpace(cfg.Units.Token)
 	if (cfg.Units.URL == "") != (cfg.Units.Token == "") {

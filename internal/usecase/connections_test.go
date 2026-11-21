@@ -38,6 +38,9 @@ type fakeLive struct {
 
 func (f fakeLive) ConnectionState() (bool, time.Time) { return f.connected, f.since }
 
+// serviceProbe is a probed service besides the PDF converter.
+const serviceProbe = "probe"
+
 func pending(sub *usecase.ChangeSubscription) []string {
 	select {
 	case <-sub.Ready():
@@ -57,7 +60,7 @@ func TestConnectionMonitor(t *testing.T) {
 	m := usecase.NewConnectionMonitor(changes, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	tiles, pdf := &fakeChecker{}, &fakeChecker{err: fmt.Errorf("dial: %w", errors.New("connection refused to 10.0.0.5"))}
 	m.WatchUnits(fakeLive{connected: true, since: t0}, nil)
-	m.Watch(domain.ServiceTiles, tiles)
+	m.Watch(serviceProbe, tiles)
 	m.Watch(domain.ServicePDF, pdf)
 
 	got := m.Connections()
@@ -70,7 +73,7 @@ func TestConnectionMonitor(t *testing.T) {
 
 	m.CheckAll(context.Background())
 	got = m.Connections()
-	if got[1].Service != domain.ServiceTiles || got[1].State != domain.ConnectionUp || got[1].Error != "" {
+	if got[1].Service != serviceProbe || got[1].State != domain.ConnectionUp || got[1].Error != "" {
 		t.Errorf("tiles = %+v", got[1])
 	}
 	// The reason names no host.
@@ -137,7 +140,7 @@ func TestConnectionMonitor_Versions(t *testing.T) {
 	units := &versionChecker{version: "v2.0.0"}
 	tiles := &versionChecker{version: "v1.0.0"}
 	m.WatchUnits(fakeLive{connected: true, since: t0}, units)
-	m.Watch(domain.ServiceTiles, tiles)
+	m.Watch(serviceProbe, tiles)
 	m.Watch(domain.ServicePDF, &fakeChecker{})
 
 	m.CheckAll(context.Background())

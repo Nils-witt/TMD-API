@@ -76,15 +76,6 @@ type GroupService interface {
 	Members(ctx context.Context, v usecase.GroupViewer, id string) (domain.Group, []domain.User, error)
 }
 
-// OverlayAccessService manages and answers who may see which overlay.
-type OverlayAccessService interface {
-	List(ctx context.Context) ([]domain.OverlayAccess, error)
-	Grant(ctx context.Context, overlayID string, everyone bool, users, groups []string) (domain.OverlayAccess, error)
-	Revoke(ctx context.Context, overlayID string) error
-	Visible(ctx context.Context, c usecase.OverlayCaller, list []domain.Overlay) ([]domain.Overlay, error)
-	Allowed(ctx context.Context, c usecase.OverlayCaller, overlayID string) (bool, error)
-}
-
 // IdentityService resolves the identity and permissions of a principal and
 // manages its sessions.
 type IdentityService interface {
@@ -299,7 +290,6 @@ var (
 	_ MissionService         = (*usecase.MissionService)(nil)
 	_ MissionTypeService     = (*usecase.MissionTypeService)(nil)
 	_ MissionUnitService     = (*usecase.MissionUnitService)(nil)
-	_ OverlayAccessService   = (*usecase.OverlayAccessService)(nil)
 	_ PermissionService      = (*usecase.PermissionService)(nil)
 	_ ReportService          = (*usecase.ReportService)(nil)
 	_ TaskService            = (*usecase.TaskService)(nil)

@@ -26,7 +26,6 @@ const (
 	AreaCatalogs        = "catalogs"
 	AreaScopes          = "scopes"
 	AreaMaps            = "maps"
-	AreaOverlays        = "overlays"
 	AreaExportTemplates = "export-templates"
 	AreaLayouts         = "layouts"
 	AreaAudit           = "audit"
@@ -84,7 +83,6 @@ const (
 	PermissionCatalogsManage        = "catalogs.manage"
 	PermissionScopesManage          = "scopes.manage"
 	PermissionMapsManage            = "maps.manage"
-	PermissionOverlaysManage        = "overlays.manage"
 	PermissionExportTemplatesManage = "export-templates.manage"
 	PermissionLayoutsManage         = "layouts.manage"
 	PermissionAuditView             = "audit.view"
@@ -208,10 +206,6 @@ var GrantablePermissions = []PermissionInfo{
 	{
 		Name: PermissionMapsManage, Area: AreaMaps, Kind: PermissionPersonal,
 		Description: "Create, change and delete map styles, change the map settings.",
-	},
-	{
-		Name: PermissionOverlaysManage, Area: AreaOverlays, Kind: PermissionPersonal,
-		Description: "Change who may see the map overlays.",
 	},
 	{
 		Name: PermissionExportTemplatesManage, Area: AreaExportTemplates, Kind: PermissionPersonal,
