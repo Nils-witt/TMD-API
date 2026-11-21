@@ -4090,11 +4090,31 @@ paths:
         the scope; the transmission way, if any, active. Functions with
         `always_cc` are added as CC unless they are the sender or already
         receivers.
+
+        Attachments are sent as multipart/form-data: the message as the
+        `message` part and one `files` part per file, at most 10, the whole
+        body limited to MAX_UPLOAD_BYTES (else 413). Only `.png`, `.jpg`,
+        `.jpeg`, `.gif`, `.webp` and `.pdf` files are accepted (case does not
+        matter), and the content must be of the extension's type (else 400);
+        the file is served as that type, whatever the part declared.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: "#/components/schemas/MessageInput" }
+          multipart/form-data:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: { $ref: "#/components/schemas/MessageInput" }
+                files:
+                  type: array
+                  maxItems: 10
+                  items: { type: string, format: binary }
+            encoding:
+              message:
+                contentType: application/json
       responses:
         "201":
           description: The sent message.
@@ -4107,6 +4127,12 @@ paths:
               schema: { $ref: "#/components/schemas/Message" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415":
+          description: The body is neither JSON nor multipart/form-data.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "422": { $ref: "#/components/responses/InvalidReference" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/InternalError" }
@@ -4191,6 +4217,26 @@ paths:
               schema: { $ref: "#/components/schemas/MessageReceiverList" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/messages/{id}/files/{fid}:
+    get:
+      tags: [messages]
+      operationId: getMessageFile
+      summary: Download an attachment of a message
+      description: An attachment of a message, sent as `Content-Disposition` attachment with `nosniff` and a sandboxing CSP. Requires a readable message (see GET /api/v1/messages/{id}).
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { name: fid, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The file.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/message-tags:
@@ -6165,7 +6211,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [id, scope, sender, priority, text, tags, transmission_way, origin, receivers, acknowledged, acknowledgements]
+          required: [id, scope, sender, priority, text, tags, transmission_way, origin, receivers, files, acknowledged, acknowledgements]
           properties:
             id: { type: string, format: uuid }
             scope: { type: [string, "null"], format: uuid, description: The sender's session scope; null for Global. }
@@ -6187,6 +6233,10 @@ components:
               type: array
               description: The To receivers, then the CC receivers, each by name.
               items: { $ref: "#/components/schemas/MessageReceiver" }
+            files:
+              type: array
+              description: The attachments, in the order sent (GET /api/v1/messages/{id}/files/{fid}).
+              items: { $ref: "#/components/schemas/MessageFile" }
             acknowledged: { type: boolean, description: Every To receiver acknowledged. }
             acknowledgements:
               type: object
@@ -6194,6 +6244,14 @@ components:
               properties:
                 acknowledged: { type: integer }
                 total: { type: integer }
+    MessageFile:
+      type: object
+      required: [id, filename, content_type, size]
+      properties:
+        id: { type: string, format: uuid }
+        filename: { type: string, maxLength: 255 }
+        content_type: { type: string }
+        size: { type: integer, format: int64 }
     MessageInput:
       type: object
       required: [to, priority, text]
