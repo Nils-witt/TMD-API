@@ -164,8 +164,8 @@ type Blobs struct {
 	// Dir is the directory holding the content-addressed blobs. It is
 	// created if missing.
 	Dir string `env:"BLOB_DIR" envDefault:"./data/blobs"`
-	// MaxUploadBytes limits the request body when creating a log entry with
-	// files (all files together).
+	// MaxUploadBytes limits the request body when creating a log entry or sending a
+	// message with files (all files together).
 	MaxUploadBytes int64 `env:"MAX_UPLOAD_BYTES" envDefault:"52428800"`
 }
 

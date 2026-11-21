@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -24,14 +26,14 @@ type MessageService struct {
 	settings  MessageSettingsRepository
 	scopes    CatalogRepository
 	functions UserFunctionRepository
-	// emails and blobs serve the attachments and .eml of messages imported
-	// from mail; nil until SetEmailSources.
+	// emails serves the .eml of messages imported from mail, blobs the
+	// attachments (stores those sent too); nil until SetEmailSources.
 	emails InboundEmailRepository
 	blobs  BlobStore
 }
 
-// SetEmailSources lets the service serve the attachments and the .eml of
-// messages imported from mail.
+// SetEmailSources lets the service store and serve the attachments, and
+// serve the .eml of messages imported from mail.
 func (s *MessageService) SetEmailSources(emails InboundEmailRepository, blobs BlobStore) {
 	s.emails, s.blobs = emails, blobs
 }
@@ -44,8 +46,8 @@ func NewMessageService(repo MessageRepository, tags MessageTagRepository, settin
 }
 
 // MessageDraft is a message to send: the To and CC functions, the priority
-// (1-4), the text, the tags, the transmission way and the origin (both
-// optional).
+// (1-4), the text, the tags, the transmission way, the origin and the
+// attachments (all optional).
 type MessageDraft struct {
 	To                []string
 	CC                []string
@@ -54,6 +56,16 @@ type MessageDraft struct {
 	TagIDs            []string
 	TransmissionWayID string
 	Origin            string
+	Files             []MessageUpload
+}
+
+// MessageUpload is a file to attach to a new message. Its extension must be
+// one of domain.MessageAttachmentTypes and its content of that type; the
+// declared media type is ignored.
+type MessageUpload struct {
+	// Name is the client's file name; any directory part is dropped.
+	Name    string
+	Content io.Reader
 }
 
 // MessageQuery selects the messages listed: the box (inbox when empty), a
@@ -215,11 +227,52 @@ func (s *MessageService) Create(ctx context.Context, d MessageDraft) (domain.Mes
 	if m.TagIDs, err = s.checkTags(ctx, d.TagIDs, nil); err != nil {
 		return domain.Message{}, err
 	}
+	if m.Files, err = s.storeUploads(ctx, d.Files); err != nil {
+		return domain.Message{}, err
+	}
 	out, err := s.repo.Create(ctx, m)
 	if err != nil {
 		return domain.Message{}, fmt.Errorf("creating message: %w", err)
 	}
 	return out, nil
+}
+
+// storeUploads puts the attachments into the blob store, each content
+// checked against its extension's type, so a renamed file is refused and
+// nothing is served under a type other than its own. As with log files, a
+// message that then fails leaves at most unreferenced blobs behind.
+func (s *MessageService) storeUploads(ctx context.Context, uploads []MessageUpload) ([]domain.MessageFile, error) {
+	if len(uploads) == 0 {
+		return []domain.MessageFile{}, nil
+	}
+	if s.blobs == nil {
+		return nil, errors.New("storing attachments: no blob store")
+	}
+	files := make([]domain.MessageFile, 0, len(uploads))
+	for _, u := range uploads {
+		name := baseName(u.Name)
+		want, _ := messageAttachmentType(name)
+		content, got, err := detectMediaType(u.Content, "")
+		if err != nil {
+			return nil, fmt.Errorf("reading file %q: %w", name, err)
+		}
+		if got != want {
+			return nil, fmt.Errorf("%w: the content of %q is not %s", domain.ErrInvalid, name, want)
+		}
+		digest, size, err := s.blobs.Put(ctx, content)
+		if err != nil {
+			return nil, fmt.Errorf("storing file %q: %w", name, err)
+		}
+		files = append(files, domain.MessageFile{Filename: name, ContentType: want, Digest: digest, Size: size})
+	}
+	return files, nil
+}
+
+// messageAttachmentType returns the media type of an attachment named name,
+// false for an extension that is not allowed.
+func messageAttachmentType(name string) (string, bool) {
+	t, ok := domain.MessageAttachmentTypes[strings.ToLower(path.Ext(name))]
+	return t, ok
 }
 
 // receiverSet collects the receivers of a message being written.
@@ -528,7 +581,31 @@ func validateMessageDraft(d MessageDraft) error {
 	if len(d.To)+len(d.CC) > domain.MaxMessageReceivers {
 		return fmt.Errorf("%w: a message has at most %d receivers", domain.ErrInvalid, domain.MaxMessageReceivers)
 	}
+	if len(d.Files) > domain.MaxMessageFiles {
+		return fmt.Errorf("%w: a message has at most %d files", domain.ErrInvalid, domain.MaxMessageFiles)
+	}
+	for _, f := range d.Files {
+		name := baseName(f.Name)
+		if err := checkNotBlank("file name", name); err != nil {
+			return err
+		}
+		if err := checkMaxLen("file name", name, maxMessageFilenameLength); err != nil {
+			return err
+		}
+		if _, ok := messageAttachmentType(name); !ok {
+			return fmt.Errorf("%w: %q: only %s files can be attached", domain.ErrInvalid, name, attachmentExtensions())
+		}
+	}
 	return nil
+}
+
+// maxMessageFilenameLength is message_files.filename's limit.
+const maxMessageFilenameLength = 255
+
+// attachmentExtensions lists the allowed extensions, sorted: ".gif, .jpeg, …".
+func attachmentExtensions() string {
+	exts := slices.Sorted(maps.Keys(domain.MessageAttachmentTypes))
+	return strings.Join(exts, ", ")
 }
 
 // MessageTagService manages the message tags. Global tags are changed by

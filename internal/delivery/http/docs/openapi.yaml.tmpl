@@ -4099,11 +4099,31 @@ paths:
         the scope; the transmission way, if any, active. Functions with
         `always_cc` are added as CC unless they are the sender or already
         receivers.
+
+        Attachments are sent as multipart/form-data: the message as the
+        `message` part and one `files` part per file, at most 10, the whole
+        body limited to MAX_UPLOAD_BYTES (else 413). Only `.png`, `.jpg`,
+        `.jpeg`, `.gif`, `.webp` and `.pdf` files are accepted (case does not
+        matter), and the content must be of the extension's type (else 400);
+        the file is served as that type, whatever the part declared.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: "#/components/schemas/MessageInput" }
+          multipart/form-data:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: { $ref: "#/components/schemas/MessageInput" }
+                files:
+                  type: array
+                  maxItems: 10
+                  items: { type: string, format: binary }
+            encoding:
+              message:
+                contentType: application/json
       responses:
         "201":
           description: The sent message.
@@ -4116,6 +4136,12 @@ paths:
               schema: { $ref: "#/components/schemas/Message" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "415":
+          description: The body is neither JSON nor multipart/form-data.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "422": { $ref: "#/components/responses/InvalidReference" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/InternalError" }
@@ -6580,7 +6606,7 @@ components:
               items: { $ref: "#/components/schemas/MessageReceiver" }
             files:
               type: array
-              description: The attachments of a message imported from mail (GET /api/v1/messages/{id}/files/{fid}); empty otherwise.
+              description: The attachments, sent with the message or of a mail it was imported from, in their order (GET /api/v1/messages/{id}/files/{fid}).
               items: { $ref: "#/components/schemas/MessageFile" }
             has_email: { type: boolean, description: "The message was imported from mail; its .eml is at GET /api/v1/messages/{id}/email/raw." }
             acknowledged: { type: boolean, description: Every To receiver acknowledged. }

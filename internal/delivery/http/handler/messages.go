@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -79,7 +81,7 @@ type MessageResponse struct {
 	// Origin is where the message came from, as free text; null for none.
 	Origin    *string                   `json:"origin"`
 	Receivers []MessageReceiverResponse `json:"receivers"`
-	// Files are a mail's attachments, in their order in the mail.
+	// Files are the attachments, in the order sent (or in the mail).
 	Files []MessageFileResponse `json:"files"`
 	// HasEmail tells that the .eml the message was imported from can be
 	// downloaded.
@@ -100,12 +102,14 @@ type MessageReceiverOptionResponse struct {
 // MessagesHandler serves the /api/v1/messages and
 // /api/v1/message-receivers routes.
 type MessagesHandler struct {
-	messages MessageService
+	messages  MessageService
+	maxUpload int64
 }
 
-// NewMessagesHandler creates a MessagesHandler.
-func NewMessagesHandler(messages MessageService) *MessagesHandler {
-	return &MessagesHandler{messages: messages}
+// NewMessagesHandler creates a MessagesHandler that accepts request bodies
+// of up to maxUpload bytes when sending a message with files.
+func NewMessagesHandler(messages MessageService, maxUpload int64) *MessagesHandler {
+	return &MessagesHandler{messages: messages, maxUpload: maxUpload}
 }
 
 // List returns a page of messages (box, tag, unacknowledged, before, limit).
@@ -138,9 +142,12 @@ func (h *MessagesHandler) Get(c *gin.Context) {
 	h.write(c, m, err)
 }
 
-// Create sends a message ({to, cc, priority, text, tags, transmission_way, origin}).
+// Create sends a message ({to, cc, priority, text, tags, transmission_way,
+// origin}), from a JSON body or a multipart/form-data body with a "message"
+// JSON part and one "files" part per attachment.
 func (h *MessagesHandler) Create(c *gin.Context) {
-	d := readBody(c, modeCreate)
+	d, uploads, cleanup := readBodyWithFiles(c, h.maxUpload, "message")
+	defer cleanup()
 	if d == nil {
 		return
 	}
@@ -154,10 +161,27 @@ func (h *MessagesHandler) Create(c *gin.Context) {
 	if !d.finish(c) {
 		return
 	}
+	files := make([]usecase.MessageUpload, 0, len(uploads))
+	var opened []io.Closer
+	defer func() {
+		for _, f := range opened {
+			_ = f.Close()
+		}
+	}()
+	for i, fh := range uploads {
+		f, err := fh.Open()
+		if err != nil {
+			internalError(c, fmt.Errorf("opening upload %d: %w", i, err))
+			return
+		}
+		opened = append(opened, f)
+		files = append(files, usecase.MessageUpload{Name: fh.Filename, Content: f})
+	}
 	m, err := h.messages.Create(c.Request.Context(), usecase.MessageDraft{
 		To: to.Value, CC: cc.Value, Priority: priority.Value, Text: text.Value, TagIDs: tags.Value,
 		TransmissionWayID: way.Value,
 		Origin:            deref(origin.Value),
+		Files:             files,
 	})
 	if err != nil {
 		writeError(c, err)

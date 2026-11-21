@@ -19,7 +19,22 @@ const (
 	MaxMessageTags                = 20
 	MaxMessageReceivers           = 100
 	MaxMessagePriorityLabelLength = 20
+	// MaxMessageFiles limits the attachments a function sends with a
+	// message; a mail's are not limited.
+	MaxMessageFiles = 10
 )
+
+// MessageAttachmentTypes are the file extensions (lower case, with the dot)
+// a function may attach to a message, each with the media type its content
+// must have and is served as.
+var MessageAttachmentTypes = map[string]string{
+	".png":  "image/png",
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".gif":  "image/gif",
+	".webp": "image/webp",
+	".pdf":  "application/pdf",
+}
 
 // Message priorities: I (highest) to IV, stored as 1 to 4.
 const (
@@ -89,7 +104,7 @@ type Message struct {
 	// Receivers are the To receivers, then the CC receivers, each in the
 	// order given.
 	Receivers []MessageReceiver
-	// Files are a mail's attachments, in their order in the mail.
+	// Files are the attachments, in the order sent (or in the mail).
 	Files []MessageFile
 	// HasEmail tells that the message was imported from a mail whose raw
 	// .eml is kept.

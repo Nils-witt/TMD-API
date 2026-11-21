@@ -125,8 +125,10 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.MapStyles = usecase.NewMapStyleService(postgres.NewMapStyleRepository(pool))
 		d.MapSettings = usecase.NewMapSettingsService(postgres.NewMapSettingsRepository(pool))
 		messageTags, messageSettings := postgres.NewMessageTagRepository(pool), postgres.NewMessageSettingsRepository(pool)
-		d.Messages = usecase.NewMessageService(postgres.NewMessageRepository(pool), messageTags, messageSettings, catalogs, functions)
+		messagesSvc := usecase.NewMessageService(postgres.NewMessageRepository(pool), messageTags, messageSettings, catalogs, functions)
 		imapAccounts, inbound := postgres.NewImapAccountRepository(pool), postgres.NewInboundEmailRepository(pool)
+		messagesSvc.SetEmailSources(inbound, blobs)
+		d.Messages = messagesSvc
 		box, err := secretbox.New(bytes.Repeat([]byte{3}, secretbox.KeySize))
 		if err != nil {
 			t.Fatal(err)
