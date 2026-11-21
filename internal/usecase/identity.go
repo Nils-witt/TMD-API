@@ -18,7 +18,7 @@ import (
 const PermissionAdmin = "admin"
 
 // DefaultSessionIdleTimeout ends a session not used for this long.
-const DefaultSessionIdleTimeout = 30 * time.Minute
+const DefaultSessionIdleTimeout = time.Hour
 
 // sessionTouchInterval is how often a session's last use is recorded at
 // most.
@@ -419,10 +419,20 @@ func (s *IdentityService) listSessions(ctx context.Context, username string) ([]
 	if err != nil {
 		return nil, fmt.Errorf("listing sessions: %w", err)
 	}
-	if list == nil {
-		list = []domain.Session{}
+	// A session idles without another request (its tab was closed), so
+	// activeSession never sees it: end it here instead of listing it.
+	now := s.now()
+	active := make([]domain.Session, 0, len(list))
+	for _, sess := range list {
+		if !sess.Idle(now, s.d.IdleTimeout) {
+			active = append(active, sess)
+			continue
+		}
+		if err := s.d.Sessions.End(ctx, sess.ID, domain.SessionIdle, now); err != nil {
+			return nil, fmt.Errorf("ending idle session: %w", err)
+		}
 	}
-	return list, nil
+	return active, nil
 }
 
 // EndSession ends any user's session id. It needs
