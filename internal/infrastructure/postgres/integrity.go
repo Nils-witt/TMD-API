@@ -27,7 +27,7 @@ var (
 		"mission_type_groups", "mission_types", "logbook_types", "file_types", "scopes", "transmission_ways",
 		"missions", "log_entries", "log_files", "tasks", "map_styles",
 		"dashboard_layouts", "user_preferences", "export_templates", "reports",
-		"group_permissions", "map_settings", "workflows", "backup_instances",
+		"group_permissions", "map_settings", "service_urls", "workflows", "backup_instances",
 		"mission_units", "unit_scopes", "mcp_tokens",
 		"patients", "patient_missions", "uhs", "patient_uhs", "transport_requests", "medical_categories",
 		"user_functions", "user_function_permissions", "user_function_groups", "user_permissions",

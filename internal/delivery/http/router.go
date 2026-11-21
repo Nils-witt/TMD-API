@@ -67,6 +67,9 @@ type Deps struct {
 	MapStyles handler.MapStyleService
 	// MapSettings manages the defaults of the SPA's maps.
 	MapSettings handler.MapSettingsService
+	// ServiceURLs manages the URLs of address-serv and the tile server,
+	// which the SPA calls itself.
+	ServiceURLs handler.ServiceURLsService
 	// Messages, MessageTags and MessageSettings run the in-application
 	// chat; required.
 	Messages        handler.MessageService
@@ -445,6 +448,14 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/map-settings", mapSettingsH.Get)
 	v1.PUT("/map-settings", maps, mapSettingsH.Replace)
 	v1.PATCH("/map-settings", maps, mapSettingsH.Patch)
+
+	// The URLs of the services the SPA calls itself: readable by every
+	// caller, which needs them; changeable by the admin group only, as they
+	// decide where the browsers send their tokens.
+	serviceURLsH := handler.NewServiceURLsHandler(d.ServiceURLs)
+	v1.GET("/service-urls", serviceURLsH.Get)
+	admin.PUT("/service-urls", serviceURLsH.Replace)
+	admin.PATCH("/service-urls", serviceURLsH.Patch)
 
 	// Messages: messages.* of the session's scope (checked by the use
 	// cases). Text, sender, receivers and priority never change: PATCH

@@ -372,6 +372,15 @@ type MapSettingsRepository interface {
 	Update(ctx context.Context, fn func(*domain.MapSettings) error) (domain.MapSettings, error)
 }
 
+// ServiceURLsRepository persists the service URLs, a single record.
+type ServiceURLsRepository interface {
+	// Get returns the URLs, all empty without a record.
+	Get(ctx context.Context) (domain.ServiceURLs, error)
+	// Update changes the URLs as fn decides, creating the record on the
+	// first change.
+	Update(ctx context.Context, fn func(*domain.ServiceURLs) error) (domain.ServiceURLs, error)
+}
+
 // LayoutRepository persists the dashboard layouts and the per-user
 // preferences. Get returns deleted layouts as not found.
 type LayoutRepository interface {

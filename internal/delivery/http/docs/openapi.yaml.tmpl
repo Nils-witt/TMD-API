@@ -3840,6 +3840,70 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/service-urls:
+    get:
+      tags: [maps]
+      operationId: getServiceURLs
+      summary: Get the service URLs
+      description: |
+        The origins of the services the SPA calls itself: address-serv for
+        address suggestions and the tile server for the map overlays, each
+        for OIDC sessions and, behind the mTLS proxy, for client certificate
+        sessions. Readable by every caller. Empty is not configured (the SPA
+        falls back to its config.json); an empty mTLS URL falls back to the
+        OIDC one. Before the first change all are empty and the metadata
+        absent.
+      responses:
+        "200":
+          description: The service URLs.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceURLs" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      tags: [maps]
+      operationId: replaceServiceURLs
+      summary: Replace the service URLs
+      description: Requires the admin group. Each URL is empty or an absolute https URL (http only for loopback hosts) without credentials, query or fragment; it is trimmed and loses its trailing slashes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ServiceURLsReplace" }
+      responses:
+        "200":
+          description: The updated service URLs.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceURLs" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [maps]
+      operationId: patchServiceURLs
+      summary: Update the service URLs (JSON merge patch)
+      description: Requires the admin group. null clears a URL.
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/ServiceURLsPatch" }
+      responses:
+        "200":
+          description: The updated service URLs.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceURLs" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/messages:
     get:
       tags: [messages]
@@ -5919,6 +5983,33 @@ components:
         created_by: { type: string }
         updated_at: { $ref: "#/components/schemas/Timestamp" }
         updated_by: { type: string }
+    ServiceURLs:
+      type: object
+      required: [address_url, mtls_address_url, tiles_url, mtls_tiles_url]
+      properties:
+        address_url: { type: string, description: address-serv for OIDC sessions; empty without one. }
+        mtls_address_url: { type: string, description: address-serv behind the mTLS proxy; empty is address_url. }
+        tiles_url: { type: string, description: The tile server (tileserve-go) for OIDC sessions; empty without one. }
+        mtls_tiles_url: { type: string, description: The tile server behind the mTLS proxy; empty is tiles_url. }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        created_by: { type: string }
+        updated_at: { $ref: "#/components/schemas/Timestamp" }
+        updated_by: { type: string }
+    ServiceURLsReplace:
+      type: object
+      required: [address_url, mtls_address_url, tiles_url, mtls_tiles_url]
+      properties:
+        address_url: { type: string, maxLength: 2048 }
+        mtls_address_url: { type: string, maxLength: 2048 }
+        tiles_url: { type: string, maxLength: 2048 }
+        mtls_tiles_url: { type: string, maxLength: 2048 }
+    ServiceURLsPatch:
+      type: object
+      properties:
+        address_url: { type: [string, "null"], maxLength: 2048 }
+        mtls_address_url: { type: [string, "null"], maxLength: 2048 }
+        tiles_url: { type: [string, "null"], maxLength: 2048 }
+        mtls_tiles_url: { type: [string, "null"], maxLength: 2048 }
     MapSettingsReplace:
       type: object
       required: [default_overlays]

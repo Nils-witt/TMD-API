@@ -128,6 +128,12 @@ type LogbookService interface {
 	RevokeFile(ctx context.Context, id, reason string) (domain.LogFile, error)
 }
 
+// ServiceURLsService manages the URLs of the services the SPA calls itself.
+type ServiceURLsService interface {
+	Get(ctx context.Context) (domain.ServiceURLs, error)
+	Update(ctx context.Context, p usecase.ServiceURLsPatch) (domain.ServiceURLs, error)
+}
+
 // MapSettingsService manages the map defaults.
 type MapSettingsService interface {
 	Get(ctx context.Context) (domain.MapSettings, error)
@@ -282,6 +288,7 @@ var (
 	_ LayoutService          = (*usecase.LayoutService)(nil)
 	_ LogbookService         = (*usecase.LogbookService)(nil)
 	_ MapSettingsService     = (*usecase.MapSettingsService)(nil)
+	_ ServiceURLsService     = (*usecase.ServiceURLsService)(nil)
 	_ MessageService         = (*usecase.MessageService)(nil)
 	_ MessageTagService      = (*usecase.MessageTagService)(nil)
 	_ MessageSettingsService = (*usecase.MessageSettingsService)(nil)

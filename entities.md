@@ -252,7 +252,7 @@ seeds the basemap.de Color (default), Gray and Black and white styles.
 | IsDefault | `is_default` | bool | At most one; making a style the default clears the others. |
 
 Overlays are not stored: they are the maps of the tile server, which the SPA
-loads itself (`tilesBaseUrl` in its `config.json`). The tile server decides who
+loads itself (at the TilesURL of ServiceURLs, else `tilesBaseUrl` in its `config.json`). The tile server decides who
 sees which map.
 
 ## Messages
@@ -314,6 +314,20 @@ Melder. Soft-deleted: messages keep showing its name.
 |---|---|---|---|
 | ID | entity ID | UUIDv7 | |
 | Name | `name` | string | Unique case-insensitively among the active ways. |
+
+### ServiceURLs (`service_urls`, `serviceurls.go`)
+A single row, created on the first change, changed by the admin group
+(`/api/v1/service-urls`), readable by every caller: where the SPA finds the
+services it calls itself. Each URL is empty (the SPA keeps its config.json's)
+or an absolute https URL (http only for loopback hosts) without credentials,
+query or fragment, trimmed and without trailing slashes, ≤ 2048 characters.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| AddressURL | `address_url` | string | address-serv for OIDC sessions. |
+| MTLSAddressURL | `mtls_address_url` | string | address-serv behind the mTLS proxy; empty is AddressURL. |
+| TilesURL | `tiles_url` | string | The tile server (tileserve-go) for OIDC sessions. |
+| MTLSTilesURL | `mtls_tiles_url` | string | The tile server behind the mTLS proxy; empty is TilesURL. |
 
 ### MessageSettings (`message_settings`, `message.go`)
 A single row, created by the migration, changed by the admin group.

@@ -164,6 +164,7 @@ type repositories struct {
 	mcpTokens       *postgres.MCPTokenRepository
 	mapStyles       *postgres.MapStyleRepository
 	mapSettings     *postgres.MapSettingsRepository
+	serviceURLs     *postgres.ServiceURLsRepository
 	messages        *postgres.MessageRepository
 	messageTags     *postgres.MessageTagRepository
 	messageSettings *postgres.MessageSettingsRepository
@@ -197,6 +198,7 @@ func newRepositories(pool *pgxpool.Pool) repositories {
 		mcpTokens:       postgres.NewMCPTokenRepository(pool),
 		mapStyles:       postgres.NewMapStyleRepository(pool),
 		mapSettings:     postgres.NewMapSettingsRepository(pool),
+		serviceURLs:     postgres.NewServiceURLsRepository(pool),
 		messages:        postgres.NewMessageRepository(pool),
 		messageTags:     postgres.NewMessageTagRepository(pool),
 		messageSettings: postgres.NewMessageSettingsRepository(pool),
@@ -410,6 +412,7 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		TransmissionWays:  usecase.NewCatalogService(repos.catalogs, domain.CatalogTransmissionWays),
 		MapStyles:         usecase.NewMapStyleService(repos.mapStyles),
 		MapSettings:       usecase.NewMapSettingsService(repos.mapSettings),
+		ServiceURLs:       usecase.NewServiceURLsService(repos.serviceURLs),
 		Messages: usecase.NewMessageService(repos.messages, repos.messageTags, repos.messageSettings,
 			repos.catalogs, repos.userFunctions, blobs),
 		MessageTags:     usecase.NewMessageTagService(repos.messageTags),
