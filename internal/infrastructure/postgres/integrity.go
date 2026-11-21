@@ -34,7 +34,10 @@ var (
 		"message_settings", "message_tags", "messages",
 	}
 	// plainTables are allowed without the entity convention.
-	plainTables = []string{"audit_log", "backup_instance_tokens", "goose_db_version", "mcp_token_secrets", "message_receivers", "sessions", "user_groups", "workflow_cursor"}
+	plainTables = []string{
+		"audit_log", "backup_instance_tokens", "goose_db_version", "mcp_token_secrets", "message_files",
+		"message_receivers", "sessions", "user_groups", "workflow_cursor",
+	}
 
 	// functions lists each required function (all take no arguments) with
 	// its result type and the SHA-256 of its body (see functionHash). When a

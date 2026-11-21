@@ -1,7 +1,10 @@
 package http_test
 
 import (
+	"bytes"
+	"mime/multipart"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -227,4 +230,60 @@ func TestMessageEndpoints(t *testing.T) {
 		t.Fatalf("blank origin %v", blank["origin"])
 	}
 	e.json(true, http.MethodPost, path, `{"to":["`+lead+`"],"priority":3,"text":"x","origin":"`+strings.Repeat("o", 201)+`"}`, 400)
+
+	// Attachments: images and PDFs only, the content matching the extension.
+	const png, pdf = "\x89PNG\r\n\x1a\nimage", "%PDF-1.7 doc"
+	msg := `{"to":["` + lead + `"],"priority":3,"text":"See photo"}`
+	ct, body := multipartMessage(t, msg, [2]string{"dir/photo.png", png}, [2]string{"Plan.PDF", pdf})
+	withFiles := expect(t, e.do(true, http.MethodPost, path, ct, body), 201)
+	files, _ := withFiles["files"].([]any)
+	if len(files) != 2 {
+		t.Fatalf("files %v", withFiles)
+	}
+	photo, plan := files[0].(map[string]any), files[1].(map[string]any)
+	if photo["filename"] != "photo.png" || photo["content_type"] != "image/png" || photo["size"] != float64(len(png)) ||
+		plan["filename"] != "Plan.PDF" || plan["content_type"] != "application/pdf" {
+		t.Fatalf("files %v", files)
+	}
+	rec := e.do(true, http.MethodGet, path+"/"+withFiles["id"].(string)+"/files/"+photo["id"].(string), "", nil)
+	if rec.Code != 200 || rec.Body.String() != png || rec.Header().Get("Content-Type") != "image/png" {
+		t.Fatalf("download: %d %q %v", rec.Code, rec.Body, rec.Header())
+	}
+	if plain := e.json(true, http.MethodPost, path, msg, 201); len(plain["files"].([]any)) != 0 {
+		t.Fatalf("no files %v", plain["files"])
+	}
+	for _, files := range [][][2]string{
+		{{"notes.txt", "hello"}},
+		{{"photo.png", "not an image"}},
+		{{"photo.png", pdf}},
+		{{"noext", png}},
+		slices.Repeat([][2]string{{"p.png", png}}, 11),
+	} {
+		ct, body := multipartMessage(t, msg, files...)
+		expect(t, e.do(true, http.MethodPost, path, ct, body), 400)
+	}
+	ct, body = multipartMessage(t, `{"to":["`+lead+`"],"priority":3}`, [2]string{"p.png", png})
+	expect(t, e.do(true, http.MethodPost, path, ct, body), 400)
+}
+
+// multipartMessage builds a message request with one files part per file
+// (name -> content).
+func multipartMessage(t *testing.T, message string, files ...[2]string) (string, *bytes.Buffer) {
+	t.Helper()
+	var buf bytes.Buffer
+	w := multipart.NewWriter(&buf)
+	if err := w.WriteField("message", message); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		part, err := w.CreateFormFile("files", f[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = part.Write([]byte(f[1]))
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return w.FormDataContentType(), &buf
 }

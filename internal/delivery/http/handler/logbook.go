@@ -111,40 +111,9 @@ func (h *LogbookHandler) GetEntry(c *gin.Context) {
 // multipart/form-data body with an "entry" JSON part and one "files" part per
 // file, matched in order to entry.files.
 func (h *LogbookHandler) CreateEntry(c *gin.Context) {
-	mediaType, _, _ := mime.ParseMediaType(c.ContentType())
-	var (
-		d       *bodyDecoder
-		uploads []*multipart.FileHeader
-	)
-	switch mediaType {
-	case "multipart/form-data":
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, h.maxUpload)
-		if err := c.Request.ParseMultipartForm(multipartMemory); err != nil {
-			var tooLarge *http.MaxBytesError
-			if errors.As(err, &tooLarge) {
-				problem.Write(c, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body larger than %d bytes", h.maxUpload))
-				return
-			}
-			problem.Write(c, http.StatusBadRequest, "malformed multipart body")
-			return
-		}
-		defer func() { _ = c.Request.MultipartForm.RemoveAll() }()
-		entry, err := jsonPart(c.Request.MultipartForm, "entry")
-		if err != nil {
-			problem.Write(c, http.StatusBadRequest, err.Error())
-			return
-		}
-		if d, err = decodeObject(entry, modeCreate); err != nil {
-			problem.Write(c, http.StatusBadRequest, "entry: "+err.Error())
-			return
-		}
-		uploads = c.Request.MultipartForm.File["files"]
-	case "application/json":
-		if d = readBody(c, modeCreate); d == nil {
-			return
-		}
-	default:
-		problem.Write(c, http.StatusUnsupportedMediaType, "use application/json or multipart/form-data")
+	d, uploads, cleanup := readBodyWithFiles(c, h.maxUpload, "entry")
+	defer cleanup()
+	if d == nil {
 		return
 	}
 
@@ -181,6 +150,47 @@ func (h *LogbookHandler) CreateEntry(c *gin.Context) {
 		resp.Files = append(resp.Files, toLogFileResponse(f))
 	}
 	writeCreated(c, "/api/v1/log-entries/"+entry.ID, resp)
+}
+
+// readBodyWithFiles reads a create body that is either JSON (no files) or
+// multipart/form-data with the JSON object as the part named part and one
+// "files" part per file, limited to maxUpload bytes. On a bad body it writes
+// the problem and returns a nil decoder. cleanup removes the buffered files
+// and must be called in either case.
+func readBodyWithFiles(c *gin.Context, maxUpload int64, part string) (*bodyDecoder, []*multipart.FileHeader, func()) {
+	noop := func() {}
+	mediaType, _, _ := mime.ParseMediaType(c.ContentType())
+	switch mediaType {
+	case "multipart/form-data":
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUpload)
+		if err := c.Request.ParseMultipartForm(multipartMemory); err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				problem.Write(c, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body larger than %d bytes", maxUpload))
+				return nil, nil, noop
+			}
+			problem.Write(c, http.StatusBadRequest, "malformed multipart body")
+			return nil, nil, noop
+		}
+		form := c.Request.MultipartForm
+		cleanup := func() { _ = form.RemoveAll() }
+		body, err := jsonPart(form, part)
+		if err != nil {
+			problem.Write(c, http.StatusBadRequest, err.Error())
+			return nil, nil, cleanup
+		}
+		d, err := decodeObject(body, modeCreate)
+		if err != nil {
+			problem.Write(c, http.StatusBadRequest, part+": "+err.Error())
+			return nil, nil, cleanup
+		}
+		return d, form.File["files"], cleanup
+	case "application/json":
+		return readBody(c, modeCreate), nil, noop
+	default:
+		problem.Write(c, http.StatusUnsupportedMediaType, "use application/json or multipart/form-data")
+		return nil, nil, noop
+	}
 }
 
 // jsonPart returns the JSON part name of a multipart form, sent either as a

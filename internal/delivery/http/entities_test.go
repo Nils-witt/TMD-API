@@ -124,7 +124,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.MapStyles = usecase.NewMapStyleService(postgres.NewMapStyleRepository(pool))
 		d.MapSettings = usecase.NewMapSettingsService(postgres.NewMapSettingsRepository(pool))
 		messageTags, messageSettings := postgres.NewMessageTagRepository(pool), postgres.NewMessageSettingsRepository(pool)
-		d.Messages = usecase.NewMessageService(postgres.NewMessageRepository(pool), messageTags, messageSettings, catalogs, functions)
+		d.Messages = usecase.NewMessageService(postgres.NewMessageRepository(pool), messageTags, messageSettings, catalogs, functions, blobs)
 		d.MessageTags = usecase.NewMessageTagService(messageTags)
 		d.MessageSettings = usecase.NewMessageSettingsService(messageSettings)
 		d.OverlayAccess = usecase.NewOverlayAccessService(postgres.NewOverlayAccessRepository(pool), users)

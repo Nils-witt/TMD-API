@@ -100,8 +100,8 @@ type Deps struct {
 	// BackupInstances manages the go-backup-tool instances. Nil leaves out
 	// their routes.
 	BackupInstances handler.BackupInstanceService
-	// MaxUploadBytes limits the request body of a log entry with files and of
-	// a signed report.
+	// MaxUploadBytes limits the request body of a log entry or message with
+	// files and of a signed report.
 	MaxUploadBytes int64
 	// AdminGroup is required for the admin endpoints (/api/v1/audit-log,
 	// group permissions), for seeing every group, for changing the catalogs (mission type groups,
@@ -463,12 +463,13 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	// Messages: messages.* of the session's scope (checked by the use
 	// cases). Text, sender, receivers and priority never change: PATCH
 	// changes the tags only, and there is no DELETE.
-	messagesH := handler.NewMessagesHandler(d.Messages)
+	messagesH := handler.NewMessagesHandler(d.Messages, d.MaxUploadBytes)
 	v1.GET("/messages", messagesH.List)
 	v1.POST("/messages", messagesH.Create)
 	v1.GET("/messages/:id", messagesH.Get)
 	v1.PATCH("/messages/:id", ifMatch, messagesH.Patch)
 	v1.POST("/messages/:id/acknowledge", messagesH.Acknowledge)
+	v1.GET("/messages/:id/files/:fid", transfer, messagesH.File)
 	v1.GET("/message-receivers", messagesH.Receivers)
 	// Tags: global ones changed by the admin group, a scope's by its
 	// sessions with messages.view (checked by the use case).

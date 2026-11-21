@@ -1,7 +1,11 @@
 package handler
 
 import (
+	"fmt"
+	"io"
+	"mime"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -39,6 +43,14 @@ type MessageAcknowledgementsResponse struct {
 	Total        int `json:"total"`
 }
 
+// MessageFileResponse is an attachment of a message.
+type MessageFileResponse struct {
+	ID          string `json:"id"`
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	Size        int64  `json:"size"`
+}
+
 // MessageResponse is the JSON representation of a message.
 type MessageResponse struct {
 	ID string `json:"id"`
@@ -54,6 +66,8 @@ type MessageResponse struct {
 	// Origin is where the message came from, as free text; null for none.
 	Origin    *string                   `json:"origin"`
 	Receivers []MessageReceiverResponse `json:"receivers"`
+	// Files are the attachments, in the order sent.
+	Files []MessageFileResponse `json:"files"`
 	// Acknowledged is true once every To receiver acknowledged.
 	Acknowledged     bool                            `json:"acknowledged"`
 	Acknowledgements MessageAcknowledgementsResponse `json:"acknowledgements"`
@@ -70,12 +84,14 @@ type MessageReceiverOptionResponse struct {
 // MessagesHandler serves the /api/v1/messages and
 // /api/v1/message-receivers routes.
 type MessagesHandler struct {
-	messages MessageService
+	messages  MessageService
+	maxUpload int64
 }
 
-// NewMessagesHandler creates a MessagesHandler.
-func NewMessagesHandler(messages MessageService) *MessagesHandler {
-	return &MessagesHandler{messages: messages}
+// NewMessagesHandler creates a MessagesHandler that accepts request bodies
+// of up to maxUpload bytes when sending a message with files.
+func NewMessagesHandler(messages MessageService, maxUpload int64) *MessagesHandler {
+	return &MessagesHandler{messages: messages, maxUpload: maxUpload}
 }
 
 // List returns a page of messages (box, tag, unacknowledged, before, limit).
@@ -108,9 +124,12 @@ func (h *MessagesHandler) Get(c *gin.Context) {
 	h.write(c, m, err)
 }
 
-// Create sends a message ({to, cc, priority, text, tags, transmission_way, origin}).
+// Create sends a message ({to, cc, priority, text, tags, transmission_way,
+// origin}), from a JSON body or a multipart/form-data body with a "message"
+// JSON part and one "files" part per attachment.
 func (h *MessagesHandler) Create(c *gin.Context) {
-	d := readBody(c, modeCreate)
+	d, uploads, cleanup := readBodyWithFiles(c, h.maxUpload, "message")
+	defer cleanup()
 	if d == nil {
 		return
 	}
@@ -124,10 +143,27 @@ func (h *MessagesHandler) Create(c *gin.Context) {
 	if !d.finish(c) {
 		return
 	}
+	files := make([]usecase.MessageUpload, 0, len(uploads))
+	var opened []io.Closer
+	defer func() {
+		for _, f := range opened {
+			_ = f.Close()
+		}
+	}()
+	for i, fh := range uploads {
+		f, err := fh.Open()
+		if err != nil {
+			internalError(c, fmt.Errorf("opening upload %d: %w", i, err))
+			return
+		}
+		opened = append(opened, f)
+		files = append(files, usecase.MessageUpload{Name: fh.Filename, Content: f})
+	}
 	m, err := h.messages.Create(c.Request.Context(), usecase.MessageDraft{
 		To: to.Value, CC: cc.Value, Priority: priority.Value, Text: text.Value, TagIDs: tags.Value,
 		TransmissionWayID: way.Value,
 		Origin:            deref(origin.Value),
+		Files:             files,
 	})
 	if err != nil {
 		writeError(c, err)
@@ -158,6 +194,35 @@ func (h *MessagesHandler) Patch(c *gin.Context) {
 func (h *MessagesHandler) Acknowledge(c *gin.Context) {
 	m, err := h.messages.Acknowledge(c.Request.Context(), c.Param("id"))
 	h.write(c, m, err)
+}
+
+// File downloads an attachment of a message the caller may read.
+func (h *MessagesHandler) File(c *gin.Context) {
+	f, content, err := h.messages.OpenFile(c.Request.Context(), c.Param("id"), c.Param("fid"))
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	defer func() { _ = content.Close() }()
+	ct := f.ContentType
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
+	serveDownload(c, ct, f.Filename, f.Digest, time.Time{}, content)
+}
+
+// serveDownload sends content as an attachment named filename that the
+// browser neither sniffs nor runs.
+func serveDownload(c *gin.Context, contentType, filename, digest string, modified time.Time, content io.ReadSeeker) {
+	hdr := c.Writer.Header()
+	hdr.Set("Content-Type", contentType)
+	hdr.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
+	hdr.Set("X-Content-Type-Options", "nosniff")
+	hdr.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	if digest != "" {
+		hdr.Set("ETag", `"`+digest+`"`)
+	}
+	http.ServeContent(c.Writer, c.Request, "", modified, content)
 }
 
 // Receivers lists the functions messages can be addressed to.
@@ -202,12 +267,16 @@ func toMessageResponse(m domain.Message) MessageResponse {
 	if m.TransmissionWayID != "" {
 		way = &MessageTransmissionWayResponse{ID: m.TransmissionWayID, Name: m.TransmissionWayName}
 	}
+	files := make([]MessageFileResponse, len(m.Files))
+	for i, f := range m.Files {
+		files[i] = MessageFileResponse{ID: f.ID, Filename: f.Filename, ContentType: f.ContentType, Size: f.Size}
+	}
 	acked, total := m.Acknowledgements()
 	return MessageResponse{
 		ID: m.ID, Scope: optionalID(m.ScopeID),
 		Sender:   MessageFunctionResponse{ID: m.SenderFunctionID, Name: m.SenderFunctionName},
 		Priority: m.Priority, Text: m.Text, Tags: tags, TransmissionWay: way,
-		Origin: optionalString(m.Origin), Receivers: receivers,
+		Origin: optionalString(m.Origin), Receivers: receivers, Files: files,
 		Acknowledged: m.Acknowledged(), Acknowledgements: MessageAcknowledgementsResponse{Acknowledged: acked, Total: total},
 		MetaResponse: toMetaResponse(m.Meta),
 	}

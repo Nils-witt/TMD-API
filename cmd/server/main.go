@@ -425,7 +425,7 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		MapStyles:         usecase.NewMapStyleService(repos.mapStyles),
 		MapSettings:       usecase.NewMapSettingsService(repos.mapSettings),
 		Messages: usecase.NewMessageService(repos.messages, repos.messageTags, repos.messageSettings,
-			repos.catalogs, repos.userFunctions),
+			repos.catalogs, repos.userFunctions, blobs),
 		MessageTags:     usecase.NewMessageTagService(repos.messageTags),
 		MessageSettings: usecase.NewMessageSettingsService(repos.messageSettings),
 		Layouts:         usecase.NewLayoutService(repos.layouts),

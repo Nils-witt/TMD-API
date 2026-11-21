@@ -18,7 +18,21 @@ const (
 	MaxMessageTags                = 20
 	MaxMessageReceivers           = 100
 	MaxMessagePriorityLabelLength = 20
+	// MaxMessageFiles limits the attachments sent with a message.
+	MaxMessageFiles = 10
 )
+
+// MessageAttachmentTypes are the file extensions (lower case, with the dot)
+// a function may attach to a message, each with the media type its content
+// must have and is served as.
+var MessageAttachmentTypes = map[string]string{
+	".png":  "image/png",
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".gif":  "image/gif",
+	".webp": "image/webp",
+	".pdf":  "application/pdf",
+}
 
 // Message priorities: I (highest) to IV, stored as 1 to 4.
 const (
@@ -69,7 +83,27 @@ type Message struct {
 	// Receivers are the To receivers, then the CC receivers, each in the
 	// order given.
 	Receivers []MessageReceiver
+	// Files are the attachments, in the order sent.
+	Files []MessageFile
 	Meta
+}
+
+// MessageFile is an attachment of a message, its content in the blob store.
+type MessageFile struct {
+	ID          string
+	Filename    string
+	ContentType string
+	Digest      string
+	Size        int64
+}
+
+// File returns the file of m with the id.
+func (m Message) File(id string) (MessageFile, bool) {
+	i := slices.IndexFunc(m.Files, func(f MessageFile) bool { return f.ID == id })
+	if i < 0 {
+		return MessageFile{}, false
+	}
+	return m.Files[i], true
 }
 
 // MessageReceiver is a function a message is addressed to.

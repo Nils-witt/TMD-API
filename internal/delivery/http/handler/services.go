@@ -42,6 +42,7 @@ type MessageService interface {
 	Create(ctx context.Context, d usecase.MessageDraft) (domain.Message, error)
 	Get(ctx context.Context, id string) (domain.Message, error)
 	List(ctx context.Context, q usecase.MessageQuery) ([]domain.Message, string, error)
+	OpenFile(ctx context.Context, id, fileID string) (domain.MessageFile, io.ReadSeekCloser, error)
 	Receivers(ctx context.Context) ([]domain.MessageReceiverOption, error)
 	UpdateTags(ctx context.Context, id string, tagIDs []string) (domain.Message, error)
 }

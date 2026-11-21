@@ -25,8 +25,8 @@ func NewMessageRepository(pool *pgxpool.Pool) *MessageRepository {
 	return &MessageRepository{pool: pool}
 }
 
-// selectMessages selects the active messages with their receivers as JSON:
-// To before CC, each by name.
+// selectMessages selects the active messages with their receivers as JSON
+// (To before CC, each by name) and their files in order.
 var selectMessages = `SELECT m.id::text, coalesce(m.scope::text, ''), m.sender_function_id, m.sender_function_name,
        m.priority, m.text, m.tags::text[], coalesce(m.transmission_way::text, ''),
        coalesce((SELECT w.name FROM transmission_ways w WHERE w.id = m.transmission_way), ''), m.origin,
@@ -34,7 +34,11 @@ var selectMessages = `SELECT m.id::text, coalesce(m.scope::text, ''), m.sender_f
                    'function', r.function, 'function_name', r.function_name, 'kind', r.kind,
                    'acknowledged_at', r.acknowledged_at, 'acknowledged_by', r.acknowledged_by)
                    ORDER BY r.kind DESC, lower(r.function_name), r.function)
-                 FROM message_receivers r WHERE r.message = m.id), '[]'), ` + metaColumns("m") + `
+                 FROM message_receivers r WHERE r.message = m.id), '[]'),
+       coalesce((SELECT jsonb_agg(jsonb_build_object(
+                   'id', f.id, 'filename', f.filename, 'content_type', f.content_type, 'digest', f.digest, 'size', f.size)
+                   ORDER BY f.position)
+                 FROM message_files f WHERE f.message = m.id), '[]'), ` + metaColumns("m") + `
 FROM messages m WHERE m.deleted_at IS NULL`
 
 // receiverRow is a receiver as selectMessages aggregates it.
@@ -46,14 +50,31 @@ type receiverRow struct {
 	AcknowledgedBy *string    `json:"acknowledged_by"`
 }
 
+// fileRow is an attachment as selectMessages aggregates it.
+type fileRow struct {
+	ID          string `json:"id"`
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	Digest      string `json:"digest"`
+	Size        int64  `json:"size"`
+}
+
 func scanMessage(row pgx.Row) (domain.Message, error) {
 	var m domain.Message
-	var receivers []byte
+	var receivers, files []byte
 	if err := row.Scan(append([]any{
 		&m.ID, &m.ScopeID, &m.SenderFunctionID, &m.SenderFunctionName, &m.Priority, &m.Text, &m.TagIDs,
-		&m.TransmissionWayID, &m.TransmissionWayName, &m.Origin, &receivers,
+		&m.TransmissionWayID, &m.TransmissionWayName, &m.Origin, &receivers, &files,
 	}, metaDest(&m.Meta)...)...); err != nil {
 		return domain.Message{}, fmt.Errorf("scanning message: %w", err)
+	}
+	var fileRows []fileRow
+	if err := json.Unmarshal(files, &fileRows); err != nil {
+		return domain.Message{}, fmt.Errorf("decoding the files of message %q: %w", m.ID, err)
+	}
+	m.Files = make([]domain.MessageFile, len(fileRows))
+	for i, f := range fileRows {
+		m.Files[i] = domain.MessageFile(f)
 	}
 	var rows []receiverRow
 	if err := json.Unmarshal(receivers, &rows); err != nil {
@@ -101,7 +122,8 @@ func (r *MessageRepository) get(ctx context.Context, tx pgx.Tx, id, suffix strin
 	return scanOne(tx.QueryRow(ctx, selectMessages+` AND m.id = $1::uuid`+suffix, id), scanMessage, "message", id)
 }
 
-// Create inserts m with its receivers. The scope, if any, must be active.
+// Create inserts m with its receivers and files. The scope, if any, must be
+// active.
 func (r *MessageRepository) Create(ctx context.Context, m domain.Message) (domain.Message, error) {
 	var out domain.Message
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
@@ -122,6 +144,13 @@ VALUES ($1::uuid, $2, $3, $4, $5, $6::uuid[], $7::uuid, $8) RETURNING id::text`,
 			nullIfEmpty(m.ScopeID), m.SenderFunctionID, m.SenderFunctionName, m.Priority, m.Text, m.TagIDs,
 			nullIfEmpty(m.TransmissionWayID), m.Origin).Scan(&id); err != nil {
 			return mapWriteErr(err)
+		}
+		for i, f := range m.Files {
+			if _, err := tx.Exec(ctx, `
+INSERT INTO message_files (message, position, filename, content_type, digest, size) VALUES ($1::uuid, $2, $3, $4, $5, $6)`,
+				id, i, f.Filename, f.ContentType, f.Digest, f.Size); err != nil {
+				return mapWriteErr(err)
+			}
 		}
 		for _, rc := range m.Receivers {
 			if _, err := tx.Exec(ctx, `
