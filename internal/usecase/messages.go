@@ -31,7 +31,8 @@ func NewMessageService(repo MessageRepository, tags MessageTagRepository, settin
 }
 
 // MessageDraft is a message to send: the To and CC functions, the priority
-// (1-4), the text, the tags and the transmission way (optional).
+// (1-4), the text, the tags, the transmission way and the origin (both
+// optional).
 type MessageDraft struct {
 	To                []string
 	CC                []string
@@ -39,6 +40,7 @@ type MessageDraft struct {
 	Text              string
 	TagIDs            []string
 	TransmissionWayID string
+	Origin            string
 }
 
 // MessageQuery selects the messages listed: the box (inbox when empty), a
@@ -184,6 +186,7 @@ func (s *MessageService) Create(ctx context.Context, d MessageDraft) (domain.Mes
 		ScopeID: sess.ScopeID, SenderFunctionID: sess.FunctionID, SenderFunctionName: sess.FunctionName,
 		Priority: d.Priority, Text: d.Text, Receivers: []domain.MessageReceiver{},
 		TransmissionWayID: strings.ToLower(strings.TrimSpace(d.TransmissionWayID)),
+		Origin:            strings.TrimSpace(d.Origin),
 	}
 	if m.TransmissionWayID != "" && !validID(m.TransmissionWayID) {
 		return domain.Message{}, fmt.Errorf("%w: transmission way %q does not exist", domain.ErrInvalidReference, m.TransmissionWayID)
@@ -342,6 +345,9 @@ func validateMessageDraft(d MessageDraft) error {
 		return err
 	}
 	if err := checkMaxLen("text", d.Text, domain.MaxMessageTextLength); err != nil {
+		return err
+	}
+	if err := checkMaxLen("origin", strings.TrimSpace(d.Origin), domain.MaxMessageOriginLength); err != nil {
 		return err
 	}
 	if len(d.To) == 0 {

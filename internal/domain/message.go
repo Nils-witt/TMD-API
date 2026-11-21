@@ -13,6 +13,7 @@ var ErrChatDisabled = errors.New("the chat is disabled in this scope")
 // Limits of messages and their tags.
 const (
 	MaxMessageTextLength          = 4000
+	MaxMessageOriginLength        = 200
 	MaxMessageTagNameLength       = 100
 	MaxMessageTags                = 20
 	MaxMessageReceivers           = 100
@@ -63,6 +64,8 @@ type Message struct {
 	// TransmissionWayName is its name, kept after it is deleted.
 	TransmissionWayID   string
 	TransmissionWayName string
+	// Origin is where the message came from, as free text; empty for none.
+	Origin string
 	// Receivers are the To receivers, then the CC receivers, each in the
 	// order given.
 	Receivers []MessageReceiver

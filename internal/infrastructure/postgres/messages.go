@@ -29,7 +29,7 @@ func NewMessageRepository(pool *pgxpool.Pool) *MessageRepository {
 // To before CC, each by name.
 var selectMessages = `SELECT m.id::text, coalesce(m.scope::text, ''), m.sender_function_id, m.sender_function_name,
        m.priority, m.text, m.tags::text[], coalesce(m.transmission_way::text, ''),
-       coalesce((SELECT w.name FROM transmission_ways w WHERE w.id = m.transmission_way), ''),
+       coalesce((SELECT w.name FROM transmission_ways w WHERE w.id = m.transmission_way), ''), m.origin,
        coalesce((SELECT jsonb_agg(jsonb_build_object(
                    'function', r.function, 'function_name', r.function_name, 'kind', r.kind,
                    'acknowledged_at', r.acknowledged_at, 'acknowledged_by', r.acknowledged_by)
@@ -51,7 +51,7 @@ func scanMessage(row pgx.Row) (domain.Message, error) {
 	var receivers []byte
 	if err := row.Scan(append([]any{
 		&m.ID, &m.ScopeID, &m.SenderFunctionID, &m.SenderFunctionName, &m.Priority, &m.Text, &m.TagIDs,
-		&m.TransmissionWayID, &m.TransmissionWayName, &receivers,
+		&m.TransmissionWayID, &m.TransmissionWayName, &m.Origin, &receivers,
 	}, metaDest(&m.Meta)...)...); err != nil {
 		return domain.Message{}, fmt.Errorf("scanning message: %w", err)
 	}
@@ -117,10 +117,10 @@ func (r *MessageRepository) Create(ctx context.Context, m domain.Message) (domai
 		}
 		var id string
 		if err := tx.QueryRow(ctx, `
-INSERT INTO messages (scope, sender_function_id, sender_function_name, priority, text, tags, transmission_way)
-VALUES ($1::uuid, $2, $3, $4, $5, $6::uuid[], $7::uuid) RETURNING id::text`,
+INSERT INTO messages (scope, sender_function_id, sender_function_name, priority, text, tags, transmission_way, origin)
+VALUES ($1::uuid, $2, $3, $4, $5, $6::uuid[], $7::uuid, $8) RETURNING id::text`,
 			nullIfEmpty(m.ScopeID), m.SenderFunctionID, m.SenderFunctionName, m.Priority, m.Text, m.TagIDs,
-			nullIfEmpty(m.TransmissionWayID)).Scan(&id); err != nil {
+			nullIfEmpty(m.TransmissionWayID), m.Origin).Scan(&id); err != nil {
 			return mapWriteErr(err)
 		}
 		for _, rc := range m.Receivers {

@@ -6165,7 +6165,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [id, scope, sender, priority, text, tags, transmission_way, receivers, acknowledged, acknowledgements]
+          required: [id, scope, sender, priority, text, tags, transmission_way, origin, receivers, acknowledged, acknowledgements]
           properties:
             id: { type: string, format: uuid }
             scope: { type: [string, "null"], format: uuid, description: The sender's session scope; null for Global. }
@@ -6182,6 +6182,7 @@ components:
                   properties:
                     id: { type: string, format: uuid }
                     name: { type: string }
+            origin: { type: [string, "null"], maxLength: 200, description: Where the message came from, as free text; null for none. }
             receivers:
               type: array
               description: The To receivers, then the CC receivers, each by name.
@@ -6204,6 +6205,7 @@ components:
         text: { type: string, minLength: 1, maxLength: 4000 }
         tags: { type: array, maxItems: 20, items: { type: string, format: uuid } }
         transmission_way: { type: [string, "null"], format: uuid, description: An active transmission way (/api/v1/transmission-ways), or null for none. }
+        origin: { type: [string, "null"], maxLength: 200, description: Where the message came from (a unit, a caller, …), as free text; null or blank for none. }
     MessagePatch:
       type: object
       additionalProperties: false

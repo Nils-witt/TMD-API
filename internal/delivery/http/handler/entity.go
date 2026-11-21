@@ -328,6 +328,14 @@ func optionalID(id string) *string {
 	return &id
 }
 
+// optionalString renders a text ("" for none) as a nullable JSON value.
+func optionalString(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
 // optionalTime renders a nullable timestamp.
 func optionalTime(t *time.Time) *string {
 	if t == nil {

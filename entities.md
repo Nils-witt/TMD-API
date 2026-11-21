@@ -286,6 +286,7 @@ deleted; kept until its scope is.
 | Text | `text` | string | Not blank, ≤ 4000 characters. |
 | TagIDs | `tags` | UUID[] | ≤ 20 MessageTags, global or of the scope; a deleted one may stay. |
 | TransmissionWayID | `transmission_way` | UUID | Optional; an active TransmissionWay when sent. Never changes. |
+| Origin | `origin` | string | Optional free text (migration `00040`), trimmed, ≤ 200 characters; '' for none. Never changes. |
 | Receivers | `message_receivers` | MessageReceiver[] | At least one To; see below. |
 
 ### MessageReceiver (`message_receivers`, `message.go`)

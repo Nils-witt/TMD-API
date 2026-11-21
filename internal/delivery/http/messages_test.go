@@ -2,6 +2,7 @@ package http_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -210,4 +211,20 @@ func TestMessageEndpoints(t *testing.T) {
 		t.Fatalf("deleted transmission way %v", kept)
 	}
 	e.json(true, http.MethodPost, path, `{"to":["`+lead+`"],"priority":1,"text":"x","transmission_way":"`+faxID+`"}`, 422)
+
+	// Origin: optional free text, trimmed, blank for none.
+	if first["origin"] != nil {
+		t.Fatalf("no origin %v", first["origin"])
+	}
+	from := e.json(true, http.MethodPost, path, `{"to":["`+lead+`"],"priority":3,"text":"x","origin":"  RTW 1/83-1 "}`, 201)
+	if from["origin"] != "RTW 1/83-1" {
+		t.Fatalf("origin %v", from["origin"])
+	}
+	if got := e.json(true, http.MethodGet, path+"/"+from["id"].(string), "", 200); got["origin"] != "RTW 1/83-1" {
+		t.Fatalf("stored origin %v", got["origin"])
+	}
+	if blank := e.json(true, http.MethodPost, path, `{"to":["`+lead+`"],"priority":3,"text":"x","origin":"  "}`, 201); blank["origin"] != nil {
+		t.Fatalf("blank origin %v", blank["origin"])
+	}
+	e.json(true, http.MethodPost, path, `{"to":["`+lead+`"],"priority":3,"text":"x","origin":"`+strings.Repeat("o", 201)+`"}`, 400)
 }

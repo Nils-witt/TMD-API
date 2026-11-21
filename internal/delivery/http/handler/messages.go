@@ -51,7 +51,9 @@ type MessageResponse struct {
 	// TransmissionWay is null for none; its name is kept after it is
 	// deleted.
 	TransmissionWay *MessageTransmissionWayResponse `json:"transmission_way"`
-	Receivers       []MessageReceiverResponse       `json:"receivers"`
+	// Origin is where the message came from, as free text; null for none.
+	Origin    *string                   `json:"origin"`
+	Receivers []MessageReceiverResponse `json:"receivers"`
 	// Acknowledged is true once every To receiver acknowledged.
 	Acknowledged     bool                            `json:"acknowledged"`
 	Acknowledgements MessageAcknowledgementsResponse `json:"acknowledgements"`
@@ -106,7 +108,7 @@ func (h *MessagesHandler) Get(c *gin.Context) {
 	h.write(c, m, err)
 }
 
-// Create sends a message ({to, cc, priority, text, tags, transmission_way}).
+// Create sends a message ({to, cc, priority, text, tags, transmission_way, origin}).
 func (h *MessagesHandler) Create(c *gin.Context) {
 	d := readBody(c, modeCreate)
 	if d == nil {
@@ -118,12 +120,14 @@ func (h *MessagesHandler) Create(c *gin.Context) {
 	text := requiredField[string](d, "text")
 	tags := field[[]string](d, "tags")
 	way := nullableID(field[*string](d, "transmission_way"))
+	origin := field[*string](d, "origin")
 	if !d.finish(c) {
 		return
 	}
 	m, err := h.messages.Create(c.Request.Context(), usecase.MessageDraft{
 		To: to.Value, CC: cc.Value, Priority: priority.Value, Text: text.Value, TagIDs: tags.Value,
 		TransmissionWayID: way.Value,
+		Origin:            deref(origin.Value),
 	})
 	if err != nil {
 		writeError(c, err)
@@ -202,7 +206,8 @@ func toMessageResponse(m domain.Message) MessageResponse {
 	return MessageResponse{
 		ID: m.ID, Scope: optionalID(m.ScopeID),
 		Sender:   MessageFunctionResponse{ID: m.SenderFunctionID, Name: m.SenderFunctionName},
-		Priority: m.Priority, Text: m.Text, Tags: tags, TransmissionWay: way, Receivers: receivers,
+		Priority: m.Priority, Text: m.Text, Tags: tags, TransmissionWay: way,
+		Origin: optionalString(m.Origin), Receivers: receivers,
 		Acknowledged: m.Acknowledged(), Acknowledgements: MessageAcknowledgementsResponse{Acknowledged: acked, Total: total},
 		MetaResponse: toMetaResponse(m.Meta),
 	}
