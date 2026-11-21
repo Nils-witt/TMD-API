@@ -1,0 +1,9 @@
+From: alarm@example.org
+To: elw1@example.org
+Subject: Nur HTML
+Content-Type: text/html; charset=utf-8
+
+<html><head><style>p{color:red}</style><title>x</title></head><body>
+<h1>Alarm</h1><p>Einsatz   an der <b>Hauptstra&szlig;e</b>&nbsp;1.</p>
+<ul><li>Eins</li><li>Zwei</li></ul>Zeile<br>Umbruch<script>alert(1)</script>
+</body></html>

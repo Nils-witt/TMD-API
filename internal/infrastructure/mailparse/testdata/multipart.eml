@@ -1,0 +1,39 @@
+From: "Leitstelle Nord" <Leitstelle@Example.org>
+To: ELW1@example.org, "Einsatzleitung" <el@example.org>
+Cc: info@example.org, elw1@example.org
+Subject: =?UTF-8?Q?Lage=C3=BCbersicht?= 12:00
+Date: Sat, 21 Nov 2026 12:00:00 +0100
+Message-ID: <abc123@example.org>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="outer"
+
+--outer
+Content-Type: multipart/alternative; boundary="alt"
+
+--alt
+Content-Type: text/plain; charset=iso-8859-1
+Content-Transfer-Encoding: quoted-printable
+
+Gr=FC=DFe aus der Leitstelle.
+
+
+
+Zweiter Absatz.=20=20=20
+--alt
+Content-Type: text/html; charset=utf-8
+
+<p>HTML version</p>
+--alt--
+--outer
+Content-Type: application/pdf; name="lage.pdf"
+Content-Disposition: attachment; filename="../../etc/lage.pdf"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQK
+--outer
+Content-Type: image/png
+Content-Disposition: inline
+Content-Transfer-Encoding: base64
+
+iVBORw0KGgo=
+--outer--

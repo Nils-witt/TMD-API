@@ -72,6 +72,7 @@ var errorStatuses = []struct {
 	{domain.ErrForbidden, http.StatusForbidden},
 	{usecase.ErrTemplateRender, http.StatusUnprocessableEntity},
 	{usecase.ErrNotPDF, http.StatusUnsupportedMediaType},
+	{domain.ErrSecretsUnavailable, http.StatusServiceUnavailable},
 }
 
 // classifyError returns the status and client-safe detail of a use case error

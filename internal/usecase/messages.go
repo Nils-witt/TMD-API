@@ -2,10 +2,13 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
 )
@@ -21,6 +24,16 @@ type MessageService struct {
 	settings  MessageSettingsRepository
 	scopes    CatalogRepository
 	functions UserFunctionRepository
+	// emails and blobs serve the attachments and .eml of messages imported
+	// from mail; nil until SetEmailSources.
+	emails InboundEmailRepository
+	blobs  BlobStore
+}
+
+// SetEmailSources lets the service serve the attachments and the .eml of
+// messages imported from mail.
+func (s *MessageService) SetEmailSources(emails InboundEmailRepository, blobs BlobStore) {
+	s.emails, s.blobs = emails, blobs
 }
 
 // NewMessageService creates a MessageService.
@@ -174,56 +187,31 @@ func (s *MessageService) Create(ctx context.Context, d MessageDraft) (domain.Mes
 	if err := validateMessageDraft(d); err != nil {
 		return domain.Message{}, err
 	}
-	fns, err := s.functions.List(ctx)
-	if err != nil {
-		return domain.Message{}, fmt.Errorf("loading user functions: %w", err)
-	}
-	byID := make(map[string]domain.UserFunction, len(fns))
-	for _, f := range fns {
-		byID[f.ID] = f
-	}
 	m := domain.Message{
-		ScopeID: sess.ScopeID, SenderFunctionID: sess.FunctionID, SenderFunctionName: sess.FunctionName,
-		Priority: d.Priority, Text: d.Text, Receivers: []domain.MessageReceiver{},
+		ScopeID: sess.ScopeID, SenderKind: domain.MessageFromFunction,
+		SenderFunctionID: sess.FunctionID, SenderFunctionName: sess.FunctionName,
+		Priority: d.Priority, Text: d.Text,
 		TransmissionWayID: strings.ToLower(strings.TrimSpace(d.TransmissionWayID)),
 		Origin:            strings.TrimSpace(d.Origin),
 	}
 	if m.TransmissionWayID != "" && !validID(m.TransmissionWayID) {
 		return domain.Message{}, fmt.Errorf("%w: transmission way %q does not exist", domain.ErrInvalidReference, m.TransmissionWayID)
 	}
-	add := func(id string, kind domain.MessageReceiverKind) error {
-		id = strings.ToLower(strings.TrimSpace(id))
-		if id == domain.AllPermissionsFunctionID {
-			return fmt.Errorf("%w: the %s function cannot receive messages", domain.ErrInvalid, domain.AllPermissionsFunctionName)
-		}
-		f, ok := byID[id]
-		switch {
-		case !validID(id) || !ok:
-			return fmt.Errorf("%w: user function %q does not exist", domain.ErrInvalidReference, id)
-		case !f.CanReceiveMessages:
-			return fmt.Errorf("%w: user function %q cannot receive messages", domain.ErrInvalid, f.Name)
-		}
-		if _, dup := m.Receiver(id); dup {
-			return fmt.Errorf("%w: user function %q is addressed twice", domain.ErrInvalid, f.Name)
-		}
-		m.Receivers = append(m.Receivers, domain.MessageReceiver{FunctionID: id, FunctionName: f.Name, Kind: kind})
-		return nil
+	rs, err := s.loadReceivers(ctx)
+	if err != nil {
+		return domain.Message{}, err
 	}
 	for _, id := range d.To {
-		if err := add(id, domain.MessageTo); err != nil {
+		if err := rs.add(id, domain.MessageTo); err != nil {
 			return domain.Message{}, err
 		}
 	}
 	for _, id := range d.CC {
-		if err := add(id, domain.MessageCC); err != nil {
+		if err := rs.add(id, domain.MessageCC); err != nil {
 			return domain.Message{}, err
 		}
 	}
-	for _, f := range fns {
-		if _, already := m.Receiver(f.ID); f.AlwaysCC && f.CanReceiveMessages && f.ID != sess.FunctionID && !already {
-			m.Receivers = append(m.Receivers, domain.MessageReceiver{FunctionID: f.ID, FunctionName: f.Name, Kind: domain.MessageCC})
-		}
-	}
+	m.Receivers = rs.withAlwaysCC(sess.FunctionID)
 	if m.TagIDs, err = s.checkTags(ctx, d.TagIDs, nil); err != nil {
 		return domain.Message{}, err
 	}
@@ -232,6 +220,190 @@ func (s *MessageService) Create(ctx context.Context, d MessageDraft) (domain.Mes
 		return domain.Message{}, fmt.Errorf("creating message: %w", err)
 	}
 	return out, nil
+}
+
+// receiverSet collects the receivers of a message being written.
+type receiverSet struct {
+	fns  []domain.UserFunction
+	byID map[string]domain.UserFunction
+	list []domain.MessageReceiver
+}
+
+func (s *MessageService) loadReceivers(ctx context.Context) (*receiverSet, error) {
+	fns, err := s.functions.List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("loading user functions: %w", err)
+	}
+	byID := make(map[string]domain.UserFunction, len(fns))
+	for _, f := range fns {
+		byID[f.ID] = f
+	}
+	return &receiverSet{fns: fns, byID: byID, list: []domain.MessageReceiver{}}, nil
+}
+
+func (rs *receiverSet) has(id string) bool {
+	return slices.ContainsFunc(rs.list, func(r domain.MessageReceiver) bool { return r.FunctionID == id })
+}
+
+// add adds the function id as a kind receiver. It must exist, receive
+// messages and not be addressed already.
+func (rs *receiverSet) add(id string, kind domain.MessageReceiverKind) error {
+	id = strings.ToLower(strings.TrimSpace(id))
+	if id == domain.AllPermissionsFunctionID {
+		return fmt.Errorf("%w: the %s function cannot receive messages", domain.ErrInvalid, domain.AllPermissionsFunctionName)
+	}
+	f, ok := rs.byID[id]
+	switch {
+	case !validID(id) || !ok:
+		return fmt.Errorf("%w: user function %q does not exist", domain.ErrInvalidReference, id)
+	case !f.CanReceiveMessages:
+		return fmt.Errorf("%w: user function %q cannot receive messages", domain.ErrInvalid, f.Name)
+	}
+	if rs.has(id) {
+		return fmt.Errorf("%w: user function %q is addressed twice", domain.ErrInvalid, f.Name)
+	}
+	rs.list = append(rs.list, domain.MessageReceiver{FunctionID: id, FunctionName: f.Name, Kind: kind})
+	return nil
+}
+
+// withAlwaysCC returns the receivers plus, as CC, every function with
+// AlwaysCC that is neither the sender nor already a receiver.
+func (rs *receiverSet) withAlwaysCC(senderFunctionID string) []domain.MessageReceiver {
+	for _, f := range rs.fns {
+		if f.AlwaysCC && f.CanReceiveMessages && f.ID != senderFunctionID && !rs.has(f.ID) {
+			rs.list = append(rs.list, domain.MessageReceiver{FunctionID: f.ID, FunctionName: f.Name, Kind: domain.MessageCC})
+		}
+	}
+	return rs.list
+}
+
+// ErrNoReceivers means none of the functions a mail is addressed to can
+// receive messages.
+var ErrNoReceivers = errors.New("none of the addressed functions can receive messages")
+
+// EmailMessage is a message to write from a mail: the scope (empty for
+// Global), the sender's From address and name, subject, text, origin and
+// transmission way, the To and CC functions (a function in both is a To
+// receiver) and the attachments, already in the blob store.
+type EmailMessage struct {
+	ScopeID           string
+	FromAddress       string
+	FromName          string
+	Subject           string
+	Text              string
+	Origin            string
+	TransmissionWayID string
+	To                []string
+	CC                []string
+	Files             []domain.MessageFile
+}
+
+// CreateFromEmail writes e at priority IV without a session, under the
+// chat's rules: the chat must be on in the scope (else
+// domain.ErrChatDisabled), and functions that do not exist or cannot
+// receive messages are left out and named in skipped. With no receiver left
+// it fails with ErrNoReceivers. AlwaysCC functions are added as for a chat
+// message.
+func (s *MessageService) CreateFromEmail(ctx context.Context, e EmailMessage) (m domain.Message, skipped []string, err error) {
+	on, err := s.chatEnabled(ctx, e.ScopeID)
+	if err != nil {
+		return domain.Message{}, nil, err
+	}
+	if !on {
+		return domain.Message{}, nil, domain.ErrChatDisabled
+	}
+	rs, err := s.loadReceivers(ctx)
+	if err != nil {
+		return domain.Message{}, nil, err
+	}
+	addAll := func(ids []string, kind domain.MessageReceiverKind) {
+		for _, id := range ids {
+			if rs.has(id) {
+				continue
+			}
+			if err := rs.add(id, kind); err != nil {
+				name := id
+				if f, ok := rs.byID[id]; ok {
+					name = f.Name
+				}
+				skipped = append(skipped, name)
+			}
+		}
+	}
+	addAll(e.To, domain.MessageTo)
+	addAll(e.CC, domain.MessageCC)
+	if len(rs.list) == 0 {
+		return domain.Message{}, skipped, ErrNoReceivers
+	}
+	text := strings.TrimSpace(e.Text)
+	if text == "" {
+		text = "(no text)"
+	}
+	m = domain.Message{
+		ScopeID: e.ScopeID, SenderKind: domain.MessageFromEmail,
+		SenderFunctionName: truncateRunes(strings.TrimSpace(e.FromName), domain.MaxMessageOriginLength),
+		SenderAddress:      e.FromAddress,
+		Priority:           domain.MessagePriorityLowest,
+		Subject:            truncateRunes(strings.TrimSpace(e.Subject), domain.MaxMessageSubjectLength),
+		Text:               truncateRunes(text, domain.MaxMessageTextLength),
+		Origin:             truncateRunes(strings.TrimSpace(e.Origin), domain.MaxMessageOriginLength),
+		TransmissionWayID:  e.TransmissionWayID,
+		TagIDs:             []string{},
+		Receivers:          rs.withAlwaysCC(""),
+		Files:              e.Files,
+	}
+	out, err := s.repo.Create(ctx, m)
+	if err != nil {
+		return domain.Message{}, skipped, fmt.Errorf("creating message from email: %w", err)
+	}
+	return out, skipped, nil
+}
+
+// truncateRunes cuts s to at most n characters.
+func truncateRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n])
+}
+
+// OpenFile returns the attachment fileID of the message id, which the
+// caller must be able to read, with its content. The caller must close it.
+func (s *MessageService) OpenFile(ctx context.Context, id, fileID string) (domain.MessageFile, io.ReadSeekCloser, error) {
+	m, err := s.Get(ctx, id)
+	if err != nil {
+		return domain.MessageFile{}, nil, err
+	}
+	f, ok := m.File(strings.ToLower(fileID))
+	if !ok || s.blobs == nil {
+		return domain.MessageFile{}, nil, fmt.Errorf("%w: file %q of message %q", domain.ErrNotFound, fileID, id)
+	}
+	content, err := s.blobs.Open(ctx, f.Digest)
+	if err != nil {
+		return domain.MessageFile{}, nil, fmt.Errorf("opening file %q of message %q: %w", fileID, id, err)
+	}
+	return f, content, nil
+}
+
+// OpenEmail returns the .eml the message id, which the caller must be able
+// to read, was imported from. The caller must close it.
+func (s *MessageService) OpenEmail(ctx context.Context, id string) (domain.InboundEmail, io.ReadSeekCloser, error) {
+	m, err := s.Get(ctx, id)
+	if err != nil {
+		return domain.InboundEmail{}, nil, err
+	}
+	if !m.HasEmail || s.emails == nil || s.blobs == nil {
+		return domain.InboundEmail{}, nil, fmt.Errorf("%w: message %q has no email", domain.ErrNotFound, id)
+	}
+	e, err := s.emails.ByMessage(ctx, m.ID)
+	if err != nil {
+		return domain.InboundEmail{}, nil, fmt.Errorf("loading the email of message %q: %w", id, err)
+	}
+	content, err := s.blobs.Open(ctx, e.RawDigest)
+	if err != nil {
+		return domain.InboundEmail{}, nil, fmt.Errorf("opening the email of message %q: %w", id, err)
+	}
+	return e, content, nil
 }
 
 // UpdateTags replaces the tags of the message id, which the caller must be

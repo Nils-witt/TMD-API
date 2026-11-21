@@ -88,6 +88,10 @@ type ConnectionMonitor struct {
 	units        LiveConnection
 	unitsVersion VersionReporter
 
+	// dynamic report connections the monitor does not probe itself, such
+	// as the IMAP accounts'.
+	dynamic []DynamicConnections
+
 	mu      sync.RWMutex
 	checked []*checkedService
 	// unitsVer is the units server's version from the last check.
@@ -104,6 +108,18 @@ func NewConnectionMonitor(changes *ChangeFeed, log *slog.Logger) *ConnectionMoni
 func (m *ConnectionMonitor) WatchUnits(units LiveConnection, version VersionReporter) {
 	m.units = units
 	m.unitsVersion = version
+}
+
+// DynamicConnections reports connections that come and go with the
+// configuration, such as those of the IMAP accounts, and announces their
+// changes itself.
+type DynamicConnections interface {
+	Connections() []domain.ServiceConnection
+}
+
+// WatchDynamic reports the connections of src after the checked services.
+func (m *ConnectionMonitor) WatchDynamic(src DynamicConnections) {
+	m.dynamic = append(m.dynamic, src)
 }
 
 // Watch probes the service name with checker.
@@ -246,9 +262,12 @@ func (m *ConnectionMonitor) Connections() []domain.ServiceConnection {
 		out = append(out, c)
 	}
 	m.mu.RLock()
-	defer m.mu.RUnlock()
 	for _, s := range m.checked {
 		out = append(out, s.state)
+	}
+	m.mu.RUnlock()
+	for _, d := range m.dynamic {
+		out = append(out, d.Connections()...)
 	}
 	return out
 }

@@ -280,14 +280,18 @@ deleted; kept until its scope is.
 |---|---|---|---|
 | ID | entity ID | UUIDv7 | |
 | ScopeID | `scope` | UUID | The sender's session scope; null for Global. |
-| SenderFunctionID | `sender_function_id` | string | The session's function: a UUID or `all`. The sending user is `created_by`. |
-| SenderFunctionName | `sender_function_name` | string | The function's name when sent. |
-| Priority | `priority` | int | 1 (I, highest) to 4 (IV); labels in MessageSettings. |
+| SenderKind | `sender_kind` | string | `function`, or `email` for a message imported from mail (migration `00041`). |
+| SenderFunctionID | `sender_function_id` | string | The session's function: a UUID or `all`; null for `email`. The sending user is `created_by` (`system` for imported mail). |
+| SenderFunctionName | `sender_function_name` | string | The function's name when sent, or the mail's From name ('' without one). |
+| SenderAddress | `sender_address` | string | The mail's From address for `email`, else ''. |
+| Priority | `priority` | int | 1 (I, highest) to 4 (IV); labels in MessageSettings. Mail is imported at IV. |
+| Subject | `subject` | string | A mail's subject, ≤ 500 characters; '' for chat messages. |
 | Text | `text` | string | Not blank, ≤ 4000 characters. |
 | TagIDs | `tags` | UUID[] | ≤ 20 MessageTags, global or of the scope; a deleted one may stay. |
 | TransmissionWayID | `transmission_way` | UUID | Optional; an active TransmissionWay when sent. Never changes. |
 | Origin | `origin` | string | Optional free text (migration `00040`), trimmed, ≤ 200 characters; '' for none. Never changes. |
-| Receivers | `message_receivers` | MessageReceiver[] | At least one To; see below. |
+| Receivers | `message_receivers` | MessageReceiver[] | At least one To (a mail may have CC receivers only); see below. |
+| Files | `message_files` | MessageFile[] | A mail's attachments; see below. |
 
 ### MessageReceiver (`message_receivers`, `message.go`)
 A function a message is addressed to: To (acknowledges) or CC (for
@@ -338,6 +342,65 @@ A single row, created by the migration, changed by the admin group.
 
 UserFunction gains `can_receive_messages` and `always_cc` (which needs
 `can_receive_messages`).
+
+### MessageFile (`message_files`, `message.go`)
+An attachment of a message imported from mail (migration `00041`): a child
+table without meta, inserted with the message and never changed. The
+content is in the blob store by its SHA-256, like log files.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | `id` | UUIDv7 | |
+| MessageID | `message` | UUID | With `position`, the order in the mail. |
+| Filename | `filename` | string | Without directories, ≤ 255 characters; `attachment-<n>` when the mail names none. |
+| ContentType | `content_type` | string | The part's media type. |
+| Digest / Size | `digest` / `size` | string / int | The blob. |
+
+## Mail import
+
+### ImapAccount (`imap_accounts`, `imap.go`)
+A mailbox the API fetches new mail from (migration `00041`), managed with
+`imap.manage`. Soft-deleted; its mail log stays.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| Name | `name` | string | ≤ 100 characters, unique case-insensitively among the active accounts. |
+| Enabled | `enabled` | bool | Enabling a disabled account starts the import over at that time. |
+| Host / Port | `host` / `port` | string / int | Port defaults to 993 for `tls`, else 143. |
+| TLSMode | `tls_mode` | string | `tls`, `starttls` or `none`. |
+| SkipVerify | `skip_verify` | bool | Do not verify the server certificate. |
+| Username | `username` | string | LOGIN, or SASL PLAIN when offered. |
+| Folder | `folder` | string | Default `INBOX`; changing it starts the import over. |
+| PollInterval | `poll_interval` | int (s) | 10 s – 24 h, used when the server lacks IDLE. |
+| ScopeID | `scope` | UUID | The scope messages are written in; null for Global. |
+| Password | `imap_account_secrets` | AES-256-GCM | Write-only (`password_set`), sealed with `SECRET_ENCRYPTION_KEY` and the account ID; a plain table without audit trigger. |
+| State | `imap_account_state` | | A plain table written by the fetching instance: folder, `baseline_at` (only mail that arrived since is imported), `uidvalidity`, `last_uid` (reset when UIDVALIDITY changes), `last_fetch_at`, `connected` / `connected_since`, `last_error`. |
+
+### FunctionEmailAddress (`function_email_addresses`, `imap.go`)
+An email address of a user function: mail to it becomes a message to the
+function. Soft-deleted with its function.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| FunctionID | `function` | UUID | An active user function. |
+| Address | `address` | string | A bare address, lower case, ≤ 254 characters; unique among the active addresses. |
+
+### InboundEmail (`inbound_emails`, `imap.go`)
+A mail fetched from an account, logged once per account, UIDVALIDITY and
+UID.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| AccountID | `account` | UUID | |
+| MessageIDHeader, FromAddress, FromName, To, Cc, Subject, SentAt | | | As parsed from the mail. |
+| RawDigest / Size | `raw_digest` / `size` | string / int | The .eml in the blob store; null for `too_large`. |
+| Status | `status` | string | `imported`, `partial` (some functions left out), `unmatched` (no address matched; left unread), `failed`, `too_large`. |
+| Reason | `reason` | string | Why it was partial, unmatched or failed. |
+| UID / UIDValidity | `imap_uid` / `imap_uidvalidity` | int | |
+| MessageID | `message` | UUID | The message, set for `imported` and `partial`. |
 
 ## Automation
 

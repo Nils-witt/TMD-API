@@ -22,6 +22,7 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/pongo2tpl"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres/pgtest"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/secretbox"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -125,6 +126,14 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.MapSettings = usecase.NewMapSettingsService(postgres.NewMapSettingsRepository(pool))
 		messageTags, messageSettings := postgres.NewMessageTagRepository(pool), postgres.NewMessageSettingsRepository(pool)
 		d.Messages = usecase.NewMessageService(postgres.NewMessageRepository(pool), messageTags, messageSettings, catalogs, functions)
+		imapAccounts, inbound := postgres.NewImapAccountRepository(pool), postgres.NewInboundEmailRepository(pool)
+		box, err := secretbox.New(bytes.Repeat([]byte{3}, secretbox.KeySize))
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.ImapAccounts = usecase.NewImapAccountService(imapAccounts, box, failingDialer{})
+		d.InboundEmails = usecase.NewInboundEmailService(inbound, imapAccounts, blobs, nil)
+		d.FunctionEmailAddresses = usecase.NewFunctionEmailAddressService(postgres.NewFunctionEmailAddressRepository(pool), functions)
 		d.MessageTags = usecase.NewMessageTagService(messageTags)
 		d.MessageSettings = usecase.NewMessageSettingsService(messageSettings)
 		d.OverlayAccess = usecase.NewOverlayAccessService(postgres.NewOverlayAccessRepository(pool), users)

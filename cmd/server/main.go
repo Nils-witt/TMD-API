@@ -30,11 +30,14 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/backupstatus"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/blobfs"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/gotenberg"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/imapmail"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/ldap"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/mailparse"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/oidc"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/pongo2tpl"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/rediscluster"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/secretbox"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/tileserver"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/unitserver"
 	"github.com/nils-witt/universal-go-api/internal/logctx"
@@ -169,6 +172,9 @@ type repositories struct {
 	messages        *postgres.MessageRepository
 	messageTags     *postgres.MessageTagRepository
 	messageSettings *postgres.MessageSettingsRepository
+	imapAccounts    *postgres.ImapAccountRepository
+	emailAddresses  *postgres.FunctionEmailAddressRepository
+	inboundEmails   *postgres.InboundEmailRepository
 	overlayAccess   *postgres.OverlayAccessRepository
 	layouts         *postgres.LayoutRepository
 	patients        *postgres.PatientRepository
@@ -203,6 +209,9 @@ func newRepositories(pool *pgxpool.Pool) repositories {
 		messages:        postgres.NewMessageRepository(pool),
 		messageTags:     postgres.NewMessageTagRepository(pool),
 		messageSettings: postgres.NewMessageSettingsRepository(pool),
+		imapAccounts:    postgres.NewImapAccountRepository(pool),
+		emailAddresses:  postgres.NewFunctionEmailAddressRepository(pool),
+		inboundEmails:   postgres.NewInboundEmailRepository(pool),
 		overlayAccess:   postgres.NewOverlayAccessRepository(pool),
 		layouts:         postgres.NewLayoutRepository(pool),
 		patients:        postgres.NewPatientRepository(pool),
@@ -330,6 +339,12 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		Users:        repos.users,
 	}, repos.templates, renderer, in.pdf, repos.audit, cfg.Reports.Location)
 
+	imap, err := newImap(cfg, log, repos, blobs, changes, leases, start)
+	if err != nil {
+		return app{}, err
+	}
+	in.connections.WatchDynamic(imap.runner)
+
 	missionsSvc := usecase.NewMissionService(repos.missions)
 	logbookSvc := usecase.NewLogbookService(repos.logbook, repos.missions, blobs)
 	tasksSvc := usecase.NewTaskService(repos.tasks, repos.missions)
@@ -398,49 +413,51 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		mcpTokens = tokens
 	}
 	router, err := httpdelivery.NewRouter(httpdelivery.Deps{
-		Logger:            log,
-		Auth:              authSvc,
-		ProxyAuthHeader:   cfg.ProxyAuth.Header,
-		Identity:          identity,
-		Groups:            usecase.NewGroupService(repos.groups),
-		Permissions:       usecase.NewPermissionService(repos.groups, repos.grants, repos.users, repos.userGrants),
-		UserFunctions:     usecase.NewUserFunctionService(repos.userFunctions, repos.groups, repos.sessions),
-		Users:             usecase.NewUserService(repos.users),
-		Audit:             usecase.NewAuditService(repos.audit),
-		Missions:          missionsSvc,
-		Logbook:           logbookSvc,
-		Tasks:             tasksSvc,
-		MissionUnits:      missionUnitsSvc,
-		Patients:          patientsSvc,
-		UHS:               usecase.NewUHSService(repos.uhs, repos.sessions),
-		Transports:        usecase.NewTransportService(repos.transports, patientsSvc),
-		UnitScopes:        usecase.NewUnitScopeService(repos.unitScopes, in.unitLookup),
-		MissionTypes:      usecase.NewMissionTypeService(repos.missionTypes),
-		MedicalCategories: usecase.NewMedicalCategoryService(repos.medical),
-		MissionTypeGroups: usecase.NewCatalogService(repos.catalogs, domain.CatalogMissionTypeGroups),
-		LogbookTypes:      usecase.NewCatalogService(repos.catalogs, domain.CatalogLogbookTypes),
-		FileTypes:         usecase.NewCatalogService(repos.catalogs, domain.CatalogFileTypes),
-		Scopes:            usecase.NewCatalogService(repos.catalogs, domain.CatalogScopes),
-		TransmissionWays:  usecase.NewCatalogService(repos.catalogs, domain.CatalogTransmissionWays),
-		MapStyles:         usecase.NewMapStyleService(repos.mapStyles),
-		MapSettings:       usecase.NewMapSettingsService(repos.mapSettings),
-		Messages: usecase.NewMessageService(repos.messages, repos.messageTags, repos.messageSettings,
-			repos.catalogs, repos.userFunctions),
-		MessageTags:     usecase.NewMessageTagService(repos.messageTags),
-		MessageSettings: usecase.NewMessageSettingsService(repos.messageSettings),
-		Layouts:         usecase.NewLayoutService(repos.layouts),
-		ExportTemplates: usecase.NewExportTemplateService(repos.templates, renderer),
-		MissionExport:   export,
-		Reports:         usecase.NewReportService(repos.reports, blobs, export, repos.users, repos.missions),
-		Workflows:       usecase.NewWorkflowService(repos.workflows),
-		Overlays:        in.overlays,
-		OverlayAccess:   usecase.NewOverlayAccessService(repos.overlayAccess, repos.users),
-		BackupStatus:    backup,
-		Units:           in.units,
-		Connections:     in.connections,
-		BackupInstances: usecase.NewBackupInstanceService(repos.backupInstances),
-		MaxUploadBytes:  cfg.Blobs.MaxUploadBytes,
-		AdminGroup:      cfg.Authz.AdminGroup,
+		Logger:                 log,
+		Auth:                   authSvc,
+		ProxyAuthHeader:        cfg.ProxyAuth.Header,
+		Identity:               identity,
+		Groups:                 usecase.NewGroupService(repos.groups),
+		Permissions:            usecase.NewPermissionService(repos.groups, repos.grants, repos.users, repos.userGrants),
+		UserFunctions:          usecase.NewUserFunctionService(repos.userFunctions, repos.groups, repos.sessions),
+		Users:                  usecase.NewUserService(repos.users),
+		Audit:                  usecase.NewAuditService(repos.audit),
+		Missions:               missionsSvc,
+		Logbook:                logbookSvc,
+		Tasks:                  tasksSvc,
+		MissionUnits:           missionUnitsSvc,
+		Patients:               patientsSvc,
+		UHS:                    usecase.NewUHSService(repos.uhs, repos.sessions),
+		Transports:             usecase.NewTransportService(repos.transports, patientsSvc),
+		UnitScopes:             usecase.NewUnitScopeService(repos.unitScopes, in.unitLookup),
+		MissionTypes:           usecase.NewMissionTypeService(repos.missionTypes),
+		MedicalCategories:      usecase.NewMedicalCategoryService(repos.medical),
+		MissionTypeGroups:      usecase.NewCatalogService(repos.catalogs, domain.CatalogMissionTypeGroups),
+		LogbookTypes:           usecase.NewCatalogService(repos.catalogs, domain.CatalogLogbookTypes),
+		FileTypes:              usecase.NewCatalogService(repos.catalogs, domain.CatalogFileTypes),
+		Scopes:                 usecase.NewCatalogService(repos.catalogs, domain.CatalogScopes),
+		TransmissionWays:       usecase.NewCatalogService(repos.catalogs, domain.CatalogTransmissionWays),
+		MapStyles:              usecase.NewMapStyleService(repos.mapStyles),
+		MapSettings:            usecase.NewMapSettingsService(repos.mapSettings),
+		Messages:               imap.messages,
+		MessageTags:            usecase.NewMessageTagService(repos.messageTags),
+		MessageSettings:        usecase.NewMessageSettingsService(repos.messageSettings),
+		ImapAccounts:           imap.accounts,
+		InboundEmails:          imap.emails,
+		FunctionEmailAddresses: usecase.NewFunctionEmailAddressService(repos.emailAddresses, repos.userFunctions),
+		Layouts:                usecase.NewLayoutService(repos.layouts),
+		ExportTemplates:        usecase.NewExportTemplateService(repos.templates, renderer),
+		MissionExport:          export,
+		Reports:                usecase.NewReportService(repos.reports, blobs, export, repos.users, repos.missions),
+		Workflows:              usecase.NewWorkflowService(repos.workflows),
+		Overlays:               in.overlays,
+		OverlayAccess:          usecase.NewOverlayAccessService(repos.overlayAccess, repos.users),
+		BackupStatus:           backup,
+		Units:                  in.units,
+		Connections:            in.connections,
+		BackupInstances:        usecase.NewBackupInstanceService(repos.backupInstances),
+		MaxUploadBytes:         cfg.Blobs.MaxUploadBytes,
+		AdminGroup:             cfg.Authz.AdminGroup,
 		AuthConfig: handler.AuthConfig{
 			Issuer:                ep.Issuer,
 			ClientID:              cfg.OIDC.ClientID,
@@ -477,6 +494,56 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		return app{}, fmt.Errorf("building router: %w", err)
 	}
 	return app{router: router, ready: ready, endStreams: endStreams}, nil
+}
+
+// imapParts are the services of the mail import.
+type imapParts struct {
+	messages *usecase.MessageService
+	accounts *usecase.ImapAccountService
+	emails   *usecase.InboundEmailService
+	runner   *usecase.ImapRunner
+}
+
+// newImap wires the messages and the mail import and starts the IMAP
+// runner. It refuses to start when stored passwords cannot be decrypted.
+func newImap(cfg config.Config, log *slog.Logger, repos repositories, blobs *blobfs.Store, changes *usecase.ChangeFeed,
+	leases usecase.LeaseManager, start func(func(context.Context)),
+) (imapParts, error) {
+	// A nil interface, not a nil *Box, when no key is configured.
+	var box usecase.SecretBox
+	if len(cfg.Secrets.EncryptionKey) > 0 {
+		b, err := secretbox.New(cfg.Secrets.EncryptionKey)
+		if err != nil {
+			return imapParts{}, err
+		}
+		box = b
+	} else {
+		log.Warn("SECRET_ENCRYPTION_KEY is not set: IMAP account passwords cannot be stored, no mail is imported")
+	}
+	checkCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := usecase.CheckSecretKey(checkCtx, repos.imapAccounts, box); err != nil {
+		return imapParts{}, err
+	}
+	messages := usecase.NewMessageService(repos.messages, repos.messageTags, repos.messageSettings,
+		repos.catalogs, repos.userFunctions)
+	messages.SetEmailSources(repos.inboundEmails, blobs)
+	ingest := usecase.NewEmailIngest(usecase.EmailIngestDeps{
+		Blobs: blobs, Parser: mailparse.New(), Addresses: repos.emailAddresses, Emails: repos.inboundEmails,
+		Messages: messages, Catalogs: repos.catalogs, MaxBytes: cfg.Blobs.MaxUploadBytes, Log: log,
+	})
+	dialer := imapmail.New()
+	runner := usecase.NewImapRunner(usecase.ImapRunnerDeps{
+		Accounts: repos.imapAccounts, Box: box, Dialer: dialer, Ingest: ingest, Changes: changes,
+		Leases: leases, LeaseRetry: cfg.Cluster.LeaseTTL / 3, Log: log,
+	})
+	start(runner.Run)
+	return imapParts{
+		messages: messages,
+		accounts: usecase.NewImapAccountService(repos.imapAccounts, box, dialer),
+		emails:   usecase.NewInboundEmailService(repos.inboundEmails, repos.imapAccounts, blobs, ingest),
+		runner:   runner,
+	}, nil
 }
 
 // newMetrics starts the internal metrics listener (METRICS_ADDR) and returns

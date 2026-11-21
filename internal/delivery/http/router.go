@@ -72,6 +72,11 @@ type Deps struct {
 	Messages        handler.MessageService
 	MessageTags     handler.MessageTagService
 	MessageSettings handler.MessageSettingsService
+	// ImapAccounts, InboundEmails and FunctionEmailAddresses import mail as
+	// messages (imap.manage). Nil leaves out their routes.
+	ImapAccounts           handler.ImapAccountService
+	InboundEmails          handler.InboundEmailService
+	FunctionEmailAddresses handler.FunctionEmailAddressService
 	// Layouts manages the SPA's dashboard layouts and per-user preferences.
 	Layouts handler.LayoutService
 	// ExportTemplates manages the templates missions are printed with, and
@@ -469,6 +474,8 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.GET("/messages/:id", messagesH.Get)
 	v1.PATCH("/messages/:id", ifMatch, messagesH.Patch)
 	v1.POST("/messages/:id/acknowledge", messagesH.Acknowledge)
+	v1.GET("/messages/:id/files/:fid", transfer, messagesH.File)
+	v1.GET("/messages/:id/email/raw", transfer, messagesH.Email)
 	v1.GET("/message-receivers", messagesH.Receivers)
 	// Tags: global ones changed by the admin group, a scope's by its
 	// sessions with messages.view (checked by the use case).
@@ -480,6 +487,29 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	messageSettingsH := handler.NewMessageSettingsHandler(d.MessageSettings)
 	v1.GET("/message-settings", messageSettingsH.Get)
 	admin.PUT("/message-settings", messageSettingsH.Replace)
+
+	// IMAP: accounts, their mail logs and the functions' email addresses,
+	// all with imap.manage.
+	if d.ImapAccounts != nil && d.InboundEmails != nil && d.FunctionEmailAddresses != nil {
+		imap := need(domain.PermissionImapManage)
+		imapH := handler.NewImapAccountsHandler(d.ImapAccounts, d.InboundEmails)
+		v1.GET("/imap-accounts", imap, imapH.List)
+		v1.POST("/imap-accounts", imap, imapH.Create)
+		v1.GET("/imap-accounts/:id", imap, imapH.Get)
+		v1.PATCH("/imap-accounts/:id", imap, ifMatch, imapH.Patch)
+		v1.DELETE("/imap-accounts/:id", imap, ifMatch, imapH.Delete)
+		v1.PUT("/imap-accounts/:id/password", imap, imapH.SetPassword)
+		v1.POST("/imap-accounts/:id/test", imap, imapH.Test)
+		v1.GET("/imap-accounts/:id/emails", imap, imapH.Emails)
+		v1.POST("/imap-accounts/:id/emails/:eid/retry", imap, imapH.Retry)
+		v1.GET("/imap-accounts/:id/emails/:eid/raw", imap, transfer, imapH.Raw)
+		addressesH := handler.NewFunctionEmailAddressesHandler(d.FunctionEmailAddresses)
+		v1.GET("/function-email-addresses", imap, addressesH.List)
+		v1.GET("/function-email-addresses/functions", imap, addressesH.Functions)
+		v1.POST("/function-email-addresses", imap, addressesH.Create)
+		v1.PATCH("/function-email-addresses/:id", imap, ifMatch, addressesH.Patch)
+		v1.DELETE("/function-email-addresses/:id", imap, ifMatch, addressesH.Delete)
+	}
 
 	// Layouts: global and group ones readable by their audience and
 	// changeable with layouts.manage (checked by the use case), user ones by

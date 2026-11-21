@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -39,21 +40,50 @@ type MessageAcknowledgementsResponse struct {
 	Total        int `json:"total"`
 }
 
+// MessageSenderResponse is who sent a message: a function (kind
+// "function", id and name) or a mail's From (kind "email", name and
+// address; id null).
+type MessageSenderResponse struct {
+	Kind string `json:"kind"`
+	// ID is the sender function, null for a mail.
+	ID *string `json:"id"`
+	// Name is the function's name, or the mail's From name ("" without
+	// one).
+	Name string `json:"name"`
+	// Address is the mail's From address, null for a function.
+	Address *string `json:"address"`
+}
+
+// MessageFileResponse is an attachment of a message.
+type MessageFileResponse struct {
+	ID          string `json:"id"`
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	Size        int64  `json:"size"`
+}
+
 // MessageResponse is the JSON representation of a message.
 type MessageResponse struct {
 	ID string `json:"id"`
 	// Scope is null for Global.
-	Scope    *string                 `json:"scope"`
-	Sender   MessageFunctionResponse `json:"sender"`
-	Priority int                     `json:"priority"`
-	Text     string                  `json:"text"`
-	Tags     []string                `json:"tags"`
+	Scope  *string               `json:"scope"`
+	Sender MessageSenderResponse `json:"sender"`
+	// Subject is a mail's subject, null for chat messages.
+	Subject  *string  `json:"subject"`
+	Priority int      `json:"priority"`
+	Text     string   `json:"text"`
+	Tags     []string `json:"tags"`
 	// TransmissionWay is null for none; its name is kept after it is
 	// deleted.
 	TransmissionWay *MessageTransmissionWayResponse `json:"transmission_way"`
 	// Origin is where the message came from, as free text; null for none.
 	Origin    *string                   `json:"origin"`
 	Receivers []MessageReceiverResponse `json:"receivers"`
+	// Files are a mail's attachments, in their order in the mail.
+	Files []MessageFileResponse `json:"files"`
+	// HasEmail tells that the .eml the message was imported from can be
+	// downloaded.
+	HasEmail bool `json:"has_email"`
 	// Acknowledged is true once every To receiver acknowledged.
 	Acknowledged     bool                            `json:"acknowledged"`
 	Acknowledgements MessageAcknowledgementsResponse `json:"acknowledgements"`
@@ -160,6 +190,32 @@ func (h *MessagesHandler) Acknowledge(c *gin.Context) {
 	h.write(c, m, err)
 }
 
+// File downloads an attachment of a message the caller may read.
+func (h *MessagesHandler) File(c *gin.Context) {
+	f, content, err := h.messages.OpenFile(c.Request.Context(), c.Param("id"), c.Param("fid"))
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	defer func() { _ = content.Close() }()
+	ct := f.ContentType
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
+	serveDownload(c, ct, f.Filename, f.Digest, time.Time{}, content)
+}
+
+// Email downloads the .eml a message the caller may read was imported from.
+func (h *MessagesHandler) Email(c *gin.Context) {
+	e, content, err := h.messages.OpenEmail(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	defer func() { _ = content.Close() }()
+	serveDownload(c, "message/rfc822", "message-"+c.Param("id")+".eml", e.RawDigest, e.CreatedAt, content)
+}
+
 // Receivers lists the functions messages can be addressed to.
 func (h *MessagesHandler) Receivers(c *gin.Context) {
 	list, err := h.messages.Receivers(c.Request.Context())
@@ -203,11 +259,18 @@ func toMessageResponse(m domain.Message) MessageResponse {
 		way = &MessageTransmissionWayResponse{ID: m.TransmissionWayID, Name: m.TransmissionWayName}
 	}
 	acked, total := m.Acknowledgements()
+	sender := MessageSenderResponse{Kind: string(domain.MessageFromFunction), ID: optionalString(m.SenderFunctionID), Name: m.SenderFunctionName}
+	if m.SenderKind == domain.MessageFromEmail {
+		sender = MessageSenderResponse{Kind: string(domain.MessageFromEmail), Name: m.SenderFunctionName, Address: optionalString(m.SenderAddress)}
+	}
+	files := make([]MessageFileResponse, len(m.Files))
+	for i, f := range m.Files {
+		files[i] = MessageFileResponse{ID: f.ID, Filename: f.Filename, ContentType: f.ContentType, Size: f.Size}
+	}
 	return MessageResponse{
-		ID: m.ID, Scope: optionalID(m.ScopeID),
-		Sender:   MessageFunctionResponse{ID: m.SenderFunctionID, Name: m.SenderFunctionName},
+		ID: m.ID, Scope: optionalID(m.ScopeID), Sender: sender, Subject: optionalString(m.Subject),
 		Priority: m.Priority, Text: m.Text, Tags: tags, TransmissionWay: way,
-		Origin: optionalString(m.Origin), Receivers: receivers,
+		Origin: optionalString(m.Origin), Receivers: receivers, Files: files, HasEmail: m.HasEmail,
 		Acknowledged: m.Acknowledged(), Acknowledgements: MessageAcknowledgementsResponse{Acknowledged: acked, Total: total},
 		MetaResponse: toMetaResponse(m.Meta),
 	}

@@ -107,7 +107,16 @@ tags:
   - name: connections
     description: |
       The API instance's connections to the configured external services
-      (units server, tile server, address directory, Gotenberg).
+      (units server, tile server, address directory, Gotenberg) and of the
+      enabled IMAP accounts (`imap:<name>`, as the fetching instance last
+      recorded them).
+  - name: imap
+    description: |
+      Messages from mail (`imap.manage`): IMAP accounts the API fetches new
+      mail from (IDLE, else polling), each imported as a message at priority
+      IV to the user functions whose email addresses it was sent to (To as
+      To, Cc as CC). Passwords are stored encrypted with
+      SECRET_ENCRYPTION_KEY. Every fetched mail is logged with its .eml.
   - name: layouts
     description: |
       The SPA's dashboard layouts and each caller's default layout. Global
@@ -4193,6 +4202,45 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/messages/{id}/files/{fid}:
+    get:
+      tags: [messages]
+      operationId: getMessageFile
+      summary: Download an attachment of a message
+      description: An attachment of a message imported from mail, sent as `Content-Disposition` attachment with `nosniff` and a sandboxing CSP. Requires a readable message (see GET /api/v1/messages/{id}).
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { name: fid, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The file.
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/messages/{id}/email/raw:
+    get:
+      tags: [messages]
+      operationId: getMessageEmail
+      summary: Download the .eml of a message
+      description: The raw mail a message was imported from (`has_email`), as an attachment. Requires a readable message.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The mail.
+          content:
+            message/rfc822:
+              schema: { type: string, format: binary }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/message-tags:
     get:
       tags: [messages]
@@ -4625,6 +4673,348 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ConnectionList" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v1/imap-accounts:
+    get:
+      tags: [imap]
+      operationId: listImapAccounts
+      summary: List IMAP accounts
+      description: Requires `imap.manage`. Every active account by name, unpaged, with its fetch state. Passwords are never returned.
+      responses:
+        "200":
+          description: The accounts.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImapAccountList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [imap]
+      operationId: createImapAccount
+      summary: Create an IMAP account
+      description: Requires `imap.manage`. Only mail arriving after the account is created (or, while disabled, enabled) is imported. A `password` is stored encrypted (needs SECRET_ENCRYPTION_KEY) and never recorded in the audit log.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ImapAccountInput" }
+      responses:
+        "201":
+          description: The new account.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImapAccount" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/imap-accounts/{id}:
+    get:
+      tags: [imap]
+      operationId: getImapAccount
+      summary: Get an IMAP account
+      description: Requires `imap.manage`.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The account.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImapAccount" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [imap]
+      operationId: patchImapAccount
+      summary: Update an IMAP account (JSON merge patch)
+      description: Requires `imap.manage`. Enabling a disabled account or changing its folder starts the import over at the time of the change. The fetcher restarts with the new settings.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/ImapAccountPatch" }
+      responses:
+        "200":
+          description: The updated account.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImapAccount" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [imap]
+      operationId: deleteImapAccount
+      summary: Delete an IMAP account
+      description: Requires `imap.manage`. Its password is deleted with it; its mail log and messages stay.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "204": { description: Deleted. }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/imap-accounts/{id}/password:
+    put:
+      tags: [imap]
+      operationId: setImapAccountPassword
+      summary: Set the password of an IMAP account
+      description: Requires `imap.manage`. Stored AES-GCM encrypted with SECRET_ENCRYPTION_KEY (503 without it), never returned and not recorded in the audit log.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              additionalProperties: false
+              properties:
+                password: { type: string, minLength: 1, maxLength: 1024 }
+      responses:
+        "200":
+          description: The account.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImapAccount" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/imap-accounts/{id}/test:
+    post:
+      tags: [imap]
+      operationId: testImapAccount
+      summary: Test an IMAP account
+      description: Requires `imap.manage`. Connects with the stored settings and password, logs in and selects the folder. A failure is reported in the result.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The outcome.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImapTestResult" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/imap-accounts/{id}/emails:
+    get:
+      tags: [imap]
+      operationId: listInboundEmails
+      summary: List the mail log of an IMAP account
+      description: Requires `imap.manage`. Every mail fetched from the account, newest first, also of a deleted account.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - name: status
+          in: query
+          schema: { type: string, enum: [imported, partial, unmatched, failed, too_large] }
+        - { $ref: "#/components/parameters/Before" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: The mails.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundEmailList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/imap-accounts/{id}/emails/{eid}/retry:
+    post:
+      tags: [imap]
+      operationId: retryInboundEmail
+      summary: Import a failed or unmatched mail again
+      description: Requires `imap.manage`. Reruns the import from the stored .eml with the current addresses, functions and chat settings (409 for any other status). The mail is not marked seen in the mailbox.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { name: eid, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The mail with its new outcome.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundEmail" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/imap-accounts/{id}/emails/{eid}/raw:
+    get:
+      tags: [imap]
+      operationId: getInboundEmailRaw
+      summary: Download the .eml of a logged mail
+      description: Requires `imap.manage`. 404 for a mail too large to fetch.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { name: eid, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: The mail.
+          content:
+            message/rfc822:
+              schema: { type: string, format: binary }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/function-email-addresses:
+    get:
+      tags: [imap]
+      operationId: listFunctionEmailAddresses
+      summary: List the user functions' email addresses
+      description: Requires `imap.manage`. Mail to an address becomes a message to its function (To addresses as To, Cc as CC).
+      responses:
+        "200":
+          description: The addresses, by address.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FunctionEmailAddressList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [imap]
+      operationId: createFunctionEmailAddress
+      summary: Add an email address to a user function
+      description: Requires `imap.manage`. Addresses are unique, compared case-insensitively, and stored in lower case. Mail that arrived before is not imported for it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FunctionEmailAddressInput" }
+      responses:
+        "201":
+          description: The new address.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FunctionEmailAddress" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/function-email-addresses/functions:
+    get:
+      tags: [imap]
+      operationId: listAddressFunctions
+      summary: List the user functions an address can be given to
+      description: Requires `imap.manage`. Every user function by name, with whether it can receive messages (mail to a function that cannot is left out of the message).
+      responses:
+        "200":
+          description: The functions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [functions]
+                properties:
+                  functions:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, can_receive_messages]
+                      properties:
+                        id: { type: string, format: uuid }
+                        name: { type: string }
+                        can_receive_messages: { type: boolean }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/function-email-addresses/{id}:
+    patch:
+      tags: [imap]
+      operationId: patchFunctionEmailAddress
+      summary: Change an email address or its function (JSON merge patch)
+      description: Requires `imap.manage`.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                function: { type: string, format: uuid }
+                address: { type: string, format: email, maxLength: 254 }
+      responses:
+        "200":
+          description: The updated address.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FunctionEmailAddress" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [imap]
+      operationId: deleteFunctionEmailAddress
+      summary: Delete an email address
+      description: Requires `imap.manage`. Deleting a user function deletes its addresses too.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "204": { description: Deleted. }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/backup-instances:
     get:
       tags: [backup]
@@ -6165,12 +6555,13 @@ components:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [id, scope, sender, priority, text, tags, transmission_way, origin, receivers, acknowledged, acknowledgements]
+          required: [id, scope, sender, subject, priority, text, tags, transmission_way, origin, receivers, files, has_email, acknowledged, acknowledgements]
           properties:
             id: { type: string, format: uuid }
-            scope: { type: [string, "null"], format: uuid, description: The sender's session scope; null for Global. }
-            sender: { $ref: "#/components/schemas/MessageFunction" }
-            priority: { type: integer, minimum: 1, maximum: 4, description: "1 (I, highest) to 4 (IV); labels in /api/v1/message-settings." }
+            scope: { type: [string, "null"], format: uuid, description: "The sender's session scope (or the IMAP account's); null for Global." }
+            sender: { $ref: "#/components/schemas/MessageSender" }
+            subject: { type: [string, "null"], maxLength: 500, description: "The subject of a message imported from mail; null for chat messages." }
+            priority: { type: integer, minimum: 1, maximum: 4, description: "1 (I, highest) to 4 (IV); labels in /api/v1/message-settings. Mail is imported at IV." }
             text: { type: string, maxLength: 4000 }
             tags: { type: array, items: { type: string, format: uuid } }
             transmission_way:
@@ -6187,6 +6578,11 @@ components:
               type: array
               description: The To receivers, then the CC receivers, each by name.
               items: { $ref: "#/components/schemas/MessageReceiver" }
+            files:
+              type: array
+              description: The attachments of a message imported from mail (GET /api/v1/messages/{id}/files/{fid}); empty otherwise.
+              items: { $ref: "#/components/schemas/MessageFile" }
+            has_email: { type: boolean, description: "The message was imported from mail; its .eml is at GET /api/v1/messages/{id}/email/raw." }
             acknowledged: { type: boolean, description: Every To receiver acknowledged. }
             acknowledgements:
               type: object
@@ -6194,6 +6590,22 @@ components:
               properties:
                 acknowledged: { type: integer }
                 total: { type: integer }
+    MessageSender:
+      type: object
+      required: [kind, id, name, address]
+      properties:
+        kind: { type: string, enum: [function, email], description: A session's function, or a mail's From. }
+        id: { type: [string, "null"], description: "The sender function (a UUID, or `all` for the All permissions function); null for mail." }
+        name: { type: string, description: "The function's name when sent, or the mail's From name (empty without one)." }
+        address: { type: [string, "null"], description: "The mail's From address; null for a function." }
+    MessageFile:
+      type: object
+      required: [id, filename, content_type, size]
+      properties:
+        id: { type: string, format: uuid }
+        filename: { type: string, maxLength: 255 }
+        content_type: { type: string }
+        size: { type: integer, format: int64 }
     MessageInput:
       type: object
       required: [to, priority, text]
@@ -6594,6 +7006,136 @@ components:
         changes:
           type: array
           items: { $ref: "#/components/schemas/UnitStatusChange" }
+    ImapAccount:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, name, enabled, host, port, tls_mode, skip_verify, username, folder, poll_interval, scope, password_set, state]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string, maxLength: 100 }
+            enabled: { type: boolean }
+            host: { type: string, maxLength: 255 }
+            port: { type: integer, minimum: 1, maximum: 65535 }
+            tls_mode: { type: string, enum: [tls, starttls, none], description: "Implicit TLS (993), STARTTLS (143) or none (the password travels in the clear)." }
+            skip_verify: { type: boolean, description: Do not verify the server certificate. }
+            username: { type: string, maxLength: 255 }
+            folder: { type: string, maxLength: 255, description: The folder fetched from. }
+            poll_interval: { type: integer, minimum: 10, maximum: 86400, description: Seconds between checks when the server lacks IDLE. }
+            scope: { type: [string, "null"], format: uuid, description: "The scope messages are written in; null for Global." }
+            password_set: { type: boolean }
+            state:
+              type: object
+              required: [connected, connected_since, last_fetch_at, last_error, baseline_at]
+              properties:
+                connected: { type: boolean, description: The fetching instance is logged in. }
+                connected_since: { type: [string, "null"], format: date-time }
+                last_fetch_at: { type: [string, "null"], format: date-time }
+                last_error: { type: [string, "null"], description: "The last connection or fetch error; null after a successful fetch." }
+                baseline_at: { type: string, format: date-time, description: Only mail that arrived since is imported. }
+    ImapAccountInput:
+      type: object
+      required: [name, host, username]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        enabled: { type: boolean, default: false }
+        host: { type: string, minLength: 1, maxLength: 255 }
+        port: { type: integer, minimum: 1, maximum: 65535, description: "Defaults to 993 for tls, else 143." }
+        tls_mode: { type: string, enum: [tls, starttls, none], default: tls }
+        skip_verify: { type: boolean, default: false }
+        username: { type: string, minLength: 1, maxLength: 255 }
+        folder: { type: string, maxLength: 255, default: INBOX }
+        poll_interval: { type: integer, minimum: 10, maximum: 86400, default: 60 }
+        scope: { type: [string, "null"], format: uuid }
+        password: { type: string, maxLength: 1024, description: "Optional; can be set later with PUT …/password." }
+    ImapAccountPatch:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        enabled: { type: boolean }
+        host: { type: string, minLength: 1, maxLength: 255 }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        tls_mode: { type: string, enum: [tls, starttls, none] }
+        skip_verify: { type: boolean }
+        username: { type: string, minLength: 1, maxLength: 255 }
+        folder: { type: string, minLength: 1, maxLength: 255 }
+        poll_interval: { type: integer, minimum: 10, maximum: 86400 }
+        scope: { type: [string, "null"], format: uuid }
+    ImapAccountList:
+      type: object
+      required: [imap_accounts]
+      properties:
+        imap_accounts:
+          type: array
+          items: { $ref: "#/components/schemas/ImapAccount" }
+    ImapTestResult:
+      type: object
+      required: [ok, error, messages, idle]
+      properties:
+        ok: { type: boolean }
+        error: { type: [string, "null"], description: "Why the test failed; null when it succeeded." }
+        messages: { type: integer, description: Mails in the folder. }
+        idle: { type: boolean, description: "The server supports IDLE; without it the folder is polled." }
+    InboundEmail:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, account, message_id_header, from_address, from_name, to, cc, subject, sent_at, size, status, reason, uid, message, has_raw, retryable]
+          properties:
+            id: { type: string, format: uuid }
+            account: { type: string, format: uuid }
+            message_id_header: { type: [string, "null"] }
+            from_address: { type: [string, "null"] }
+            from_name: { type: [string, "null"] }
+            to: { type: array, items: { type: string } }
+            cc: { type: array, items: { type: string } }
+            subject: { type: [string, "null"] }
+            sent_at: { type: [string, "null"], format: date-time }
+            size: { type: integer, format: int64 }
+            status:
+              type: string
+              enum: [imported, partial, unmatched, failed, too_large]
+              description: "imported and partial became a message (partial left out functions that cannot receive messages); unmatched matched no address and stays unread in the mailbox; failed could not be imported; too_large exceeded MAX_UPLOAD_BYTES and was not fetched."
+            reason: { type: [string, "null"] }
+            uid: { type: integer, description: The IMAP UID in the folder. }
+            message: { type: [string, "null"], format: uuid, description: The message the mail became. }
+            has_raw: { type: boolean, description: The .eml is kept (GET …/raw). }
+            retryable: { type: boolean }
+    InboundEmailList:
+      type: object
+      required: [emails]
+      properties:
+        emails:
+          type: array
+          items: { $ref: "#/components/schemas/InboundEmail" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.
+    FunctionEmailAddress:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, function, address]
+          properties:
+            id: { type: string, format: uuid }
+            function: { $ref: "#/components/schemas/MessageFunction" }
+            address: { type: string, maxLength: 254 }
+    FunctionEmailAddressInput:
+      type: object
+      required: [function, address]
+      additionalProperties: false
+      properties:
+        function: { type: string, format: uuid }
+        address: { type: string, format: email, maxLength: 254 }
+    FunctionEmailAddressList:
+      type: object
+      required: [function_email_addresses]
+      properties:
+        function_email_addresses:
+          type: array
+          items: { $ref: "#/components/schemas/FunctionEmailAddress" }
     BackupInstance:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"

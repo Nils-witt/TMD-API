@@ -129,7 +129,7 @@ WHERE id = $1::uuid`, id, f.Name, f.Description, f.CanReceiveMessages, f.AlwaysC
 	return out, err
 }
 
-// Delete soft-deletes the function id with its grants.
+// Delete soft-deletes the function id with its grants and email addresses.
 func (r *UserFunctionRepository) Delete(ctx context.Context, id string) error {
 	return writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		if err := softDelete(ctx, tx, "user_functions", id); err != nil {
@@ -144,7 +144,7 @@ WHERE function = $1::uuid AND deleted_at IS NULL`, id); err != nil {
 				return fmt.Errorf("revoking %s of user function %q: %w", table, id, err)
 			}
 		}
-		return nil
+		return deleteFunctionEmailAddresses(ctx, tx, id)
 	})
 }
 

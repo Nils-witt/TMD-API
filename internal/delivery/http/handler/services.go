@@ -42,8 +42,37 @@ type MessageService interface {
 	Create(ctx context.Context, d usecase.MessageDraft) (domain.Message, error)
 	Get(ctx context.Context, id string) (domain.Message, error)
 	List(ctx context.Context, q usecase.MessageQuery) ([]domain.Message, string, error)
+	OpenEmail(ctx context.Context, id string) (domain.InboundEmail, io.ReadSeekCloser, error)
+	OpenFile(ctx context.Context, id, fileID string) (domain.MessageFile, io.ReadSeekCloser, error)
 	Receivers(ctx context.Context) ([]domain.MessageReceiverOption, error)
 	UpdateTags(ctx context.Context, id string, tagIDs []string) (domain.Message, error)
+}
+
+// ImapAccountService manages the IMAP accounts.
+type ImapAccountService interface {
+	Create(ctx context.Context, a domain.ImapAccount) (domain.ImapAccount, error)
+	Delete(ctx context.Context, id string) error
+	Get(ctx context.Context, id string) (domain.ImapAccount, error)
+	List(ctx context.Context) ([]domain.ImapAccount, error)
+	SetPassword(ctx context.Context, id, password string) (domain.ImapAccount, error)
+	Test(ctx context.Context, id string) (usecase.ImapTestResult, error)
+	Update(ctx context.Context, id string, p usecase.ImapAccountPatch) (domain.ImapAccount, error)
+}
+
+// InboundEmailService reads the mail logs of the IMAP accounts.
+type InboundEmailService interface {
+	List(ctx context.Context, f domain.InboundEmailFilter) ([]domain.InboundEmail, string, error)
+	OpenRaw(ctx context.Context, accountID, id string) (domain.InboundEmail, io.ReadSeekCloser, error)
+	Retry(ctx context.Context, accountID, id string) (domain.InboundEmail, error)
+}
+
+// FunctionEmailAddressService manages the user functions' email addresses.
+type FunctionEmailAddressService interface {
+	Create(ctx context.Context, a domain.FunctionEmailAddress) (domain.FunctionEmailAddress, error)
+	Delete(ctx context.Context, id string) error
+	Functions(ctx context.Context) ([]domain.UserFunction, error)
+	List(ctx context.Context) ([]domain.FunctionEmailAddress, error)
+	Update(ctx context.Context, id string, p usecase.FunctionEmailAddressPatch) (domain.FunctionEmailAddress, error)
 }
 
 // MessageTagService manages the message tags.
@@ -280,29 +309,32 @@ type WorkflowService interface {
 }
 
 var (
-	_ AuditService           = (*usecase.AuditService)(nil)
-	_ BackupInstanceService  = (*usecase.BackupInstanceService)(nil)
-	_ MCPTokenService        = (*usecase.MCPTokenService)(nil)
-	_ CatalogService         = (*usecase.CatalogService)(nil)
-	_ ExportTemplateService  = (*usecase.ExportTemplateService)(nil)
-	_ GroupService           = (*usecase.GroupService)(nil)
-	_ IdentityService        = (*usecase.IdentityService)(nil)
-	_ LayoutService          = (*usecase.LayoutService)(nil)
-	_ LogbookService         = (*usecase.LogbookService)(nil)
-	_ MapSettingsService     = (*usecase.MapSettingsService)(nil)
-	_ MessageService         = (*usecase.MessageService)(nil)
-	_ MessageTagService      = (*usecase.MessageTagService)(nil)
-	_ MessageSettingsService = (*usecase.MessageSettingsService)(nil)
-	_ MapStyleService        = (*usecase.MapStyleService)(nil)
-	_ MissionExportService   = (*usecase.MissionExportService)(nil)
-	_ MissionService         = (*usecase.MissionService)(nil)
-	_ MissionTypeService     = (*usecase.MissionTypeService)(nil)
-	_ MissionUnitService     = (*usecase.MissionUnitService)(nil)
-	_ OverlayAccessService   = (*usecase.OverlayAccessService)(nil)
-	_ PermissionService      = (*usecase.PermissionService)(nil)
-	_ ReportService          = (*usecase.ReportService)(nil)
-	_ TaskService            = (*usecase.TaskService)(nil)
-	_ UnitScopeService       = (*usecase.UnitScopeService)(nil)
-	_ UserService            = (*usecase.UserService)(nil)
-	_ WorkflowService        = (*usecase.WorkflowService)(nil)
+	_ AuditService                = (*usecase.AuditService)(nil)
+	_ BackupInstanceService       = (*usecase.BackupInstanceService)(nil)
+	_ MCPTokenService             = (*usecase.MCPTokenService)(nil)
+	_ CatalogService              = (*usecase.CatalogService)(nil)
+	_ ExportTemplateService       = (*usecase.ExportTemplateService)(nil)
+	_ GroupService                = (*usecase.GroupService)(nil)
+	_ IdentityService             = (*usecase.IdentityService)(nil)
+	_ LayoutService               = (*usecase.LayoutService)(nil)
+	_ LogbookService              = (*usecase.LogbookService)(nil)
+	_ MapSettingsService          = (*usecase.MapSettingsService)(nil)
+	_ MessageService              = (*usecase.MessageService)(nil)
+	_ ImapAccountService          = (*usecase.ImapAccountService)(nil)
+	_ InboundEmailService         = (*usecase.InboundEmailService)(nil)
+	_ FunctionEmailAddressService = (*usecase.FunctionEmailAddressService)(nil)
+	_ MessageTagService           = (*usecase.MessageTagService)(nil)
+	_ MessageSettingsService      = (*usecase.MessageSettingsService)(nil)
+	_ MapStyleService             = (*usecase.MapStyleService)(nil)
+	_ MissionExportService        = (*usecase.MissionExportService)(nil)
+	_ MissionService              = (*usecase.MissionService)(nil)
+	_ MissionTypeService          = (*usecase.MissionTypeService)(nil)
+	_ MissionUnitService          = (*usecase.MissionUnitService)(nil)
+	_ OverlayAccessService        = (*usecase.OverlayAccessService)(nil)
+	_ PermissionService           = (*usecase.PermissionService)(nil)
+	_ ReportService               = (*usecase.ReportService)(nil)
+	_ TaskService                 = (*usecase.TaskService)(nil)
+	_ UnitScopeService            = (*usecase.UnitScopeService)(nil)
+	_ UserService                 = (*usecase.UserService)(nil)
+	_ WorkflowService             = (*usecase.WorkflowService)(nil)
 )

@@ -4,6 +4,7 @@ package config
 
 import (
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -38,6 +39,7 @@ type Config struct {
 	Reports     Reports
 	Cluster     Cluster
 	MCP         MCP
+	Secrets     Secrets
 	// TrustedProxies are the addresses or CIDRs of the reverse proxies (load
 	// balancers) whose X-Forwarded-For is trusted for the client address.
 	// Empty trusts none.
@@ -141,6 +143,21 @@ type Units struct {
 type MCP struct {
 	Enabled bool `env:"MCP_ENABLED" envDefault:"false"`
 }
+
+// Secrets configures the encryption of the secrets kept in the database,
+// such as the passwords of IMAP accounts.
+type Secrets struct {
+	// EncryptionKey is SECRET_ENCRYPTION_KEY, 32 bytes in standard base64
+	// (e.g. openssl rand -base64 32). Empty disables storing secrets; the
+	// server refuses to start if secrets are stored and the key is missing
+	// or another.
+	EncryptionKey []byte `env:"-"`
+	// RawEncryptionKey is the variable as given.
+	RawEncryptionKey string `env:"SECRET_ENCRYPTION_KEY"`
+}
+
+// secretKeySize is the size of SECRET_ENCRYPTION_KEY (AES-256).
+const secretKeySize = 32
 
 // Blobs configures the storage of log file contents.
 type Blobs struct {
@@ -280,6 +297,14 @@ func Load(envFile string) (Config, error) {
 	if l := cfg.Limits; l.WritesPerMinute < 0 || l.ExpensivePerMinute < 0 || l.EventStreamsPerUser < 0 {
 		return Config{}, errors.New("RATE_LIMIT_* and MAX_EVENT_STREAMS_PER_USER must not be negative")
 	}
+	if raw := strings.TrimSpace(cfg.Secrets.RawEncryptionKey); raw != "" {
+		key, err := base64.StdEncoding.DecodeString(raw)
+		if err != nil || len(key) != secretKeySize {
+			return Config{}, fmt.Errorf("SECRET_ENCRYPTION_KEY must be %d bytes in standard base64", secretKeySize)
+		}
+		cfg.Secrets.EncryptionKey = key
+	}
+	cfg.Secrets.RawEncryptionKey = ""
 	if err := loadCluster(&cfg); err != nil {
 		return Config{}, err
 	}

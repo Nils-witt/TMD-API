@@ -32,9 +32,13 @@ var (
 		"patients", "patient_missions", "uhs", "patient_uhs", "transport_requests", "medical_categories",
 		"user_functions", "user_function_permissions", "user_function_groups", "user_permissions",
 		"message_settings", "message_tags", "messages",
+		"imap_accounts", "function_email_addresses", "inbound_emails",
 	}
 	// plainTables are allowed without the entity convention.
-	plainTables = []string{"audit_log", "backup_instance_tokens", "goose_db_version", "mcp_token_secrets", "message_receivers", "sessions", "user_groups", "workflow_cursor"}
+	plainTables = []string{
+		"audit_log", "backup_instance_tokens", "goose_db_version", "imap_account_secrets", "imap_account_state",
+		"mcp_token_secrets", "message_files", "message_receivers", "sessions", "user_groups", "workflow_cursor",
+	}
 
 	// functions lists each required function (all take no arguments) with
 	// its result type and the SHA-256 of its body (see functionHash). When a

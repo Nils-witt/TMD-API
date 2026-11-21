@@ -178,7 +178,7 @@ WHERE function = $1::uuid AND deleted_at IS NULL`, fnID); err != nil {
 				return fmt.Errorf("revoking %s of the function of UHS %q: %w", table, id, err)
 			}
 		}
-		return nil
+		return deleteFunctionEmailAddresses(ctx, tx, fnID)
 	})
 	return fnID, err
 }

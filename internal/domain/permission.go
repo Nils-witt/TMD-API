@@ -36,6 +36,7 @@ const (
 	AreaSessions        = "sessions"
 	AreaUHS             = "uhs"
 	AreaMessages        = "messages"
+	AreaImap            = "imap"
 )
 
 // Functional permissions. The missions ones cover their logbook, tasks,
@@ -95,6 +96,9 @@ const (
 	PermissionSessionsView          = "sessions.view"
 	PermissionSessionsManage        = "sessions.manage"
 	PermissionUHSManage             = "uhs.manage"
+	// PermissionImapManage manages the IMAP accounts and the user functions'
+	// email addresses, and reads every account's mail log.
+	PermissionImapManage = "imap.manage"
 )
 
 // PermissionInfo describes a grantable permission.
@@ -252,6 +256,11 @@ var GrantablePermissions = []PermissionInfo{
 	{
 		Name: PermissionUHSManage, Area: AreaUHS, Kind: PermissionPersonal,
 		Description: "Create, rename, activate, deactivate and delete the UHS of every scope.",
+	},
+	{
+		Name: PermissionImapManage, Area: AreaImap, Kind: PermissionPersonal,
+		Description: "Manage the IMAP accounts mail is imported from as messages and the user functions' email " +
+			"addresses, and read every account's mail log.",
 	},
 }
 

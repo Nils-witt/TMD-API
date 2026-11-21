@@ -13,6 +13,7 @@ var ErrChatDisabled = errors.New("the chat is disabled in this scope")
 // Limits of messages and their tags.
 const (
 	MaxMessageTextLength          = 4000
+	MaxMessageSubjectLength       = 500
 	MaxMessageOriginLength        = 200
 	MaxMessageTagNameLength       = 100
 	MaxMessageTags                = 20
@@ -40,22 +41,41 @@ const (
 	MessageCC MessageReceiverKind = "cc"
 )
 
+// MessageSenderKind tells who sent a message.
+type MessageSenderKind string
+
+// The sender kinds.
+const (
+	// MessageFromFunction is a message written by a session's function.
+	MessageFromFunction MessageSenderKind = "function"
+	// MessageFromEmail is a mail fetched from an IMAP account; it has no
+	// sender function.
+	MessageFromEmail MessageSenderKind = "email"
+)
+
 // Message is a chat message written within a mission scope from the
-// sender's session function to the receiving functions. Text, sender,
-// receivers and priority never change; the tags may, and each To receiver
-// acknowledges it once.
+// sender's session function, or imported from a mail, to the receiving
+// functions. Text, sender, receivers and priority never change; the tags
+// may, and each To receiver acknowledges it once.
 type Message struct {
 	ID string
-	// ScopeID is the scope of the sender's session, empty for Global.
-	ScopeID string
+	// ScopeID is the scope of the sender's session (or of the IMAP account),
+	// empty for Global.
+	ScopeID    string
+	SenderKind MessageSenderKind
 	// SenderFunctionID is the sender's session function (a UUID or
-	// AllPermissionsFunctionID), SenderFunctionName its name when sent. The
-	// sending user is Meta.CreatedBy.
+	// AllPermissionsFunctionID), empty for a mail. SenderFunctionName is its
+	// name when sent, or a mail's From name (empty without one). The sending
+	// user is Meta.CreatedBy.
 	SenderFunctionID   string
 	SenderFunctionName string
+	// SenderAddress is a mail's From address, empty for a function.
+	SenderAddress string
 	// Priority is 1 (I, highest) to 4 (IV).
 	Priority int
-	Text     string
+	// Subject is a mail's subject, empty for chat messages.
+	Subject string
+	Text    string
 	// TagIDs are the message's tags (global or of its scope), in the order
 	// given, without duplicates.
 	TagIDs []string
@@ -69,7 +89,30 @@ type Message struct {
 	// Receivers are the To receivers, then the CC receivers, each in the
 	// order given.
 	Receivers []MessageReceiver
+	// Files are a mail's attachments, in their order in the mail.
+	Files []MessageFile
+	// HasEmail tells that the message was imported from a mail whose raw
+	// .eml is kept.
+	HasEmail bool
 	Meta
+}
+
+// MessageFile is an attachment of a message, its content in the blob store.
+type MessageFile struct {
+	ID          string
+	Filename    string
+	ContentType string
+	Digest      string
+	Size        int64
+}
+
+// File returns the file of m with the id.
+func (m Message) File(id string) (MessageFile, bool) {
+	i := slices.IndexFunc(m.Files, func(f MessageFile) bool { return f.ID == id })
+	if i < 0 {
+		return MessageFile{}, false
+	}
+	return m.Files[i], true
 }
 
 // MessageReceiver is a function a message is addressed to.
@@ -116,7 +159,7 @@ func (m Message) Acknowledged() bool {
 
 // VisibleTo reports whether the function functionID sent or receives m.
 func (m Message) VisibleTo(functionID string) bool {
-	if m.SenderFunctionID == functionID {
+	if m.SenderKind != MessageFromEmail && m.SenderFunctionID == functionID {
 		return true
 	}
 	_, ok := m.Receiver(functionID)
