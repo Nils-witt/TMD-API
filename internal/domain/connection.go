@@ -19,10 +19,9 @@ const (
 
 // Service names of the external services the API connects to.
 const (
-	ServiceUnits     = "units"
-	ServiceTiles     = "tiles"
-	ServiceAddresses = "addresses"
-	ServicePDF       = "pdf"
+	ServiceUnits = "units"
+	ServiceTiles = "tiles"
+	ServicePDF   = "pdf"
 )
 
 // ServiceConnection is an API instance's connection to a configured external

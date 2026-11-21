@@ -32,7 +32,6 @@ type Config struct {
 	ProxyAuth   ProxyAuth
 	Authz       Authz
 	Blobs       Blobs
-	Address     Address
 	Tiles       Tiles
 	Units       Units
 	Reports     Reports
@@ -101,17 +100,6 @@ type Reports struct {
 	TimeZone string `env:"REPORT_TIME_ZONE" envDefault:"Europe/Berlin"`
 	// Location is TimeZone, loaded.
 	Location *time.Location `env:"-"`
-}
-
-// Address configures the address directory (address-serv) that suggests
-// streets, house numbers, cities and districts while an address is typed in.
-// Both empty disables the suggestions.
-type Address struct {
-	// URL is https://host[:port]; plain http only for loopback hosts.
-	URL string `env:"ADDRESS_URL"`
-	// Token is the bearer token (an asv_… API token) for URL. It is never
-	// sent to the browser.
-	Token string `env:"ADDRESS_TOKEN"`
 }
 
 // Tiles configures the tileserve-go tile server whose maps the map widgets
@@ -237,11 +225,6 @@ func Load(envFile string) (Config, error) {
 		return Config{}, fmt.Errorf("parsing environment: %w", err)
 	}
 	cfg.CORS.AllowedOrigins = trimList(cfg.CORS.AllowedOrigins)
-	cfg.Address.URL = strings.TrimSpace(cfg.Address.URL)
-	cfg.Address.Token = strings.TrimSpace(cfg.Address.Token)
-	if (cfg.Address.URL == "") != (cfg.Address.Token == "") {
-		return Config{}, errors.New("ADDRESS_URL and ADDRESS_TOKEN must be set together")
-	}
 	cfg.Tiles.URL = strings.TrimSpace(cfg.Tiles.URL)
 	cfg.Tiles.Token = strings.TrimSpace(cfg.Tiles.Token)
 	if (cfg.Tiles.URL == "") != (cfg.Tiles.Token == "") {

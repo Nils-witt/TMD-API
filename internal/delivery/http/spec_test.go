@@ -24,7 +24,6 @@ func TestSpecMatchesRouter(t *testing.T) {
 	env := newEnvWithUsers(t, adminGroup, newMemRepo(), func(d *httpdelivery.Deps) {
 		// Turn on the optional routes, so all documented ones exist.
 		d.Cluster = usecase.NewClusterService("test", nil, nil)
-		d.Address = usecase.NewAddressLookupService(nil)
 		d.BackupInstances = usecase.NewBackupInstanceService(nil)
 		d.MCPEnabled = true
 		spec = d.Docs.Spec()

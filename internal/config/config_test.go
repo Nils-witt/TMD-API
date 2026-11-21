@@ -199,36 +199,16 @@ func TestLoad_MissingEnvFileIsOK(t *testing.T) {
 	}
 }
 
-func TestLoad_Address(t *testing.T) {
+// The SPA calls address-serv itself now; a leftover setting from an older
+// release is ignored (main warns about it) rather than refusing to start.
+func TestLoad_IgnoresRetiredAddressSettings(t *testing.T) {
 	clearEnv(t)
 	setBackends(t)
 	t.Setenv("OIDC_ISSUER", "https://auth.example.com/")
 	t.Setenv("OIDC_CLIENT_ID", "client")
-	t.Setenv("ADDRESS_URL", " https://address.example.org ")
-	t.Setenv("ADDRESS_TOKEN", " asv_secret ")
-	cfg, err := config.Load("")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Address.URL != "https://address.example.org" || cfg.Address.Token != "asv_secret" {
-		t.Errorf("address = %+v, want trimmed", cfg.Address)
-	}
-}
-
-func TestLoad_AddressNeedsBoth(t *testing.T) {
-	for _, tc := range []struct{ url, token string }{
-		{"https://address.example.org", ""},
-		{"", "asv_secret"},
-	} {
-		clearEnv(t)
-		setBackends(t)
-		t.Setenv("OIDC_ISSUER", "https://auth.example.com/")
-		t.Setenv("OIDC_CLIENT_ID", "client")
-		t.Setenv("ADDRESS_URL", tc.url)
-		t.Setenv("ADDRESS_TOKEN", tc.token)
-		if _, err := config.Load(""); err == nil {
-			t.Errorf("Load() with ADDRESS_URL=%q ADDRESS_TOKEN=%q succeeded", tc.url, tc.token)
-		}
+	t.Setenv("ADDRESS_URL", "https://address.example.org")
+	if _, err := config.Load(""); err != nil {
+		t.Fatalf("Load() with only the retired ADDRESS_URL: %v", err)
 	}
 }
 

@@ -179,8 +179,6 @@ Values come from environment variables. A `.env` file in the working directory i
 | `SESSION_IDLE_TIMEOUT` | `30m` | A session not used for this long ends; an open event stream counts as use |
 | `BLOB_DIR` | `./data/blobs` (image: `/data/blobs`) | Directory for log file contents. Created if missing |
 | `MAX_UPLOAD_BYTES` | `52428800` (50 MiB) | Maximum request body when creating a log entry with files or uploading a signed report |
-| `ADDRESS_URL` | — | Address directory ([address-serv](https://address.nilswitt.dev/docs)) behind `GET /api/v1/address/{streets,house-numbers,cities,districts,geo-objects}`, which suggest addresses (and named objects, with their address) in the SPA's forms, and `GET /api/v1/address/reverse?lat=&lon=[&limit=]`, the addresses and geo objects nearest to a coordinate (1 of each by default, at most 20) (`https://…`; `http://` for loopback only). Unset: those routes answer 404 and the SPA offers no suggestions |
-| `ADDRESS_TOKEN` | — | Bearer token (`asv_…` API token) for `ADDRESS_URL`; required with it, never sent to the browser |
 | `TILESERVER_URL` | — | Tile server ([tileserve-go](https://github.com/Nils-witt/Tileserve-GO)) whose maps `GET /api/v1/overlays` offers as map overlays, proxying its tiles (`https://…`; `http://` for loopback only). Unset: the overlay list is empty |
 | `TILESERVER_TOKEN` | — | API token for `TILESERVER_URL`; required with it, never sent to the browser |
 | `UNITS_URL` | — | Units server (go-unit-mangement) whose units' FMS statuses `GET /api/v1/units` and `GET /api/v1/units/status-changes` serve, with their last known `position` (`https://…`; `http://` for loopback only). Every instance follows its event stream and keeps the units and the latest 500 status changes in memory. The units server records FMS 0, 5 and 9 as requests that leave the status alone; they are listed as each unit's `requests`, recorded as changes with `request: true`, and acknowledged through `POST /api/v1/units/{id}/requests/{code}/acknowledge` (recorded under the token's account). Unset: both lists are empty |
@@ -202,6 +200,10 @@ Values come from environment variables. A `.env` file in the working directory i
 | `HTTP_TRANSFER_TIMEOUT` | `10m` | Deadline for routes uploading or downloading files (log entries with files, log file contents, signed reports, report PDFs) |
 | `HTTP_EXPORT_TIMEOUT` | `2m` | Deadline for routes rendering a PDF with Gotenberg (intermediate reports, template previews, creating reports) |
 | `HTTP_SHUTDOWN_TIMEOUT` | `15s` | How long the graceful shutdown waits for in-flight requests after draining |
+
+### Address suggestions
+
+The API no longer proxies the address directory: `ADDRESS_URL`, `ADDRESS_TOKEN` and `/api/v1/address/*` are gone, and a leftover `ADDRESS_URL` or `ADDRESS_TOKEN` only logs a warning at startup. The SPA asks [address-serv](https://address.nilswitt.dev/docs) itself (its `/api/suggest/*`), configured by `addressBaseUrl` and `mtlsAddressBaseUrl` in the SPA's `config.json`. address-serv accepts the SPA's tokens read-only when its `OIDC_READONLY_AUDIENCES` holds the SPA's client ID (the `aud` of its tokens), and the SPA origin must be in its `CORS_ALLOWED_ORIGIN`. Client certificate users reach it through the mTLS proxy, which names the client in address-serv's `PROXY_AUTH_HEADER` (trusted from its `TRUSTED_PROXIES` only), like the API's. After upgrading, revoke the `asv_` token the API used. The Connections view shows the browser's own connection to address-serv.
 
 ### Database
 
@@ -283,13 +285,12 @@ cmd/server/                     entrypoint: config, manual wiring, graceful shut
 internal/config/                env + .env loading
 internal/domain/                Principal, User, Mission, LogEntry, Task, catalogs, domain errors (no dependencies)
 internal/dn/                    RFC 4514 DN parsing (first CN)
-internal/usecase/               use cases (AuthService, UserSync, AuditService, MissionService, LogbookService, TaskService, CatalogService, AddressLookupService) + ports
+internal/usecase/               use cases (AuthService, UserSync, AuditService, MissionService, LogbookService, TaskService, CatalogService) + ports
 internal/infrastructure/oidc/   TokenVerifier implementation (go-oidc, JWKS)
 internal/infrastructure/ldap/   UserDirectory implementation (go-ldap)
 internal/infrastructure/postgres/ repositories (pgx) + goose migrations; pgtest/ starts test containers
 internal/infrastructure/blobfs/ BlobStore implementation (content-addressed files)
 internal/infrastructure/rediscluster/ cluster coordination in Redis (leases, instance registry, workflow engine state)
-internal/infrastructure/addressdir/ AddressDirectory implementation (address-serv HTTPS client)
 internal/delivery/http/         gin router, middleware, handlers, problem details
 internal/delivery/http/docs/    OpenAPI template + embedded Swagger UI
 ```

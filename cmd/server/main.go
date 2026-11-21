@@ -26,7 +26,6 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/handler"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/middleware"
 	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/addressdir"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/backupstatus"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/blobfs"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/gotenberg"
@@ -218,7 +217,6 @@ func newRepositories(pool *pgxpool.Pool) repositories {
 // when not configured, not a nil pointer, so the router leaves its routes out
 // or answers them as disabled.
 type integrations struct {
-	address  handler.AddressLookup
 	overlays handler.Overlays
 	units    handler.Units
 	// unitLookup is nil without a units server, so units cannot be assigned.
@@ -238,14 +236,10 @@ func newIntegrations(cfg config.Config, log *slog.Logger, changes *usecase.Chang
 	start func(func(context.Context)),
 ) (integrations, error) {
 	in := integrations{connections: usecase.NewConnectionMonitor(changes, log)}
-	if cfg.Address.URL != "" {
-		dir, err := addressdir.New(cfg.Address.URL, cfg.Address.Token)
-		if err != nil {
-			return in, err
-		}
-		in.address = usecase.NewAddressLookupService(dir)
-		in.connections.Watch(domain.ServiceAddresses, dir)
-		log.Info("address suggestions enabled", "address_url", cfg.Address.URL)
+	if os.Getenv("ADDRESS_URL") != "" || os.Getenv("ADDRESS_TOKEN") != "" {
+		// The SPA asks address-serv itself now (addressBaseUrl in its
+		// config.json), so a leftover setting would silently do nothing.
+		log.Warn("ADDRESS_URL and ADDRESS_TOKEN are no longer used: the SPA calls address-serv itself; remove them and revoke the token")
 	}
 	if cfg.Tiles.URL != "" {
 		tiles, err := tileserver.New(cfg.Tiles.URL, cfg.Tiles.Token)
@@ -456,7 +450,6 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		Build:          build,
 		MCPEnabled:     cfg.MCP.Enabled,
 		MCPTokens:      mcpTokens,
-		Address:        in.address,
 		Changes:        changes,
 		Shutdown:       streamsCtx,
 		Ready:          ready,

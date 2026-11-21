@@ -143,10 +143,6 @@ type Deps struct {
 	// Timeouts bound reading the request body and writing the response, per
 	// kind of route. Zero values disable the deadlines.
 	Timeouts Timeouts
-	// Address suggests addresses from an address directory. Nil leaves
-	// /api/v1/address/* unregistered, so they answer 404 and the SPA offers
-	// no suggestions.
-	Address handler.AddressLookup
 }
 
 // MCPTokens manages and authenticates the static MCP tokens.
@@ -565,16 +561,6 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 
 	if d.Cluster != nil {
 		v1.GET("/cluster", need(domain.PermissionClusterView), handler.NewClusterHandler(d.Cluster).Get)
-	}
-
-	if d.Address != nil {
-		addressH := handler.NewAddressHandler(d.Address)
-		v1.GET("/address/streets", addressH.Streets)
-		v1.GET("/address/house-numbers", addressH.HouseNumbers)
-		v1.GET("/address/cities", addressH.Cities)
-		v1.GET("/address/districts", addressH.Districts)
-		v1.GET("/address/reverse", addressH.Reverse)
-		v1.GET("/address/geo-objects", addressH.GeoObjects)
 	}
 
 	authH := handler.NewAuthHandler(d.AuthConfig)

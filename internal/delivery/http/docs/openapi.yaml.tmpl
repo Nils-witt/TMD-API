@@ -78,11 +78,6 @@ tags:
     description: The in-application chat. Messages are written within the session's mission scope from its user function to one or more functions that can receive messages (To) plus any number of CC functions; functions with `always_cc` are added as CC to every message. Each To function acknowledges a message once. Text, sender, receivers and priority never change, only the tags. The admin turns the chat on per scope (`chat_enabled`, `global_chat_enabled` for Global). Needs messages.view (what the function sent or receives), messages.send and messages.view_all (every message of the scope). Messages are never deleted. The event stream announces `messages`, `message_receivers`, `message_tags` and `message_settings` by type only.
   - name: catalogs
     description: Mission type groups, mission types, logbook types, file types and transmission ways. Changes require `catalogs.manage` (transmission ways, the admin group).
-  - name: address
-    description: |
-      Suggestions from the address directory while an address is typed in.
-      Only present when ADDRESS_URL is configured; otherwise they answer 404.
-      They only help: a mission's address may hold any text.
   - name: maps
     description: |
       Map styles (MapLibre basemaps) for the SPA's map widgets, and overlays
@@ -107,7 +102,7 @@ tags:
   - name: connections
     description: |
       The API instance's connections to the configured external services
-      (units server, tile server, address directory, Gotenberg).
+      (units server, tile server, Gotenberg).
   - name: layouts
     description: |
       The SPA's dashboard layouts and each caller's default layout. Global
@@ -3504,203 +3499,6 @@ paths:
         "422": { $ref: "#/components/responses/InvalidReference" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
-  /api/v1/address/streets:
-    get:
-      tags: [address]
-      operationId: listAddressStreets
-      summary: Suggested streets
-      description: Streets whose name contains `name`, those starting with it first; at most 25. Empty while `name` is shorter than two characters.
-      parameters:
-        - name: name
-          in: query
-          description: Text typed into the street field.
-          schema: { type: string }
-        - name: city
-          in: query
-          description: City filled in already.
-          schema: { type: string }
-        - name: district
-          in: query
-          description: District filled in already.
-          schema: { type: string }
-      responses:
-        "200":
-          description: The suggestions.
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: "#/components/schemas/StreetSuggestion" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "404":
-          description: No address directory is configured.
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "502": { $ref: "#/components/responses/BadGateway" }
-        "503": { $ref: "#/components/responses/Unavailable" }
-  /api/v1/address/house-numbers:
-    get:
-      tags: [address]
-      operationId: listAddressHouseNumbers
-      summary: Suggested house numbers
-      description: House numbers of the streets named `street` exactly (ignoring case), in numeric order; at most 500. Empty without a street.
-      parameters:
-        - name: street
-          in: query
-          description: The street filled in.
-          schema: { type: string }
-        - name: city
-          in: query
-          description: City filled in already.
-          schema: { type: string }
-        - name: district
-          in: query
-          description: District filled in already.
-          schema: { type: string }
-      responses:
-        "200":
-          description: The suggestions.
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: "#/components/schemas/HouseNumberSuggestion" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "404":
-          description: No address directory is configured.
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "502": { $ref: "#/components/responses/BadGateway" }
-        "503": { $ref: "#/components/responses/Unavailable" }
-  /api/v1/address/cities:
-    get:
-      tags: [address]
-      operationId: listAddressCities
-      summary: Suggested cities
-      description: Cities whose name contains `name`, those starting with it first; at most 25.
-      parameters:
-        - name: name
-          in: query
-          description: Text typed into the city field.
-          schema: { type: string }
-      responses:
-        "200":
-          description: The suggestions.
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { type: string }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "404":
-          description: No address directory is configured.
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "502": { $ref: "#/components/responses/BadGateway" }
-        "503": { $ref: "#/components/responses/Unavailable" }
-  /api/v1/address/districts:
-    get:
-      tags: [address]
-      operationId: listAddressDistricts
-      summary: Suggested districts
-      description: Districts whose name contains `name`, in `city` when set, those starting with it first; at most 25.
-      parameters:
-        - name: name
-          in: query
-          description: Text typed into the district field.
-          schema: { type: string }
-        - name: city
-          in: query
-          description: City filled in already.
-          schema: { type: string }
-      responses:
-        "200":
-          description: The suggestions.
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: "#/components/schemas/DistrictSuggestion" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "404":
-          description: No address directory is configured.
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "502": { $ref: "#/components/responses/BadGateway" }
-        "503": { $ref: "#/components/responses/Unavailable" }
-  /api/v1/address/reverse:
-    get:
-      tags: [address]
-      operationId: reverseAddress
-      summary: Addresses and geo objects nearest to a coordinate
-      description: The house numbers of the address directory nearest to `lat`/`lon`, with their street, and, independently, the geo objects nearest to it, with their address. Each is a list of at most `limit`, nearest first, empty if the directory holds none. `distance_meters` tells how far away each is (for a geo object, from its own position), so the caller decides whether it is the coordinate's address or object.
-      parameters:
-        - name: lat
-          in: query
-          required: true
-          schema: { type: number, format: double, minimum: -90, maximum: 90 }
-        - name: lon
-          in: query
-          required: true
-          schema: { type: number, format: double, minimum: -180, maximum: 180 }
-        - name: limit
-          in: query
-          description: How many addresses and how many geo objects to list at most.
-          schema: { type: integer, minimum: 1, maximum: 20, default: 1 }
-      responses:
-        "200":
-          description: The nearest addresses and geo objects.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ReverseResult" }
-        "400": { $ref: "#/components/responses/BadRequest" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "404":
-          description: No address directory is configured.
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "502": { $ref: "#/components/responses/BadGateway" }
-        "503": { $ref: "#/components/responses/Unavailable" }
-  /api/v1/address/geo-objects:
-    get:
-      tags: [address]
-      operationId: listAddressGeoObjects
-      summary: Suggested geo objects
-      description: Named objects of the address directory (hydrants, buildings, …) whose name contains `name`, on streets in `city` and `district` when set, those starting with it first; at most 25, none for fewer than two characters. Each comes with its street's address and, if it has one, its house number.
-      parameters:
-        - name: name
-          in: query
-          description: Text typed into the object field.
-          schema: { type: string }
-        - name: city
-          in: query
-          description: City filled in already.
-          schema: { type: string }
-        - name: district
-          in: query
-          description: District filled in already.
-          schema: { type: string }
-      responses:
-        "200":
-          description: The suggestions.
-          content:
-            application/json:
-              schema:
-                type: array
-                items: { $ref: "#/components/schemas/GeoObjectSuggestion" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "404":
-          description: No address directory is configured.
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
-        "502": { $ref: "#/components/responses/BadGateway" }
-        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/map-styles:
     get:
       tags: [maps]
@@ -4656,8 +4454,7 @@ paths:
       summary: Connections to the external services
       description: |
         One entry per configured external service, in a fixed order: the
-        units server (`units`, `UNITS_URL`), the address directory
-        (`addresses`, `ADDRESS_URL`), the tile server (`tiles`,
+        units server (`units`, `UNITS_URL`), the tile server (`tiles`,
         `TILESERVER_URL`) and Gotenberg (`pdf`, `GOTENBERG_URL`); services
         that are not configured are left out. The units server's state is
         its live event stream; the others are probed every 30 seconds
@@ -5447,7 +5244,7 @@ components:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
     BadGateway:
-      description: The address directory or tile server is unreachable or answered with an error.
+      description: The tile server is unreachable or answered with an error.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
@@ -5472,76 +5269,6 @@ components:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
   schemas:
-    StreetSuggestion:
-      type: object
-      required: [name, district, city, country, latitude, longitude]
-      properties:
-        name: { type: string }
-        district: { type: string }
-        city: { type: string }
-        country: { type: string }
-        latitude: { type: number }
-        longitude: { type: number }
-    HouseNumberSuggestion:
-      type: object
-      required: [number, postcode, latitude, longitude]
-      properties:
-        number: { type: string, description: 'With its addition, e.g. "12a".' }
-        postcode: { type: string }
-        latitude: { type: number }
-        longitude: { type: number }
-    DistrictSuggestion:
-      type: object
-      required: [name, city]
-      properties:
-        name: { type: string }
-        city: { type: string }
-    GeoObjectSuggestion:
-      type: object
-      required: [name, group, street, house_number, postcode, district, city, country, latitude, longitude]
-      properties:
-        name: { type: string }
-        group: { type: string }
-        street: { type: string }
-        house_number: { type: string, description: 'With its addition, e.g. "12a"; empty if the object has none.' }
-        postcode: { type: string, description: "The house number's; empty without one." }
-        district: { type: string }
-        city: { type: string }
-        country: { type: string }
-        latitude: { type: number, format: double, description: "The object's own position." }
-        longitude: { type: number, format: double }
-    ReverseResult:
-      type: object
-      required: [addresses, geo_objects]
-      properties:
-        addresses:
-          type: array
-          maxItems: 1
-          items: { $ref: "#/components/schemas/ReverseAddress" }
-        geo_objects:
-          type: array
-          maxItems: 1
-          items: { $ref: "#/components/schemas/ReverseGeoObject" }
-    ReverseGeoObject:
-      allOf:
-        - $ref: "#/components/schemas/GeoObjectSuggestion"
-        - type: object
-          required: [distance_meters]
-          properties:
-            distance_meters: { type: number, format: double, description: "Great-circle distance from the queried coordinate to the object's own position." }
-    ReverseAddress:
-      type: object
-      required: [street, house_number, postcode, district, city, country, latitude, longitude, distance_meters]
-      properties:
-        street: { type: string }
-        house_number: { type: string, description: 'With its addition, e.g. "12a".' }
-        postcode: { type: string }
-        district: { type: string }
-        city: { type: string }
-        country: { type: string }
-        latitude: { type: number, format: double, description: The house number's. }
-        longitude: { type: number, format: double }
-        distance_meters: { type: number, format: double, description: Great-circle distance from the queried coordinate. }
     Health:
       type: object
       required: [status]
@@ -6635,7 +6362,7 @@ components:
         version:
           type: string
           nullable: true
-          description: The service's release, or its short commit for a build without one, from its last successful check; it stays while the service is down. Null when the service tells none (the address directory) or it was never read.
+          description: The service's release, or its short commit for a build without one, from its last successful check; it stays while the service is down. Null when the service tells none or it was never read.
     ConnectionList:
       type: object
       required: [connections]
