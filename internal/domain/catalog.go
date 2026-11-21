@@ -11,6 +11,9 @@ const (
 	// CatalogScopes are mission scopes; a mission without one is in the
 	// implicit Global scope.
 	CatalogScopes CatalogKind = "scopes"
+	// CatalogTransmissionWays are the ways a message was transmitted
+	// besides the chat (e.g. "Tetra").
+	CatalogTransmissionWays CatalogKind = "transmission_ways"
 )
 
 // CatalogEntry is an entry of a name-only catalog: a MissionTypeGroup (e.g.

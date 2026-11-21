@@ -60,6 +60,9 @@ type Deps struct {
 	LogbookTypes      handler.CatalogService
 	FileTypes         handler.CatalogService
 	Scopes            handler.CatalogService
+	// TransmissionWays are the ways a message was transmitted besides the
+	// chat, managed by admins.
+	TransmissionWays handler.CatalogService
 	// MapStyles manages the basemaps of the SPA's map widgets.
 	MapStyles handler.MapStyleService
 	// MapSettings manages the defaults of the SPA's maps.
@@ -422,17 +425,18 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.PATCH("/medical-categories/:id", catalogs, ifMatch, medicalH.Patch)
 	v1.DELETE("/medical-categories/:id", catalogs, ifMatch, medicalH.Delete)
 	for _, cat := range []struct {
-		path string
-		svc  handler.CatalogService
-		perm string
+		path   string
+		svc    handler.CatalogService
+		manage gin.HandlerFunc
 	}{
-		{"/mission-type-groups", d.MissionTypeGroups, domain.PermissionCatalogsManage},
-		{"/logbook-types", d.LogbookTypes, domain.PermissionCatalogsManage},
-		{"/file-types", d.FileTypes, domain.PermissionCatalogsManage},
-		{"/scopes", d.Scopes, domain.PermissionScopesManage},
+		{"/mission-type-groups", d.MissionTypeGroups, need(domain.PermissionCatalogsManage)},
+		{"/logbook-types", d.LogbookTypes, need(domain.PermissionCatalogsManage)},
+		{"/file-types", d.FileTypes, need(domain.PermissionCatalogsManage)},
+		{"/scopes", d.Scopes, need(domain.PermissionScopesManage)},
+		{"/transmission-ways", d.TransmissionWays, requireAdmin(d.AdminGroup)},
 	} {
 		h := handler.NewCatalogHandler(cat.svc, "/api/v1"+cat.path)
-		manage := need(cat.perm)
+		manage := cat.manage
 		v1.GET(cat.path, h.List)
 		v1.GET(cat.path+"/:id", h.Get)
 		v1.POST(cat.path, manage, h.Create)

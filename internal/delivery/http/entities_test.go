@@ -120,6 +120,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.LogbookTypes = usecase.NewCatalogService(catalogs, domain.CatalogLogbookTypes)
 		d.FileTypes = usecase.NewCatalogService(catalogs, domain.CatalogFileTypes)
 		d.Scopes = usecase.NewCatalogService(catalogs, domain.CatalogScopes)
+		d.TransmissionWays = usecase.NewCatalogService(catalogs, domain.CatalogTransmissionWays)
 		d.MapStyles = usecase.NewMapStyleService(postgres.NewMapStyleRepository(pool))
 		d.MapSettings = usecase.NewMapSettingsService(postgres.NewMapSettingsRepository(pool))
 		messageTags, messageSettings := postgres.NewMessageTagRepository(pool), postgres.NewMessageSettingsRepository(pool)

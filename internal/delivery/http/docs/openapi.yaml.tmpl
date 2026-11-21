@@ -77,7 +77,7 @@ tags:
   - name: messages
     description: The in-application chat. Messages are written within the session's mission scope from its user function to one or more functions that can receive messages (To) plus any number of CC functions; functions with `always_cc` are added as CC to every message. Each To function acknowledges a message once. Text, sender, receivers and priority never change, only the tags. The admin turns the chat on per scope (`chat_enabled`, `global_chat_enabled` for Global). Needs messages.view (what the function sent or receives), messages.send and messages.view_all (every message of the scope). Messages are never deleted. The event stream announces `messages`, `message_receivers`, `message_tags` and `message_settings` by type only.
   - name: catalogs
-    description: Mission type groups, mission types, logbook types and file types. Changes require `catalogs.manage`.
+    description: Mission type groups, mission types, logbook types, file types and transmission ways. Changes require `catalogs.manage` (transmission ways, the admin group).
   - name: address
     description: |
       Suggestions from the address directory while an address is typed in.
@@ -1558,6 +1558,139 @@ paths:
       operationId: deleteFileType
       summary: Delete a file type
       description: Soft-deletes the file type (requires `catalogs.manage`). Existing references to it are kept, new ones are rejected.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "204":
+          description: Deleted.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/transmission-ways:
+    get:
+      tags: [catalogs]
+      operationId: listTransmissionWays
+      summary: List transmission ways
+      description: Active transmission ways, newest first. How a message was transmitted besides the chat, e.g. "Tetra", "Email", "Melder" (the defaults). Names are unique (case-insensitive) among active types.
+      parameters:
+        - { $ref: "#/components/parameters/Before" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: A page of transmission ways.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TransmissionWayList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [catalogs]
+      operationId: createTransmissionWay
+      summary: Create a transmission way
+      description: Requires membership in the admin group.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CatalogEntryInput" }
+      responses:
+        "201":
+          description: The new transmission way.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CatalogEntry" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/transmission-ways/{id}:
+    get:
+      tags: [catalogs]
+      operationId: getTransmissionWay
+      summary: Get a transmission way
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The transmission way.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CatalogEntry" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      tags: [catalogs]
+      operationId: replaceTransmissionWay
+      summary: Replace a transmission way
+      description: Requires membership in the admin group.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CatalogEntryInput" }
+      responses:
+        "200":
+          description: The updated transmission way.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CatalogEntry" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [catalogs]
+      operationId: patchTransmissionWay
+      summary: Update a transmission way (JSON merge patch)
+      description: Requires membership in the admin group.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/CatalogEntryPatch" }
+      responses:
+        "200":
+          description: The updated transmission way.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CatalogEntry" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [catalogs]
+      operationId: deleteTransmissionWay
+      summary: Delete a transmission way
+      description: Soft-deletes the transmission way (requires membership in the admin group). Messages keep showing its name; new messages cannot use it.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -3954,8 +4087,9 @@ paths:
         problem type `urn:universam:problem:chat-disabled`). At least one To
         function; every To and CC function must be able to receive messages,
         appear once and not be the `all` function. Tags must be global or of
-        the scope. Functions with `always_cc` are added as CC unless they are
-        the sender or already receivers.
+        the scope; the transmission way, if any, active. Functions with
+        `always_cc` are added as CC unless they are the sender or already
+        receivers.
       requestBody:
         required: true
         content:
@@ -5803,6 +5937,17 @@ components:
           type: string
           format: uuid
           description: Cursor for the next page (`before`); absent on the last page.
+    TransmissionWayList:
+      type: object
+      required: [transmission_ways]
+      properties:
+        transmission_ways:
+          type: array
+          items: { $ref: "#/components/schemas/CatalogEntry" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.
     ScopeList:
       type: object
       required: [scopes]
@@ -6020,7 +6165,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [id, scope, sender, priority, text, tags, receivers, acknowledged, acknowledgements]
+          required: [id, scope, sender, priority, text, tags, transmission_way, receivers, acknowledged, acknowledgements]
           properties:
             id: { type: string, format: uuid }
             scope: { type: [string, "null"], format: uuid, description: The sender's session scope; null for Global. }
@@ -6028,6 +6173,15 @@ components:
             priority: { type: integer, minimum: 1, maximum: 4, description: "1 (I, highest) to 4 (IV); labels in /api/v1/message-settings." }
             text: { type: string, maxLength: 4000 }
             tags: { type: array, items: { type: string, format: uuid } }
+            transmission_way:
+              description: How the message was transmitted besides the chat; null for none. The name is kept after the way is deleted.
+              oneOf:
+                - type: "null"
+                - type: object
+                  required: [id, name]
+                  properties:
+                    id: { type: string, format: uuid }
+                    name: { type: string }
             receivers:
               type: array
               description: The To receivers, then the CC receivers, each by name.
@@ -6049,6 +6203,7 @@ components:
         priority: { type: integer, minimum: 1, maximum: 4 }
         text: { type: string, minLength: 1, maxLength: 4000 }
         tags: { type: array, maxItems: 20, items: { type: string, format: uuid } }
+        transmission_way: { type: [string, "null"], format: uuid, description: An active transmission way (/api/v1/transmission-ways), or null for none. }
     MessagePatch:
       type: object
       additionalProperties: false

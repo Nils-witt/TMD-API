@@ -180,4 +180,34 @@ func TestMessageEndpoints(t *testing.T) {
 	// Without messages.send nothing is sent; without a session nothing read.
 	e.json(false, http.MethodPost, path, `{"to":["`+lead+`"],"priority":1,"text":"x"}`, 403, sessionHeader, medicS)
 	e.json(false, http.MethodGet, path, "", 403)
+
+	if first["transmission_way"] != nil {
+		t.Fatalf("no transmission way %v", first["transmission_way"])
+	}
+
+	// Transmission ways: seeded, managed by admins, kept by name on messages
+	// after deletion.
+	ways := e.json(false, http.MethodGet, "/api/v1/transmission-ways?limit=100", "", 200)["transmission_ways"].([]any)
+	seeded := map[string]string{}
+	for _, w := range ways {
+		seeded[w.(map[string]any)["name"].(string)] = w.(map[string]any)["id"].(string)
+	}
+	if seeded["Tetra"] == "" || seeded["Email"] == "" || seeded["Melder"] == "" {
+		t.Fatalf("seeded ways %v", ways)
+	}
+	e.json(false, http.MethodPost, "/api/v1/transmission-ways", `{"name":"Fax"}`, 403)
+	fax := e.json(true, http.MethodPost, "/api/v1/transmission-ways", `{"name":"Fax"}`, 201)
+	faxID := fax["id"].(string)
+	e.json(true, http.MethodPost, path, `{"to":["`+lead+`"],"priority":1,"text":"x","transmission_way":"`+missingID+`"}`, 422)
+	e.json(true, http.MethodPost, path, `{"to":["`+lead+`"],"priority":1,"text":"x","transmission_way":"nope"}`, 422)
+	sent := e.json(true, http.MethodPost, path, `{"to":["`+lead+`"],"priority":3,"text":"By fax","transmission_way":"`+faxID+`"}`, 201)
+	if w, _ := sent["transmission_way"].(map[string]any); w["id"] != faxID || w["name"] != "Fax" {
+		t.Fatalf("transmission way %v", sent)
+	}
+	e.json(true, http.MethodDelete, "/api/v1/transmission-ways/"+faxID, "", 204)
+	kept := e.json(true, http.MethodGet, path+"/"+sent["id"].(string), "", 200)
+	if w, _ := kept["transmission_way"].(map[string]any); w["name"] != "Fax" {
+		t.Fatalf("deleted transmission way %v", kept)
+	}
+	e.json(true, http.MethodPost, path, `{"to":["`+lead+`"],"priority":1,"text":"x","transmission_way":"`+faxID+`"}`, 422)
 }

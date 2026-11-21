@@ -421,6 +421,7 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		LogbookTypes:      usecase.NewCatalogService(repos.catalogs, domain.CatalogLogbookTypes),
 		FileTypes:         usecase.NewCatalogService(repos.catalogs, domain.CatalogFileTypes),
 		Scopes:            usecase.NewCatalogService(repos.catalogs, domain.CatalogScopes),
+		TransmissionWays:  usecase.NewCatalogService(repos.catalogs, domain.CatalogTransmissionWays),
 		MapStyles:         usecase.NewMapStyleService(repos.mapStyles),
 		MapSettings:       usecase.NewMapSettingsService(repos.mapSettings),
 		Messages: usecase.NewMessageService(repos.messages, repos.messageTags, repos.messageSettings,

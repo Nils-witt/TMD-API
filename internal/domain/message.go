@@ -58,6 +58,11 @@ type Message struct {
 	// TagIDs are the message's tags (global or of its scope), in the order
 	// given, without duplicates.
 	TagIDs []string
+	// TransmissionWayID is the way the message was transmitted besides the
+	// chat (a CatalogTransmissionWays entry), empty for none;
+	// TransmissionWayName is its name, kept after it is deleted.
+	TransmissionWayID   string
+	TransmissionWayName string
 	// Receivers are the To receivers, then the CC receivers, each in the
 	// order given.
 	Receivers []MessageReceiver

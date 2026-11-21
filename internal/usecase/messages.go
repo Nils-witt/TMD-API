@@ -31,13 +31,14 @@ func NewMessageService(repo MessageRepository, tags MessageTagRepository, settin
 }
 
 // MessageDraft is a message to send: the To and CC functions, the priority
-// (1-4), the text and the tags.
+// (1-4), the text, the tags and the transmission way (optional).
 type MessageDraft struct {
-	To       []string
-	CC       []string
-	Priority int
-	Text     string
-	TagIDs   []string
+	To                []string
+	CC                []string
+	Priority          int
+	Text              string
+	TagIDs            []string
+	TransmissionWayID string
 }
 
 // MessageQuery selects the messages listed: the box (inbox when empty), a
@@ -182,6 +183,10 @@ func (s *MessageService) Create(ctx context.Context, d MessageDraft) (domain.Mes
 	m := domain.Message{
 		ScopeID: sess.ScopeID, SenderFunctionID: sess.FunctionID, SenderFunctionName: sess.FunctionName,
 		Priority: d.Priority, Text: d.Text, Receivers: []domain.MessageReceiver{},
+		TransmissionWayID: strings.ToLower(strings.TrimSpace(d.TransmissionWayID)),
+	}
+	if m.TransmissionWayID != "" && !validID(m.TransmissionWayID) {
+		return domain.Message{}, fmt.Errorf("%w: transmission way %q does not exist", domain.ErrInvalidReference, m.TransmissionWayID)
 	}
 	add := func(id string, kind domain.MessageReceiverKind) error {
 		id = strings.ToLower(strings.TrimSpace(id))

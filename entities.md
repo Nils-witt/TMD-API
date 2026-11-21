@@ -285,6 +285,7 @@ deleted; kept until its scope is.
 | Priority | `priority` | int | 1 (I, highest) to 4 (IV); labels in MessageSettings. |
 | Text | `text` | string | Not blank, ≤ 4000 characters. |
 | TagIDs | `tags` | UUID[] | ≤ 20 MessageTags, global or of the scope; a deleted one may stay. |
+| TransmissionWayID | `transmission_way` | UUID | Optional; an active TransmissionWay when sent. Never changes. |
 | Receivers | `message_receivers` | MessageReceiver[] | At least one To; see below. |
 
 ### MessageReceiver (`message_receivers`, `message.go`)
@@ -315,6 +316,16 @@ messages keep showing it.
 | Color | `color` | string | `#rrggbb`, lower case. |
 | Global | `global` | bool | Then `scope` is null. |
 | ScopeID | `scope` | UUID | The scope of a scope tag; null for Global. |
+
+### TransmissionWay (`transmission_ways`, `catalog.go`)
+How a message was transmitted besides the chat. A name-only catalog
+(migration `00039`) changed by the admin group, seeded with Tetra, Email and
+Melder. Soft-deleted: messages keep showing its name.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| Name | `name` | string | Unique case-insensitively among the active ways. |
 
 ### MessageSettings (`message_settings`, `message.go`)
 A single row, created by the migration, changed by the admin group.

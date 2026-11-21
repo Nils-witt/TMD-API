@@ -16,6 +16,12 @@ type MessageFunctionResponse struct {
 	Name string `json:"name"`
 }
 
+// MessageTransmissionWayResponse names the transmission way of a message.
+type MessageTransmissionWayResponse struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 // MessageReceiverResponse is a To or CC receiver of a message.
 type MessageReceiverResponse struct {
 	Kind     string                  `json:"kind"`
@@ -37,12 +43,15 @@ type MessageAcknowledgementsResponse struct {
 type MessageResponse struct {
 	ID string `json:"id"`
 	// Scope is null for Global.
-	Scope     *string                   `json:"scope"`
-	Sender    MessageFunctionResponse   `json:"sender"`
-	Priority  int                       `json:"priority"`
-	Text      string                    `json:"text"`
-	Tags      []string                  `json:"tags"`
-	Receivers []MessageReceiverResponse `json:"receivers"`
+	Scope    *string                 `json:"scope"`
+	Sender   MessageFunctionResponse `json:"sender"`
+	Priority int                     `json:"priority"`
+	Text     string                  `json:"text"`
+	Tags     []string                `json:"tags"`
+	// TransmissionWay is null for none; its name is kept after it is
+	// deleted.
+	TransmissionWay *MessageTransmissionWayResponse `json:"transmission_way"`
+	Receivers       []MessageReceiverResponse       `json:"receivers"`
 	// Acknowledged is true once every To receiver acknowledged.
 	Acknowledged     bool                            `json:"acknowledged"`
 	Acknowledgements MessageAcknowledgementsResponse `json:"acknowledgements"`
@@ -97,7 +106,7 @@ func (h *MessagesHandler) Get(c *gin.Context) {
 	h.write(c, m, err)
 }
 
-// Create sends a message ({to, cc, priority, text, tags}).
+// Create sends a message ({to, cc, priority, text, tags, transmission_way}).
 func (h *MessagesHandler) Create(c *gin.Context) {
 	d := readBody(c, modeCreate)
 	if d == nil {
@@ -108,11 +117,13 @@ func (h *MessagesHandler) Create(c *gin.Context) {
 	priority := requiredField[int](d, "priority")
 	text := requiredField[string](d, "text")
 	tags := field[[]string](d, "tags")
+	way := nullableID(field[*string](d, "transmission_way"))
 	if !d.finish(c) {
 		return
 	}
 	m, err := h.messages.Create(c.Request.Context(), usecase.MessageDraft{
 		To: to.Value, CC: cc.Value, Priority: priority.Value, Text: text.Value, TagIDs: tags.Value,
+		TransmissionWayID: way.Value,
 	})
 	if err != nil {
 		writeError(c, err)
@@ -183,11 +194,15 @@ func toMessageResponse(m domain.Message) MessageResponse {
 			receivers[i].AcknowledgedAt, receivers[i].AcknowledgedBy = &at, &by
 		}
 	}
+	var way *MessageTransmissionWayResponse
+	if m.TransmissionWayID != "" {
+		way = &MessageTransmissionWayResponse{ID: m.TransmissionWayID, Name: m.TransmissionWayName}
+	}
 	acked, total := m.Acknowledgements()
 	return MessageResponse{
 		ID: m.ID, Scope: optionalID(m.ScopeID),
 		Sender:   MessageFunctionResponse{ID: m.SenderFunctionID, Name: m.SenderFunctionName},
-		Priority: m.Priority, Text: m.Text, Tags: tags, Receivers: receivers,
+		Priority: m.Priority, Text: m.Text, Tags: tags, TransmissionWay: way, Receivers: receivers,
 		Acknowledged: m.Acknowledged(), Acknowledgements: MessageAcknowledgementsResponse{Acknowledged: acked, Total: total},
 		MetaResponse: toMetaResponse(m.Meta),
 	}
