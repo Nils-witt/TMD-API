@@ -21,6 +21,10 @@ const UnitsChangeType = "units"
 // ErrUnitsUnavailable means the API is not connected to the units server.
 var ErrUnitsUnavailable = errors.New("not connected to the units server")
 
+// ErrUnitsNotFound is what a UnitSource answers while it doesn't know the
+// units server yet (service discovery hasn't found it).
+var ErrUnitsNotFound = errors.New("units server not found yet")
+
 // MaxUnitStatusChanges is how many status changes a UnitFeed keeps.
 const MaxUnitStatusChanges = 500
 
@@ -45,6 +49,13 @@ type UnitSource interface {
 	// Acknowledge acknowledges the unit's pending request of code;
 	// domain.ErrNotFound if it has none.
 	Acknowledge(ctx context.Context, id string, code int) error
+}
+
+// SourceChanges is implemented by a UnitSource whose endpoint can change,
+// e.g. when service discovery finds the units server: Changed receives then,
+// so the feed reconnects at once instead of after its backoff.
+type SourceChanges interface {
+	Changed() <-chan struct{}
 }
 
 // UnitFeed follows a units server: it keeps its units and the latest FMS
@@ -127,6 +138,10 @@ func NewUnitFeed(src UnitSource, changes *ChangeFeed, log *slog.Logger) *UnitFee
 // Run follows the units server until ctx is done, reconnecting with backoff.
 // It is meant to run in its own goroutine.
 func (f *UnitFeed) Run(ctx context.Context) {
+	var changed <-chan struct{}
+	if sc, ok := f.src.(SourceChanges); ok {
+		changed = sc.Changed()
+	}
 	backoff := unitsMinBackoff
 	for {
 		connected, err := f.follow(ctx)
@@ -136,10 +151,17 @@ func (f *UnitFeed) Run(ctx context.Context) {
 		if connected {
 			backoff = unitsMinBackoff
 		}
-		f.log.Warn("units server connection failed, retrying", "error", err, "retry_in", backoff)
+		if errors.Is(err, ErrUnitsNotFound) {
+			f.log.Debug("units server not found yet, waiting", "retry_in", backoff)
+		} else {
+			f.log.Warn("units server connection failed, retrying", "error", err, "retry_in", backoff)
+		}
 		select {
 		case <-ctx.Done():
 			return
+		case <-changed:
+			backoff = unitsMinBackoff
+			continue
 		case <-time.After(backoff):
 		}
 		if !connected {

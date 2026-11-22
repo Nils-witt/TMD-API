@@ -237,7 +237,7 @@ type integrations struct {
 // is started with start: every instance follows the units server itself, the
 // units and their status changes are kept in memory. So is the connection
 // monitor, which probes the other services.
-func newIntegrations(cfg config.Config, log *slog.Logger, changes *usecase.ChangeFeed,
+func newIntegrations(cfg config.Config, log *slog.Logger, build buildinfo.Info, changes *usecase.ChangeFeed,
 	start func(func(context.Context)),
 ) (integrations, error) {
 	in := integrations{connections: usecase.NewConnectionMonitor(changes, log)}
@@ -251,16 +251,28 @@ func newIntegrations(cfg config.Config, log *slog.Logger, changes *usecase.Chang
 		// config.json), so a leftover setting would silently do nothing.
 		log.Warn("TILESERVER_URL and TILESERVER_TOKEN are no longer used: the SPA calls the tile server itself; remove them and revoke the token")
 	}
-	if cfg.Units.URL != "" {
-		src, err := unitserver.New(cfg.Units.URL, cfg.Units.Token)
-		if err != nil {
+	var src *unitserver.Client
+	switch {
+	case cfg.Units.URL != "":
+		var err error
+		if src, err = unitserver.New(cfg.Units.URL, cfg.Units.Token); err != nil {
 			return in, err
 		}
+		log.Info("units enabled", "units_url", cfg.Units.URL)
+	case cfg.Units.Discover:
+		// Wired as usual; the units server shows as disconnected until
+		// service discovery finds it.
+		src = unitserver.NewUnconfigured()
+		log.Info("units enabled, finding the units server over service discovery")
+	}
+	if src != nil {
 		feed := usecase.NewUnitFeed(src, changes, log)
 		start(feed.Run)
 		in.units, in.unitLookup, in.unitFeed = feed, feed, feed
 		in.connections.WatchUnits(feed, src)
-		log.Info("units enabled", "units_url", cfg.Units.URL)
+	}
+	if err := startDiscovery(cfg, log, build, src, start); err != nil {
+		return in, err
 	}
 	if cfg.Reports.GotenbergURL != "" {
 		pdf, err := gotenberg.New(cfg.Reports.GotenbergURL)
@@ -306,7 +318,7 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 	})
 
 	logStartupNotes(cfg, log)
-	in, err := newIntegrations(cfg, log, changes, start)
+	in, err := newIntegrations(cfg, log, build, changes, start)
 	if err != nil {
 		return app{}, err
 	}

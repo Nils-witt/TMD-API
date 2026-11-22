@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -37,11 +38,24 @@ const (
 	maxMessageBytes = 1 << 10
 )
 
-// Client is a go-unit-mangement client.
+// ErrNotConfigured is returned until a client made with NewUnconfigured
+// is given its endpoint (SetEndpoint), e.g. by service discovery.
+var ErrNotConfigured = usecase.ErrUnitsNotFound
+
+// Client is a go-unit-mangement client. Its endpoint can change while it is
+// in use (SetEndpoint), as service discovery finds the units server and
+// renews its token.
 type Client struct {
-	base  *url.URL
-	token string
-	http  *http.Client
+	http *http.Client
+	// changed is poked (never blocking) when the endpoint changes.
+	changed chan struct{}
+
+	mu             sync.RWMutex
+	base           *url.URL
+	token          string
+	onUnauthorized func(token string)
+	// streams are the open event streams, closed when the endpoint changes.
+	streams map[*stream]struct{}
 }
 
 // New returns a client of the units server at rawURL, e.g.
@@ -50,19 +64,122 @@ type Client struct {
 // network), where the token travels in the clear: use https across networks
 // that aren't trusted.
 func New(rawURL, token string) (*Client, error) {
+	c := NewUnconfigured()
+	if err := c.SetEndpoint(rawURL, token); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// NewUnconfigured returns a client without an endpoint: its requests fail
+// with ErrNotConfigured until SetEndpoint is called.
+func NewUnconfigured() *Client {
+	return &Client{
+		http:    &http.Client{Timeout: timeout},
+		changed: make(chan struct{}, 1),
+		streams: map[*stream]struct{}{},
+	}
+}
+
+// ParseURL checks a units server base URL, https://host[:port] or
+// http://host[:port], and returns it without a trailing slash.
+func ParseURL(rawURL string) (*url.URL, error) {
 	u, err := url.Parse(strings.TrimSuffix(rawURL, "/"))
 	if err != nil {
 		return nil, fmt.Errorf("parse units URL: %w", err)
 	}
-	switch {
-	case (u.Scheme == "https" || u.Scheme == "http") && u.Host != "":
-	default:
+	if (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 		return nil, fmt.Errorf("units URL %q: want https://host[:port] or http://host[:port]", rawURL)
 	}
-	if token == "" {
-		return nil, errors.New("units token is empty")
+	return u, nil
+}
+
+// SetEndpoint points the client at the units server at rawURL with token.
+// When either changes, the open event streams are closed, so their readers
+// reconnect to the new endpoint.
+func (c *Client) SetEndpoint(rawURL, token string) error {
+	u, err := ParseURL(rawURL)
+	if err != nil {
+		return err
 	}
-	return &Client{base: u, token: token, http: &http.Client{Timeout: timeout}}, nil
+	if token == "" {
+		return errors.New("units token is empty")
+	}
+	c.mu.Lock()
+	same := c.base != nil && c.base.String() == u.String() && c.token == token
+	c.base, c.token = u, token
+	var stale []*stream
+	if !same {
+		for s := range c.streams {
+			stale = append(stale, s)
+		}
+	}
+	c.mu.Unlock()
+	if same {
+		return nil
+	}
+	for _, s := range stale {
+		_ = s.conn.Close(websocket.StatusGoingAway, "units server endpoint changed")
+	}
+	select {
+	case c.changed <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+// Endpoint returns the units server's base URL, empty until it is set.
+func (c *Client) Endpoint() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.base == nil {
+		return ""
+	}
+	return c.base.String()
+}
+
+// Configured reports whether the client has an endpoint.
+func (c *Client) Configured() bool { return c.Endpoint() != "" }
+
+// Changed implements usecase.SourceChanges: it receives when the endpoint
+// changes, so a reader waiting to reconnect can do so at once.
+func (c *Client) Changed() <-chan struct{} { return c.changed }
+
+// OnUnauthorized has f called with the token a request used when the units
+// server answers it with 401, e.g. to get a new token.
+func (c *Client) OnUnauthorized(f func(token string)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.onUnauthorized = f
+}
+
+// endpoint returns the base URL and token for one request.
+func (c *Client) endpoint() (*url.URL, string, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.base == nil {
+		return nil, "", ErrNotConfigured
+	}
+	u := *c.base
+	return &u, c.token, nil
+}
+
+// statusError builds the error of a non-2xx answer to a request made with
+// token, telling the OnUnauthorized hook of a 401.
+func (c *Client) statusError(token string, status int, body io.Reader) *StatusError {
+	var msg []byte
+	if body != nil {
+		msg, _ = io.ReadAll(io.LimitReader(body, maxMessageBytes))
+	}
+	if status == http.StatusUnauthorized {
+		c.mu.RLock()
+		f := c.onUnauthorized
+		c.mu.RUnlock()
+		if f != nil {
+			f(token)
+		}
+	}
+	return &StatusError{Status: status, Message: strings.TrimSpace(string(msg))}
 }
 
 // StatusError is a units server answer other than 2xx.
@@ -183,11 +300,15 @@ func (u *unitJSON) domain() domain.Unit {
 
 // List implements usecase.UnitSource.
 func (c *Client) List(ctx context.Context) ([]domain.Unit, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base.JoinPath("api", "units").String(), nil)
+	base, token, err := c.endpoint()
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base.JoinPath("api", "units").String(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -195,8 +316,7 @@ func (c *Client) List(ctx context.Context) ([]domain.Unit, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, maxMessageBytes))
-		return nil, &StatusError{Status: resp.StatusCode, Message: strings.TrimSpace(string(msg))}
+		return nil, c.statusError(token, resp.StatusCode, resp.Body)
 	}
 	var units []unitJSON
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxJSONBytes)).Decode(&units); err != nil {
@@ -218,12 +338,16 @@ func (c *Client) Acknowledge(ctx context.Context, id string, code int) error {
 	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/\`) {
 		return fmt.Errorf("%w: invalid unit id %q", domain.ErrNotFound, id)
 	}
-	u := c.base.JoinPath("api", "units", url.PathEscape(id), "status-requests", strconv.Itoa(code), "acknowledge")
+	base, token, err := c.endpoint()
+	if err != nil {
+		return err
+	}
+	u := base.JoinPath("api", "units", url.PathEscape(id), "status-requests", strconv.Itoa(code), "acknowledge")
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), nil)
 	if err != nil {
 		return fmt.Errorf("build request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -234,8 +358,7 @@ func (c *Client) Acknowledge(ctx context.Context, id string, code int) error {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxJSONBytes))
 		return nil
 	}
-	msg, _ := io.ReadAll(io.LimitReader(resp.Body, maxMessageBytes))
-	statusErr := &StatusError{Status: resp.StatusCode, Message: strings.TrimSpace(string(msg))}
+	statusErr := c.statusError(token, resp.StatusCode, resp.Body)
 	if resp.StatusCode == http.StatusNotFound {
 		return fmt.Errorf("%w: %w", domain.ErrNotFound, statusErr)
 	}
@@ -245,7 +368,11 @@ func (c *Client) Acknowledge(ctx context.Context, id string, code int) error {
 // Subscribe implements usecase.UnitSource: it opens the units server's event
 // stream, GET /api/units/events.
 func (c *Client) Subscribe(ctx context.Context) (usecase.UnitStream, error) {
-	u := *c.base.JoinPath("api", "units", "events")
+	base, token, err := c.endpoint()
+	if err != nil {
+		return nil, err
+	}
+	u := *base.JoinPath("api", "units", "events")
 	if u.Scheme == "https" {
 		u.Scheme = "wss"
 	} else {
@@ -254,23 +381,37 @@ func (c *Client) Subscribe(ctx context.Context) (usecase.UnitStream, error) {
 	dialCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	conn, resp, err := websocket.Dial(dialCtx, u.String(), &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + c.token}},
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + token}},
 	})
 	if resp != nil && resp.Body != nil {
 		_ = resp.Body.Close()
 	}
 	if err != nil {
 		if resp != nil && resp.StatusCode != http.StatusSwitchingProtocols {
-			return nil, &StatusError{Status: resp.StatusCode}
+			return nil, c.statusError(token, resp.StatusCode, nil)
 		}
 		return nil, fmt.Errorf("open unit events: %w", err)
 	}
 	conn.SetReadLimit(maxEventBytes)
-	return &stream{conn: conn}, nil
+	s := &stream{conn: conn, client: c}
+	c.mu.Lock()
+	// SetEndpoint may have run while dialing; it closed the streams it saw,
+	// not this one.
+	current := c.base != nil && c.base.String() == base.String() && c.token == token
+	if current {
+		c.streams[s] = struct{}{}
+	}
+	c.mu.Unlock()
+	if !current {
+		_ = conn.Close(websocket.StatusGoingAway, "units server endpoint changed")
+		return nil, errors.New("open unit events: the units server endpoint changed")
+	}
+	return s, nil
 }
 
 type stream struct {
-	conn *websocket.Conn
+	conn   *websocket.Conn
+	client *Client
 }
 
 type eventJSON struct {
@@ -309,6 +450,9 @@ func (s *stream) Next(ctx context.Context) (domain.UnitEvent, error) {
 
 // Close implements usecase.UnitStream.
 func (s *stream) Close() error {
+	s.client.mu.Lock()
+	delete(s.client.streams, s)
+	s.client.mu.Unlock()
 	if err := s.conn.Close(websocket.StatusNormalClosure, ""); err != nil {
 		return fmt.Errorf("close unit events: %w", err)
 	}
@@ -317,11 +461,15 @@ func (s *stream) Close() error {
 
 // Version implements usecase.VersionReporter: GET /api/version.
 func (c *Client) Version(ctx context.Context) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base.JoinPath("api", "version").String(), nil)
+	base, token, err := c.endpoint()
+	if err != nil {
+		return "", err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base.JoinPath("api", "version").String(), nil)
 	if err != nil {
 		return "", fmt.Errorf("build request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -329,8 +477,7 @@ func (c *Client) Version(ctx context.Context) (string, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode/100 != 2 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, maxMessageBytes))
-		return "", &StatusError{Status: resp.StatusCode, Message: strings.TrimSpace(string(msg))}
+		return "", c.statusError(token, resp.StatusCode, resp.Body)
 	}
 	var v struct {
 		Version string `json:"version"`

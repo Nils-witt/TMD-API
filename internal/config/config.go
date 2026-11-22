@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -37,6 +38,7 @@ type Config struct {
 	Cluster     Cluster
 	MCP         MCP
 	Logout      Logout
+	Discovery   Discovery
 	// TrustedProxies are the addresses or CIDRs of the reverse proxies (load
 	// balancers) whose X-Forwarded-For is trusted for the client address.
 	// Empty trusts none.
@@ -112,7 +114,32 @@ type Units struct {
 	// Token is an API token of the units server (issued on its Users page).
 	// It is never sent to the browser.
 	Token string `env:"UNITS_TOKEN"`
+	// AllowHTTP accepts a units server that service discovery announces at
+	// an http:// URL (the token then travels in the clear), e.g. on a
+	// private container network.
+	AllowHTTP bool `env:"UNITS_ALLOW_HTTP"`
+	// Discover is set when URL and Token are empty and service discovery is
+	// on: the units server and its token then come from the broker.
+	Discover bool `env:"-"`
 }
+
+// discoverySecretMinLen is servicebus.MinSecretLen.
+const discoverySecretMinLen = 32
+
+// Discovery lets the API announce itself over the message broker
+// (AMQP_URL) and find the units server there, with a token the units server
+// hands out. An empty Secret turns it off.
+type Discovery struct {
+	// Secret is shared by every service; messages not signed with it are
+	// ignored.
+	Secret string `env:"SERVICE_DISCOVERY_SECRET"`
+	// URL is where the other services reach the API, e.g. http://api:8080.
+	URL              string        `env:"SERVICE_URL"`
+	AnnounceInterval time.Duration `env:"SERVICE_ANNOUNCE_INTERVAL" envDefault:"1m"`
+}
+
+// Enabled reports whether the API takes part in service discovery.
+func (d Discovery) Enabled() bool { return d.Secret != "" }
 
 // MCP configures the Model Context Protocol endpoint POST /api/v1/mcp,
 // which offers read-only tools to AI clients. It authenticates like the API.
@@ -272,6 +299,9 @@ func Load(envFile string) (Config, error) {
 	if err := loadLogout(&cfg.Logout); err != nil {
 		return Config{}, err
 	}
+	if err := loadDiscovery(&cfg); err != nil {
+		return Config{}, err
+	}
 	cfg.ProxyAuth.Header = strings.TrimSpace(cfg.ProxyAuth.Header)
 	if cfg.ProxyAuth.Header != "" && len(cfg.TrustedProxies) == 0 {
 		return Config{}, errors.New("PROXY_AUTH_HEADER requires TRUSTED_PROXIES: the header is only accepted from trusted proxies")
@@ -331,4 +361,25 @@ func trimList(items []string) []string {
 		}
 	}
 	return out
+}
+
+// loadDiscovery validates the service discovery settings and decides
+// whether the units server is found over the broker.
+func loadDiscovery(cfg *Config) error {
+	d := &cfg.Discovery
+	d.Secret, d.URL = strings.TrimSpace(d.Secret), strings.TrimSpace(d.URL)
+	if d.AnnounceInterval < time.Second {
+		return errors.New("SERVICE_ANNOUNCE_INTERVAL must be at least 1s")
+	}
+	if d.Secret == "" {
+		return nil
+	}
+	if len(d.Secret) < discoverySecretMinLen {
+		return fmt.Errorf("SERVICE_DISCOVERY_SECRET must be at least %d bytes", discoverySecretMinLen)
+	}
+	if u, err := url.Parse(d.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("SERVICE_URL must be the http(s):// URL the other services reach the API at, e.g. http://api:8080")
+	}
+	cfg.Units.Discover = cfg.Units.URL == "" && cfg.Logout.AMQPURL != ""
+	return nil
 }

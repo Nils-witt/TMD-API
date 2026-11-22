@@ -8,6 +8,7 @@ A small Go API built with gin and organized as clean architecture. It accepts OA
 | `/auth/...` | Auth helpers for the SPA: `GET /auth/config` (public OIDC client settings) and `GET /auth/me` (claims of the validated token) |
 | `/docs/` | Swagger UI, with the spec at `/docs/openapi.yaml`. "Authorize" logs in through Authentik using PKCE |
 
+
 ## How auth works
 
 The SPA runs the authorization code + PKCE flow against Authentik itself. It can read the settings it needs from `/auth/config`, then sends `Authorization: Bearer <access_token>` to the API.
@@ -200,6 +201,10 @@ Values come from environment variables. A `.env` file in the working directory i
 | `MAX_UPLOAD_BYTES` | `52428800` (50 MiB) | Maximum request body when creating a log entry with files or uploading a signed report |
 | `UNITS_URL` | — | Units server (go-unit-mangement) whose units' FMS statuses `GET /api/v1/units` and `GET /api/v1/units/status-changes` serve, with their last known `position` (`https://…`, or `http://…` on a trusted network such as the compose stack's, where the token travels in the clear). Every instance follows its event stream and keeps the units and the latest 500 status changes in memory. The units server records FMS 0, 5 and 9 as requests that leave the status alone; they are listed as each unit's `requests`, recorded as changes with `request: true`, and acknowledged through `POST /api/v1/units/{id}/requests/{code}/acknowledge` (recorded under the token's account). Unset: both lists are empty |
 | `UNITS_TOKEN` | — | API token of the units server (its Users page → API tokens) for `UNITS_URL`; required with it, never sent to the browser. Its account acknowledges the requests users acknowledge here |
+| `UNITS_ALLOW_HTTP` | `false` | Accepts a units server that [service discovery](#service-discovery) announces at an `http://` URL (on a trusted network only) |
+| `SERVICE_DISCOVERY_SECRET` | empty (off) | Secret shared by the TMD services, at least 32 bytes. With `AMQP_URL`, the API announces itself and, without `UNITS_URL`, finds the units server over [service discovery](#service-discovery) |
+| `SERVICE_URL` | — | URL the other services reach the API at, e.g. `http://api:8080`; required with `SERVICE_DISCOVERY_SECRET` |
+| `SERVICE_ANNOUNCE_INTERVAL` | `1m` | How often the API announces itself |
 | `MCP_ENABLED` | `false` | Serves the [Model Context Protocol](https://modelcontextprotocol.io) at `POST /api/v1/mcp` (Streamable HTTP, stateless) with read-only tools: `search_missions`, `get_mission`, `list_log_entries`, `list_tasks`, `list_mission_units` and, with `UNITS_URL`, `list_units`. Callers authenticate like the API, or with a [static MCP token](#static-mcp-tokens), and see what the API shows them; requests count against `RATE_LIMIT_EXPENSIVE_PER_MINUTE` |
 | `GOTENBERG_URL` | — | [Gotenberg](https://gotenberg.dev) 8 or 9 server (`http(s)://host[:port]`) that converts mission exports to PDF. Unset: intermediate and final reports answer 503 |
 | `REPORT_TIME_ZONE` | `Europe/Berlin` | IANA time zone the times of intermediate and final reports are shown in |
@@ -252,6 +257,10 @@ With `METRICS_ADDR` set, a separate internal listener serves Prometheus metrics 
 - `universalgoapi_db_pool_*`: connections by state, acquires, waits for a connection.
 - `universalgoapi_change_listener_connected`, `universalgoapi_cluster_lease_held{lease}`: whether this instance follows the change feed and which cluster jobs it runs.
 - The Go runtime and process metrics.
+
+## Service discovery
+
+With `SERVICE_DISCOVERY_SECRET` and `AMQP_URL` set, the API announces itself on the RabbitMQ topic exchange `tmd.services`, like the other TMD services. Without `UNITS_URL` and `UNITS_TOKEN`, it also finds the units server there: the units server announces its URL, and the API asks it for an API token for this instance (the request and the encrypted reply are signed with the secret). The token acts as the units server's account `service:api`, is renewed at half its lifetime, and again after a 401 (e.g. when an administrator deleted the account). Until the units server is found, the units lists are empty and the units connection shows as disconnected. `internal/infrastructure/servicebus` is a verbatim copy of the tile server's package (also in address-serv and the units server); keep all copies identical.
 
 ## High availability
 

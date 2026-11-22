@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ func clearEnv(t *testing.T) {
 		"LDAP_USERNAME_ATTR", "LDAP_SYNC_INTERVAL", "ADMIN_GROUP", "ADDRESS_URL", "ADDRESS_TOKEN",
 		"REDIS_URL", "REDIS_KEY_PREFIX", "INSTANCE_ID", "LEASE_TTL", "SHUTDOWN_DRAIN_DELAY", "TRUSTED_PROXIES",
 		"AMQP_URL", "AMQP_LOGOUT_EXCHANGE", "AMQP_LOGOUT_QUEUE", "OIDC_LOGOUT_RETENTION",
+		"UNITS_URL", "UNITS_TOKEN", "UNITS_ALLOW_HTTP", "SERVICE_DISCOVERY_SECRET", "SERVICE_URL", "SERVICE_ANNOUNCE_INTERVAL",
 	} {
 		t.Setenv(k, "")
 		os.Unsetenv(k)
@@ -343,6 +345,47 @@ func TestLoad_Logout(t *testing.T) {
 			t.Setenv(env[0], env[1])
 			if _, err := config.Load(""); err == nil {
 				t.Errorf("%s=%q accepted", env[0], env[1])
+			}
+		})
+	}
+}
+
+func TestLoad_Discovery(t *testing.T) {
+	secret := strings.Repeat("s", 32)
+	broker := "amqp://guest:guest@rabbitmq:5672/"
+	tests := []struct {
+		name     string
+		env      map[string]string
+		wantErr  bool
+		discover bool
+	}{
+		{"off", nil, false, false},
+		{"finds the units server", map[string]string{"SERVICE_DISCOVERY_SECRET": secret, "SERVICE_URL": "http://api:8080", "AMQP_URL": broker}, false, true},
+		{"static units server wins", map[string]string{
+			"SERVICE_DISCOVERY_SECRET": secret, "SERVICE_URL": "http://api:8080", "AMQP_URL": broker,
+			"UNITS_URL": "http://units:8080", "UNITS_TOKEN": "t",
+		}, false, false},
+		{"no broker", map[string]string{"SERVICE_DISCOVERY_SECRET": secret, "SERVICE_URL": "http://api:8080"}, false, false},
+		{"short secret", map[string]string{"SERVICE_DISCOVERY_SECRET": "short", "SERVICE_URL": "http://api:8080"}, true, false},
+		{"no URL", map[string]string{"SERVICE_DISCOVERY_SECRET": secret}, true, false},
+		{"bad URL", map[string]string{"SERVICE_DISCOVERY_SECRET": secret, "SERVICE_URL": "api:8080"}, true, false},
+		{"short interval", map[string]string{"SERVICE_ANNOUNCE_INTERVAL": "10ms"}, true, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			clearEnv(t)
+			setBackends(t)
+			t.Setenv("OIDC_ISSUER", "https://auth.example.com/")
+			t.Setenv("OIDC_CLIENT_ID", "client")
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			cfg, err := config.Load("")
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, want error %t", err, tc.wantErr)
+			}
+			if err == nil && cfg.Units.Discover != tc.discover {
+				t.Errorf("Units.Discover = %t, want %t", cfg.Units.Discover, tc.discover)
 			}
 		})
 	}

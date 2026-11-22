@@ -173,3 +173,18 @@ func TestNew(t *testing.T) {
 		}
 	}
 }
+
+// newHoldingServer serves an event stream that stays open without events.
+func newHoldingServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.CloseNow() }()
+		_, _, _ = conn.Read(r.Context())
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
