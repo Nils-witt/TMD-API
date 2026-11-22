@@ -69,7 +69,17 @@ func (s *sessionStore) EndForFunction(context.Context, string, domain.SessionEnd
 	return nil
 }
 
-func (s *sessionStore) ListActive(context.Context, string) ([]domain.Session, error) { return nil, nil }
+func (s *sessionStore) ListActive(_ context.Context, username string) ([]domain.Session, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []domain.Session
+	for _, sess := range s.byID {
+		if !sess.Ended() && (username == "" || sess.Username == username) {
+			out = append(out, sess)
+		}
+	}
+	return out, nil
+}
 
 // setLastSeen moves a session's last use back by ago.
 func (s *sessionStore) setLastSeen(id string, ago time.Duration) {
@@ -123,8 +133,19 @@ func TestIdentity_Sessions(t *testing.T) {
 	_, err = id.Access(ctx, domain.Principal{Username: "carol", Groups: []string{"medics"}}, sess.ID)
 	wantEnded(t, err, domain.SessionInvalid)
 
-	// Idle sessions end.
+	// Listing ends idle sessions that are never used again.
+	if list, err := id.OwnSessions(ctx, medic); err != nil || len(list) != 1 {
+		t.Fatalf("own sessions = %v, %v; want 1", list, err)
+	}
 	store.setLastSeen(sess.ID, time.Hour)
+	if list, err := id.OwnSessions(ctx, medic); err != nil || len(list) != 0 {
+		t.Fatalf("own sessions after idling = %v, %v; want none", list, err)
+	}
+	if got, _ := store.Get(ctx, sess.ID); got.EndReason != domain.SessionIdle {
+		t.Errorf("idle session end reason %q", got.EndReason)
+	}
+
+	// Idle sessions end.
 	_, err = id.Access(ctx, medic, sess.ID)
 	wantEnded(t, err, domain.SessionIdle)
 	_, err = id.Access(ctx, medic, sess.ID)
