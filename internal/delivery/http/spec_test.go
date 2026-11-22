@@ -26,6 +26,7 @@ func TestSpecMatchesRouter(t *testing.T) {
 		d.Cluster = usecase.NewClusterService("test", nil, nil)
 		d.BackupInstances = usecase.NewBackupInstanceService(nil)
 		d.MCPEnabled = true
+		d.Logouts = usecase.NewLogoutService(usecase.LogoutDeps{})
 		spec = d.Docs.Spec()
 	})
 

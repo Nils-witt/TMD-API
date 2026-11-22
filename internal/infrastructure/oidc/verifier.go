@@ -26,8 +26,12 @@ var supportedAlgs = []string{
 
 // Options configures a Verifier.
 type Options struct {
-	Issuer      string
-	Audience    string
+	Issuer   string
+	Audience string
+	// ClientID is the audience of back-channel logout tokens, which the
+	// provider issues to the client rather than to the API. Empty is
+	// Audience.
+	ClientID    string
 	GroupsClaim string
 	// Now overrides the clock (tests only).
 	Now func() time.Time
@@ -45,7 +49,9 @@ type Endpoints struct {
 
 // Verifier implements usecase.TokenVerifier.
 type Verifier struct {
-	verifier    *gooidc.IDTokenVerifier
+	verifier *gooidc.IDTokenVerifier
+	// logout verifies back-channel logout tokens (audience ClientID).
+	logout      *gooidc.IDTokenVerifier
 	endpoints   Endpoints
 	groupsClaim string
 	now         func() time.Time
@@ -77,10 +83,19 @@ func NewVerifier(ctx context.Context, opts Options) (*Verifier, error) {
 	if groupsClaim == "" {
 		groupsClaim = "groups"
 	}
+	clientID := opts.ClientID
+	if clientID == "" {
+		clientID = opts.Audience
+	}
 
 	return &Verifier{
 		verifier: provider.Verifier(&gooidc.Config{
 			ClientID:             opts.Audience,
+			SupportedSigningAlgs: supportedAlgs,
+			Now:                  now,
+		}),
+		logout: provider.Verifier(&gooidc.Config{
+			ClientID:             clientID,
 			SupportedSigningAlgs: supportedAlgs,
 			Now:                  now,
 		}),
@@ -116,13 +131,15 @@ func (v *Verifier) Verify(ctx context.Context, rawToken string) (domain.Principa
 	}
 
 	return domain.Principal{
-		Subject:   tok.Subject,
-		Username:  stringClaim(claims, "preferred_username"),
-		Email:     stringClaim(claims, "email"),
-		Name:      stringClaim(claims, "name"),
-		Groups:    stringsClaim(claims, v.groupsClaim),
-		ExpiresAt: tok.Expiry,
-		Claims:    claims,
+		Subject:     tok.Subject,
+		Username:    stringClaim(claims, "preferred_username"),
+		Email:       stringClaim(claims, "email"),
+		Name:        stringClaim(claims, "name"),
+		Groups:      stringsClaim(claims, v.groupsClaim),
+		ExpiresAt:   tok.Expiry,
+		IssuedAt:    tok.IssuedAt,
+		ProviderSID: stringClaim(claims, "sid"),
+		Claims:      claims,
 	}, nil
 }
 

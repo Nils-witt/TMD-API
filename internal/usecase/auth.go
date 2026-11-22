@@ -16,6 +16,19 @@ type AuthService struct {
 	verifier TokenVerifier
 	users    UserRepository
 	dir      UserDirectory
+	revoked  TokenRevocations
+}
+
+// TokenRevocations tells which access tokens a sign-out at the provider
+// revoked (LogoutService).
+type TokenRevocations interface {
+	Revoked(p domain.Principal) bool
+}
+
+// SetRevocations makes AuthenticateBearer refuse the access tokens r
+// revoked.
+func (s *AuthService) SetRevocations(r TokenRevocations) {
+	s.revoked = r
 }
 
 // NewAuthService creates an AuthService.
@@ -35,6 +48,9 @@ func (s *AuthService) AuthenticateBearer(ctx context.Context, rawToken string) (
 	p, err := s.verifier.Verify(ctx, rawToken)
 	if err != nil {
 		return domain.Principal{}, err
+	}
+	if s.revoked != nil && s.revoked.Revoked(p) {
+		return domain.Principal{}, fmt.Errorf("%w: the user signed out at the provider", domain.ErrUnauthenticated)
 	}
 	if p.Username == "" {
 		return domain.Principal{}, fmt.Errorf("%w: token has no preferred_username", domain.ErrUnauthenticated)

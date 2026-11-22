@@ -285,8 +285,8 @@ func (s *IdentityService) CheckChoice(ctx context.Context, p domain.Principal, c
 		return domain.Session{}, err
 	}
 	return domain.Session{
-		Username: domain.NormalizeUsername(p.Username), FunctionID: fn.ID, FunctionName: fn.Name,
-		ScopeID: scopeID, ScopeName: scopeName, UHSID: fn.UHSID,
+		Username: domain.NormalizeUsername(p.Username), Subject: p.Subject, ProviderSID: p.ProviderSID,
+		FunctionID: fn.ID, FunctionName: fn.Name, ScopeID: scopeID, ScopeName: scopeName, UHSID: fn.UHSID,
 	}, nil
 }
 

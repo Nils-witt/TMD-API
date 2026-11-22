@@ -36,6 +36,7 @@ type Config struct {
 	Reports     Reports
 	Cluster     Cluster
 	MCP         MCP
+	Logout      Logout
 	// TrustedProxies are the addresses or CIDRs of the reverse proxies (load
 	// balancers) whose X-Forwarded-For is trusted for the client address.
 	// Empty trusts none.
@@ -116,6 +117,24 @@ type Units struct {
 // which offers read-only tools to AI clients. It authenticates like the API.
 type MCP struct {
 	Enabled bool `env:"MCP_ENABLED" envDefault:"false"`
+}
+
+// Logout configures OpenID Connect back-channel logout
+// (POST /auth/backchannel-logout) and sharing the logouts with the other
+// services (tile server, address-serv) over RabbitMQ.
+type Logout struct {
+	// AMQPURL is amqp://user:pass@host:5672/vhost or amqps://… for TLS.
+	// Empty keeps the logouts this service receives to itself and receives
+	// none from the others.
+	AMQPURL string `env:"AMQP_URL"`
+	// Exchange is the fanout exchange every service publishes its logouts
+	// to; the same in all of them.
+	Exchange string `env:"AMQP_LOGOUT_EXCHANGE" envDefault:"oidc.logout"`
+	// Queue is this service's queue on Exchange, shared by its instances.
+	Queue string `env:"AMQP_LOGOUT_QUEUE" envDefault:"oidc.logout.api"`
+	// Retention is how long a logout is remembered: it must outlast the
+	// access tokens it revokes.
+	Retention time.Duration `env:"OIDC_LOGOUT_RETENTION" envDefault:"24h"`
 }
 
 // Blobs configures the storage of log file contents.
@@ -237,7 +256,7 @@ func Load(envFile string) (Config, error) {
 	for name, d := range map[string]time.Duration{
 		"HTTP_REQUEST_TIMEOUT": cfg.HTTP.RequestTimeout, "HTTP_TRANSFER_TIMEOUT": cfg.HTTP.TransferTimeout,
 		"HTTP_EXPORT_TIMEOUT": cfg.HTTP.ExportTimeout, "HTTP_SHUTDOWN_TIMEOUT": cfg.HTTP.ShutdownTimeout,
-		"OIDC_DISCOVERY_TIMEOUT": cfg.OIDC.DiscoveryTimeout,
+		"OIDC_DISCOVERY_TIMEOUT": cfg.OIDC.DiscoveryTimeout, "OIDC_LOGOUT_RETENTION": cfg.Logout.Retention,
 	} {
 		if d <= 0 {
 			return Config{}, fmt.Errorf("%s must be positive", name)
@@ -247,6 +266,9 @@ func Load(envFile string) (Config, error) {
 		return Config{}, errors.New("RATE_LIMIT_* and MAX_EVENT_STREAMS_PER_USER must not be negative")
 	}
 	if err := loadCluster(&cfg); err != nil {
+		return Config{}, err
+	}
+	if err := loadLogout(&cfg.Logout); err != nil {
 		return Config{}, err
 	}
 	cfg.ProxyAuth.Header = strings.TrimSpace(cfg.ProxyAuth.Header)
@@ -279,6 +301,23 @@ func loadCluster(cfg *Config) error {
 		c.InstanceID = host + "-" + hex.EncodeToString(suffix)
 	}
 	cfg.TrustedProxies = trimList(cfg.TrustedProxies)
+	return nil
+}
+
+// loadLogout validates the logout settings.
+func loadLogout(l *Logout) error {
+	l.AMQPURL = strings.TrimSpace(l.AMQPURL)
+	l.Exchange = strings.TrimSpace(l.Exchange)
+	l.Queue = strings.TrimSpace(l.Queue)
+	if l.AMQPURL == "" {
+		return nil
+	}
+	if !strings.HasPrefix(l.AMQPURL, "amqp://") && !strings.HasPrefix(l.AMQPURL, "amqps://") {
+		return errors.New("AMQP_URL must start with amqp:// or amqps://")
+	}
+	if l.Exchange == "" || l.Queue == "" {
+		return errors.New("AMQP_LOGOUT_EXCHANGE and AMQP_LOGOUT_QUEUE must not be empty")
+	}
 	return nil
 }
 

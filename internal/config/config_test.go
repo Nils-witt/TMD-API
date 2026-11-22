@@ -22,6 +22,7 @@ func clearEnv(t *testing.T) {
 		"LDAP_BIND_PASSWORD", "LDAP_BASE_DN", "LDAP_USER_FILTER", "LDAP_ID_ATTR",
 		"LDAP_USERNAME_ATTR", "LDAP_SYNC_INTERVAL", "ADMIN_GROUP", "ADDRESS_URL", "ADDRESS_TOKEN",
 		"REDIS_URL", "REDIS_KEY_PREFIX", "INSTANCE_ID", "LEASE_TTL", "SHUTDOWN_DRAIN_DELAY", "TRUSTED_PROXIES",
+		"AMQP_URL", "AMQP_LOGOUT_EXCHANGE", "AMQP_LOGOUT_QUEUE", "OIDC_LOGOUT_RETENTION",
 	} {
 		t.Setenv(k, "")
 		os.Unsetenv(k)
@@ -311,5 +312,38 @@ func TestLoad_NegativeLimits(t *testing.T) {
 	t.Setenv("RATE_LIMIT_WRITES_PER_MINUTE", "-1")
 	if _, err := config.Load(""); err == nil {
 		t.Fatal("expected error for a negative limit")
+	}
+}
+
+func TestLoad_Logout(t *testing.T) {
+	clearEnv(t)
+	setBackends(t)
+	t.Setenv("OIDC_ISSUER", "https://auth.example.com/")
+	t.Setenv("OIDC_CLIENT_ID", "client")
+
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := cfg.Logout; l.AMQPURL != "" || l.Exchange != "oidc.logout" || l.Queue != "oidc.logout.api" || l.Retention != 24*time.Hour {
+		t.Errorf("logout defaults: %+v", l)
+	}
+
+	t.Setenv("AMQP_URL", " amqp://guest:guest@rabbitmq:5672/ ")
+	if cfg, err = config.Load(""); err != nil || cfg.Logout.AMQPURL != "amqp://guest:guest@rabbitmq:5672/" {
+		t.Errorf("AMQP_URL = %q, %v", cfg.Logout.AMQPURL, err)
+	}
+	for name, env := range map[string][2]string{
+		"other scheme":   {"AMQP_URL", "http://rabbitmq"},
+		"empty queue":    {"AMQP_LOGOUT_QUEUE", " "},
+		"empty exchange": {"AMQP_LOGOUT_EXCHANGE", " "},
+		"zero retention": {"OIDC_LOGOUT_RETENTION", "0s"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(env[0], env[1])
+			if _, err := config.Load(""); err == nil {
+				t.Errorf("%s=%q accepted", env[0], env[1])
+			}
+		})
 	}
 }

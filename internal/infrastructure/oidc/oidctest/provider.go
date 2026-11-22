@@ -76,6 +76,22 @@ func (p *Provider) Claims() map[string]any {
 	}
 }
 
+// LogoutClaims returns a valid back-channel logout token claim set for
+// user-123 in the provider session sid-1.
+func (p *Provider) LogoutClaims() map[string]any {
+	now := time.Now()
+	return map[string]any{
+		"iss":    p.Issuer(),
+		"aud":    p.ClientID,
+		"sub":    "user-123",
+		"sid":    "sid-1",
+		"iat":    now.Unix(),
+		"exp":    now.Add(2 * time.Minute).Unix(),
+		"jti":    "jti-1",
+		"events": map[string]any{"http://schemas.openid.net/event/backchannel-logout": map[string]any{}},
+	}
+}
+
 // Token signs claims with the provider's RSA key.
 func (p *Provider) Token(t testing.TB, claims map[string]any) string {
 	t.Helper()

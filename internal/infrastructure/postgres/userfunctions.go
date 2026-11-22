@@ -289,14 +289,14 @@ func NewSessionRepository(pool *pgxpool.Pool) *SessionRepository {
 const selectSessions = `
 SELECT id::text, username, coalesce(function::text, '` + domain.AllPermissionsFunctionID + `'), function_name,
        coalesce(scope::text, ''), scope_name, user_agent, created_at, last_seen, ended_at, coalesce(end_reason, ''),
-       coalesce(uhs::text, '')
+       coalesce(uhs::text, ''), subject, oidc_sid
 FROM sessions`
 
 func scanSession(row pgx.Row) (domain.Session, error) {
 	var s domain.Session
 	var reason string
 	if err := row.Scan(&s.ID, &s.Username, &s.FunctionID, &s.FunctionName, &s.ScopeID, &s.ScopeName,
-		&s.UserAgent, &s.CreatedAt, &s.LastSeen, &s.EndedAt, &reason, &s.UHSID); err != nil {
+		&s.UserAgent, &s.CreatedAt, &s.LastSeen, &s.EndedAt, &reason, &s.UHSID, &s.Subject, &s.ProviderSID); err != nil {
 		return domain.Session{}, fmt.Errorf("scanning session: %w", err)
 	}
 	s.EndReason = domain.SessionEndReason(reason)
@@ -311,9 +311,10 @@ func (r *SessionRepository) Create(ctx context.Context, s domain.Session) (domai
 	}
 	var id string
 	if err := r.pool.QueryRow(ctx, `
-INSERT INTO sessions (username, function, function_name, scope, scope_name, user_agent, uhs)
-VALUES ($1, $2::uuid, $3, $4::uuid, $5, $6, $7::uuid) RETURNING id::text`,
-		s.Username, function, s.FunctionName, nullIfEmpty(s.ScopeID), s.ScopeName, s.UserAgent, nullIfEmpty(s.UHSID)).Scan(&id); err != nil {
+INSERT INTO sessions (username, function, function_name, scope, scope_name, user_agent, uhs, subject, oidc_sid)
+VALUES ($1, $2::uuid, $3, $4::uuid, $5, $6, $7::uuid, $8, $9) RETURNING id::text`,
+		s.Username, function, s.FunctionName, nullIfEmpty(s.ScopeID), s.ScopeName, s.UserAgent, nullIfEmpty(s.UHSID),
+		s.Subject, s.ProviderSID).Scan(&id); err != nil {
 		return domain.Session{}, fmt.Errorf("creating session: %w", mapWriteErr(err))
 	}
 	return r.Get(ctx, id)
@@ -350,6 +351,21 @@ WHERE function = $1::uuid AND ended_at IS NULL`, functionID, now, string(reason)
 		return fmt.Errorf("ending sessions of user function: %w", err)
 	}
 	return nil
+}
+
+// EndForLogout ends the active sessions l revokes, with the reason
+// domain.SessionLogout, and returns how many. The condition mirrors
+// domain.ProviderLogout.RevokesSession.
+func (r *SessionRepository) EndForLogout(ctx context.Context, l domain.ProviderLogout, now time.Time) (int, error) {
+	tag, err := r.pool.Exec(ctx, `UPDATE sessions SET ended_at = $1, end_reason = $2
+WHERE ended_at IS NULL AND created_at <= $3 AND CASE
+    WHEN $5 <> '' AND oidc_sid <> '' THEN oidc_sid = $5 AND ($4 = '' OR subject = $4)
+    ELSE $4 <> '' AND subject = $4
+END`, now, string(domain.SessionLogout), l.RevokesSessionsBefore(now), l.Subject, l.SID)
+	if err != nil {
+		return 0, fmt.Errorf("ending sessions of logout: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
 }
 
 // ListActive returns the active sessions of username ("" for every user),
