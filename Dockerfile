@@ -22,4 +22,6 @@ COPY --from=build --chown=nonroot:nonroot /out/data /data
 ENV BLOB_DIR=/data/blobs
 EXPOSE 8080
 USER nonroot:nonroot
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+    CMD ["/server", "healthcheck"]
 ENTRYPOINT ["/server"]
