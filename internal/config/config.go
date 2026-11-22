@@ -106,7 +106,8 @@ type Reports struct {
 // the API follows over its event stream and serves at /api/v1/units. Both
 // empty disables it.
 type Units struct {
-	// URL is https://host[:port]; plain http only for loopback hosts.
+	// URL is https://host[:port] or http://host[:port] (the token then
+	// travels in the clear, so only on a trusted network).
 	URL string `env:"UNITS_URL"`
 	// Token is an API token of the units server (issued on its Users page).
 	// It is never sent to the browser.

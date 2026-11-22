@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -47,31 +46,23 @@ type Client struct {
 
 // New returns a client of the units server at rawURL, e.g.
 // https://units.example.org, authenticating with the API token token. Plain
-// http is accepted for loopback hosts only, so the token never travels in
-// the clear.
+// http is accepted too (e.g. http://units:8080 on a private container
+// network), where the token travels in the clear: use https across networks
+// that aren't trusted.
 func New(rawURL, token string) (*Client, error) {
 	u, err := url.Parse(strings.TrimSuffix(rawURL, "/"))
 	if err != nil {
 		return nil, fmt.Errorf("parse units URL: %w", err)
 	}
 	switch {
-	case u.Scheme == "https" && u.Host != "":
-	case u.Scheme == "http" && isLoopback(u.Hostname()):
+	case (u.Scheme == "https" || u.Scheme == "http") && u.Host != "":
 	default:
-		return nil, fmt.Errorf("units URL %q: want https://host[:port] (http only for loopback hosts)", rawURL)
+		return nil, fmt.Errorf("units URL %q: want https://host[:port] or http://host[:port]", rawURL)
 	}
 	if token == "" {
 		return nil, errors.New("units token is empty")
 	}
 	return &Client{base: u, token: token, http: &http.Client{Timeout: timeout}}, nil
-}
-
-func isLoopback(host string) bool {
-	if host == "localhost" {
-		return true
-	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
 }
 
 // StatusError is a units server answer other than 2xx.

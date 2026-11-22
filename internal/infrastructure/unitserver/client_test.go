@@ -159,7 +159,7 @@ func TestClient_Unauthorized(t *testing.T) {
 
 func TestNew(t *testing.T) {
 	t.Parallel()
-	for _, url := range []string{"http://units.example.org", "ftp://localhost", "https://"} {
+	for _, url := range []string{"ftp://localhost", "https://", "http://"} {
 		if _, err := unitserver.New(url, token); err == nil {
 			t.Errorf("%s accepted", url)
 		}
@@ -167,7 +167,9 @@ func TestNew(t *testing.T) {
 	if _, err := unitserver.New("https://units.example.org", ""); err == nil {
 		t.Error("empty token accepted")
 	}
-	if _, err := unitserver.New("http://127.0.0.1:8081", token); err != nil {
-		t.Errorf("loopback http: %v", err)
+	for _, url := range []string{"http://127.0.0.1:8081", "http://units:8080"} {
+		if _, err := unitserver.New(url, token); err != nil {
+			t.Errorf("%s: %v", url, err)
+		}
 	}
 }
