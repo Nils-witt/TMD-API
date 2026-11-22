@@ -75,6 +75,14 @@ type EventsHandler struct {
 	shutdown context.Context //nolint:containedctx // ends open streams on shutdown
 	log      *slog.Logger
 	streams  *streamCounter
+	// revoked, if set, tells which access tokens a provider logout revoked.
+	revoked TokenRevocations
+}
+
+// TokenRevocations tells which access tokens a sign-out at the provider
+// revoked (usecase.LogoutService).
+type TokenRevocations interface {
+	Revoked(p domain.Principal) bool
 }
 
 // NewEventsHandler creates an EventsHandler. origins are the browser origins
@@ -94,6 +102,13 @@ func NewEventsHandler(
 // principal is known. Zero or less leaves them unlimited.
 func (h *EventsHandler) LimitStreams(n int) *EventsHandler {
 	h.streams.max = n
+	return h
+}
+
+// CloseRevoked closes a stream (4401) at its next ping once r reports its
+// access token revoked.
+func (h *EventsHandler) CloseRevoked(r TokenRevocations) *EventsHandler {
+	h.revoked = r
 	return h
 }
 
@@ -283,6 +298,9 @@ func (s *eventStream) run(ctx context.Context) error {
 				return err
 			}
 		case <-ping.C:
+			if s.principal != nil && s.h.revoked != nil && s.h.revoked.Revoked(*s.principal) {
+				return closeError{code: statusUnauthenticated, reason: "signed out"}
+			}
 			if err := s.keepAlive(ctx); err != nil {
 				return err
 			}

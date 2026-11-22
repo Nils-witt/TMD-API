@@ -21,6 +21,24 @@ The API validates each token locally and never stores tokens or sessions. On sta
 
 The token's `preferred_username` must also belong to a known, enabled LDAP user (see [Users and LDAP](#users-and-ldap)). Otherwise the request gets 401.
 
+### Back-channel logout
+
+When a user signs out at Authentik, Authentik calls `POST /auth/backchannel-logout` with a signed logout token ([OpenID Connect Back-Channel Logout 1.0](https://openid.net/specs/openid-connect-backchannel-1_0.html)). The API then:
+
+- refuses the user's access tokens issued before the logout with 401 (by `sub`; a logout naming a provider session `sid` only that session's tokens, and tokens without a `sid`),
+- ends the user's sessions started before it (`session-ended`, reason `logout`),
+- closes their open event streams with 4401 at the next ping (within 30 s).
+
+Logouts are stored in `provider_logouts` for `OIDC_LOGOUT_RETENTION`, so they survive restarts, and every instance loads the ones the others stored within 5 s.
+
+With `AMQP_URL` set, the API also shares logouts with the tile server and address-serv over RabbitMQ. It publishes each logout it receives to the fanout exchange `AMQP_LOGOUT_EXCHANGE` (`oidc.logout`) and applies the ones the other services publish from its own durable queue `AMQP_LOGOUT_QUEUE` (`oidc.logout.api`), which its instances share. A user who signs out of any one application is then signed out of all of them. `provider_logouts` is also the outbox: a logout received while RabbitMQ is down is published once it is back, and the queue keeps the logouts published while the API is down. The message is JSON:
+
+```json
+{"schema_version": 1, "id": "<sha256(iss \0 jti)>", "issuer": "https://auth.example.com/application/o/app/", "subject": "<sub>", "sid": "<sid>", "issued_at": "2026-11-22T10:00:00Z", "origin": "api"}
+```
+
+`subject` or `sid` may be missing. New fields may be added; anything else needs a new `schema_version`, and consumers drop versions they do not know. Subjects are matched across issuers, as Authentik gives a user the same `sub` in every application.
+
 Errors are returned as RFC 9457 `application/problem+json`. A 401 for a bad token also sets `WWW-Authenticate: Bearer error="invalid_token"`. If the database or LDAP cannot be reached, the API answers 503.
 
 ### Static MCP tokens
@@ -145,7 +163,8 @@ The rules:
    - **Signing Key:** select a certificate. Without one, Authentik signs with HS256 using the client secret, and this API rejects those tokens.
    - **Scopes:** `openid`, `profile`, `email`. The default `profile` mapping includes `groups`.
 2. Create an **Application** that uses this provider.
-3. Copy the provider's **OpenID Configuration Issuer** (e.g. `https://auth.example.com/application/o/<slug>/`) into `OIDC_ISSUER` and the **Client ID** into `OIDC_CLIENT_ID`.
+3. Set the provider's **Back-Channel Logout URL** to `https://<api-host>/auth/backchannel-logout`.
+4. Copy the provider's **OpenID Configuration Issuer** (e.g. `https://auth.example.com/application/o/<slug>/`) into `OIDC_ISSUER` and the **Client ID** into `OIDC_CLIENT_ID`.
 
 ## Configuration
 
@@ -184,6 +203,10 @@ Values come from environment variables. A `.env` file in the working directory i
 | `MCP_ENABLED` | `false` | Serves the [Model Context Protocol](https://modelcontextprotocol.io) at `POST /api/v1/mcp` (Streamable HTTP, stateless) with read-only tools: `search_missions`, `get_mission`, `list_log_entries`, `list_tasks`, `list_mission_units` and, with `UNITS_URL`, `list_units`. Callers authenticate like the API, or with a [static MCP token](#static-mcp-tokens), and see what the API shows them; requests count against `RATE_LIMIT_EXPENSIVE_PER_MINUTE` |
 | `GOTENBERG_URL` | — | [Gotenberg](https://gotenberg.dev) 8 or 9 server (`http(s)://host[:port]`) that converts mission exports to PDF. Unset: intermediate and final reports answer 503 |
 | `REPORT_TIME_ZONE` | `Europe/Berlin` | IANA time zone the times of intermediate and final reports are shown in |
+| `AMQP_URL` | empty (off) | RabbitMQ `amqp://user:pass@host:5672/vhost` (or `amqps://`) sharing [back-channel logouts](#back-channel-logout) with the other services. Empty: logouts this service receives apply here only |
+| `AMQP_LOGOUT_EXCHANGE` | `oidc.logout` | Fanout exchange all services publish their logouts to; the same everywhere |
+| `AMQP_LOGOUT_QUEUE` | `oidc.logout.api` | This service's durable queue on the exchange, shared by its instances |
+| `OIDC_LOGOUT_RETENTION` | `24h` | How long a logout is remembered; longer than the access tokens live |
 | `REDIS_URL` | — (required) | `redis://[user:pass@]host:port[/db]` or `rediss://…`. Coordinates the instances, see [High availability](#high-availability) |
 | `REDIS_KEY_PREFIX` | `universalgoapi:` | Prefix of every Redis key, so clusters can share one Redis |
 | `INSTANCE_ID` | host name + random suffix | Name of this instance in the cluster (logs, `GET /api/v1/cluster`) |

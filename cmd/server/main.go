@@ -30,6 +30,7 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/blobfs"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/gotenberg"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/ldap"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/logoutbus"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/oidc"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/pongo2tpl"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
@@ -73,6 +74,7 @@ func run() error {
 	verifier, err := oidc.NewVerifier(discoveryCtx, oidc.Options{
 		Issuer:      cfg.OIDC.Issuer,
 		Audience:    cfg.OIDC.Audience,
+		ClientID:    cfg.OIDC.ClientID,
 		GroupsClaim: cfg.OIDC.GroupsClaim,
 	})
 	cancel()
@@ -374,6 +376,12 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		log.Info("MCP enabled", "path", "/api/v1/mcp")
 	}
 	authSvc := usecase.NewAuthService(verifier, repos.users, directory)
+	logouts, err := newLogouts(cfg, log, verifier, pool, repos.sessions, start)
+	if err != nil {
+		endStreams()
+		return app{}, err
+	}
+	authSvc.SetRevocations(logouts)
 	identity := usecase.NewIdentityService(usecase.IdentityDeps{
 		AdminGroup: cfg.Authz.AdminGroup, Grants: repos.grants, UserGrants: repos.userGrants,
 		Functions: repos.userFunctions, Sessions: repos.sessions, Scopes: repos.catalogs,
@@ -443,6 +451,8 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		Build:          build,
 		MCPEnabled:     cfg.MCP.Enabled,
 		MCPTokens:      mcpTokens,
+		Logouts:        logouts,
+		Revocations:    logouts,
 		Changes:        changes,
 		Shutdown:       streamsCtx,
 		Ready:          ready,
@@ -463,6 +473,38 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 		return app{}, fmt.Errorf("building router: %w", err)
 	}
 	return app{router: router, ready: ready, endStreams: endStreams}, nil
+}
+
+// newLogouts loads the provider logouts still in effect and starts keeping
+// them in sync; with AMQP_URL also sharing them with the other services.
+func newLogouts(cfg config.Config, log *slog.Logger, verifier *oidc.Verifier, pool *pgxpool.Pool,
+	sessions *postgres.SessionRepository, start func(func(context.Context)),
+) (*usecase.LogoutService, error) {
+	deps := usecase.LogoutDeps{
+		Verifier: verifier, Repo: postgres.NewLogoutRepository(pool), Sessions: sessions,
+		Retention: cfg.Logout.Retention, Log: log,
+	}
+	var bus *logoutbus.Bus
+	if cfg.Logout.AMQPURL != "" {
+		bus = logoutbus.New(logoutbus.Options{
+			URL: cfg.Logout.AMQPURL, Exchange: cfg.Logout.Exchange, Queue: cfg.Logout.Queue,
+			Name: "universal-go-api " + cfg.Cluster.InstanceID, Log: log,
+		})
+		deps.Broadcast = bus
+	} else {
+		log.Warn("AMQP_URL is not set: back-channel logouts are not shared with the tile server and address-serv")
+	}
+	logouts := usecase.NewLogoutService(deps)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := logouts.Load(ctx); err != nil {
+		return nil, err
+	}
+	start(logouts.Run)
+	if bus != nil {
+		start(func(ctx context.Context) { bus.Run(ctx, logouts.Receive) })
+	}
+	return logouts, nil
 }
 
 // newMetrics starts the internal metrics listener (METRICS_ADDR) and returns

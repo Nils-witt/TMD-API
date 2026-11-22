@@ -91,6 +91,11 @@ const (
 type Session struct {
 	ID       string
 	Username string
+	// Subject and ProviderSID are the sub and sid of the access token that
+	// started the session, so a ProviderLogout can end it; empty for proxy
+	// auth.
+	Subject     string
+	ProviderSID string
 	// FunctionID is the user function, AllPermissionsFunctionID for the
 	// implicit one; FunctionName is its name when the session started.
 	FunctionID   string

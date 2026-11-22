@@ -115,6 +115,12 @@ type Deps struct {
 	// POST /api/v1/mcp. Used only with MCPEnabled; nil leaves out the token
 	// routes and accepts no static tokens.
 	MCPTokens MCPTokens
+	// Logouts applies the provider's back-channel logout tokens at
+	// POST /auth/backchannel-logout; nil leaves the route out.
+	Logouts handler.BackchannelLogouts
+	// Revocations closes the event streams whose access token a provider
+	// logout revoked; nil closes none.
+	Revocations handler.TokenRevocations
 	// Build is reported by GET /api/version.
 	Build buildinfo.Info
 	// Changes announces the entity types changed on GET /api/v1/events.
@@ -231,7 +237,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	// The event stream authenticates itself: browsers cannot send the
 	// Authorization header on a WebSocket.
 	api.GET("/v1/events", handler.NewEventsHandler(d.Shutdown, d.Auth, proxyAuth, d.Identity, d.Changes, d.AllowedOrigins, d.Logger).
-		LimitStreams(d.MaxEventStreams).Serve)
+		LimitStreams(d.MaxEventStreams).CloseRevoked(d.Revocations).Serve)
 	if d.MCPEnabled {
 		// MCP requests are all POSTs, reads included, so they get the
 		// expensive limit rather than the write limit of the v1 group.
@@ -556,6 +562,11 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	auth := r.Group("/auth")
 	auth.GET("/config", authH.Config)
 	auth.GET("/me", authn, authH.Me)
+	if d.Logouts != nil {
+		// Not rate limited: the provider is its only caller, and a burst of
+		// sign-outs must not be dropped.
+		auth.POST("/backchannel-logout", handler.NewBackchannelLogoutHandler(d.Logouts).Logout)
+	}
 
 	r.GET("/docs", func(c *gin.Context) { c.Redirect(http.StatusMovedPermanently, "/docs/") })
 	r.GET("/docs/*filepath", d.Docs.Serve)

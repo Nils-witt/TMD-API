@@ -4661,6 +4661,42 @@ paths:
               schema: { $ref: "#/components/schemas/Me" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /auth/backchannel-logout:
+    post:
+      tags: [auth]
+      operationId: backchannelLogout
+      summary: OpenID Connect back-channel logout
+      description: |
+        Called by the OpenID provider (register it as the client's back-channel logout URL) when a user's session there ends, as OpenID Connect Back-Channel Logout 1.0 describes. The logout token, signed by the provider for the client ID, is the only authentication.
+
+        The API then refuses the user's access tokens issued before the logout (401) and ends their sessions (`session-ended`, reason `logout`); open event streams close with 4401 at their next ping. A token naming a provider session (`sid`) ends only that session, and access tokens without a `sid` of the same user.
+
+        With `AMQP_URL` set the logout is also published to the other services (the tile server, address-serv), and the logouts they receive are applied here in the same way.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [logout_token]
+              properties:
+                logout_token:
+                  type: string
+                  description: The provider's logout token (a JWT).
+      responses:
+        "200":
+          description: The logout was applied.
+        "400":
+          description: The logout token is missing or invalid (`invalid_request`), or the logout could not be applied (`server_error`).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error: { type: string, enum: [invalid_request, server_error] }
+                  error_description: { type: string }
   /api/v1/export-templates:
     get:
       tags: [reports]
