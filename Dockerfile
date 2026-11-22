@@ -16,7 +16,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 RUN mkdir -p /out/data/blobs
 
 FROM gcr.io/distroless/static-debian12:nonroot
-LABEL org.opencontainers.image.source="https://github.com/Nils-witt/TDM-Backend"
+LABEL org.opencontainers.image.source="https://github.com/Nils-witt/TMD-API"
 COPY --from=build /out/server /server
 COPY --from=build --chown=nonroot:nonroot /out/data /data
 ENV BLOB_DIR=/data/blobs
