@@ -39,6 +39,7 @@ type Config struct {
 	MCP         MCP
 	Logout      Logout
 	Discovery   Discovery
+	TaskActions TaskActions
 	// TrustedProxies are the addresses or CIDRs of the reverse proxies (load
 	// balancers) whose X-Forwarded-For is trusted for the client address.
 	// Empty trusts none.
@@ -145,6 +146,20 @@ func (d Discovery) Enabled() bool { return d.Secret != "" }
 // which offers read-only tools to AI clients. It authenticates like the API.
 type MCP struct {
 	Enabled bool `env:"MCP_ENABLED" envDefault:"false"`
+}
+
+// TaskActions configures executing the actions of tasks (webhooks).
+type TaskActions struct {
+	// WebhookTimeout bounds a webhook request, including reading the
+	// answer.
+	WebhookTimeout time.Duration `env:"TASK_WEBHOOK_TIMEOUT" envDefault:"10s"`
+	// WebhookAllowPrivate lets webhooks reach loopback, private and
+	// link-local addresses, i.e. internal services. Off, such addresses are
+	// refused (whatever a host name resolves to).
+	WebhookAllowPrivate bool `env:"TASK_WEBHOOK_ALLOW_PRIVATE" envDefault:"false"`
+	// WebhookAllowedHosts, if set, are the only hosts webhooks may reach
+	// (exact names, or ".example.com" for its subdomains).
+	WebhookAllowedHosts []string `env:"TASK_WEBHOOK_ALLOWED_HOSTS" envSeparator:","`
 }
 
 // Logout configures OpenID Connect back-channel logout
@@ -285,6 +300,7 @@ func Load(envFile string) (Config, error) {
 		"HTTP_REQUEST_TIMEOUT": cfg.HTTP.RequestTimeout, "HTTP_TRANSFER_TIMEOUT": cfg.HTTP.TransferTimeout,
 		"HTTP_EXPORT_TIMEOUT": cfg.HTTP.ExportTimeout, "HTTP_SHUTDOWN_TIMEOUT": cfg.HTTP.ShutdownTimeout,
 		"OIDC_DISCOVERY_TIMEOUT": cfg.OIDC.DiscoveryTimeout, "OIDC_LOGOUT_RETENTION": cfg.Logout.Retention,
+		"TASK_WEBHOOK_TIMEOUT": cfg.TaskActions.WebhookTimeout,
 	} {
 		if d <= 0 {
 			return Config{}, fmt.Errorf("%s must be positive", name)

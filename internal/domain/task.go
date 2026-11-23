@@ -23,7 +23,19 @@ type Task struct {
 	// ArchivedAt and ArchivedBy are nil and empty while the task is active.
 	ArchivedAt *time.Time
 	ArchivedBy string
+	// Action is what executing the task does, nil for a plain task. Only
+	// workflows set it, when creating the task; it never changes. Read
+	// from the repository, it lacks its secret values.
+	Action TaskAction
+	// ActionRun is the last run of Action, nil if it never ran.
+	ActionRun *TaskActionRun
 	Meta
+}
+
+// ActionExecuted reports whether the task's action ran successfully: the
+// task is then done for good.
+func (t Task) ActionExecuted() bool {
+	return t.ActionRun != nil && t.ActionRun.Status == TaskActionSucceeded
 }
 
 // TaskFilter selects tasks of a mission.

@@ -22,6 +22,7 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/pongo2tpl"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres/pgtest"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/webhook"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -49,6 +50,46 @@ type entityEnv struct {
 	// requests: the admin works as All permissions, svc-backup as the
 	// operator function, both in the Global scope.
 	sessions map[bool]string
+	// hooks receives the webhooks of action tasks.
+	hooks *hookServer
+}
+
+// hookServer records the webhooks it receives. A path ending in /fail
+// answers 500, any other 204.
+type hookServer struct {
+	*httptest.Server
+	mu       sync.Mutex
+	requests []hookRequest
+}
+
+type hookRequest struct {
+	Method, Path string
+	Header       http.Header
+	Body         string
+}
+
+func newHookServer(t *testing.T) *hookServer {
+	h := &hookServer{}
+	h.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		h.mu.Lock()
+		h.requests = append(h.requests, hookRequest{Method: r.Method, Path: r.URL.Path, Header: r.Header.Clone(), Body: string(body)})
+		h.mu.Unlock()
+		if strings.HasSuffix(r.URL.Path, "/fail") {
+			http.Error(w, "upstream down", http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(h.Close)
+	return h
+}
+
+// received returns the requests received so far.
+func (h *hookServer) received() []hookRequest {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]hookRequest(nil), h.requests...)
 }
 
 // fakePDF is a PDF converter that records the pages it converts.
@@ -91,6 +132,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 		t.Fatal(err)
 	}
 	var engine *usecase.WorkflowEngine
+	hooks := newHookServer(t)
 	functions := newMemFunctions(memGroups{users: users})
 	env := newEnvWithUsers(t, adminGroup, users, func(d *httpdelivery.Deps) {
 		accessDepsWith(adminGroup, users, catalogs, functions)(d)
@@ -106,6 +148,12 @@ func newEntityEnv(t *testing.T) entityEnv {
 		missionsSvc := usecase.NewMissionService(missions)
 		logbookSvc := usecase.NewLogbookService(postgres.NewLogbookRepository(pool), missions, blobs)
 		tasksSvc := usecase.NewTaskService(postgres.NewTaskRepository(pool), missions)
+		tasksSvc.SetActions(usecase.TaskActions{
+			Executors: map[string]usecase.TaskActionExecutor{
+				domain.TaskActionKindWebhook: webhook.New(webhook.Options{Timeout: 5 * time.Second, AllowPrivate: true, UserAgent: "test"}),
+			},
+			Logbook: logbookSvc,
+		})
 		missionUnits := postgres.NewMissionUnitRepository(pool)
 		missionUnitsSvc := usecase.NewMissionUnitService(missionUnits, missions, fakeUnits{})
 		d.Missions, d.Logbook, d.Tasks, d.MissionUnits = missionsSvc, logbookSvc, tasksSvc, missionUnitsSvc
@@ -144,7 +192,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 	})
 	e := entityEnv{
 		testEnv: env, admin: env.provider.Token(t, env.provider.Claims()), pdf: pdf, audit: audit, engine: engine, t: t,
-		sessions: map[bool]string{},
+		sessions: map[bool]string{}, hooks: hooks,
 	}
 	e.sessions[true] = e.startSession(true, domain.AllPermissionsFunctionID, "")
 	e.sessions[false] = e.startSession(false, operatorFunctionID, "")

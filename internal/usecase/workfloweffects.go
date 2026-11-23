@@ -3,7 +3,6 @@ package usecase
 import (
 	"context"
 	"strings"
-	"time"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
 )
@@ -25,9 +24,10 @@ type WorkflowLogbook interface {
 	CreateEntry(ctx context.Context, e domain.LogEntry, uploads []FileUpload) (domain.LogEntry, []domain.LogFile, error)
 }
 
-// WorkflowTasks creates tasks for workflows (TaskService).
+// WorkflowTasks creates tasks, action tasks too, for workflows
+// (TaskService).
 type WorkflowTasks interface {
-	Create(ctx context.Context, t domain.Task) (domain.Task, error)
+	CreateForWorkflow(ctx context.Context, t domain.Task) (domain.Task, error)
 }
 
 // WorkflowMissionUnits releases units for workflows (MissionUnitService).
@@ -113,9 +113,10 @@ func (f *workflowEffects) AddLogEntry(ctx context.Context, missionID, typeID, te
 	return e, nil
 }
 
-func (f *workflowEffects) CreateTask(ctx context.Context, missionID, name, description string, scheduledAt *time.Time) (domain.Task, error) {
-	t, err := f.svc.Tasks.Create(workflowContext(ctx, f.name), domain.Task{
-		MissionID: missionID, Name: strings.TrimSpace(name), Description: description, ScheduledAt: scheduledAt,
+func (f *workflowEffects) CreateTask(ctx context.Context, wt domain.WorkflowTask) (domain.Task, error) {
+	t, err := f.svc.Tasks.CreateForWorkflow(workflowContext(ctx, f.name), domain.Task{
+		MissionID: wt.MissionID, Name: strings.TrimSpace(wt.Name), Description: wt.Description,
+		ScheduledAt: wt.ScheduledAt, Action: wt.Action,
 	})
 	if err != nil {
 		return domain.Task{}, err

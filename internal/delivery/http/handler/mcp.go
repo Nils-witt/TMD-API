@@ -202,7 +202,12 @@ func (t mcpToolSet) listTasks(ctx context.Context, in MCPMissionPageInput) (MCPT
 	}
 	out := MCPTasksOutput{Tasks: make([]TaskResponse, 0, len(tasks)), NextBefore: next}
 	for _, task := range tasks {
-		out.Tasks = append(out.Tasks, toTaskResponse(task))
+		r := toTaskResponse(task)
+		if r.Action != nil {
+			// Only the kind: where a webhook goes is not for AI clients.
+			r.Action = &TaskActionResponse{Kind: r.Action.Kind}
+		}
+		out.Tasks = append(out.Tasks, r)
 	}
 	return out, nil
 }

@@ -219,6 +219,7 @@ type TaskService interface {
 	SetArchived(ctx context.Context, id string, archived bool) (domain.Task, error)
 	SetDone(ctx context.Context, id string, done bool) (domain.Task, error)
 	Update(ctx context.Context, id string, p usecase.TaskPatch) (domain.Task, error)
+	Execute(ctx context.Context, id string) (domain.Task, error)
 }
 
 // PatientService manages patients and their links to missions.

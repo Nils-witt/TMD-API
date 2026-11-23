@@ -133,6 +133,13 @@ Something to be done within a mission, either at a scheduled time or
 without one. Any node can write tasks. Tasks are **never deleted**.
 Archiving hides a task and can be undone.
 
+An **action task** carries an action (`taskaction.go`), set only by a workflow
+(`create_task` with `webhook_url`) and never changed. `POST /tasks/{id}/execute`
+runs it once: a successful run marks the task done for good (no undo, no
+re-run, no manual done); a failed run keeps it open for another try. Each run
+is logged in the mission's logbook. The only kind so far is `webhook`; secret
+header values live in `task_action_secrets` (no audit, never returned).
+
 | Field | Stored as | Type | Notes |
 |---|---|---|---|
 | ID | entity ID | UUIDv7 | |
@@ -143,6 +150,8 @@ Archiving hides a task and can be undone.
 | CreatedBy / CreatedByRole | `created_by`, `created_by_role` | string / RoleRef | |
 | DoneAt / DoneBy | `done_at`, `done_by` | time / string | Toggled. `null`/`""` while the task is not done. |
 | ArchivedAt / ArchivedBy | `archived_at`, `archived_by` | time / string | Reversible. |
+| Action | `action` | `{kind, params}` \| null | Workflow-set, immutable (trigger `task_action_final`). |
+| ActionRun | `action_run` | `{status, at, by, finished_at, http_status, error}` \| null | The last run: `running`, `succeeded` (final) or `failed`. |
 | CreatedAt / UpdatedAt | — | time | |
 
 ## Reports

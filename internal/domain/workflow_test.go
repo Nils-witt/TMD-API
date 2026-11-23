@@ -209,8 +209,11 @@ func (f *fakeEffects) AddLogEntry(_ context.Context, missionID, typeID, text str
 	return domain.LogEntry{ID: "entry", MissionID: missionID, TypeID: typeID, Text: text}, nil
 }
 
-func (f *fakeEffects) CreateTask(_ context.Context, missionID, name, description string, at *time.Time) (domain.Task, error) {
-	t := domain.Task{ID: fmt.Sprintf("task-%d", len(f.tasks)), MissionID: missionID, Name: name, Description: description, ScheduledAt: at}
+func (f *fakeEffects) CreateTask(_ context.Context, wt domain.WorkflowTask) (domain.Task, error) {
+	t := domain.Task{
+		ID: fmt.Sprintf("task-%d", len(f.tasks)), MissionID: wt.MissionID, Name: wt.Name, Description: wt.Description,
+		ScheduledAt: wt.ScheduledAt, Action: wt.Action,
+	}
 	f.tasks = append(f.tasks, t)
 	return t, nil
 }

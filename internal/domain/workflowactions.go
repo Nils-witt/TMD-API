@@ -276,13 +276,64 @@ func (a *AddLogEntryAction) Run(ctx context.Context, fx WorkflowEffects, wc *Wor
 // description Description, a template too, in the mission. With
 // OffsetMinutes, the task is scheduled that many minutes after the run; else
 // it has no time.
+//
+// With WebhookURL, the task is an action task executing a webhook (see
+// WebhookTaskAction): WebhookURL is a template rendered when the task is
+// created, WebhookBody one rendered when it is executed (with task, mission
+// and execution), and WebhookHeaders and WebhookSecretHeaders hold one
+// "Name: value" per line.
 type CreateTaskAction struct {
 	actionOutput
 
-	Mission       WorkflowValue `json:"mission,omitzero"`
-	Name          string        `json:"name"`
-	Description   string        `json:"description,omitempty"`
-	OffsetMinutes *int          `json:"offset_minutes,omitempty"`
+	Mission              WorkflowValue `json:"mission,omitzero"`
+	Name                 string        `json:"name"`
+	Description          string        `json:"description,omitempty"`
+	OffsetMinutes        *int          `json:"offset_minutes,omitempty"`
+	WebhookURL           string        `json:"webhook_url,omitempty"`
+	WebhookMethod        string        `json:"webhook_method,omitempty"`
+	WebhookHeaders       string        `json:"webhook_headers,omitempty"`
+	WebhookSecretHeaders string        `json:"webhook_secret_headers,omitempty"`
+	WebhookBody          string        `json:"webhook_body,omitempty"`
+}
+
+// webhook returns the webhook of the task, with its URL rendered in wc (nil:
+// the URL as it is), or nil without one.
+func (a *CreateTaskAction) webhook(wc *WorkflowContext) (*WebhookTaskAction, error) {
+	if strings.TrimSpace(a.WebhookURL) == "" {
+		return nil, nil
+	}
+	headers, err := parseWebhookHeaders(a.WebhookHeaders, false)
+	if err != nil {
+		return nil, errWorkflowParam("webhook_headers", err)
+	}
+	secret, err := parseWebhookHeaders(a.WebhookSecretHeaders, true)
+	if err != nil {
+		return nil, errWorkflowParam("webhook_secret_headers", err)
+	}
+	u := a.WebhookURL
+	if wc != nil {
+		u = RenderWorkflowTemplate(u, wc)
+	}
+	w := &WebhookTaskAction{URL: u, Method: a.WebhookMethod, Headers: append(headers, secret...), Body: a.WebhookBody}
+	return w, nil
+}
+
+// parseWebhookHeaders parses one "Name: value" per line, skipping blank
+// lines.
+func parseWebhookHeaders(s string, secret bool) ([]TaskActionHeader, error) {
+	var out []TaskActionHeader
+	for line := range strings.SplitSeq(s, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		name, value, ok := strings.Cut(line, ":")
+		if !ok {
+			return nil, fmt.Errorf("line %q is not \"Name: value\"", line)
+		}
+		out = append(out, TaskActionHeader{Name: strings.TrimSpace(name), Value: strings.TrimSpace(value), Secret: secret})
+	}
+	return out, nil
 }
 
 // Kind implements WorkflowNode.
@@ -304,7 +355,36 @@ func (a *CreateTaskAction) Validate() error {
 	if a.OffsetMinutes != nil && (*a.OffsetMinutes < 0 || *a.OffsetMinutes > maxTaskOffsetMinutes) {
 		return errWorkflowParam("offset_minutes", errors.New("must be between 0 and a year in minutes"))
 	}
+	if err := a.validateWebhook(); err != nil {
+		return err
+	}
 	return a.validateOutput()
+}
+
+func (a *CreateTaskAction) validateWebhook() error {
+	if strings.TrimSpace(a.WebhookURL) == "" {
+		if a.WebhookMethod != "" || a.WebhookHeaders != "" || a.WebhookSecretHeaders != "" || a.WebhookBody != "" {
+			return errWorkflowParam("webhook_url", errors.New("required for the other webhook parameters"))
+		}
+		return nil
+	}
+	if err := ValidateWorkflowTemplate(a.WebhookURL); err != nil {
+		return errWorkflowParam("webhook_url", err)
+	}
+	w, err := a.webhook(nil)
+	if err != nil {
+		return err
+	}
+	if workflowTemplatePart.MatchString(w.URL) {
+		// Rendered and checked when the task is created; a placeholder
+		// stands in to check the rest.
+		w.URL = "https://placeholder.invalid/"
+	}
+	if err := w.Validate(); err != nil {
+		return errWorkflowParam("webhook", err)
+	}
+	a.WebhookMethod = w.Method
+	return nil
 }
 
 // Run implements WorkflowAction: it outputs the task.
@@ -318,7 +398,21 @@ func (a *CreateTaskAction) Run(ctx context.Context, fx WorkflowEffects, wc *Work
 		t := now.Add(time.Duration(*a.OffsetMinutes) * time.Minute).UTC()
 		at = &t
 	}
-	t, err := fx.CreateTask(ctx, id, RenderWorkflowTemplate(a.Name, wc), RenderWorkflowTemplate(a.Description, wc), at)
+	hook, err := a.webhook(wc)
+	if err != nil {
+		return nil, err
+	}
+	var action TaskAction
+	if hook != nil {
+		if err := hook.Validate(); err != nil {
+			return nil, err
+		}
+		action = hook
+	}
+	t, err := fx.CreateTask(ctx, WorkflowTask{
+		MissionID: id, Name: RenderWorkflowTemplate(a.Name, wc), Description: RenderWorkflowTemplate(a.Description, wc),
+		ScheduledAt: at, Action: action,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -438,6 +532,29 @@ var workflowActionTypes = withPorts(WorkflowCategoryAction,
 			{
 				Name: "offset_minutes", Label: "Scheduled in (minutes)", Type: ParamNumber,
 				Help: "Schedules the task this many minutes after the workflow runs. None: no time.",
+			},
+			{
+				Name: "webhook_url", Label: "Webhook URL", Type: ParamTemplate,
+				Help: "Makes the task an action task: its Execute button sends this webhook, once; success marks " +
+					"the task done. None: a plain task.",
+			},
+			{
+				Name: "webhook_method", Label: "Webhook method", Type: ParamText,
+				Help: "POST (default), PUT, PATCH or GET.",
+			},
+			{
+				Name: "webhook_headers", Label: "Webhook headers", Type: ParamMultiline,
+				Help: "One \"Name: value\" per line.",
+			},
+			{
+				Name: "webhook_secret_headers", Label: "Webhook secret headers", Type: ParamMultiline,
+				Help: "One \"Name: value\" per line, e.g. Authorization. Hidden on the task, but readable by " +
+					"whoever can view this workflow.",
+			},
+			{
+				Name: "webhook_body", Label: "Webhook body", Type: ParamMultiline,
+				Help: "Rendered when the task is executed: {{task.name}}, {{mission.id}}, {{execution.by}}, " +
+					"{{execution.at}}, … are replaced as plain text. None: task, mission and execution as JSON.",
 			},
 			outputVarParam,
 		},

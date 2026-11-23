@@ -239,6 +239,9 @@ type TaskRepository interface {
 	Get(ctx context.Context, id string) (domain.Task, error)
 	Create(ctx context.Context, t domain.Task, guard MissionGuard) (domain.Task, error)
 	Update(ctx context.Context, id string, fn func(*domain.Task) error, guard MissionGuard) (domain.Task, error)
+	// ActionSecrets returns the secret values of the task's action, nil if
+	// it has none.
+	ActionSecrets(ctx context.Context, id string) (map[string]string, error)
 }
 
 // PatientCheck decides whether a write to the patient (as loaded and locked

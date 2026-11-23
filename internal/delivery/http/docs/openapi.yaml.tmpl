@@ -2657,7 +2657,7 @@ paths:
       tags: [tasks]
       operationId: markTaskDone
       summary: Mark a task as done
-      description: Sets `done_at` and `done_by` (the caller). Already done tasks keep their original values. The mission must not be closed (409).
+      description: Sets `done_at` and `done_by` (the caller). Already done tasks keep their original values. The mission must not be closed (409). An action task (with an `action`) is done only by executing it (409).
       parameters:
         - { $ref: "#/components/parameters/ID" }
       responses:
@@ -2676,7 +2676,7 @@ paths:
       tags: [tasks]
       operationId: unmarkTaskDone
       summary: Mark a task as not done
-      description: Clears `done_at` and `done_by`. The mission must not be closed (409).
+      description: Clears `done_at` and `done_by`. The mission must not be closed (409). An executed action task stays done for good (409).
       parameters:
         - { $ref: "#/components/parameters/ID" }
       responses:
@@ -2721,6 +2721,29 @@ paths:
       responses:
         "200":
           description: The task.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ClosedMissionForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/tasks/{id}/execute:
+    post:
+      tags: [tasks]
+      operationId: executeTask
+      summary: Execute a task's action
+      description: |
+        Runs the action of an action task once, as the caller (who needs `missions.edit`). Only workflows create action tasks (the `create_task` workflow action with a `webhook_url`).
+        A webhook is sent with its body rendered from the task, mission and execution; a 2xx answer is success. A successful run marks the task done (`done_by` the caller) for good: it cannot be undone, executed again or have its action changed. A failed run answers 200 too, with `action_run.status` `failed` and why in `action_run.error`; the task stays open and can be executed again.
+        409 if the task has no action, was executed already, is archived, has a run in progress, or the mission is closed.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The task, with the run in `action_run`.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Task" }
@@ -5840,7 +5863,7 @@ components:
                     label: { type: string }
                     type:
                       type: string
-                      enum: [text, template, bool, value, mission_status, mission_statuses, fms_statuses, logbook_type, compare_op, name, number]
+                      enum: [text, multiline, template, bool, value, mission_status, mission_statuses, fms_statuses, logbook_type, compare_op, name, number]
                     required: { type: boolean }
                     default: {}
                     help: { type: string }
@@ -6733,6 +6756,49 @@ components:
                 - $ref: "#/components/schemas/Timestamp"
                 - type: "null"
             archived_by: { type: string, description: Empty while the task is not archived. }
+            action:
+              description: What executing the task does; null for a plain task. Set only by workflows, never changed. Read-only.
+              oneOf:
+                - $ref: "#/components/schemas/TaskAction"
+                - type: "null"
+            action_run:
+              description: The last run of the action; null if it never ran. Read-only.
+              oneOf:
+                - $ref: "#/components/schemas/TaskActionRun"
+                - type: "null"
+    TaskAction:
+      type: object
+      required: [kind]
+      properties:
+        kind: { type: string, enum: [webhook] }
+        url: { type: string, format: uri, description: "webhook: the URL." }
+        method: { type: string, enum: [POST, PUT, PATCH, GET], description: "webhook: the method." }
+        headers:
+          type: array
+          description: "webhook: the headers sent. The values of secret headers are never returned."
+          items:
+            type: object
+            required: [name, value, secret]
+            properties:
+              name: { type: string }
+              value: { type: [string, "null"], description: Null for a secret header. }
+              secret: { type: boolean }
+        body:
+          type: string
+          description: "webhook: the body template, rendered when executed: placeholders in double braces, such as task.name, mission.id, execution.by and execution.at, are replaced. Empty: task, mission and execution as JSON."
+    TaskActionRun:
+      type: object
+      required: [status, at, by, finished_at, http_status, error]
+      properties:
+        status: { type: string, enum: [running, succeeded, failed] }
+        at: { $ref: "#/components/schemas/Timestamp" }
+        by: { type: string, description: The user who executed the task. }
+        finished_at:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        http_status: { type: [integer, "null"], description: The status code a webhook answered with. }
+        error: { type: string, description: Why the run failed; empty otherwise. }
     TaskFields:
       type: object
       properties:

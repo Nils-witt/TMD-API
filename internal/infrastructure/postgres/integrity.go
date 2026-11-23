@@ -36,7 +36,7 @@ var (
 	// plainTables are allowed without the entity convention.
 	plainTables = []string{
 		"audit_log", "backup_instance_tokens", "goose_db_version", "mcp_token_secrets", "message_files",
-		"message_receivers", "provider_logouts", "sessions", "user_groups", "workflow_cursor",
+		"message_receivers", "provider_logouts", "sessions", "task_action_secrets", "user_groups", "workflow_cursor",
 	}
 
 	// functions lists each required function (all take no arguments) with
@@ -58,6 +58,7 @@ var (
 		"patient_no_delete":      {Result: "trigger", Hash: "3dff88882c3dcf91c7273eede1a2bf8cb6d97988893d845f1247f3c5edaf06a8"},
 		"message_immutable":      {Result: "trigger", Hash: "625d8045ef7a8bc32a4387ed9c2571a08d0b73b723a6acf3f120bdada65b9ff8"},
 		"message_receiver_guard": {Result: "trigger", Hash: "b4d5d0a1c1ce0148584a511fa29cff1127227e111ac94b985a5ac3183ad4532c"},
+		"task_action_final":      {Result: "trigger", Hash: "6868208a3549522d23c12dc2586d5660060454457ba0a3f294be840812c16d24"},
 	}
 
 	// extraTriggers are required in addition to the per-entity triggers.
@@ -79,6 +80,7 @@ var (
 		{Name: "messages_immutable", Table: "messages", Function: "message_immutable", Type: beforeUpdateRow},
 		{Name: "message_receivers_audit", Table: "message_receivers", Function: "audit_row_change", Type: afterAllRow, Args: []string{"message"}},
 		{Name: "message_receivers_guard", Table: "message_receivers", Function: "message_receiver_guard", Type: beforeUpdateDeleteRow},
+		{Name: "tasks_action_final", Table: "tasks", Function: "task_action_final", Type: beforeUpdateRow},
 	}
 )
 

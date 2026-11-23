@@ -75,9 +75,8 @@ type WorkflowEffects interface {
 	// AddLogEntry adds an entry of the logbook type typeID (empty for free
 	// text) to the logbook of the mission.
 	AddLogEntry(ctx context.Context, missionID, typeID, text string) (LogEntry, error)
-	// CreateTask creates a task in the mission, scheduled at scheduledAt
-	// (nil for none).
-	CreateTask(ctx context.Context, missionID, name, description string, scheduledAt *time.Time) (Task, error)
+	// CreateTask creates the task t.
+	CreateTask(ctx context.Context, t WorkflowTask) (Task, error)
 	// ReleaseUnit releases the unit with the units server's ID unitID from
 	// the mission it is assigned to.
 	ReleaseUnit(ctx context.Context, unitID string) (MissionUnit, error)
@@ -86,6 +85,17 @@ type WorkflowEffects interface {
 	MissionPatients(ctx context.Context, missionID string) ([]Patient, error)
 	// LinkPatient links the patient with the UUID patientID to the mission.
 	LinkPatient(ctx context.Context, patientID, missionID string) (Patient, error)
+}
+
+// WorkflowTask is a task a workflow creates.
+type WorkflowTask struct {
+	MissionID   string
+	Name        string
+	Description string
+	// ScheduledAt is nil for no time.
+	ScheduledAt *time.Time
+	// Action is nil for a plain task.
+	Action TaskAction
 }
 
 // WorkflowNodeCategory is what a node is: a trigger, filter or action.
@@ -129,6 +139,8 @@ type WorkflowParamType string
 const (
 	// ParamText is plain text.
 	ParamText WorkflowParamType = "text"
+	// ParamMultiline is plain text of several lines.
+	ParamMultiline WorkflowParamType = "multiline"
 	// ParamTemplate is text in which "{{path}}" is replaced by the value at
 	// path.
 	ParamTemplate WorkflowParamType = "template"

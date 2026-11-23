@@ -20,11 +20,41 @@ type TaskResponse struct {
 	DoneBy      string  `json:"done_by"`
 	ArchivedAt  *string `json:"archived_at"`
 	ArchivedBy  string  `json:"archived_by"`
+	// Action is null for a plain task; only workflows set it.
+	Action    *TaskActionResponse    `json:"action"`
+	ActionRun *TaskActionRunResponse `json:"action_run"`
 	MetaResponse
 }
 
+// TaskActionResponse is the action of a task: its kind and, for a webhook,
+// the request it sends. Secret header values are null.
+type TaskActionResponse struct {
+	Kind    string                     `json:"kind"`
+	URL     string                     `json:"url,omitempty"`
+	Method  string                     `json:"method,omitempty"`
+	Headers []TaskActionHeaderResponse `json:"headers,omitempty"`
+	Body    string                     `json:"body,omitempty"`
+}
+
+// TaskActionHeaderResponse is a header a webhook sends.
+type TaskActionHeaderResponse struct {
+	Name   string  `json:"name"`
+	Value  *string `json:"value"`
+	Secret bool    `json:"secret"`
+}
+
+// TaskActionRunResponse is the last run of a task's action.
+type TaskActionRunResponse struct {
+	Status     string  `json:"status"`
+	At         string  `json:"at"`
+	By         string  `json:"by"`
+	FinishedAt *string `json:"finished_at"`
+	HTTPStatus *int    `json:"http_status"`
+	Error      string  `json:"error"`
+}
+
 // taskReadOnly are task fields that requests may echo back but not change.
-var taskReadOnly = []string{"mission", "done_at", "done_by", "archived_at", "archived_by"}
+var taskReadOnly = []string{"mission", "done_at", "done_by", "archived_at", "archived_by", "action", "action_run"}
 
 // TasksHandler serves the /api/v1/tasks routes.
 type TasksHandler struct {
@@ -135,6 +165,14 @@ func (h *TasksHandler) Unarchive(c *gin.Context) {
 	h.write(c, t, err)
 }
 
+// Execute (POST .../execute) runs the task's action once; a successful run
+// marks the task done. A failed run answers 200 too, with the failure in
+// action_run.
+func (h *TasksHandler) Execute(c *gin.Context) {
+	t, err := h.tasks.Execute(c.Request.Context(), c.Param("id"))
+	h.write(c, t, err)
+}
+
 func (h *TasksHandler) write(c *gin.Context, t domain.Task, err error) {
 	if err != nil {
 		writeError(c, err)
@@ -147,6 +185,39 @@ func toTaskResponse(t domain.Task) TaskResponse {
 	return TaskResponse{
 		ID: t.ID, Mission: t.MissionID, Name: t.Name, Description: t.Description,
 		ScheduledAt: optionalTime(t.ScheduledAt), DoneAt: optionalTime(t.DoneAt), DoneBy: t.DoneBy,
-		ArchivedAt: optionalTime(t.ArchivedAt), ArchivedBy: t.ArchivedBy, MetaResponse: toMetaResponse(t.Meta),
+		ArchivedAt: optionalTime(t.ArchivedAt), ArchivedBy: t.ArchivedBy,
+		Action: toTaskActionResponse(t.Action), ActionRun: toTaskActionRunResponse(t.ActionRun),
+		MetaResponse: toMetaResponse(t.Meta),
 	}
+}
+
+func toTaskActionResponse(a domain.TaskAction) *TaskActionResponse {
+	if a == nil {
+		return nil
+	}
+	out := &TaskActionResponse{Kind: a.Kind()}
+	if w, ok := a.(*domain.WebhookTaskAction); ok {
+		out.URL, out.Method, out.Body = w.URL, w.Method, w.Body
+		for _, hd := range w.Headers {
+			r := TaskActionHeaderResponse{Name: hd.Name, Secret: hd.Secret}
+			if !hd.Secret {
+				r.Value = &hd.Value
+			}
+			out.Headers = append(out.Headers, r)
+		}
+	}
+	return out
+}
+
+func toTaskActionRunResponse(r *domain.TaskActionRun) *TaskActionRunResponse {
+	if r == nil {
+		return nil
+	}
+	out := &TaskActionRunResponse{
+		Status: string(r.Status), At: formatTime(r.At), By: r.By, FinishedAt: optionalTime(r.FinishedAt), Error: r.Error,
+	}
+	if r.HTTPStatus != 0 {
+		out.HTTPStatus = &r.HTTPStatus
+	}
+	return out
 }

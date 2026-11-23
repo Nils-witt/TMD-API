@@ -36,6 +36,7 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/rediscluster"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/unitserver"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/webhook"
 	"github.com/nils-witt/universal-go-api/internal/logctx"
 	"github.com/nils-witt/universal-go-api/internal/observability"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
@@ -340,6 +341,19 @@ func buildApp(cfg config.Config, log *slog.Logger, build buildinfo.Info, verifie
 	missionsSvc := usecase.NewMissionService(repos.missions)
 	logbookSvc := usecase.NewLogbookService(repos.logbook, repos.missions, blobs)
 	tasksSvc := usecase.NewTaskService(repos.tasks, repos.missions)
+	tasksSvc.SetActions(usecase.TaskActions{
+		Executors: map[string]usecase.TaskActionExecutor{
+			domain.TaskActionKindWebhook: webhook.New(webhook.Options{
+				Timeout:      cfg.TaskActions.WebhookTimeout,
+				AllowPrivate: cfg.TaskActions.WebhookAllowPrivate,
+				AllowedHosts: cfg.TaskActions.WebhookAllowedHosts,
+				UserAgent:    "universal-go-api/" + build.Version,
+			}),
+		},
+		Logbook:    logbookSvc,
+		StaleAfter: cfg.TaskActions.WebhookTimeout + time.Minute,
+		Log:        log,
+	})
 	missionUnitsSvc := usecase.NewMissionUnitService(repos.missionUnits, repos.missions, in.unitLookup)
 	missionUnitsSvc.SetUnitScopes(repos.unitScopes)
 	patientsSvc := usecase.NewPatientService(repos.patients)

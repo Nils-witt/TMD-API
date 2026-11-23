@@ -356,6 +356,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	v1.DELETE("/tasks/:id/done", tasksH.UnmarkDone)
 	v1.POST("/tasks/:id/archive", tasksH.Archive)
 	v1.DELETE("/tasks/:id/archive", tasksH.Unarchive)
+	v1.POST("/tasks/:id/execute", tasksH.Execute)
 
 	missionUnitsH := handler.NewMissionUnitsHandler(d.MissionUnits)
 	v1.GET("/mission-units", missionUnitsH.List)
