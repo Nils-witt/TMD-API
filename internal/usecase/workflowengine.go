@@ -34,7 +34,20 @@ const (
 )
 
 // workflowEntityTypes are the tables whose changes start workflows.
-var workflowEntityTypes = []string{"missions", "tasks", "mission_units", "patient_missions"}
+var workflowEntityTypes = []domain.EntityType{
+	domain.EntityMissions, domain.EntityTasks, domain.EntityMissionUnits, domain.EntityPatientMissions,
+}
+
+// startsWorkflows reports whether a change of the entity type changeType, as
+// the change feed names it, may start workflows.
+func startsWorkflows(changeType string) bool {
+	return slices.Contains(workflowEntityTypes, domain.EntityType(changeType))
+}
+
+// causeKey is the key of an entity's change in the engine's cause state.
+func causeKey(entity domain.EntityType, id string) string {
+	return string(entity) + "/" + id
+}
 
 // workflowUnitPage is how many assignments of a mission the engine reads at
 // once, to tell whether a release was the last.
@@ -94,18 +107,39 @@ type WorkflowEngine struct {
 	// dueChecked is the time up to which due tasks were handled; zero until
 	// read from state.
 	dueChecked time.Time
+	// sources turn audit entries into events, by entity type.
+	sources map[domain.EntityType]eventSource
 }
 
-// NewWorkflowEngine returns the engine running the workflows of workflows,
-// learning of changes from changes, sharing its state through state and
-// acting through svc.
-func NewWorkflowEngine(workflows WorkflowRepository, store WorkflowEngineStore, missions MissionRepository,
-	tasks TaskRepository, units MissionUnitRepository, svc WorkflowServices, state WorkflowEngineState, changes *ChangeFeed, log *slog.Logger,
-) *WorkflowEngine {
-	return &WorkflowEngine{
-		workflows: workflows, store: store, missions: missions, tasks: tasks, units: units, svc: svc, state: state,
-		changes: changes, log: log, now: time.Now, settle: defaultWorkflowSettle,
+// WorkflowEngineDeps are the dependencies of a WorkflowEngine.
+type WorkflowEngineDeps struct {
+	// Workflows holds the workflows to run, Store the engine's place in the
+	// audit log.
+	Workflows WorkflowRepository
+	Store     WorkflowEngineStore
+	// Missions, Tasks and Units load the entities the events are about.
+	Missions MissionRepository
+	Tasks    TaskRepository
+	Units    MissionUnitRepository
+	// Services are the use cases the workflows act through.
+	Services WorkflowServices
+	// State is the state the instances running the engine share.
+	State WorkflowEngineState
+	// Changes tells the engine that entities changed.
+	Changes *ChangeFeed
+	Log     *slog.Logger
+}
+
+// NewWorkflowEngine returns the engine running the workflows of d.Workflows,
+// learning of changes from d.Changes, sharing its state through d.State and
+// acting through d.Services.
+func NewWorkflowEngine(d WorkflowEngineDeps) *WorkflowEngine {
+	e := &WorkflowEngine{
+		workflows: d.Workflows, store: d.Store, missions: d.Missions, tasks: d.Tasks, units: d.Units, svc: d.Services,
+		state: d.State, changes: d.Changes, log: d.Log, now: time.Now, settle: defaultWorkflowSettle,
 	}
+	e.sources = e.eventSources()
+	return e
 }
 
 // SetUnitFeed makes the engine run the workflows started by FMS status
@@ -156,7 +190,7 @@ func (e *WorkflowEngine) Run(ctx context.Context) {
 			return
 		case <-sub.Ready():
 			types, resync := sub.Take()
-			if resync || slices.ContainsFunc(types, func(t string) bool { return slices.Contains(workflowEntityTypes, t) }) {
+			if resync || slices.ContainsFunc(types, startsWorkflows) {
 				// Many changes in a row are read in one scan, once settled.
 				scan.Reset(e.settle)
 			}
@@ -309,7 +343,7 @@ func (e *WorkflowEngine) handleEntry(ctx context.Context, runner *workflowRunner
 	depth := 0
 	if strings.HasPrefix(entry.Actor, WorkflowActorPrefix) {
 		depth = 1
-		d, ok, err := e.state.Cause(ctx, entry.EntityType+"/"+entry.EntityID)
+		d, ok, err := e.state.Cause(ctx, causeKey(entry.EntityType, entry.EntityID))
 		if err != nil {
 			return fmt.Errorf("reading the cause of a change: %w", err)
 		}
@@ -332,92 +366,114 @@ func (e *WorkflowEngine) handleEntry(ctx context.Context, runner *workflowRunner
 	return runner.runExcept(ctx, ev, depth, skip)
 }
 
+// eventSource returns the event of an audit entry of one entity type; ok is
+// false if it is none, or its entity is gone.
+type eventSource func(ctx context.Context, entry domain.AuditEntry) (ev domain.WorkflowEvent, ok bool, err error)
+
+// eventSources returns the event source of each entity type whose changes
+// start workflows (workflowEntityTypes).
+func (e *WorkflowEngine) eventSources() map[domain.EntityType]eventSource {
+	return map[domain.EntityType]eventSource{
+		domain.EntityMissions:        e.missionEventOf,
+		domain.EntityTasks:           e.taskEventOf,
+		domain.EntityMissionUnits:    e.missionUnitEventOf,
+		domain.EntityPatientMissions: e.patientEventOf,
+	}
+}
+
 // eventOf returns the event of the audit entry; ok is false if it is none,
 // or its entity is gone.
 func (e *WorkflowEngine) eventOf(ctx context.Context, entry domain.AuditEntry) (domain.WorkflowEvent, bool, error) {
-	gone := func(err error) (domain.WorkflowEvent, bool, error) {
-		if errors.Is(err, domain.ErrNotFound) {
-			return domain.WorkflowEvent{}, false, nil
-		}
-		return domain.WorkflowEvent{}, false, err
+	source, ok := e.sources[entry.EntityType]
+	if !ok {
+		return noEvent()
 	}
-	switch entry.EntityType {
-	case "missions":
-		status, changed := entry.Changes["status"]
-		if entry.Action != domain.AuditCreate && (entry.Action != domain.AuditUpdate || !changed) {
-			return domain.WorkflowEvent{}, false, nil
-		}
-		m, err := e.missions.Get(ctx, entry.EntityID)
-		if err != nil {
-			return gone(err)
-		}
-		if entry.Action == domain.AuditCreate {
-			return domain.MissionCreatedEvent(m), true, nil
-		}
-		from, _ := status.Old.(string)
-		to, _ := status.New.(string)
-		return domain.MissionStatusEvent(m, domain.MissionStatus(from), domain.MissionStatus(to)), true, nil
-	case "tasks":
-		kind := ""
-		if entry.Action == domain.AuditCreate {
-			kind = domain.TriggerTaskCreated
-		} else if done, ok := entry.Changes["done_at"]; ok && entry.Action == domain.AuditUpdate {
-			switch {
-			case done.Old == nil && done.New != nil:
-				kind = domain.TriggerTaskDone
-			case done.Old != nil && done.New == nil:
-				kind = domain.TriggerTaskUndone
-			}
-		}
-		if kind == "" {
-			return domain.WorkflowEvent{}, false, nil
-		}
-		t, err := e.tasks.Get(ctx, entry.EntityID)
-		if err != nil {
-			return gone(err)
-		}
-		m, err := e.missions.Get(ctx, t.MissionID)
-		if err != nil {
-			return gone(err)
-		}
-		return domain.TaskEvent(kind, t, m), true, nil
-	case "mission_units":
-		kind := ""
-		if entry.Action == domain.AuditCreate {
-			kind = domain.TriggerUnitAssigned
-		} else if released, ok := entry.Changes["released_at"]; ok && entry.Action == domain.AuditUpdate &&
-			released.Old == nil && released.New != nil {
-			kind = domain.TriggerLastUnitReleased
-		}
-		if kind == "" {
-			return domain.WorkflowEvent{}, false, nil
-		}
-		a, err := e.units.Get(ctx, entry.EntityID)
-		if err != nil {
-			return gone(err)
-		}
-		if kind == domain.TriggerLastUnitReleased {
-			last, err := e.lastRelease(ctx, a)
-			if err != nil || !last {
-				return domain.WorkflowEvent{}, false, err
-			}
-		}
-		m, err := e.missions.Get(ctx, a.MissionID)
-		if err != nil {
-			return gone(err)
-		}
-		var unit *domain.Unit
-		if e.feed != nil {
-			if u, ok := e.feed.Unit(a.UnitID); ok {
-				unit = &u
-			}
-		}
-		return domain.UnitAssignmentEvent(kind, a, unit, m), true, nil
-	case "patient_missions":
-		return e.patientEventOf(ctx, entry)
-	default:
-		return domain.WorkflowEvent{}, false, nil
+	return source(ctx, entry)
+}
+
+// noEvent is the result of an event source for an entry that is no event.
+func noEvent() (domain.WorkflowEvent, bool, error) {
+	return domain.WorkflowEvent{}, false, nil
+}
+
+// goneOrFailed is the result of an event source that failed loading an
+// entity with err: no event if the entity is gone, else the error.
+func goneOrFailed(err error) (domain.WorkflowEvent, bool, error) {
+	if errors.Is(err, domain.ErrNotFound) {
+		return noEvent()
 	}
+	return domain.WorkflowEvent{}, false, err
+}
+
+// missionEventOf returns the event of a mission's audit entry.
+func (e *WorkflowEngine) missionEventOf(ctx context.Context, entry domain.AuditEntry) (domain.WorkflowEvent, bool, error) {
+	kind := domain.MissionTriggerOf(entry)
+	if kind == "" {
+		return noEvent()
+	}
+	m, err := e.missions.Get(ctx, entry.EntityID)
+	if err != nil {
+		return goneOrFailed(err)
+	}
+	if kind == domain.TriggerMissionCreated {
+		return domain.MissionCreatedEvent(m), true, nil
+	}
+	from, to := domain.MissionStatusChangeOf(entry)
+	return domain.MissionStatusEvent(m, from, to), true, nil
+}
+
+// taskEventOf returns the event of a task's audit entry.
+func (e *WorkflowEngine) taskEventOf(ctx context.Context, entry domain.AuditEntry) (domain.WorkflowEvent, bool, error) {
+	kind := domain.TaskTriggerOf(entry)
+	if kind == "" {
+		return noEvent()
+	}
+	t, err := e.tasks.Get(ctx, entry.EntityID)
+	if err != nil {
+		return goneOrFailed(err)
+	}
+	m, err := e.missions.Get(ctx, t.MissionID)
+	if err != nil {
+		return goneOrFailed(err)
+	}
+	return domain.TaskEvent(kind, t, m), true, nil
+}
+
+// missionUnitEventOf returns the event of a unit assignment's audit entry.
+// A release is an event only if it left the mission without units.
+func (e *WorkflowEngine) missionUnitEventOf(ctx context.Context, entry domain.AuditEntry) (domain.WorkflowEvent, bool, error) {
+	kind := domain.MissionUnitTriggerOf(entry)
+	if kind == "" {
+		return noEvent()
+	}
+	a, err := e.units.Get(ctx, entry.EntityID)
+	if err != nil {
+		return goneOrFailed(err)
+	}
+	if kind == domain.TriggerLastUnitReleased {
+		last, err := e.lastRelease(ctx, a)
+		if err != nil || !last {
+			return domain.WorkflowEvent{}, false, err
+		}
+	}
+	m, err := e.missions.Get(ctx, a.MissionID)
+	if err != nil {
+		return goneOrFailed(err)
+	}
+	return domain.UnitAssignmentEvent(kind, a, e.feedUnit(a.UnitID), m), true, nil
+}
+
+// feedUnit returns the unit from the units feed, nil without a feed or if
+// the feed does not know it.
+func (e *WorkflowEngine) feedUnit(id string) *domain.Unit {
+	if e.feed == nil {
+		return nil
+	}
+	u, ok := e.feed.Unit(id)
+	if !ok {
+		return nil
+	}
+	return &u
 }
 
 // patientEventOf returns the event of an audit entry of a patient link: a
@@ -425,39 +481,27 @@ func (e *WorkflowEngine) eventOf(ctx context.Context, entry domain.AuditEntry) (
 // one an unlink unless the patient was deleted with it.
 func (e *WorkflowEngine) patientEventOf(ctx context.Context, entry domain.AuditEntry) (domain.WorkflowEvent, bool, error) {
 	if e.patients == nil {
-		return domain.WorkflowEvent{}, false, nil
+		return noEvent()
 	}
-	kind := ""
-	switch entry.Action {
-	case domain.AuditCreate:
-		kind = domain.TriggerPatientLinked
-	case domain.AuditDelete: // a soft delete, see migration 00003
-		kind = domain.TriggerPatientUnlinked
-	}
+	kind := domain.PatientLinkTriggerOf(entry)
 	if kind == "" {
-		return domain.WorkflowEvent{}, false, nil
-	}
-	none := func(err error) (domain.WorkflowEvent, bool, error) {
-		if errors.Is(err, domain.ErrNotFound) {
-			return domain.WorkflowEvent{}, false, nil
-		}
-		return domain.WorkflowEvent{}, false, err
+		return noEvent()
 	}
 	link, err := e.patients.Link(ctx, entry.EntityID)
 	if err != nil {
-		return none(err)
+		return goneOrFailed(err)
 	}
 	// A deleted patient is gone: its links went with it.
 	p, err := e.patients.Get(ctx, link.PatientID)
 	if err != nil {
-		return none(err)
+		return goneOrFailed(err)
 	}
 	if kind == domain.TriggerPatientLinked && link.CreatedAt.Equal(p.CreatedAt) {
 		kind = domain.TriggerPatientCreated
 	}
 	m, err := e.missions.Get(ctx, link.MissionID)
 	if err != nil {
-		return none(err)
+		return goneOrFailed(err)
 	}
 	return domain.PatientEvent(kind, p, m), true, nil
 }
@@ -543,10 +587,11 @@ func (r *workflowRunner) runExcept(ctx context.Context, ev domain.WorkflowEvent,
 // runWorkflow runs w for ev at the cascade depth depth and logs the result.
 func (e *WorkflowEngine) runWorkflow(ctx context.Context, w *domain.Workflow, ev domain.WorkflowEvent, depth int) {
 	now := e.now()
-	fx := &workflowEffects{svc: e.svc, name: w.Name, changed: func(table, id string) {
-		if err := e.state.SetCause(context.WithoutCancel(ctx), table+"/"+id, depth, workflowCauseTTL); err != nil {
+	fx := &workflowEffects{svc: e.svc, name: w.Name, changed: func(entity domain.EntityType, id string) {
+		key := causeKey(entity, id)
+		if err := e.state.SetCause(context.WithoutCancel(ctx), key, depth, workflowCauseTTL); err != nil {
 			// The change then counts as the first of a cascade.
-			e.log.Warn("workflows: recording the cause of a change", "entity", table+"/"+id, "error", err)
+			e.log.Warn("workflows: recording the cause of a change", "entity", key, "error", err)
 		}
 	}}
 	run := w.Run(ctx, ev, fx, now)

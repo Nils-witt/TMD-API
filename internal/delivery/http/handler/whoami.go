@@ -9,6 +9,7 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/middleware"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/problem"
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -34,9 +35,7 @@ type ViewsResponse struct {
 }
 
 func toViewsResponse(views, pages []string) *ViewsResponse {
-	if pages == nil {
-		pages = []string{}
-	}
+	pages = slicesx.NonNil(pages)
 	return &ViewsResponse{
 		Desktop: slices.Contains(views, domain.ViewDesktop), Responsive: slices.Contains(views, domain.ViewResponsive),
 		ResponsivePages: pages,

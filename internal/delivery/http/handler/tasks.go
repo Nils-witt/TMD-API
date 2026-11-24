@@ -143,25 +143,25 @@ func (h *TasksHandler) update(c *gin.Context, mode decodeMode) {
 
 // MarkDone (POST .../done) marks the task as done by the caller.
 func (h *TasksHandler) MarkDone(c *gin.Context) {
-	t, err := h.tasks.SetDone(c.Request.Context(), c.Param("id"), true)
+	t, err := h.tasks.MarkDone(c.Request.Context(), c.Param("id"))
 	h.write(c, t, err)
 }
 
 // UnmarkDone (DELETE .../done) marks the task as not done.
 func (h *TasksHandler) UnmarkDone(c *gin.Context) {
-	t, err := h.tasks.SetDone(c.Request.Context(), c.Param("id"), false)
+	t, err := h.tasks.MarkUndone(c.Request.Context(), c.Param("id"))
 	h.write(c, t, err)
 }
 
 // Archive (POST .../archive) archives the task.
 func (h *TasksHandler) Archive(c *gin.Context) {
-	t, err := h.tasks.SetArchived(c.Request.Context(), c.Param("id"), true)
+	t, err := h.tasks.Archive(c.Request.Context(), c.Param("id"))
 	h.write(c, t, err)
 }
 
 // Unarchive (DELETE .../archive) restores an archived task.
 func (h *TasksHandler) Unarchive(c *gin.Context) {
-	t, err := h.tasks.SetArchived(c.Request.Context(), c.Param("id"), false)
+	t, err := h.tasks.Unarchive(c.Request.Context(), c.Param("id"))
 	h.write(c, t, err)
 }
 

@@ -89,8 +89,10 @@ func TestRunHeartbeat(t *testing.T) {
 	at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.FixedZone("CET", 3600))
 	go func() {
 		defer close(done)
-		usecase.RunHeartbeat(ctx, reg, usecase.InstanceInfo{ID: "a"}, time.Millisecond,
-			func() time.Time { return at }, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		usecase.RunHeartbeat(ctx, usecase.Heartbeat{
+			Registry: reg, Info: usecase.InstanceInfo{ID: "a"}, Interval: time.Millisecond,
+			Now: func() time.Time { return at }, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		})
 	}()
 	// Failing heartbeats are retried on the next tick.
 	for range 3 {

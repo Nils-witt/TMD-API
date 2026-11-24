@@ -26,6 +26,9 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
+// engineClockLead is how far the test workflow engine's clock runs ahead.
+const engineClockLead = 5 * time.Millisecond
+
 const (
 	testMaxUpload = 4096
 	missingID     = "0196f3a0-0000-7000-8000-0000000000ff"
@@ -138,10 +141,13 @@ func newEntityEnv(t *testing.T) entityEnv {
 		accessDepsWith(adminGroup, users, catalogs, functions)(d)
 		missions := postgres.NewMissionRepository(pool)
 		templates := postgres.NewExportTemplateRepository(pool)
-		export := usecase.NewMissionExportService(usecase.ExportSources{
-			Missions: missions, Logbook: postgres.NewLogbookRepository(pool), Tasks: postgres.NewTaskRepository(pool),
-			Blobs: blobs, Catalogs: catalogs, MissionTypes: postgres.NewMissionTypeRepository(pool), Users: users,
-		}, templates, renderer, pdf, audit, time.UTC)
+		export := usecase.NewMissionExportService(usecase.MissionExportDeps{
+			Sources: usecase.ExportSources{
+				Missions: missions, Logbook: postgres.NewLogbookRepository(pool), Tasks: postgres.NewTaskRepository(pool),
+				Blobs: blobs, Catalogs: catalogs, MissionTypes: postgres.NewMissionTypeRepository(pool), Users: users,
+			},
+			Templates: templates, Renderer: renderer, PDF: pdf, Audit: audit, Location: time.UTC,
+		})
 		d.ExportTemplates = usecase.NewExportTemplateService(templates, renderer)
 		d.MissionExport = export
 		d.Reports = usecase.NewReportService(postgres.NewReportRepository(pool), blobs, export, users, missions)
@@ -173,7 +179,10 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.MapSettings = usecase.NewMapSettingsService(postgres.NewMapSettingsRepository(pool))
 		d.ServiceURLs = usecase.NewServiceURLsService(postgres.NewServiceURLsRepository(pool))
 		messageTags, messageSettings := postgres.NewMessageTagRepository(pool), postgres.NewMessageSettingsRepository(pool)
-		d.Messages = usecase.NewMessageService(postgres.NewMessageRepository(pool), messageTags, messageSettings, catalogs, functions, blobs)
+		d.Messages = usecase.NewMessageService(usecase.MessageDeps{
+			Messages: postgres.NewMessageRepository(pool), Tags: messageTags, Settings: messageSettings,
+			Scopes: catalogs, Functions: functions, Blobs: blobs,
+		})
 		d.MessageTags = usecase.NewMessageTagService(messageTags)
 		d.MessageSettings = usecase.NewMessageSettingsService(messageSettings)
 		d.Layouts = usecase.NewLayoutService(postgres.NewLayoutRepository(pool))
@@ -182,11 +191,16 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.BackupStatus = usecase.NewBackupStatusService(backups, fakeBackupClient)
 		workflows := postgres.NewWorkflowRepository(pool)
 		d.Workflows = usecase.NewWorkflowService(workflows)
-		engine = usecase.NewWorkflowEngine(workflows, workflows, missions, postgres.NewTaskRepository(pool), missionUnits,
-			usecase.WorkflowServices{Missions: missionsSvc, Logbook: logbookSvc, Tasks: tasksSvc, MissionUnits: missionUnitsSvc, Patients: patientsSvc},
-			usecase.NewMemoryWorkflowState(time.Now), usecase.NewChangeFeed(), slog.New(slog.NewTextHandler(io.Discard, nil)))
+		engine = usecase.NewWorkflowEngine(usecase.WorkflowEngineDeps{
+			Workflows: workflows, Store: workflows, Missions: missions, Tasks: postgres.NewTaskRepository(pool), Units: missionUnits,
+			Services: usecase.WorkflowServices{Missions: missionsSvc, Logbook: logbookSvc, Tasks: tasksSvc, MissionUnits: missionUnitsSvc, Patients: patientsSvc},
+			State:    usecase.NewMemoryWorkflowState(time.Now), Changes: usecase.NewChangeFeed(),
+			Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		})
 		engine.SetPatients(postgres.NewPatientRepository(pool))
-		engine.SetClock(time.Now, 0)
+		// The engine reads the audit log up to its clock's millisecond, so a
+		// clock a little ahead lets a scan see the changes just made.
+		engine.SetClock(func() time.Time { return time.Now().Add(engineClockLead) }, 0)
 		d.MaxUploadBytes = testMaxUpload
 		d.MCPEnabled = true
 	})
@@ -196,6 +210,13 @@ func newEntityEnv(t *testing.T) entityEnv {
 	}
 	e.sessions[true] = e.startSession(true, domain.AllPermissionsFunctionID, "")
 	e.sessions[false] = e.startSession(false, operatorFunctionID, "")
+	return e
+}
+
+// in returns e reporting to t, for the subtests of a scenario sharing one
+// environment.
+func (e entityEnv) in(t *testing.T) entityEnv {
+	e.t = t
 	return e
 }
 

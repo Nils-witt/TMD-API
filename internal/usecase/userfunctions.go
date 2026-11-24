@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 )
 
 // UserFunctionService lets admins manage the user functions: their
@@ -39,9 +40,7 @@ func (s *UserFunctionService) List(ctx context.Context) ([]domain.UserFunction, 
 	if err != nil {
 		return nil, fmt.Errorf("listing user functions: %w", err)
 	}
-	if list == nil {
-		list = []domain.UserFunction{}
-	}
+	list = slicesx.NonNil(list)
 	return list, nil
 }
 
@@ -164,9 +163,7 @@ func (s *UserFunctionService) SetGroups(ctx context.Context, id string, groupIDs
 	if _, err := s.Get(ctx, id); err != nil {
 		return domain.UserFunction{}, err
 	}
-	if ids == nil {
-		ids = []string{}
-	}
+	ids = slicesx.NonNil(ids)
 	if err := s.repo.SetGroups(ctx, id, ids); err != nil {
 		return domain.UserFunction{}, fmt.Errorf("setting groups of user function %q: %w", id, err)
 	}
@@ -253,8 +250,6 @@ func normalizePermissions(perms []string, kind domain.PermissionKind) ([]string,
 			return nil, fmt.Errorf("%w: %q is a %s permission, not %s", domain.ErrInvalid, p, info.Kind, kind)
 		}
 	}
-	if out == nil {
-		out = []string{}
-	}
+	out = slicesx.NonNil(out)
 	return out, nil
 }

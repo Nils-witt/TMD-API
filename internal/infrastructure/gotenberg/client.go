@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/httpx"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -101,9 +102,7 @@ func (c *Client) Convert(ctx context.Context, html string) ([]byte, error) {
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, maxMessageBytes))
-
-		return nil, fmt.Errorf("gotenberg: %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+		return nil, fmt.Errorf("gotenberg: %s: %s", resp.Status, httpx.Message(resp.Body, maxMessageBytes))
 	}
 
 	pdf, err := io.ReadAll(io.LimitReader(resp.Body, maxPDFBytes+1))
@@ -131,9 +130,9 @@ func (c *Client) Ping(ctx context.Context) error {
 	}
 	defer func() { _ = resp.Body.Close() }()
 
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxMessageBytes))
+	httpx.Drain(resp.Body, maxMessageBytes)
 
-	if resp.StatusCode/100 != 2 {
+	if !httpx.IsSuccess(resp.StatusCode) {
 		return &usecase.ServiceStatusError{Status: resp.StatusCode}
 	}
 
@@ -155,7 +154,7 @@ func (c *Client) Version(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read Gotenberg version: %w", err)
 	}
-	if resp.StatusCode/100 != 2 {
+	if !httpx.IsSuccess(resp.StatusCode) {
 		return "", &usecase.ServiceStatusError{Status: resp.StatusCode}
 	}
 	return usecase.ReleaseVersion(string(body), ""), nil

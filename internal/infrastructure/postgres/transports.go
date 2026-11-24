@@ -66,58 +66,88 @@ func (r *TransportRepository) Request(ctx context.Context, patientID, typeID str
 ) (domain.TransportRequest, error) {
 	var out domain.TransportRequest
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
-		p, err := r.patients.lock(ctx, tx, patientID, check)
+		in, err := r.loadTransportInput(ctx, tx, patientID, typeID, check)
 		if err != nil {
 			return err
 		}
-		stay := p.CurrentStay()
-		if stay == nil {
-			return fmt.Errorf("%w: patient %q is in no UHS", domain.ErrConflict, patientID)
-		}
-		u, err := scanOne(tx.QueryRow(ctx, selectUHS+` AND u.id = $1::uuid`, stay.UHSID), scanUHS, "UHS", stay.UHSID)
+		m, text, err := plan(in.patient, in.uhs, in.missionType, in.open)
 		if err != nil {
 			return err
 		}
-		t, err := scanMissionType(tx.QueryRow(ctx, selectMissionTypes+` AND t.id = $1::uuid FOR SHARE OF t`, typeID))
-		if notFound(err) {
-			return fmt.Errorf("%w: mission_type %q does not exist", domain.ErrInvalidReference, typeID)
-		}
-		if err != nil {
-			return fmt.Errorf("loading mission type %q: %w", typeID, err)
-		}
-		var open bool
-		if err := tx.QueryRow(ctx, `
-SELECT EXISTS (SELECT 1 FROM transport_requests r JOIN missions m ON m.id = r.mission AND m.deleted_at IS NULL
-               WHERE r.patient = $1::uuid AND r.deleted_at IS NULL AND m.status NOT IN ('done', 'closed'))`,
-			patientID).Scan(&open); err != nil {
-			return fmt.Errorf("checking the open transport requests of patient %q: %w", patientID, err)
-		}
-		m, text, err := plan(p, u, t, open)
+		id, err := insertTransport(ctx, tx, patientID, in.uhs.ID, m, text)
 		if err != nil {
 			return err
-		}
-		missionID, err := insertMission(ctx, tx, m)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO patient_missions (patient, mission) VALUES ($1::uuid, $2::uuid)`,
-			patientID, missionID); err != nil {
-			return mapWriteErr(err)
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO log_entries (mission, text, sender, receiver) VALUES ($1::uuid, $2, '', '')`,
-			missionID, text); err != nil {
-			return mapWriteErr(err)
-		}
-		var id string
-		if err := tx.QueryRow(ctx, `
-INSERT INTO transport_requests (patient, mission, uhs) VALUES ($1::uuid, $2::uuid, $3::uuid) RETURNING id::text`,
-			patientID, missionID, u.ID).Scan(&id); err != nil {
-			return mapWriteErr(err)
 		}
 		out, err = scanOne(tx.QueryRow(ctx, selectTransports+` AND r.id = $1::uuid`, id), scanTransport, "transport request", id)
 		return err
 	})
 	return out, err
+}
+
+// transportInput is what a transport request is planned from: the locked
+// patient, the UHS it is in, the mission type asked for and whether the
+// patient has an open transport request already.
+type transportInput struct {
+	patient     domain.Patient
+	uhs         domain.UHS
+	missionType domain.MissionType
+	open        bool
+}
+
+func (r *TransportRepository) loadTransportInput(ctx context.Context, tx pgx.Tx, patientID, typeID string,
+	check usecase.PatientCheck,
+) (transportInput, error) {
+	var in transportInput
+	var err error
+	if in.patient, err = r.patients.lock(ctx, tx, patientID, check); err != nil {
+		return in, err
+	}
+	stay := in.patient.CurrentStay()
+	if stay == nil {
+		return in, fmt.Errorf("%w: patient %q is in no UHS", domain.ErrConflict, patientID)
+	}
+	if in.uhs, err = scanOne(tx.QueryRow(ctx, selectUHS+` AND u.id = $1::uuid`, stay.UHSID), scanUHS, "UHS", stay.UHSID); err != nil {
+		return in, err
+	}
+	in.missionType, err = scanMissionType(tx.QueryRow(ctx, selectMissionTypes+` AND t.id = $1::uuid FOR SHARE OF t`, typeID))
+	if notFound(err) {
+		return in, fmt.Errorf("%w: mission_type %q does not exist", domain.ErrInvalidReference, typeID)
+	}
+	if err != nil {
+		return in, fmt.Errorf("loading mission type %q: %w", typeID, err)
+	}
+	if err := tx.QueryRow(ctx, `
+SELECT EXISTS (SELECT 1 FROM transport_requests r JOIN missions m ON m.id = r.mission AND m.deleted_at IS NULL
+               WHERE r.patient = $1::uuid AND r.deleted_at IS NULL AND m.status NOT IN ('done', 'closed'))`,
+		patientID).Scan(&in.open); err != nil {
+		return in, fmt.Errorf("checking the open transport requests of patient %q: %w", patientID, err)
+	}
+	return in, nil
+}
+
+// insertTransport inserts the transport mission m, links the patient to it,
+// logs text in it and records the request from the UHS uhsID. It returns the
+// request's id.
+func insertTransport(ctx context.Context, tx pgx.Tx, patientID, uhsID string, m domain.Mission, text string) (string, error) {
+	missionID, err := insertMission(ctx, tx, m)
+	if err != nil {
+		return "", err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO patient_missions (patient, mission) VALUES ($1::uuid, $2::uuid)`,
+		patientID, missionID); err != nil {
+		return "", mapWriteErr(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO log_entries (mission, text, sender, receiver) VALUES ($1::uuid, $2, '', '')`,
+		missionID, text); err != nil {
+		return "", mapWriteErr(err)
+	}
+	var id string
+	if err := tx.QueryRow(ctx, `
+INSERT INTO transport_requests (patient, mission, uhs) VALUES ($1::uuid, $2::uuid, $3::uuid) RETURNING id::text`,
+		patientID, missionID, uhsID).Scan(&id); err != nil {
+		return "", mapWriteErr(err)
+	}
+	return id, nil
 }
 
 // Latest returns the patient's newest request, of the UHS uhsID if set.

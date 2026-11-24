@@ -41,7 +41,7 @@ func TestGroupRepository(t *testing.T) {
 		}
 		ids[u.DirectoryID] = id
 	}
-	if err := users.SetDisabled(ctx, ids["b"], true); err != nil {
+	if err := users.Disable(ctx, ids["b"]); err != nil {
 		t.Fatal(err)
 	}
 
@@ -86,11 +86,11 @@ func TestGroupRepository(t *testing.T) {
 	}
 
 	// Soft-deleted groups and members are hidden.
-	softDelete(t, pool, "users", ids["b"])
+	softDelete(t.Context(), t, pool, "users", ids["b"])
 	if got, _ := groups.Members(ctx, adminsID); len(got) != 1 || got[0].ID != ids["a"] {
 		t.Errorf("Members after deleting bob = %+v", got)
 	}
-	softDelete(t, pool, "groups", adminsID)
+	softDelete(t.Context(), t, pool, "groups", adminsID)
 	if _, err := groups.Get(ctx, adminsID); !errors.Is(err, domain.ErrGroupNotFound) {
 		t.Errorf("Get deleted group: %v", err)
 	}

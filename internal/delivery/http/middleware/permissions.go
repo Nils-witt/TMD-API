@@ -19,14 +19,17 @@ const SessionHeader = "X-Session-ID"
 // AccessResolver returns what a request of a principal may do: its
 // permissions and its session (nil without one). sessionID is the session
 // the request names, empty for none. An unusable session yields a
-// domain.SessionEndedError.
+// domain.SessionEndedError. IsAdmin reports whether p is a member of the
+// admin group.
 type AccessResolver interface {
 	Resolve(ctx context.Context, p domain.Principal, sessionID string) (domain.PermissionSet, *domain.Session, error)
+	IsAdmin(p domain.Principal) bool
 }
 
 // Permissions resolves the permissions and session of the authenticated
 // principal once per request and stores them in the request context
-// (domain.WithPermissions, domain.WithSession) for the use cases. A request
+// (domain.WithPermissions, domain.WithSession), with the principal's groups
+// and admin group membership (domain.WithCaller), for the use cases. A request
 // naming a session that can no longer be used is answered 403 with problem
 // type problem.TypeSessionEnded. It must run after Authenticate.
 func Permissions(r AccessResolver) gin.HandlerFunc {
@@ -48,6 +51,7 @@ func Permissions(r AccessResolver) gin.HandlerFunc {
 			return
 		}
 		ctx := domain.WithPermissions(c.Request.Context(), set)
+		ctx = domain.WithCaller(ctx, domain.Caller{Groups: p.Groups, Admin: r.IsAdmin(p)})
 		if sess != nil {
 			ctx = domain.WithSession(ctx, *sess)
 		}

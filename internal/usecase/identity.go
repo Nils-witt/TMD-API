@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 )
 
 // PermissionAdmin is granted to members of the admin group: it allows the
@@ -87,9 +88,7 @@ func (s *IdentityService) IsAdmin(p domain.Principal) bool {
 
 // WhoAmI describes the caller of a request with the access a.
 func (s *IdentityService) WhoAmI(p domain.Principal, a Access) Identity {
-	if p.Groups == nil {
-		p.Groups = []string{}
-	}
+	p.Groups = slicesx.NonNil(p.Groups)
 	return Identity{
 		Principal: p, Admin: s.IsAdmin(p), Session: a.Session,
 		Personal:   a.Permissions.NamesOfKind(domain.PermissionPersonal),

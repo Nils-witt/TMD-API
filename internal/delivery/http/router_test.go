@@ -133,7 +133,7 @@ func (r *memRepo) List(context.Context) ([]domain.User, error) {
 	return users, nil
 }
 
-func (r *memRepo) SetDisabled(context.Context, string, bool) error { return nil }
+func (r *memRepo) Disable(context.Context, string) error { return nil }
 
 // memGroups derives groups and memberships from the users stored in a memRepo.
 type memGroups struct{ users *memRepo }
@@ -297,6 +297,9 @@ func newEnvWithUsers(t *testing.T, admin string, users *memRepo, opts ...func(*h
 		Docs:           d,
 		AllowedOrigins: []string{"https://spa.example.com"},
 		Build:          buildinfo.Info{Version: "v9.9.9", Commit: "abc123"},
+		Ready:          handler.NewReadiness(""),
+		Changes:        usecase.NewChangeFeed(), // announces nothing
+		Shutdown:       context.Background(),
 	}
 	accessDeps(admin, users, nil)(&deps)
 	deps.UnitScopes = usecase.NewUnitScopeService(memUnitScopes{}, nil)
@@ -753,5 +756,17 @@ func TestCORS(t *testing.T) {
 	}
 	if got := pre.Header().Get("Access-Control-Allow-Credentials"); got != "true" {
 		t.Errorf("preflight: ACAC = %q", got)
+	}
+}
+
+func TestNewRouterRequiresDependencies(t *testing.T) {
+	_, err := httpdelivery.NewRouter(httpdelivery.Deps{})
+	if err == nil {
+		t.Fatal("NewRouter without dependencies succeeded")
+	}
+	for _, want := range []string{"identity service", "user function service", "readiness", "change feed", "shutdown context"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not name the missing %s", err, want)
+		}
 	}
 }

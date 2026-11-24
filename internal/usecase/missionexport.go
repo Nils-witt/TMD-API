@@ -50,13 +50,26 @@ type MissionExportService struct {
 	now       func() time.Time
 }
 
-// NewMissionExportService creates a MissionExportService rendering with
-// renderer, converting to PDF with pdf (nil if none is configured), recording
-// intermediate reports with audit and showing times in loc.
-func NewMissionExportService(src ExportSources, templates ExportTemplateRepository, renderer TemplateRenderer,
-	pdf PDFConverter, audit AuditRecorder, loc *time.Location,
-) *MissionExportService {
-	return &MissionExportService{src: src, templates: templates, renderer: renderer, pdf: pdf, audit: audit, loc: loc, now: time.Now}
+// MissionExportDeps are the dependencies of a MissionExportService.
+type MissionExportDeps struct {
+	// Sources are what a mission's report is read from.
+	Sources   ExportSources
+	Templates ExportTemplateRepository
+	Renderer  TemplateRenderer
+	// PDF converts the rendered pages; nil if none is configured.
+	PDF PDFConverter
+	// Audit records the intermediate reports.
+	Audit AuditRecorder
+	// Location is the time zone the reports show times in.
+	Location *time.Location
+}
+
+// NewMissionExportService creates a MissionExportService.
+func NewMissionExportService(d MissionExportDeps) *MissionExportService {
+	return &MissionExportService{
+		src: d.Sources, templates: d.Templates, renderer: d.Renderer, pdf: d.PDF, audit: d.Audit, loc: d.Location,
+		now: time.Now,
+	}
 }
 
 // ExportPDF is an exported mission report.
@@ -80,7 +93,7 @@ func (s *MissionExportService) IntermediateReport(ctx context.Context, missionID
 		return ExportPDF{}, err
 	}
 	if err := s.audit.Record(ctx, domain.AuditEntry{
-		EntityType: "missions", EntityID: report.Mission.ID, Action: domain.AuditIntermediateReport,
+		EntityType: domain.EntityMissions, EntityID: report.Mission.ID, Action: domain.AuditIntermediateReport,
 		Changes: map[string]domain.FieldChange{
 			"template": {New: templateID},
 			"status":   {New: string(report.Mission.Status)},

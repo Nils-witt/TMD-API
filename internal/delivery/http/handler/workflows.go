@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -131,11 +132,7 @@ func (h *WorkflowsHandler) Delete(c *gin.Context) {
 func toWorkflowResponse(w domain.Workflow) WorkflowResponse {
 	g := w.Graph
 	// Encode as [] rather than null, which the editor iterates.
-	if g.Nodes == nil {
-		g.Nodes = []domain.WorkflowGraphNode{}
-	}
-	if g.Edges == nil {
-		g.Edges = []domain.WorkflowEdge{}
-	}
+	g.Nodes = slicesx.NonNil(g.Nodes)
+	g.Edges = slicesx.NonNil(g.Edges)
 	return WorkflowResponse{ID: w.ID, Name: w.Name, Enabled: w.Enabled, Graph: g, MetaResponse: toMetaResponse(w.Meta)}
 }

@@ -38,8 +38,11 @@ func RequestIDFrom(c *gin.Context) string {
 	return c.GetString(requestIDKey)
 }
 
+// requestIDBytes is the number of random bytes in a generated request ID.
+const requestIDBytes = 16
+
 func newID() string {
-	b := make([]byte, 16)
+	b := make([]byte, requestIDBytes)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
 }

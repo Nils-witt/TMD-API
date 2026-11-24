@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/servicebus"
+	"github.com/nils-witt/universal-go-api/internal/testutil"
 )
 
 type fakeTokens struct {
@@ -179,11 +180,5 @@ func TestUnitsWatcherRunKeepsTryingAfterFailure(t *testing.T) {
 
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatal("condition not met in time")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	testutil.Eventually(t, 10*time.Second, "the condition", cond)
 }

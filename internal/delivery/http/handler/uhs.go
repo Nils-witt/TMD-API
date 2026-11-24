@@ -55,13 +55,17 @@ func (h *UHSHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
-	list, err := h.uhs.List(c.Request.Context(), all, active)
+	list := h.uhs.ListInScope
+	if all {
+		list = h.uhs.ListAll
+	}
+	found, err := list(c.Request.Context(), usecase.UHSQuery{ActiveOnly: active})
 	if err != nil {
 		writeError(c, err)
 		return
 	}
-	resp := make([]UHSResponse, 0, len(list))
-	for _, u := range list {
+	resp := make([]UHSResponse, 0, len(found))
+	for _, u := range found {
 		resp = append(resp, toUHSResponse(u))
 	}
 	writeList(c, "uhs", resp, "")

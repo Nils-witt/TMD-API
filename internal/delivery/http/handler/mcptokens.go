@@ -10,8 +10,12 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/middleware"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/problem"
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
+
+// maxUsernameQueryLength bounds the username query parameter.
+const maxUsernameQueryLength = 256
 
 // MCPTokenService manages the static MCP tokens.
 type MCPTokenService interface {
@@ -145,7 +149,7 @@ func (h *MCPTokensHandler) RevokeOwn(c *gin.Context) {
 // parameter), newest first.
 func (h *MCPTokensHandler) List(c *gin.Context) {
 	username := c.Query("username")
-	if len(username) > 256 {
+	if len(username) > maxUsernameQueryLength {
 		problem.Write(c, http.StatusBadRequest, "username is too long")
 		return
 	}
@@ -186,9 +190,7 @@ func (h *MCPTokensHandler) writeTokens(c *gin.Context, list []domain.MCPToken, e
 
 func toMCPTokenResponse(t domain.MCPToken) MCPTokenResponse {
 	scopes := t.Scopes
-	if scopes == nil {
-		scopes = []string{}
-	}
+	scopes = slicesx.NonNil(scopes)
 	var function, scope *string
 	if t.FunctionID != "" {
 		function = &t.FunctionID

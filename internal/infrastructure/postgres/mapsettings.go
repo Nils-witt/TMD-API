@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -41,9 +42,7 @@ func getMapSettings(ctx context.Context, q rowQuerier, suffix string) (domain.Ma
 	if err != nil {
 		return domain.MapSettings{}, fmt.Errorf("selecting map settings: %w", err)
 	}
-	if m.DefaultOverlays == nil {
-		m.DefaultOverlays = []string{}
-	}
+	m.DefaultOverlays = slicesx.NonNil(m.DefaultOverlays)
 	return m, nil
 }
 

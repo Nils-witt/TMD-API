@@ -94,7 +94,7 @@ func TestAuditLog(t *testing.T) {
 	}
 
 	// Disabling is an update of one field.
-	if err := users.SetDisabled(ctx, aliceID, true); err != nil {
+	if err := users.Disable(ctx, aliceID); err != nil {
 		t.Fatal(err)
 	}
 	if e := list(domain.AuditFilter{EntityID: aliceID, Limit: 1})[0]; e.Changes["disabled"] != (domain.FieldChange{Old: false, New: true}) {
@@ -102,7 +102,7 @@ func TestAuditLog(t *testing.T) {
 	}
 
 	// Setting deleted_at is recorded as a delete.
-	softDelete(t, pool, "users", aliceID)
+	softDelete(t.Context(), t, pool, "users", aliceID)
 	if e := list(domain.AuditFilter{EntityType: "users", Limit: 1})[0]; e.Action != domain.AuditDelete || e.Actor != "admin" || e.Changes["deleted_at"].Old != nil || e.Changes["deleted_at"].New == nil {
 		t.Errorf("soft delete entry: %+v", e)
 	}

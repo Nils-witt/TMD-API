@@ -179,10 +179,10 @@ func TestClosedMissionPermissions(t *testing.T) {
 		return err
 	})
 	forbiddenWithout("get task", func(c context.Context) error { _, err := s.tasks.Get(c, task.ID); return err })
-	forbiddenWithout("mark task done", func(c context.Context) error { _, err := s.tasks.SetDone(c, task.ID, true); return err })
+	forbiddenWithout("mark task done", func(c context.Context) error { _, err := s.tasks.MarkDone(c, task.ID); return err })
 
 	// With view, writes still fail because the mission is closed.
-	if _, err := s.tasks.SetDone(full, task.ID, true); !errors.Is(err, domain.ErrMissionClosed) {
+	if _, err := s.tasks.MarkDone(full, task.ID); !errors.Is(err, domain.ErrMissionClosed) {
 		t.Errorf("task write with view: %v", err)
 	}
 	// A mission closed recently needs no permission.

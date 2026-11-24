@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -32,9 +33,7 @@ func scanBackupInstance(row pgx.Row) (domain.BackupInstance, error) {
 	if err := row.Scan(append([]any{&b.ID, &b.Name, &b.URL, &b.Jobs, &b.HasToken}, metaDest(&b.Meta)...)...); err != nil {
 		return domain.BackupInstance{}, fmt.Errorf("scanning backup instance: %w", err)
 	}
-	if b.Jobs == nil {
-		b.Jobs = []string{}
-	}
+	b.Jobs = slicesx.NonNil(b.Jobs)
 	return b, nil
 }
 

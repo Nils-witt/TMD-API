@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -43,9 +44,7 @@ WHERE group_id = $1::uuid AND deleted_at IS NULL ORDER BY permission`, groupID)
 // ReplaceForGroup revokes (soft-deletes) the grants of the group not in perms
 // and grants the missing ones, in one transaction.
 func (r *GroupPermissionRepository) ReplaceForGroup(ctx context.Context, groupID string, perms []string) error {
-	if perms == nil {
-		perms = []string{}
-	}
+	perms = slicesx.NonNil(perms)
 	return writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		// Serialises concurrent replacements of the same group.
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM groups WHERE id = $1::uuid FOR UPDATE`, groupID); err != nil {

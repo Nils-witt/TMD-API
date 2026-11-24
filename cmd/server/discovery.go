@@ -9,8 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/buildinfo"
-	"github.com/nils-witt/universal-go-api/internal/config"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/servicebus"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/unitserver"
 )
@@ -29,9 +27,8 @@ const (
 // cfg.Units.Discover points units at the units server it finds there, with
 // a token the units server issues for this instance. Its loops are started
 // with start. It does nothing without SERVICE_DISCOVERY_SECRET or AMQP_URL.
-func startDiscovery(cfg config.Config, log *slog.Logger, build buildinfo.Info, units *unitserver.Client,
-	start func(func(context.Context)),
-) error {
+func startDiscovery(in infra, units *unitserver.Client) error {
+	cfg, log, build, start := in.cfg, in.log, in.build, in.start
 	if !cfg.Discovery.Enabled() {
 		return nil
 	}

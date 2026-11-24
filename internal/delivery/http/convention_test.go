@@ -11,7 +11,7 @@ import (
 // auditOf returns the audit log entries of the entity, newest first.
 func (e entityEnv) auditOf(table, id string) []domain.AuditEntry {
 	e.t.Helper()
-	entries, err := e.audit.List(e.t.Context(), domain.AuditFilter{EntityType: table, EntityID: id, Limit: 100})
+	entries, err := e.audit.List(e.t.Context(), domain.AuditFilter{EntityType: domain.EntityType(table), EntityID: id, Limit: 100})
 	if err != nil {
 		e.t.Fatal(err)
 	}

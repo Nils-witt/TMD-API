@@ -228,10 +228,11 @@ ORDER BY lower(u.name), u.id`, nullIfEmpty(f.Scope), nullIfEmpty(uhsID))
 		if len(ids) == 0 {
 			return nil
 		}
-		for _, step := range []func(context.Context, pgx.Tx, []string, map[string]*domain.UHSStatistics, time.Time, time.Time) error{
+		q := statsQuery{ids: ids, byID: byID, since: since, until: until}
+		for _, step := range []func(context.Context, pgx.Tx, statsQuery) error{
 			currentStatistics, stayStatistics, arrivalStatistics, transportStatistics,
 		} {
-			if err := step(ctx, tx, ids, byID, since, until); err != nil {
+			if err := step(ctx, tx, q); err != nil {
 				return err
 			}
 		}
@@ -241,6 +242,14 @@ ORDER BY lower(u.name), u.id`, nullIfEmpty(f.Scope), nullIfEmpty(uhsID))
 		return nil, fmt.Errorf("counting the UHS statistics: %w", err)
 	}
 	return out, nil
+}
+
+// statsQuery is what the statistics steps count: the UHS ids, their
+// statistics by id, which the steps fill in, and the window [since, until).
+type statsQuery struct {
+	ids          []string
+	byID         map[string]*domain.UHSStatistics
+	since, until time.Time
 }
 
 // hourBuckets returns a zero count for every hour from the one since falls
@@ -254,12 +263,12 @@ func hourBuckets(since, until time.Time) []domain.UHSHourCount {
 }
 
 // currentStatistics counts the patients in the UHS now.
-func currentStatistics(ctx context.Context, tx pgx.Tx, ids []string, byID map[string]*domain.UHSStatistics, _, _ time.Time) error {
+func currentStatistics(ctx context.Context, tx pgx.Tx, q statsQuery) error {
 	rows, err := tx.Query(ctx, `
 SELECT s.uhs::text, s.arrived_at IS NULL, p.critical_category, coalesce(p.medical_category::text, ''), count(*)
 FROM patient_uhs s JOIN patients p ON p.id = s.patient AND p.deleted_at IS NULL
 WHERE s.uhs = ANY($1::uuid[]) AND s.released_at IS NULL AND s.deleted_at IS NULL
-GROUP BY 1, 2, 3, 4`, ids)
+GROUP BY 1, 2, 3, 4`, q.ids)
 	if err != nil {
 		return fmt.Errorf("counting the current patients: %w", err)
 	}
@@ -272,7 +281,7 @@ GROUP BY 1, 2, 3, 4`, ids)
 		if err := rows.Scan(&id, &inbound, &category, &medicalID, &n); err != nil {
 			return fmt.Errorf("scanning the current patients: %w", err)
 		}
-		st := byID[id]
+		st := q.byID[id]
 		if inbound {
 			st.Inbound += n
 		} else {
@@ -288,7 +297,7 @@ GROUP BY 1, 2, 3, 4`, ids)
 		return fmt.Errorf("reading the current patients: %w", err)
 	}
 	for id, counts := range medical {
-		st := byID[id]
+		st := q.byID[id]
 		for c, n := range counts {
 			st.Medical = append(st.Medical, domain.UHSCategoryCount{CategoryID: c, Count: n})
 		}
@@ -305,7 +314,7 @@ GROUP BY 1, 2, 3, 4`, ids)
 // stayStatistics counts the stays that began or ended in the window. A
 // move ends a stay and begins the next in one transaction, so the next
 // stay of the patient begins when it ended.
-func stayStatistics(ctx context.Context, tx pgx.Tx, ids []string, byID map[string]*domain.UHSStatistics, since, until time.Time) error {
+func stayStatistics(ctx context.Context, tx pgx.Tx, q statsQuery) error {
 	rows, err := tx.Query(ctx, `
 WITH stays AS (
     SELECT s.uhs, s.assigned_at, s.arrived_at, s.released_at, s.checked_out_by,
@@ -323,7 +332,7 @@ SELECT uhs::text,
        count(*) FILTER (WHERE ended AND checked_out_by IS NULL AND moved),
        avg(extract(epoch FROM released_at - arrived_at)) FILTER (WHERE ended AND checked_out_by IS NOT NULL)
 FROM stays
-GROUP BY 1`, ids, since, until)
+GROUP BY 1`, q.ids, q.since, q.until)
 	if err != nil {
 		return fmt.Errorf("counting the stays: %w", err)
 	}
@@ -335,7 +344,7 @@ GROUP BY 1`, ids, since, until)
 		if err := rows.Scan(&id, &admitted, &checkedOut, &moved, &avgSeconds); err != nil {
 			return fmt.Errorf("scanning the stays: %w", err)
 		}
-		st := byID[id]
+		st := q.byID[id]
 		st.Admitted, st.CheckedOut, st.MovedOut = admitted, checkedOut, moved
 		if avgSeconds != nil {
 			d := time.Duration(*avgSeconds * float64(time.Second))
@@ -349,12 +358,12 @@ GROUP BY 1`, ids, since, until)
 }
 
 // arrivalStatistics counts the arrivals per hour of the window.
-func arrivalStatistics(ctx context.Context, tx pgx.Tx, ids []string, byID map[string]*domain.UHSStatistics, since, until time.Time) error {
+func arrivalStatistics(ctx context.Context, tx pgx.Tx, q statsQuery) error {
 	rows, err := tx.Query(ctx, `
 SELECT s.uhs::text, date_trunc('hour', s.arrived_at AT TIME ZONE 'UTC'), count(*)
 FROM patient_uhs s JOIN patients p ON p.id = s.patient AND p.deleted_at IS NULL
 WHERE s.uhs = ANY($1::uuid[]) AND s.deleted_at IS NULL AND s.release_reason IS NULL AND s.arrived_at >= $2 AND s.arrived_at < $3
-GROUP BY 1, 2`, ids, since, until)
+GROUP BY 1, 2`, q.ids, q.since, q.until)
 	if err != nil {
 		return fmt.Errorf("counting the arrivals: %w", err)
 	}
@@ -366,7 +375,7 @@ GROUP BY 1, 2`, ids, since, until)
 		if err := rows.Scan(&id, &hour, &n); err != nil {
 			return fmt.Errorf("scanning the arrivals: %w", err)
 		}
-		buckets := byID[id].ArrivalsPerHour
+		buckets := q.byID[id].ArrivalsPerHour
 		hour = time.Date(hour.Year(), hour.Month(), hour.Day(), hour.Hour(), 0, 0, 0, time.UTC)
 		if i := int(hour.Sub(buckets[0].Hour) / time.Hour); i >= 0 && i < len(buckets) {
 			buckets[i].Count += n
@@ -379,12 +388,12 @@ GROUP BY 1, 2`, ids, since, until)
 }
 
 // transportStatistics counts the transport requests made in the window.
-func transportStatistics(ctx context.Context, tx pgx.Tx, ids []string, byID map[string]*domain.UHSStatistics, since, until time.Time) error {
+func transportStatistics(ctx context.Context, tx pgx.Tx, q statsQuery) error {
 	rows, err := tx.Query(ctx, `
 SELECT t.uhs::text, count(*)
 FROM transport_requests t JOIN patients p ON p.id = t.patient AND p.deleted_at IS NULL
 WHERE t.uhs = ANY($1::uuid[]) AND t.deleted_at IS NULL AND t.created_at >= $2 AND t.created_at < $3
-GROUP BY 1`, ids, since, until)
+GROUP BY 1`, q.ids, q.since, q.until)
 	if err != nil {
 		return fmt.Errorf("counting the transport requests: %w", err)
 	}
@@ -395,7 +404,7 @@ GROUP BY 1`, ids, since, until)
 		if err := rows.Scan(&id, &n); err != nil {
 			return fmt.Errorf("scanning the transport requests: %w", err)
 		}
-		byID[id].Transports = n
+		q.byID[id].Transports = n
 	}
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("reading the transport requests: %w", err)

@@ -71,7 +71,6 @@ func TestWorkflowEngine(t *testing.T) {
 	e.json(true, http.MethodPost, "/api/v1/workflows", `{"name":"On done","graph":`+doneGraph+`}`, 201)
 	scan := func() {
 		t.Helper()
-		time.Sleep(5 * time.Millisecond) // settle 0 reads up to the current millisecond
 		if err := e.engine.Scan(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -178,7 +177,6 @@ func TestWorkflowEngine_Units(t *testing.T) {
 	ctx := t.Context()
 	scan := func() {
 		t.Helper()
-		time.Sleep(5 * time.Millisecond) // settle 0 reads up to the current millisecond
 		if err := e.engine.Scan(ctx); err != nil {
 			t.Fatal(err)
 		}

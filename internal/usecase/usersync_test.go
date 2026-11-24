@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/testutil"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -26,13 +27,7 @@ func TestUserSyncRunSyncsImmediately(t *testing.T) {
 		s.Run(ctx)
 	}()
 
-	deadline := time.Now().Add(5 * time.Second)
-	for repo.get(alice.ID).Username != "alice2" {
-		if time.Now().After(deadline) {
-			t.Fatal("Run did not sync on startup")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	testutil.Eventually(t, 5*time.Second, "the sync on startup", func() bool { return repo.get(alice.ID).Username == "alice2" })
 
 	cancel()
 	select {

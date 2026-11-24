@@ -123,11 +123,11 @@ func (r *UserRepository) List(ctx context.Context) ([]domain.User, error) {
 	return users, nil
 }
 
-// SetDisabled sets the disabled flag of the user with the UUID id.
-func (r *UserRepository) SetDisabled(ctx context.Context, id string, disabled bool) error {
+// Disable marks the user with the UUID id as disabled.
+func (r *UserRepository) Disable(ctx context.Context, id string) error {
 	return writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
-			`UPDATE users SET disabled = $2 WHERE id = $1::uuid AND deleted_at IS NULL`, id, disabled)
+			`UPDATE users SET disabled = true WHERE id = $1::uuid AND deleted_at IS NULL`, id)
 		if notFound(err) {
 			return fmt.Errorf("%w: id %q", domain.ErrUserNotFound, id)
 		}

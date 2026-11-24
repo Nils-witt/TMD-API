@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 )
 
 // WorkflowNode is a node of a workflow graph: a trigger, a filter or an
@@ -248,9 +250,7 @@ func withPorts(category WorkflowNodeCategory, types ...WorkflowNodeType) []Workf
 		types[i].Category = category
 		types[i].Ports = category.Ports()
 		// Encodes as [] rather than null, which the editor iterates.
-		if types[i].Params == nil {
-			types[i].Params = []WorkflowParamSpec{}
-		}
+		types[i].Params = slicesx.NonNil(types[i].Params)
 	}
 	return types
 }

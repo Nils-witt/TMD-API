@@ -123,8 +123,11 @@ func validDigest(d string) bool {
 	return true
 }
 
+// tempNameBytes is the number of random bytes in a temporary upload name.
+const tempNameBytes = 12
+
 func tempName() (string, error) {
-	var b [12]byte
+	var b [tempNameBytes]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", fmt.Errorf("blobfs: generating temporary name: %w", err)
 	}

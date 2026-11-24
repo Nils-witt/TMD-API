@@ -49,10 +49,11 @@ type MessageService interface {
 
 // MessageTagService manages the message tags.
 type MessageTagService interface {
-	Create(ctx context.Context, isAdmin bool, t domain.MessageTag) (domain.MessageTag, error)
-	Delete(ctx context.Context, isAdmin bool, id string) error
-	List(ctx context.Context, isAdmin, includeDeleted bool) ([]domain.MessageTag, error)
-	Update(ctx context.Context, isAdmin bool, id string, p usecase.MessageTagPatch) (domain.MessageTag, error)
+	Create(ctx context.Context, t domain.MessageTag) (domain.MessageTag, error)
+	Delete(ctx context.Context, id string) error
+	List(ctx context.Context) ([]domain.MessageTag, error)
+	ListIncludingDeleted(ctx context.Context) ([]domain.MessageTag, error)
+	Update(ctx context.Context, id string, p usecase.MessageTagPatch) (domain.MessageTag, error)
 }
 
 // MessageSettingsService manages the message settings.
@@ -72,14 +73,13 @@ type ExportTemplateService interface {
 
 // GroupService lists groups and their members.
 type GroupService interface {
-	List(ctx context.Context, v usecase.GroupViewer) ([]domain.Group, error)
-	Members(ctx context.Context, v usecase.GroupViewer, id string) (domain.Group, []domain.User, error)
+	List(ctx context.Context) ([]domain.Group, error)
+	Members(ctx context.Context, id string) (domain.Group, []domain.User, error)
 }
 
 // IdentityService resolves the identity and permissions of a principal and
 // manages its sessions.
 type IdentityService interface {
-	IsAdmin(p domain.Principal) bool
 	WhoAmI(p domain.Principal, a usecase.Access) usecase.Identity
 	Functions(ctx context.Context, p domain.Principal) ([]domain.UserFunction, error)
 	StartSession(ctx context.Context, p domain.Principal, c usecase.SessionChoice, userAgent string) (domain.Session, usecase.Access, error)
@@ -106,13 +106,14 @@ type UserFunctionService interface {
 
 // LayoutService manages dashboard layouts and user preferences.
 type LayoutService interface {
-	Create(ctx context.Context, a usecase.LayoutActor, l domain.Layout) (domain.Layout, error)
-	Delete(ctx context.Context, a usecase.LayoutActor, id string) error
-	Get(ctx context.Context, a usecase.LayoutActor, id string) (domain.Layout, error)
-	List(ctx context.Context, a usecase.LayoutActor, all bool, p domain.Page) ([]domain.Layout, string, error)
-	Preferences(ctx context.Context, a usecase.LayoutActor) (domain.Preferences, error)
-	SetDefaultLayout(ctx context.Context, a usecase.LayoutActor, id string) (domain.Preferences, error)
-	Update(ctx context.Context, a usecase.LayoutActor, id string, p usecase.LayoutPatch) (domain.Layout, error)
+	Create(ctx context.Context, l domain.Layout) (domain.Layout, error)
+	Delete(ctx context.Context, id string) error
+	Get(ctx context.Context, id string) (domain.Layout, error)
+	List(ctx context.Context, p domain.Page) ([]domain.Layout, string, error)
+	ListAll(ctx context.Context, p domain.Page) ([]domain.Layout, string, error)
+	Preferences(ctx context.Context) (domain.Preferences, error)
+	SetDefaultLayout(ctx context.Context, id string) (domain.Preferences, error)
+	Update(ctx context.Context, id string, p usecase.LayoutPatch) (domain.Layout, error)
 }
 
 // LogbookService manages log entries and files.
@@ -123,7 +124,8 @@ type LogbookService interface {
 	ListEntries(ctx context.Context, f domain.LogFilter) ([]domain.LogEntry, string, error)
 	ListFiles(ctx context.Context, f domain.LogFilter) ([]domain.LogFile, string, error)
 	OpenFile(ctx context.Context, id string) (domain.LogFile, io.ReadSeekCloser, error)
-	PinFile(ctx context.Context, id string, pinned bool) (domain.LogFile, error)
+	PinFile(ctx context.Context, id string) (domain.LogFile, error)
+	UnpinFile(ctx context.Context, id string) (domain.LogFile, error)
 	RevokeEntry(ctx context.Context, id, reason string) (domain.LogEntry, error)
 	RevokeFile(ctx context.Context, id, reason string) (domain.LogFile, error)
 }
@@ -205,10 +207,11 @@ type ReportService interface {
 	Create(ctx context.Context, missionID, templateID string) (domain.Report, error)
 	Get(ctx context.Context, id string, v domain.ReportViewer) (domain.Report, error)
 	List(ctx context.Context, f domain.ReportFilter) ([]domain.Report, string, error)
-	OpenPDF(ctx context.Context, id string, signed bool, v domain.ReportViewer) (domain.Report, io.ReadSeekCloser, error)
+	OpenPDF(ctx context.Context, id string, v domain.ReportViewer) (domain.Report, io.ReadSeekCloser, error)
+	OpenSignedPDF(ctx context.Context, id string, v domain.ReportViewer) (domain.Report, io.ReadSeekCloser, error)
 	Share(ctx context.Context, id string, sh usecase.ReportShares, v domain.ReportViewer) (domain.Report, error)
 	Sign(ctx context.Context, id string, up usecase.SignedReport, v domain.ReportViewer) (domain.Report, error)
-	Viewer(ctx context.Context, groups []string, isAdmin bool) (domain.ReportViewer, error)
+	Viewer(ctx context.Context) (domain.ReportViewer, error)
 }
 
 // TaskService manages tasks.
@@ -216,8 +219,10 @@ type TaskService interface {
 	Create(ctx context.Context, t domain.Task) (domain.Task, error)
 	Get(ctx context.Context, id string) (domain.Task, error)
 	List(ctx context.Context, f domain.TaskFilter) ([]domain.Task, string, error)
-	SetArchived(ctx context.Context, id string, archived bool) (domain.Task, error)
-	SetDone(ctx context.Context, id string, done bool) (domain.Task, error)
+	Archive(ctx context.Context, id string) (domain.Task, error)
+	Unarchive(ctx context.Context, id string) (domain.Task, error)
+	MarkDone(ctx context.Context, id string) (domain.Task, error)
+	MarkUndone(ctx context.Context, id string) (domain.Task, error)
 	Update(ctx context.Context, id string, p usecase.TaskPatch) (domain.Task, error)
 	Execute(ctx context.Context, id string) (domain.Task, error)
 }
@@ -247,7 +252,8 @@ type TransportService interface {
 
 // UHSService manages the UHS (Unfallhilfsstellen).
 type UHSService interface {
-	List(ctx context.Context, all, activeOnly bool) ([]domain.UHS, error)
+	ListInScope(ctx context.Context, q usecase.UHSQuery) ([]domain.UHS, error)
+	ListAll(ctx context.Context, q usecase.UHSQuery) ([]domain.UHS, error)
 	Get(ctx context.Context, id string) (domain.UHS, error)
 	Create(ctx context.Context, u domain.UHS, scopeSet bool) (domain.UHS, error)
 	Update(ctx context.Context, id string, p usecase.UHSPatch) (domain.UHS, error)

@@ -65,7 +65,7 @@ func NewAuditHandler(audit AuditService) *AuditHandler {
 // entity_type, entity_id, actor, before and limit query parameters.
 func (h *AuditHandler) List(c *gin.Context) {
 	f := domain.AuditFilter{
-		EntityType: c.Query("entity_type"),
+		EntityType: domain.EntityType(c.Query("entity_type")),
 		EntityID:   c.Query("entity_id"),
 		Actor:      c.Query("actor"),
 		Before:     c.Query("before"),
@@ -96,7 +96,7 @@ func (h *AuditHandler) List(c *gin.Context) {
 		}
 		resp.Entries = append(resp.Entries, AuditEntryResponse{
 			ID: e.ID, OccurredAt: formatTime(e.OccurredAt), Actor: e.Actor,
-			EntityType: e.EntityType, EntityID: e.EntityID, Action: e.Action, Changes: changes,
+			EntityType: string(e.EntityType), EntityID: e.EntityID, Action: e.Action, Changes: changes,
 			Function: attributionOf(e.FunctionID, e.Function), Scope: attributionOf(e.ScopeID, e.Scope),
 		})
 	}

@@ -66,12 +66,13 @@ type ReportShares struct {
 	Groups []string
 }
 
-// Viewer returns the report viewer of the actor of ctx: their username, their
-// users.id if they have a synced user, their groups and whether they are an
-// admin.
-func (s *ReportService) Viewer(ctx context.Context, groups []string, isAdmin bool) (domain.ReportViewer, error) {
+// Viewer returns the report viewer of the caller of ctx: their username,
+// their users.id if they have a synced user, their groups and whether they
+// are an admin.
+func (s *ReportService) Viewer(ctx context.Context) (domain.ReportViewer, error) {
 	username, _ := domain.ActorFrom(ctx)
-	v := domain.ReportViewer{Username: username, Groups: groups, IsAdmin: isAdmin}
+	caller := domain.CallerFrom(ctx)
+	v := domain.ReportViewer{Username: username, Groups: caller.Groups, IsAdmin: caller.Admin}
 	if username == "" {
 		return v, nil
 	}
@@ -379,24 +380,34 @@ func (s *ReportService) storePDF(ctx context.Context, r io.Reader) (string, int6
 	return digest, size, nil
 }
 
-// OpenPDF returns the report with the UUID id and its generated PDF, or its
-// signed one if signed (domain.ErrNotFound while not uploaded). The caller
-// must close the content.
-func (s *ReportService) OpenPDF(ctx context.Context, id string, signed bool, v domain.ReportViewer) (domain.Report, io.ReadSeekCloser, error) {
+// OpenPDF returns the report with the UUID id and its generated PDF, which v
+// must see. The caller closes the content.
+func (s *ReportService) OpenPDF(ctx context.Context, id string, v domain.ReportViewer) (domain.Report, io.ReadSeekCloser, error) {
 	r, err := s.Get(ctx, id, v)
 	if err != nil {
 		return domain.Report{}, nil, err
 	}
-	digest := r.PDFDigest
-	if signed {
-		if r.Signed == nil {
-			return domain.Report{}, nil, fmt.Errorf("%w: report %q is not signed", domain.ErrNotFound, id)
-		}
-		digest = r.Signed.Digest
+	return s.openBlob(ctx, r, r.PDFDigest)
+}
+
+// OpenSignedPDF returns the report with the UUID id and its signed PDF, which
+// v must see; an unsigned report has none (domain.ErrNotFound). The caller
+// closes the content.
+func (s *ReportService) OpenSignedPDF(ctx context.Context, id string, v domain.ReportViewer) (domain.Report, io.ReadSeekCloser, error) {
+	r, err := s.Get(ctx, id, v)
+	if err != nil {
+		return domain.Report{}, nil, err
 	}
+	if r.Signed == nil {
+		return domain.Report{}, nil, fmt.Errorf("%w: report %q is not signed", domain.ErrNotFound, id)
+	}
+	return s.openBlob(ctx, r, r.Signed.Digest)
+}
+
+func (s *ReportService) openBlob(ctx context.Context, r domain.Report, digest string) (domain.Report, io.ReadSeekCloser, error) {
 	content, err := s.blobs.Open(ctx, digest)
 	if err != nil {
-		return domain.Report{}, nil, fmt.Errorf("opening PDF of report %q: %w", id, err)
+		return domain.Report{}, nil, fmt.Errorf("opening PDF of report %q: %w", r.ID, err)
 	}
 	return r, content, nil
 }

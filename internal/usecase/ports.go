@@ -32,8 +32,8 @@ type UserRepository interface {
 	// List returns all users ordered by username (users without a username
 	// last).
 	List(ctx context.Context) ([]domain.User, error)
-	// SetDisabled sets the disabled flag of the user with the UUID id.
-	SetDisabled(ctx context.Context, id string, disabled bool) error
+	// Disable marks the user with the UUID id as disabled.
+	Disable(ctx context.Context, id string) error
 }
 
 // UserDirectory is the authoritative source of users (LDAP). Returned users
@@ -248,6 +248,14 @@ type TaskRepository interface {
 // by the repository) may go ahead.
 type PatientCheck func(p domain.Patient) error
 
+// NewPatient is a patient to create: the patient, the missions it is linked
+// to and the UHS it walked into, empty for none.
+type NewPatient struct {
+	Patient    domain.Patient
+	MissionIDs []string
+	UHSID      string
+}
+
 // PatientRepository persists patients and their links to missions. Every
 // write locks the patient, has check approve it (except Create) and has
 // guard approve each mission it adds or removes a link to; the links of
@@ -257,9 +265,10 @@ type PatientRepository interface {
 	Get(ctx context.Context, id string) (domain.Patient, error)
 	// Link returns the link with the UUID id, removed ones included.
 	Link(ctx context.Context, id string) (domain.PatientMission, error)
-	// Create inserts p linked to the missions missionIDs and, if uhsID is
-	// set, its first stay in that UHS (after uhsGuard approved it).
-	Create(ctx context.Context, p domain.Patient, missionIDs []string, uhsID string, guard MissionGuard, uhsGuard UHSGuard) (domain.Patient, error)
+	// Create inserts np.Patient linked to the missions np.MissionIDs (after
+	// guard approved each) and, if np.UHSID is set, its first stay in that
+	// UHS (after uhsGuard approved it).
+	Create(ctx context.Context, np NewPatient, guard MissionGuard, uhsGuard UHSGuard) (domain.Patient, error)
 	Update(ctx context.Context, id string, fn func(*domain.Patient) error, check PatientCheck) (domain.Patient, error)
 	// Delete soft-deletes the patient and its links and ends its stay, all
 	// with reason.

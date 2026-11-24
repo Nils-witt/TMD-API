@@ -37,6 +37,8 @@ func (f fixedPermissions) Resolve(_ context.Context, p domain.Principal, _ strin
 	return set, nil, nil
 }
 
+func (fixedPermissions) IsAdmin(domain.Principal) bool { return false }
+
 // newMCPEngine serves GET / behind AuthenticateMCP and Permissions, answering
 // the subject and the permissions of the request context.
 func newMCPEngine(v *fakeVerifier, tokens *fakeTokens, perms fixedPermissions) *gin.Engine {

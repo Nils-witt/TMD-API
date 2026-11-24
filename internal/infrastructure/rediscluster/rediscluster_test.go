@@ -132,7 +132,7 @@ func TestRunExclusiveTakeover(t *testing.T) {
 	running := make(chan string, 4)
 	start := func(ctx context.Context, id string) {
 		m := rediscluster.NewLeaseManager(client, "t3:", id, 2*time.Second)
-		go usecase.RunExclusive(ctx, m, "job", 100*time.Millisecond, log, func(ctx context.Context) {
+		go usecase.RunExclusive(ctx, usecase.ExclusiveJob{Leases: m, Name: "job", Retry: 100 * time.Millisecond, Log: log}, func(ctx context.Context) {
 			running <- id
 			<-ctx.Done()
 		})

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 )
 
 // MaxWorkflowNodes is the most nodes a workflow graph may have.
@@ -66,9 +68,7 @@ func (g WorkflowGraph) compile() (WorkflowGraph, *workflowProgram, error) {
 	}
 
 	out := WorkflowGraph{Nodes: nodes, Edges: slices.Clone(g.Edges)}
-	if out.Edges == nil {
-		out.Edges = []WorkflowEdge{}
-	}
+	out.Edges = slicesx.NonNil(out.Edges)
 
 	if err := checkTriggerRefs(out, p.nodes[p.trigger].Kind()); err != nil {
 		return g, nil, err

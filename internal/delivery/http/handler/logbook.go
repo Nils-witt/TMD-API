@@ -323,10 +323,19 @@ func (h *LogbookHandler) RevokeFile(c *gin.Context) {
 	writeEntity(c, http.StatusOK, toLogFileResponse(f))
 }
 
-// PinFile pins the log file with the id path parameter (PUT) or unpins it
-// (DELETE).
+// PinFile (PUT) pins the log file with the id path parameter.
 func (h *LogbookHandler) PinFile(c *gin.Context) {
-	f, err := h.logbook.PinFile(c.Request.Context(), c.Param("id"), c.Request.Method == http.MethodPut)
+	f, err := h.logbook.PinFile(c.Request.Context(), c.Param("id"))
+	h.writeLogFile(c, f, err)
+}
+
+// UnpinFile (DELETE) unpins the log file with the id path parameter.
+func (h *LogbookHandler) UnpinFile(c *gin.Context) {
+	f, err := h.logbook.UnpinFile(c.Request.Context(), c.Param("id"))
+	h.writeLogFile(c, f, err)
+}
+
+func (h *LogbookHandler) writeLogFile(c *gin.Context, f domain.LogFile, err error) {
 	if err != nil {
 		writeError(c, err)
 		return

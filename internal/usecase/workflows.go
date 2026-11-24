@@ -46,7 +46,7 @@ type WorkflowEngineStore interface {
 	// AuditAfter returns at most limit audit entries of the entity types
 	// types with an id above after and below before (either empty for no
 	// bound), oldest first.
-	AuditAfter(ctx context.Context, after, before string, types []string, limit int) ([]domain.AuditEntry, error)
+	AuditAfter(ctx context.Context, after, before string, types []domain.EntityType, limit int) ([]domain.AuditEntry, error)
 	// DueTasks returns the tasks that become due after from, up to and
 	// including to: neither done nor archived, of a mission that is not
 	// closed, scheduled after they were last changed.

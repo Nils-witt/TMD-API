@@ -19,6 +19,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/httpx"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -167,10 +168,6 @@ func (c *Client) endpoint() (*url.URL, string, error) {
 // statusError builds the error of a non-2xx answer to a request made with
 // token, telling the OnUnauthorized hook of a 401.
 func (c *Client) statusError(token string, status int, body io.Reader) *StatusError {
-	var msg []byte
-	if body != nil {
-		msg, _ = io.ReadAll(io.LimitReader(body, maxMessageBytes))
-	}
 	if status == http.StatusUnauthorized {
 		c.mu.RLock()
 		f := c.onUnauthorized
@@ -179,7 +176,7 @@ func (c *Client) statusError(token string, status int, body io.Reader) *StatusEr
 			f(token)
 		}
 	}
-	return &StatusError{Status: status, Message: strings.TrimSpace(string(msg))}
+	return &StatusError{Status: status, Message: httpx.Message(body, maxMessageBytes)}
 }
 
 // StatusError is a units server answer other than 2xx.
@@ -315,7 +312,7 @@ func (c *Client) List(ctx context.Context) ([]domain.Unit, error) {
 		return nil, fmt.Errorf("list units: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode/100 != 2 {
+	if !httpx.IsSuccess(resp.StatusCode) {
 		return nil, c.statusError(token, resp.StatusCode, resp.Body)
 	}
 	var units []unitJSON
@@ -354,8 +351,8 @@ func (c *Client) Acknowledge(ctx context.Context, id string, code int) error {
 		return fmt.Errorf("acknowledge status request: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode/100 == 2 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxJSONBytes))
+	if httpx.IsSuccess(resp.StatusCode) {
+		httpx.Drain(resp.Body, maxJSONBytes)
 		return nil
 	}
 	statusErr := c.statusError(token, resp.StatusCode, resp.Body)
@@ -476,7 +473,7 @@ func (c *Client) Version(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("request version: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode/100 != 2 {
+	if !httpx.IsSuccess(resp.StatusCode) {
 		return "", c.statusError(token, resp.StatusCode, resp.Body)
 	}
 	var v struct {

@@ -75,7 +75,7 @@ func (s *UserSync) SyncOnce(ctx context.Context) error {
 			if k.Disabled {
 				continue
 			}
-			if err := s.users.SetDisabled(ctx, k.ID, true); err != nil {
+			if err := s.users.Disable(ctx, k.ID); err != nil {
 				failed++
 				s.log.ErrorContext(ctx, "user sync: disabling user", "id", k.ID, "error", err)
 				continue

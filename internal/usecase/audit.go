@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 )
 
 // Audit log page sizes.
@@ -58,8 +59,6 @@ func (s *AuditService) List(ctx context.Context, f domain.AuditFilter) (entries 
 		entries = entries[:want]
 		next = entries[want-1].ID
 	}
-	if entries == nil {
-		entries = []domain.AuditEntry{}
-	}
+	entries = slicesx.NonNil(entries)
 	return entries, next, nil
 }

@@ -53,11 +53,11 @@ type WorkflowServices struct {
 
 // workflowEffects implements domain.WorkflowEffects for one run of the
 // workflow named name, attributing its changes to it. changed is called
-// with the table and id of every entity it changes.
+// with the type and id of every entity it changes.
 type workflowEffects struct {
 	svc     WorkflowServices
 	name    string
-	changed func(table, id string)
+	changed func(entity domain.EntityType, id string)
 }
 
 var _ domain.WorkflowEffects = (*workflowEffects)(nil)
@@ -99,7 +99,7 @@ func (f *workflowEffects) UpdateMission(ctx context.Context, id string, p domain
 	if err != nil {
 		return domain.Mission{}, err
 	}
-	f.changed("missions", m.ID)
+	f.changed(domain.EntityMissions, m.ID)
 	return m, nil
 }
 
@@ -121,7 +121,7 @@ func (f *workflowEffects) CreateTask(ctx context.Context, wt domain.WorkflowTask
 	if err != nil {
 		return domain.Task{}, err
 	}
-	f.changed("tasks", t.ID)
+	f.changed(domain.EntityTasks, t.ID)
 	return t, nil
 }
 
@@ -130,7 +130,7 @@ func (f *workflowEffects) ReleaseUnit(ctx context.Context, unitID string) (domai
 	if err != nil {
 		return domain.MissionUnit{}, err
 	}
-	f.changed("mission_units", mu.ID)
+	f.changed(domain.EntityMissionUnits, mu.ID)
 	return mu, nil
 }
 
@@ -157,7 +157,7 @@ func (f *workflowEffects) LinkPatient(ctx context.Context, patientID, missionID 
 		return domain.Patient{}, err
 	}
 	if link, ok := p.Link(missionID); ok {
-		f.changed("patient_missions", link.ID)
+		f.changed(domain.EntityPatientMissions, link.ID)
 	}
 	return p, nil
 }

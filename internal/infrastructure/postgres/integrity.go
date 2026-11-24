@@ -190,13 +190,38 @@ func verifyMigrations(ctx context.Context, pool *pgxpool.Pool, add func(string, 
 }
 
 func verifyTables(ctx context.Context, pool *pgxpool.Pool, add func(string, ...any)) error {
+	tables, err := loadColumns(ctx, pool)
+	if err != nil {
+		return err
+	}
+	for name := range tables {
+		if !slices.Contains(entityTables, name) && !slices.Contains(plainTables, name) {
+			add("table %s is unknown to the integrity check (entity convention not verified)", name)
+		}
+	}
+	for _, name := range slices.Concat(entityTables, plainTables) {
+		if tables[name] == nil {
+			add("table %s is missing", name)
+		}
+	}
+	for _, name := range entityTables {
+		if cols := tables[name]; cols != nil {
+			verifyEntityColumns(name, cols, add)
+		}
+	}
+	return nil
+}
+
+// loadColumns returns the columns of every table of the schema by table and
+// column name.
+func loadColumns(ctx context.Context, pool *pgxpool.Pool) (map[string]map[string]column, error) {
 	rows, err := pool.Query(ctx, `
 SELECT c.table_name, c.column_name, c.data_type, c.is_nullable = 'YES', coalesce(c.column_default, '')
 FROM information_schema.tables t
 JOIN information_schema.columns c USING (table_schema, table_name)
 WHERE t.table_schema = current_schema() AND t.table_type = 'BASE TABLE'`)
 	if err != nil {
-		return fmt.Errorf("listing tables: %w", err)
+		return nil, fmt.Errorf("listing tables: %w", err)
 	}
 	tables := map[string]map[string]column{}
 	var table string
@@ -209,39 +234,27 @@ WHERE t.table_schema = current_schema() AND t.table_type = 'BASE TABLE'`)
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("listing tables: %w", err)
+		return nil, fmt.Errorf("listing tables: %w", err)
 	}
+	return tables, nil
+}
 
-	for name := range tables {
-		if !slices.Contains(entityTables, name) && !slices.Contains(plainTables, name) {
-			add("table %s is unknown to the integrity check (entity convention not verified)", name)
+// verifyEntityColumns checks that the entity table name has the columns of
+// the entity convention.
+func verifyEntityColumns(name string, cols map[string]column, add func(string, ...any)) {
+	for _, want := range entityColumns {
+		got, ok := cols[want.Name]
+		switch {
+		case !ok:
+			add("table %s: column %s is missing", name, want.Name)
+		case got.Type != want.Type:
+			add("table %s: column %s has type %s, want %s", name, want.Name, got.Type, want.Type)
+		case got.Nullable != want.Nullable:
+			add("table %s: column %s nullable = %t, want %t", name, want.Name, got.Nullable, want.Nullable)
+		case !strings.Contains(got.Default, want.Default):
+			add("table %s: column %s default %q, want %s", name, want.Name, got.Default, want.Default)
 		}
 	}
-	for _, name := range slices.Concat(entityTables, plainTables) {
-		if tables[name] == nil {
-			add("table %s is missing", name)
-		}
-	}
-	for _, name := range entityTables {
-		cols := tables[name]
-		if cols == nil {
-			continue
-		}
-		for _, want := range entityColumns {
-			got, ok := cols[want.Name]
-			switch {
-			case !ok:
-				add("table %s: column %s is missing", name, want.Name)
-			case got.Type != want.Type:
-				add("table %s: column %s has type %s, want %s", name, want.Name, got.Type, want.Type)
-			case got.Nullable != want.Nullable:
-				add("table %s: column %s nullable = %t, want %t", name, want.Name, got.Nullable, want.Nullable)
-			case !strings.Contains(got.Default, want.Default):
-				add("table %s: column %s default %q, want %s", name, want.Name, got.Default, want.Default)
-			}
-		}
-	}
-	return nil
 }
 
 func verifyFunctions(ctx context.Context, pool *pgxpool.Pool, add func(string, ...any)) error {
@@ -283,48 +296,16 @@ func functionHash(src string) string {
 }
 
 func verifyTriggers(ctx context.Context, pool *pgxpool.Pool, add func(string, ...any)) error {
-	rows, err := pool.Query(ctx, `
-SELECT t.tgname, c.relname, p.proname, t.tgtype, t.tgenabled, t.tgargs
-FROM pg_trigger t
-JOIN pg_class c ON c.oid = t.tgrelid
-JOIN pg_namespace n ON n.oid = c.relnamespace
-JOIN pg_proc p ON p.oid = t.tgfoid
-WHERE NOT t.tgisinternal AND n.nspname = current_schema()`)
+	found, err := loadTriggers(ctx, pool)
 	if err != nil {
-		return fmt.Errorf("listing triggers: %w", err)
+		return err
 	}
-	type key struct{ table, name string }
-	found := map[key]trigger{}
-	disabled := map[key]bool{}
-	var tg trigger
-	var enabled string
-	var args []byte
-	if _, err := pgx.ForEachRow(rows, []any{&tg.Name, &tg.Table, &tg.Function, &tg.Type, &enabled, &args}, func() error {
-		tg.Args = splitTriggerArgs(args)
-		k := key{tg.Table, tg.Name}
-		found[k] = tg
-		// 'O' fires in origin and local mode, 'A' always; 'D' is disabled
-		// and 'R' fires only on replicas.
-		disabled[k] = enabled != "O" && enabled != "A"
-		return nil
-	}); err != nil {
-		return fmt.Errorf("listing triggers: %w", err)
-	}
-
-	want := slices.Clone(extraTriggers)
-	for _, table := range entityTables {
-		want = append(want,
-			trigger{Name: table + "_meta", Table: table, Function: "entity_meta", Type: beforeInsertUpdateRow},
-			trigger{Name: table + "_audit", Table: table, Function: "audit_row_change", Type: afterAllRow},
-		)
-	}
-	for _, w := range want {
-		k := key{w.Table, w.Name}
-		got, ok := found[k]
+	for _, w := range expectedTriggers() {
+		got, ok := found[triggerKey{w.Table, w.Name}]
 		switch {
 		case !ok:
 			add("trigger %s on %s is missing", w.Name, w.Table)
-		case disabled[k]:
+		case got.disabled:
 			add("trigger %s on %s is disabled", w.Name, w.Table)
 		case got.Function != w.Function:
 			add("trigger %s on %s executes %s(), want %s()", w.Name, w.Table, got.Function, w.Function)
@@ -335,6 +316,55 @@ WHERE NOT t.tgisinternal AND n.nspname = current_schema()`)
 		}
 	}
 	return nil
+}
+
+type triggerKey struct{ table, name string }
+
+// foundTrigger is a trigger of the schema and whether it is disabled.
+type foundTrigger struct {
+	trigger
+	disabled bool
+}
+
+// expectedTriggers returns the triggers the schema must have: the meta and
+// audit triggers of every entity table and the extra ones.
+func expectedTriggers() []trigger {
+	want := slices.Clone(extraTriggers)
+	for _, table := range entityTables {
+		want = append(want,
+			trigger{Name: table + "_meta", Table: table, Function: "entity_meta", Type: beforeInsertUpdateRow},
+			trigger{Name: table + "_audit", Table: table, Function: "audit_row_change", Type: afterAllRow},
+		)
+	}
+	return want
+}
+
+// loadTriggers returns the triggers of the schema by table and name.
+func loadTriggers(ctx context.Context, pool *pgxpool.Pool) (map[triggerKey]foundTrigger, error) {
+	rows, err := pool.Query(ctx, `
+SELECT t.tgname, c.relname, p.proname, t.tgtype, t.tgenabled, t.tgargs
+FROM pg_trigger t
+JOIN pg_class c ON c.oid = t.tgrelid
+JOIN pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_proc p ON p.oid = t.tgfoid
+WHERE NOT t.tgisinternal AND n.nspname = current_schema()`)
+	if err != nil {
+		return nil, fmt.Errorf("listing triggers: %w", err)
+	}
+	found := map[triggerKey]foundTrigger{}
+	var tg trigger
+	var enabled string
+	var args []byte
+	if _, err := pgx.ForEachRow(rows, []any{&tg.Name, &tg.Table, &tg.Function, &tg.Type, &enabled, &args}, func() error {
+		tg.Args = splitTriggerArgs(args)
+		// 'O' fires in origin and local mode, 'A' always; 'D' is disabled
+		// and 'R' fires only on replicas.
+		found[triggerKey{tg.Table, tg.Name}] = foundTrigger{trigger: tg, disabled: enabled != "O" && enabled != "A"}
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("listing triggers: %w", err)
+	}
+	return found, nil
 }
 
 // splitTriggerArgs decodes pg_trigger.tgargs: each argument is terminated by

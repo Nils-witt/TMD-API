@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 )
 
 // PermissionService lets admins grant personal permissions to groups and
@@ -38,9 +39,7 @@ func (s *PermissionService) GroupPermissions(ctx context.Context, id string) ([]
 	if err != nil {
 		return nil, fmt.Errorf("loading permissions of group %q: %w", id, err)
 	}
-	if perms == nil {
-		perms = []string{}
-	}
+	perms = slicesx.NonNil(perms)
 	return perms, nil
 }
 
@@ -73,9 +72,7 @@ func (s *PermissionService) UserPermissions(ctx context.Context, id string) ([]s
 	if err != nil {
 		return nil, fmt.Errorf("loading permissions of user %q: %w", id, err)
 	}
-	if perms == nil {
-		perms = []string{}
-	}
+	perms = slicesx.NonNil(perms)
 	return perms, nil
 }
 

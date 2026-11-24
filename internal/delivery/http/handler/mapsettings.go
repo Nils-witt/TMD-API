@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -65,9 +66,7 @@ func (h *MapSettingsHandler) update(c *gin.Context, mode decodeMode) {
 		return
 	}
 	// null is no overlays.
-	if p.DefaultOverlays.Value == nil {
-		p.DefaultOverlays.Value = []string{}
-	}
+	p.DefaultOverlays.Value = slicesx.NonNil(p.DefaultOverlays.Value)
 	m, err := h.settings.Update(c.Request.Context(), p)
 	if err != nil {
 		writeError(c, err)
@@ -78,9 +77,7 @@ func (h *MapSettingsHandler) update(c *gin.Context, mode decodeMode) {
 
 func toMapSettingsResponse(m domain.MapSettings) MapSettingsResponse {
 	out := MapSettingsResponse{DefaultOverlays: m.DefaultOverlays}
-	if out.DefaultOverlays == nil {
-		out.DefaultOverlays = []string{}
-	}
+	out.DefaultOverlays = slicesx.NonNil(out.DefaultOverlays)
 	if !m.CreatedAt.IsZero() {
 		meta := toMetaResponse(m.Meta)
 		out.MetaResponse = &meta

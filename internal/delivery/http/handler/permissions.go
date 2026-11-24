@@ -8,6 +8,7 @@ import (
 
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/problem"
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 )
 
 // PermissionInfoResponse describes a grantable permission.
@@ -26,12 +27,8 @@ type PermissionInfoResponse struct {
 
 func toPermissionInfoResponse(i domain.PermissionInfo) PermissionInfoResponse {
 	implies, requires := i.Implies, i.Requires
-	if implies == nil {
-		implies = []string{}
-	}
-	if requires == nil {
-		requires = []string{}
-	}
+	implies = slicesx.NonNil(implies)
+	requires = slicesx.NonNil(requires)
 	return PermissionInfoResponse{
 		Name: i.Name, Area: i.Area, Kind: string(i.Kind), Implies: implies, Requires: requires, Description: i.Description,
 	}

@@ -3,11 +3,11 @@ package usecase
 import (
 	"context"
 	"fmt"
-	"math"
 	"strings"
 	"time"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 )
 
 // MissionService manages missions. Callers need domain.PermissionMissionsView
@@ -153,9 +153,7 @@ func (s *MissionService) Search(ctx context.Context, q domain.MissionSearch) (do
 	if err != nil {
 		return domain.MissionSearchPage{}, fmt.Errorf("searching missions: %w", err)
 	}
-	if missions == nil {
-		missions = []domain.Mission{}
-	}
+	missions = slicesx.NonNil(missions)
 	hideClosedDetails(ctx, missions, cutoff)
 	return domain.MissionSearchPage{Missions: missions, Total: total, Page: q.Page, PageSize: q.PageSize}, nil
 }
@@ -343,7 +341,7 @@ func validateMission(m domain.Mission) error {
 
 // checkCoordinates fails for coordinates outside WGS 84's range; nil passes.
 func checkCoordinates(c *domain.Coordinates) error {
-	if c != nil && (math.IsNaN(c.Lat) || math.IsNaN(c.Lon) || c.Lat < -90 || c.Lat > 90 || c.Lon < -180 || c.Lon > 180) {
+	if c != nil && !c.Valid() {
 		return fmt.Errorf("%w: coordinates out of range", domain.ErrInvalid)
 	}
 	return nil

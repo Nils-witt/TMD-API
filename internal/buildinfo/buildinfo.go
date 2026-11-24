@@ -47,25 +47,35 @@ func Get() Info {
 func resolve(bi *debug.BuildInfo, ldVersion, ldCommit, ldBuildTime string) Info {
 	info := Info{Version: ldVersion, Commit: ldCommit, BuildTime: ldBuildTime}
 	if bi != nil {
-		info.GoVersion = bi.GoVersion
-		for _, s := range bi.Settings {
-			switch s.Key {
-			case "vcs.revision":
-				if info.Commit == "" {
-					info.Commit = s.Value
-				}
-			case "vcs.time":
-				info.CommitTime = s.Value
-			case "vcs.modified":
-				info.Modified, _ = strconv.ParseBool(s.Value)
-			}
-		}
-		if info.Version == "" && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
-			info.Version = bi.Main.Version
-		}
+		info.fromBuildInfo(bi)
 	}
 	if info.Version == "" {
 		info.Version = "dev"
 	}
 	return info
+}
+
+// fromBuildInfo fills in what the linker flags left empty from the Go and
+// VCS information embedded in the binary.
+func (info *Info) fromBuildInfo(bi *debug.BuildInfo) {
+	info.GoVersion = bi.GoVersion
+	for _, s := range bi.Settings {
+		info.applySetting(s)
+	}
+	if info.Version == "" && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		info.Version = bi.Main.Version
+	}
+}
+
+func (info *Info) applySetting(s debug.BuildSetting) {
+	switch s.Key {
+	case "vcs.revision":
+		if info.Commit == "" {
+			info.Commit = s.Value
+		}
+	case "vcs.time":
+		info.CommitTime = s.Value
+	case "vcs.modified":
+		info.Modified, _ = strconv.ParseBool(s.Value)
+	}
 }

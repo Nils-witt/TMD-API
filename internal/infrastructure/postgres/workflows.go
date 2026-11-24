@@ -181,7 +181,7 @@ func (r *WorkflowRepository) LatestAuditID(ctx context.Context) (string, error) 
 // AuditAfter returns at most limit audit entries of the entity types types
 // with an id above after and below before (both may be empty for no bound),
 // oldest first.
-func (r *WorkflowRepository) AuditAfter(ctx context.Context, after, before string, types []string, limit int) ([]domain.AuditEntry, error) {
+func (r *WorkflowRepository) AuditAfter(ctx context.Context, after, before string, types []domain.EntityType, limit int) ([]domain.AuditEntry, error) {
 	rows, err := r.pool.Query(ctx, `
 SELECT id::text, occurred_at, actor, entity_type, entity_id::text, action, changes
 FROM audit_log
@@ -189,7 +189,7 @@ WHERE entity_type = ANY($1)
   AND ($2::uuid IS NULL OR id > $2)
   AND ($3::uuid IS NULL OR id < $3)
 ORDER BY id
-LIMIT $4`, types, nullIfEmpty(after), nullIfEmpty(before), limit)
+LIMIT $4`, entityTypeNames(types), nullIfEmpty(after), nullIfEmpty(before), limit)
 	if err != nil {
 		return nil, fmt.Errorf("listing audit log: %w", err)
 	}
@@ -234,4 +234,13 @@ WHERE t.deleted_at IS NULL`+dueTaskCond+` AND t.scheduled_at > $1`, after).Scan(
 		return nil, fmt.Errorf("reading the next due task: %w", err)
 	}
 	return at, nil
+}
+
+// entityTypeNames returns types as the strings the audit log stores.
+func entityTypeNames(types []domain.EntityType) []string {
+	names := make([]string, len(types))
+	for i, t := range types {
+		names[i] = string(t)
+	}
+	return names
 }

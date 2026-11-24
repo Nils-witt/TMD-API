@@ -264,38 +264,82 @@ type CORS struct {
 // Load reads configuration. Values from envFile (if it exists) are loaded
 // first; real environment variables take precedence.
 func Load(envFile string) (Config, error) {
+	cfg, err := parse(envFile)
+	if err != nil {
+		return Config{}, err
+	}
+	for _, load := range []func(*Config) error{
+		loadUnits, loadReports, loadOIDC, validateStorage, validateDurations, validateLimits,
+		loadCluster, func(c *Config) error { return loadLogout(&c.Logout) }, loadDiscovery, loadProxyAuth,
+	} {
+		if err := load(&cfg); err != nil {
+			return Config{}, err
+		}
+	}
+	return cfg, nil
+}
+
+// parse reads the environment, after loading envFile into it if it exists.
+func parse(envFile string) (Config, error) {
 	if envFile != "" {
 		if err := godotenv.Load(envFile); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return Config{}, fmt.Errorf("loading %s: %w", envFile, err)
 		}
 	}
-
 	cfg, err := env.ParseAs[Config]()
 	if err != nil {
 		return Config{}, fmt.Errorf("parsing environment: %w", err)
 	}
 	cfg.CORS.AllowedOrigins = trimList(cfg.CORS.AllowedOrigins)
+	return cfg, nil
+}
+
+// loadUnits trims the units server settings, which are set together or not
+// at all.
+func loadUnits(cfg *Config) error {
 	cfg.Units.URL = strings.TrimSpace(cfg.Units.URL)
 	cfg.Units.Token = strings.TrimSpace(cfg.Units.Token)
 	if (cfg.Units.URL == "") != (cfg.Units.Token == "") {
-		return Config{}, errors.New("UNITS_URL and UNITS_TOKEN must be set together")
+		return errors.New("UNITS_URL and UNITS_TOKEN must be set together")
 	}
+	return nil
+}
+
+// loadReports trims the Gotenberg URL and loads the reports' time zone.
+func loadReports(cfg *Config) error {
 	cfg.Reports.GotenbergURL = strings.TrimSpace(cfg.Reports.GotenbergURL)
-	if cfg.Reports.Location, err = time.LoadLocation(strings.TrimSpace(cfg.Reports.TimeZone)); err != nil {
-		return Config{}, fmt.Errorf("REPORT_TIME_ZONE: %w", err)
+	loc, err := time.LoadLocation(strings.TrimSpace(cfg.Reports.TimeZone))
+	if err != nil {
+		return fmt.Errorf("REPORT_TIME_ZONE: %w", err)
 	}
+	cfg.Reports.Location = loc
+	return nil
+}
+
+// loadOIDC defaults the audience to the client id.
+func loadOIDC(cfg *Config) error {
 	if cfg.OIDC.Audience == "" {
 		cfg.OIDC.Audience = cfg.OIDC.ClientID
 	}
-	if cfg.LDAP.SyncInterval <= 0 {
-		return Config{}, errors.New("LDAP_SYNC_INTERVAL must be positive")
+	return nil
+}
+
+// validateStorage checks the user sync and blob storage settings.
+func validateStorage(cfg *Config) error {
+	switch {
+	case cfg.LDAP.SyncInterval <= 0:
+		return errors.New("LDAP_SYNC_INTERVAL must be positive")
+	case cfg.Blobs.Dir == "":
+		return errors.New("BLOB_DIR must not be empty")
+	case cfg.Blobs.MaxUploadBytes <= 0:
+		return errors.New("MAX_UPLOAD_BYTES must be positive")
+	default:
+		return nil
 	}
-	if cfg.Blobs.Dir == "" {
-		return Config{}, errors.New("BLOB_DIR must not be empty")
-	}
-	if cfg.Blobs.MaxUploadBytes <= 0 {
-		return Config{}, errors.New("MAX_UPLOAD_BYTES must be positive")
-	}
+}
+
+// validateDurations checks that the timeouts and retentions are positive.
+func validateDurations(cfg *Config) error {
 	for name, d := range map[string]time.Duration{
 		"HTTP_REQUEST_TIMEOUT": cfg.HTTP.RequestTimeout, "HTTP_TRANSFER_TIMEOUT": cfg.HTTP.TransferTimeout,
 		"HTTP_EXPORT_TIMEOUT": cfg.HTTP.ExportTimeout, "HTTP_SHUTDOWN_TIMEOUT": cfg.HTTP.ShutdownTimeout,
@@ -303,26 +347,28 @@ func Load(envFile string) (Config, error) {
 		"TASK_WEBHOOK_TIMEOUT": cfg.TaskActions.WebhookTimeout,
 	} {
 		if d <= 0 {
-			return Config{}, fmt.Errorf("%s must be positive", name)
+			return fmt.Errorf("%s must be positive", name)
 		}
 	}
+	return nil
+}
+
+// validateLimits checks that the rate and stream limits are not negative.
+func validateLimits(cfg *Config) error {
 	if l := cfg.Limits; l.WritesPerMinute < 0 || l.ExpensivePerMinute < 0 || l.EventStreamsPerUser < 0 {
-		return Config{}, errors.New("RATE_LIMIT_* and MAX_EVENT_STREAMS_PER_USER must not be negative")
+		return errors.New("RATE_LIMIT_* and MAX_EVENT_STREAMS_PER_USER must not be negative")
 	}
-	if err := loadCluster(&cfg); err != nil {
-		return Config{}, err
-	}
-	if err := loadLogout(&cfg.Logout); err != nil {
-		return Config{}, err
-	}
-	if err := loadDiscovery(&cfg); err != nil {
-		return Config{}, err
-	}
+	return nil
+}
+
+// loadProxyAuth trims the proxy authentication header, which is only
+// accepted from trusted proxies.
+func loadProxyAuth(cfg *Config) error {
 	cfg.ProxyAuth.Header = strings.TrimSpace(cfg.ProxyAuth.Header)
 	if cfg.ProxyAuth.Header != "" && len(cfg.TrustedProxies) == 0 {
-		return Config{}, errors.New("PROXY_AUTH_HEADER requires TRUSTED_PROXIES: the header is only accepted from trusted proxies")
+		return errors.New("PROXY_AUTH_HEADER requires TRUSTED_PROXIES: the header is only accepted from trusted proxies")
 	}
-	return cfg, nil
+	return nil
 }
 
 // loadCluster validates the cluster settings and fills in the instance id.

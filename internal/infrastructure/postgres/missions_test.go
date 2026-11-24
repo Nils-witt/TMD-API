@@ -498,19 +498,19 @@ func TestTasks(t *testing.T) {
 		t.Errorf("updated %+v", task)
 	}
 
-	done := must[domain.Task](t)(s.tasks.SetDone(asActor(t, "bob"), task.ID, true))
+	done := must[domain.Task](t)(s.tasks.MarkDone(asActor(t, "bob"), task.ID))
 	if done.DoneAt == nil || done.DoneBy != "bob" {
 		t.Fatalf("done %+v", done)
 	}
-	again := must[domain.Task](t)(s.tasks.SetDone(asActor(t, "carol"), task.ID, true))
+	again := must[domain.Task](t)(s.tasks.MarkDone(asActor(t, "carol"), task.ID))
 	if !again.DoneAt.Equal(*done.DoneAt) || again.DoneBy != "bob" {
 		t.Errorf("done twice %+v", again)
 	}
-	undone := must[domain.Task](t)(s.tasks.SetDone(ctx, task.ID, false))
+	undone := must[domain.Task](t)(s.tasks.MarkUndone(ctx, task.ID))
 	if undone.DoneAt != nil || undone.DoneBy != "" {
 		t.Errorf("undone %+v", undone)
 	}
-	archived := must[domain.Task](t)(s.tasks.SetArchived(asActor(t, "bob"), task.ID, true))
+	archived := must[domain.Task](t)(s.tasks.Archive(asActor(t, "bob"), task.ID))
 	if archived.ArchivedAt == nil || archived.ArchivedBy != "bob" {
 		t.Errorf("archived %+v", archived)
 	}
@@ -518,13 +518,13 @@ func TestTasks(t *testing.T) {
 	if len(list) != 1 || list[0].ArchivedAt == nil {
 		t.Errorf("archived tasks are listed: %+v", list)
 	}
-	restored := must[domain.Task](t)(s.tasks.SetArchived(ctx, task.ID, false))
+	restored := must[domain.Task](t)(s.tasks.Unarchive(ctx, task.ID))
 	if restored.ArchivedAt != nil || restored.ArchivedBy != "" {
 		t.Errorf("restored %+v", restored)
 	}
 
 	must[domain.Mission](t)(s.missions.Update(ctx, m.ID, usecase.MissionPatch{Status: usecase.Set(domain.MissionClosed)}))
-	_, err = s.tasks.SetDone(ctx, task.ID, true)
+	_, err = s.tasks.MarkDone(ctx, task.ID)
 	wantErr(t, err, domain.ErrMissionClosed)
 	_, err = s.tasks.Create(ctx, domain.Task{MissionID: m.ID, Name: "late"})
 	wantErr(t, err, domain.ErrMissionClosed)

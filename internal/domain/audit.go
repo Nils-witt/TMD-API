@@ -12,6 +12,19 @@ const (
 	AuditIntermediateReport = "intermediate_report"
 )
 
+// EntityType names the kind of an audited entity. It is the entity's table
+// name, as the audit log records it.
+type EntityType string
+
+// Entity types the application acts on by type: those that start workflows,
+// and those it writes audit entries for itself.
+const (
+	EntityMissions        EntityType = "missions"
+	EntityTasks           EntityType = "tasks"
+	EntityMissionUnits    EntityType = "mission_units"
+	EntityPatientMissions EntityType = "patient_missions"
+)
+
 // AuditEntry is one recorded change of an entity.
 type AuditEntry struct {
 	ID         string
@@ -19,7 +32,7 @@ type AuditEntry struct {
 	// Actor is the username the change is attributed to.
 	Actor string
 	// EntityType is the table of the changed entity (e.g. "users").
-	EntityType string
+	EntityType EntityType
 	EntityID   string
 	// Action is one of AuditCreate, AuditUpdate, AuditDelete,
 	// AuditIntermediateReport.
@@ -46,7 +59,7 @@ type FieldChange struct {
 // AuditFilter selects audit entries. Empty fields do not filter. Entries are
 // returned newest first.
 type AuditFilter struct {
-	EntityType string
+	EntityType EntityType
 	EntityID   string
 	Actor      string
 	// Before, if set, only returns entries with an ID lower than this one

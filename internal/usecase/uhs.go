@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 )
 
 // UHSService manages the UHS. Every caller may list the UHS of its session's
@@ -32,29 +33,37 @@ type UHSPatch struct {
 	Address AddressPatch
 }
 
-// List returns the UHS of the caller's session scope, or with all those of
-// every scope (domain.PermissionUHSManage), ordered by name. activeOnly
-// leaves out the inactive ones.
-func (s *UHSService) List(ctx context.Context, all, activeOnly bool) ([]domain.UHS, error) {
-	f := domain.UHSFilter{ActiveOnly: activeOnly}
-	if all {
-		if err := requirePermission(ctx, domain.PermissionUHSManage); err != nil {
-			return nil, err
-		}
-	} else {
-		f.Scope = domain.ScopeFilterFrom(ctx)
-		// Without a session there is no scope to list.
-		if f.Scope == "" {
-			return []domain.UHS{}, nil
-		}
+// UHSQuery selects the UHS a list returns.
+type UHSQuery struct {
+	// ActiveOnly leaves out the inactive UHS.
+	ActiveOnly bool
+}
+
+// ListInScope returns the UHS of the caller's session scope, ordered by name.
+func (s *UHSService) ListInScope(ctx context.Context, q UHSQuery) ([]domain.UHS, error) {
+	scope := domain.ScopeFilterFrom(ctx)
+	// Without a session there is no scope to list.
+	if scope == "" {
+		return []domain.UHS{}, nil
 	}
+	return s.list(ctx, domain.UHSFilter{ActiveOnly: q.ActiveOnly, Scope: scope})
+}
+
+// ListAll returns the UHS of every scope (domain.PermissionUHSManage),
+// ordered by name.
+func (s *UHSService) ListAll(ctx context.Context, q UHSQuery) ([]domain.UHS, error) {
+	if err := requirePermission(ctx, domain.PermissionUHSManage); err != nil {
+		return nil, err
+	}
+	return s.list(ctx, domain.UHSFilter{ActiveOnly: q.ActiveOnly})
+}
+
+func (s *UHSService) list(ctx context.Context, f domain.UHSFilter) ([]domain.UHS, error) {
 	list, err := s.repo.List(ctx, f)
 	if err != nil {
 		return nil, fmt.Errorf("listing UHS: %w", err)
 	}
-	if list == nil {
-		list = []domain.UHS{}
-	}
+	list = slicesx.NonNil(list)
 	return list, nil
 }
 
