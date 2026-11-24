@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -50,18 +51,10 @@ func scanUserFunction(row pgx.Row) (domain.UserFunction, error) {
 		metaDest(&f.Meta)...)...); err != nil {
 		return domain.UserFunction{}, fmt.Errorf("scanning user function: %w", err)
 	}
-	if f.Permissions == nil {
-		f.Permissions = []string{}
-	}
-	if f.GroupIDs == nil {
-		f.GroupIDs = []string{}
-	}
-	if f.Views == nil {
-		f.Views = []string{}
-	}
-	if f.ResponsivePages == nil {
-		f.ResponsivePages = []string{}
-	}
+	f.Permissions = slicesx.NonNil(f.Permissions)
+	f.GroupIDs = slicesx.NonNil(f.GroupIDs)
+	f.Views = slicesx.NonNil(f.Views)
+	f.ResponsivePages = slicesx.NonNil(f.ResponsivePages)
 	return f, nil
 }
 
@@ -161,9 +154,7 @@ func (r *UserFunctionRepository) SetGroups(ctx context.Context, id string, group
 // SetViews makes views and pages the views and responsive pages of the
 // function id.
 func (r *UserFunctionRepository) SetViews(ctx context.Context, id string, views, pages []string) error {
-	if pages == nil {
-		pages = []string{}
-	}
+	pages = slicesx.NonNil(pages)
 	return writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE user_functions SET views = $2, responsive_pages = $3
 WHERE id = $1::uuid AND deleted_at IS NULL`, id, views, pages)
@@ -181,9 +172,7 @@ WHERE id = $1::uuid AND deleted_at IS NULL`, id, views, pages)
 // column is not in values and inserts the missing ones, in one transaction.
 // table, column and typ must be constants.
 func (r *UserFunctionRepository) replace(ctx context.Context, id, table, column, typ string, values []string) error {
-	if values == nil {
-		values = []string{}
-	}
+	values = slicesx.NonNil(values)
 	return writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		// Serialises concurrent replacements of the same function.
 		var one int
@@ -250,9 +239,7 @@ SELECT permission FROM user_permissions WHERE user_id = $1::uuid AND deleted_at 
 // ReplaceForUser revokes the grants of the user not in perms and grants the
 // missing ones, in one transaction.
 func (r *UserPermissionRepository) ReplaceForUser(ctx context.Context, userID string, perms []string) error {
-	if perms == nil {
-		perms = []string{}
-	}
+	perms = slicesx.NonNil(perms)
 	return writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM users WHERE id = $1::uuid FOR UPDATE`, userID); err != nil {
 			return fmt.Errorf("locking user %q: %w", userID, err)

@@ -134,13 +134,21 @@ func runAction(ctx context.Context, id string, a WorkflowAction, fx WorkflowEffe
 	stepPath := WorkflowContextSteps + "." + id
 	out, err := a.Run(ctx, fx, wc, now)
 	if err != nil {
-		_ = wc.Set(stepPath, map[string]any{"error": err.Error()})
+		if setErr := wc.Set(stepPath, map[string]any{"error": err.Error()}); setErr != nil {
+			err = errors.Join(err, setErr)
+		}
 		return WorkflowPortError, err
 	}
-	// The paths are valid: node IDs and output vars are validated.
-	_ = wc.Set(stepPath, out)
+	// Node IDs and output vars are validated, so this fails only if the
+	// context was changed into a shape the paths cannot be set in. The
+	// output is then lost for the next nodes, so the step counts as failed.
+	if err := wc.Set(stepPath, out); err != nil {
+		return WorkflowPortError, fmt.Errorf("storing the output of node %s: %w", id, err)
+	}
 	if v := a.OutputVar(); v != "" {
-		_ = wc.Set(WorkflowContextVars+"."+v, out)
+		if err := wc.Set(WorkflowContextVars+"."+v, out); err != nil {
+			return WorkflowPortError, fmt.Errorf("storing the output of node %s: %w", id, err)
+		}
 	}
 	return WorkflowPortNext, nil
 }

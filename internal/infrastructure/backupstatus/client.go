@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/httpx"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -106,9 +107,8 @@ func (c *Client) Status(ctx context.Context) ([]domain.BackupJob, error) {
 		return nil, fmt.Errorf("request status: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode/100 != 2 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, maxMessageBytes))
-		return nil, &StatusError{Status: resp.StatusCode, Message: strings.TrimSpace(string(msg))}
+	if !httpx.IsSuccess(resp.StatusCode) {
+		return nil, &StatusError{Status: resp.StatusCode, Message: httpx.Message(resp.Body, maxMessageBytes)}
 	}
 	var jobs []jobJSON
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxJSONBytes)).Decode(&jobs); err != nil {

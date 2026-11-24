@@ -13,6 +13,7 @@ import (
 	"github.com/coder/websocket"
 
 	httpdelivery "github.com/nils-witt/universal-go-api/internal/delivery/http"
+	"github.com/nils-witt/universal-go-api/internal/testutil"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -176,20 +177,13 @@ func TestEventsStreamLimit(t *testing.T) {
 
 	// Closing the first frees its slot.
 	_ = first.Close(websocket.StatusNormalClosure, "")
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	testutil.Eventually(t, 5*time.Second, "the slot to be freed", func() bool {
 		third := dialEvents(t, url, header)
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
 		_, data, err := third.Read(ctx)
-		cancel()
-		if err == nil && strings.Contains(string(data), "ready") {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("slot not freed: %v", err)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+		return err == nil && strings.Contains(string(data), "ready")
+	})
 }
 
 func TestRateLimitedWrites(t *testing.T) {

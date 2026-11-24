@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 )
 
 // UserService answers questions about the stored (LDAP-backed) users.
@@ -23,9 +24,7 @@ func (s *UserService) List(ctx context.Context) ([]domain.User, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listing users: %w", err)
 	}
-	if users == nil {
-		users = []domain.User{}
-	}
+	users = slicesx.NonNil(users)
 	return users, nil
 }
 

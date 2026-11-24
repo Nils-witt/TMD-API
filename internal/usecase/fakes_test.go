@@ -104,14 +104,14 @@ func (r *fakeRepo) List(context.Context) ([]domain.User, error) {
 	return slices.Collect(maps.Values(r.byID)), nil
 }
 
-func (r *fakeRepo) SetDisabled(ctx context.Context, id string, disabled bool) error {
+func (r *fakeRepo) Disable(ctx context.Context, id string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := r.recordActor(ctx); err != nil {
 		return err
 	}
 	u := r.byID[id]
-	u.Disabled = disabled
+	u.Disabled = true
 	r.byID[id] = u
 	return nil
 }

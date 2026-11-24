@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/testutil"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -89,13 +90,7 @@ func newFakeUnitSource(lists ...[]domain.Unit) *fakeUnitSource {
 // waitFor polls cond, as the feed applies events in its own goroutine.
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	testutil.Eventually(t, 5*time.Second, what, cond)
 }
 
 func codes(changes []domain.UnitStatusChange) [][2]any {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/logoutbus"
+	"github.com/nils-witt/universal-go-api/internal/testutil"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -148,13 +149,7 @@ func TestBusFansOutToEveryServiceQueue(t *testing.T) {
 
 func waitConnected(t *testing.T, buses ...*logoutbus.Bus) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
 	for _, b := range buses {
-		for !b.Connected() {
-			if time.Now().After(deadline) {
-				t.Fatal("bus did not connect")
-			}
-			time.Sleep(50 * time.Millisecond)
-		}
+		testutil.Eventually(t, 30*time.Second, "the bus to connect", b.Connected)
 	}
 }

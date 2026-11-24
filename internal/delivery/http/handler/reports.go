@@ -1,20 +1,25 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/middleware"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/problem"
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
+
+// immutableCacheControl caches a digest-addressed response for a year.
+const immutableCacheControl = "private, max-age=31536000, immutable"
 
 // SignatureResponse is one signature of a signed report: a user (user_id) or
 // an external signer (name).
@@ -52,20 +57,18 @@ type ReportResponse struct {
 // ReportsHandler serves the /api/v1/reports routes.
 type ReportsHandler struct {
 	reports   ReportService
-	identity  IdentityService
 	maxUpload int64
 }
 
 // NewReportsHandler creates a ReportsHandler accepting signed PDFs of up to
 // maxUpload bytes.
-func NewReportsHandler(reports ReportService, identity IdentityService, maxUpload int64) *ReportsHandler {
-	return &ReportsHandler{reports: reports, identity: identity, maxUpload: maxUpload}
+func NewReportsHandler(reports ReportService, maxUpload int64) *ReportsHandler {
+	return &ReportsHandler{reports: reports, maxUpload: maxUpload}
 }
 
 // viewer returns the caller as a report viewer, or writes the error.
 func (h *ReportsHandler) viewer(c *gin.Context) (domain.ReportViewer, bool) {
-	p, _ := middleware.PrincipalFrom(c)
-	v, err := h.reports.Viewer(c.Request.Context(), p.Groups, h.identity.IsAdmin(p))
+	v, err := h.reports.Viewer(c.Request.Context())
 	if err != nil {
 		writeError(c, err)
 		return v, false
@@ -98,7 +101,7 @@ func (h *ReportsHandler) List(c *gin.Context) {
 	}
 	resp := make([]ReportResponse, 0, len(list))
 	for _, r := range list {
-		resp = append(resp, toReportResponse(r, false))
+		resp = append(resp, toReportSummary(r))
 	}
 	writeList(c, "reports", resp, next)
 }
@@ -114,7 +117,7 @@ func (h *ReportsHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	writeEntity(c, http.StatusOK, toReportResponse(r, true))
+	writeEntity(c, http.StatusOK, toReportDetail(r))
 }
 
 // Create makes a report of a done or closed mission ({"mission",
@@ -134,7 +137,7 @@ func (h *ReportsHandler) Create(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	writeCreated(c, "/api/v1/reports/"+r.ID, toReportResponse(r, true))
+	writeCreated(c, "/api/v1/reports/"+r.ID, toReportDetail(r))
 }
 
 // signingRequest is the "signing" part of POST /api/v1/reports/{id}/signed.
@@ -203,7 +206,7 @@ func (h *ReportsHandler) Sign(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	writeEntity(c, http.StatusOK, toReportResponse(r, true))
+	writeEntity(c, http.StatusOK, toReportDetail(r))
 }
 
 // Share replaces the users and groups the report with the id path parameter
@@ -227,48 +230,66 @@ func (h *ReportsHandler) Share(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
-	writeEntity(c, http.StatusOK, toReportResponse(r, true))
+	writeEntity(c, http.StatusOK, toReportDetail(r))
 }
 
 // PDF serves the generated PDF of the report with the id path parameter.
-func (h *ReportsHandler) PDF(c *gin.Context) { h.servePDF(c, false) }
+func (h *ReportsHandler) PDF(c *gin.Context) { h.servePDF(c, h.reports.OpenPDF, generatedPDF) }
 
 // SignedPDF serves the signed PDF of the report with the id path parameter.
-func (h *ReportsHandler) SignedPDF(c *gin.Context) { h.servePDF(c, true) }
+func (h *ReportsHandler) SignedPDF(c *gin.Context) { h.servePDF(c, h.reports.OpenSignedPDF, signedPDF) }
 
-func (h *ReportsHandler) servePDF(c *gin.Context, signed bool) {
+// pdfOpener opens one of the PDFs of a report.
+type pdfOpener func(ctx context.Context, id string, v domain.ReportViewer) (domain.Report, io.ReadSeekCloser, error)
+
+// pdfFile names the PDF of a report a pdfOpener opens: its file name, when it
+// was made and its digest.
+type pdfFile func(r domain.Report) (name string, modified time.Time, digest string)
+
+func generatedPDF(r domain.Report) (name string, modified time.Time, digest string) {
+	return "report-" + r.ID + ".pdf", r.CreatedAt, r.PDFDigest
+}
+
+func signedPDF(r domain.Report) (name string, modified time.Time, digest string) {
+	return "report-" + r.ID + "-signed.pdf", r.Signed.UploadedAt, r.Signed.Digest
+}
+
+func (h *ReportsHandler) servePDF(c *gin.Context, open pdfOpener, file pdfFile) {
 	v, ok := h.viewer(c)
 	if !ok {
 		return
 	}
-	r, content, err := h.reports.OpenPDF(c.Request.Context(), c.Param("id"), signed, v)
+	r, content, err := open(c.Request.Context(), c.Param("id"), v)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
 	defer func() { _ = content.Close() }()
-	name, modified, digest := "report-"+r.ID+".pdf", r.CreatedAt, r.PDFDigest
-	if signed {
-		name, modified, digest = "report-"+r.ID+"-signed.pdf", r.Signed.UploadedAt, r.Signed.Digest
-	}
+	name, modified, digest := file(r)
 	hdr := c.Writer.Header()
 	hdr.Set("Content-Type", "application/pdf")
 	hdr.Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": name}))
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	// The content is addressed by its digest, so it never changes.
 	hdr.Set("ETag", `"`+digest+`"`)
-	hdr.Set("Cache-Control", "private, max-age=31536000, immutable")
+	hdr.Set("Cache-Control", immutableCacheControl)
 	http.ServeContent(c.Writer, c.Request, "", modified, content)
 }
 
-func toReportResponse(r domain.Report, withData bool) ReportResponse {
+// toReportDetail is toReportSummary with the data the report was rendered
+// from.
+func toReportDetail(r domain.Report) ReportResponse {
+	out := toReportSummary(r)
+	out.Data = r.Data
+	return out
+}
+
+// toReportSummary returns r without its data, as lists show it.
+func toReportSummary(r domain.Report) ReportResponse {
 	out := ReportResponse{
 		ID: r.ID, Mission: r.MissionID, Template: r.TemplateID, PDFSize: r.PDFSize,
-		SharedUsers: nonNil(r.SharedUsers), SharedGroups: nonNil(r.SharedGroups),
+		SharedUsers: slicesx.NonNil(r.SharedUsers), SharedGroups: slicesx.NonNil(r.SharedGroups),
 		MetaResponse: toMetaResponse(r.Meta),
-	}
-	if withData {
-		out.Data = r.Data
 	}
 	if s := r.Signed; s != nil {
 		sigs := make([]SignatureResponse, len(s.Signatures))
@@ -288,12 +309,4 @@ func deref[T any](p *T) T {
 		return zero
 	}
 	return *p
-}
-
-// nonNil renders s as [] rather than null.
-func nonNil(s []string) []string {
-	if s == nil {
-		return []string{}
-	}
-	return s
 }

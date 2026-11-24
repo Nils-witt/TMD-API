@@ -46,20 +46,8 @@ func (s *MissionUnitService) List(ctx context.Context, f domain.MissionUnitFilte
 		return nil, "", err
 	}
 	f.Page = page
-	switch {
-	case f.MissionID != "":
-		if !validID(f.MissionID) {
-			return nil, "", fmt.Errorf("%w: mission is not a UUID", ErrInvalidFilter)
-		}
-		if err := loadAccessibleMission(ctx, s.missions, f.MissionID); err != nil {
-			return nil, "", err
-		}
-	case !f.Active:
-		return nil, "", fmt.Errorf("%w: mission or active is required", ErrInvalidFilter)
-	default:
-		if err := requirePermission(ctx, domain.PermissionMissionsView); err != nil {
-			return nil, "", err
-		}
+	if err := s.authorizeList(ctx, f); err != nil {
+		return nil, "", err
 	}
 	list, err := s.repo.List(ctx, f)
 	if err != nil {
@@ -69,28 +57,62 @@ func (s *MissionUnitService) List(ctx context.Context, f domain.MissionUnitFilte
 	if f.MissionID == "" {
 		// Every current assignment: only those of readable missions, filtered
 		// after paging so the cursor stays valid.
-		readable := map[string]bool{}
-		out := list[:0]
-		for _, u := range list {
-			ok, seen := readable[u.MissionID]
-			if !seen {
-				_, err := loadReadableMission(ctx, s.missions, u.MissionID)
-				switch {
-				case err == nil:
-					ok = true
-				case errors.Is(err, domain.ErrNotFound), errors.Is(err, domain.ErrForbidden):
-				default:
-					return nil, "", err
-				}
-				readable[u.MissionID] = ok
-			}
-			if ok {
-				out = append(out, u)
-			}
+		if list, err = s.filterReadable(ctx, list); err != nil {
+			return nil, "", err
 		}
-		list = out
 	}
 	return list, next, nil
+}
+
+// authorizeList checks the filter of a list: a mission the caller may
+// access, or every active assignment with domain.PermissionMissionsView.
+func (s *MissionUnitService) authorizeList(ctx context.Context, f domain.MissionUnitFilter) error {
+	switch {
+	case f.MissionID != "":
+		if !validID(f.MissionID) {
+			return fmt.Errorf("%w: mission is not a UUID", ErrInvalidFilter)
+		}
+		return loadAccessibleMission(ctx, s.missions, f.MissionID)
+	case !f.Active:
+		return fmt.Errorf("%w: mission or active is required", ErrInvalidFilter)
+	default:
+		return requirePermission(ctx, domain.PermissionMissionsView)
+	}
+}
+
+// filterReadable returns the assignments of list whose mission the caller
+// may read, in place.
+func (s *MissionUnitService) filterReadable(ctx context.Context, list []domain.MissionUnit) ([]domain.MissionUnit, error) {
+	readable := map[string]bool{}
+	out := list[:0]
+	for _, u := range list {
+		ok, seen := readable[u.MissionID]
+		if !seen {
+			var err error
+			if ok, err = s.missionReadable(ctx, u.MissionID); err != nil {
+				return nil, err
+			}
+			readable[u.MissionID] = ok
+		}
+		if ok {
+			out = append(out, u)
+		}
+	}
+	return out, nil
+}
+
+// missionReadable reports whether the caller may read the mission id; a
+// mission gone or forbidden is not, any other error is returned.
+func (s *MissionUnitService) missionReadable(ctx context.Context, id string) (bool, error) {
+	_, err := loadReadableMission(ctx, s.missions, id)
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, domain.ErrNotFound), errors.Is(err, domain.ErrForbidden):
+		return false, nil
+	default:
+		return false, err
+	}
 }
 
 // Get returns the assignment with the UUID id.

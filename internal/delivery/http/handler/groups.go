@@ -7,10 +7,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/middleware"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/problem"
 	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
 // GroupResponse is the JSON representation of a group.
@@ -45,25 +43,18 @@ type GroupMembersResponse struct {
 
 // GroupsHandler serves the /api/v1/groups routes.
 type GroupsHandler struct {
-	groups   GroupService
-	identity IdentityService
+	groups GroupService
 }
 
-// NewGroupsHandler creates a GroupsHandler. identity decides who sees every
-// group rather than only their own.
-func NewGroupsHandler(groups GroupService, identity IdentityService) *GroupsHandler {
-	return &GroupsHandler{groups: groups, identity: identity}
-}
-
-func (h *GroupsHandler) viewer(c *gin.Context) usecase.GroupViewer {
-	p, _ := middleware.PrincipalFrom(c)
-	return usecase.GroupViewer{IsAdmin: h.identity.IsAdmin(p), Groups: p.Groups}
+// NewGroupsHandler creates a GroupsHandler.
+func NewGroupsHandler(groups GroupService) *GroupsHandler {
+	return &GroupsHandler{groups: groups}
 }
 
 // List returns the groups with at least one member the caller sees: all of
 // them for the admin group, else the caller's own.
 func (h *GroupsHandler) List(c *gin.Context) {
-	groups, err := h.groups.List(c.Request.Context(), h.viewer(c))
+	groups, err := h.groups.List(c.Request.Context())
 	if err != nil {
 		internalError(c, err)
 		return
@@ -78,7 +69,7 @@ func (h *GroupsHandler) List(c *gin.Context) {
 // Members returns the group identified by the UUID in the id path parameter
 // together with its members; 404 for a group the caller does not see.
 func (h *GroupsHandler) Members(c *gin.Context) {
-	g, members, err := h.groups.Members(c.Request.Context(), h.viewer(c), c.Param("id"))
+	g, members, err := h.groups.Members(c.Request.Context(), c.Param("id"))
 	if errors.Is(err, domain.ErrGroupNotFound) {
 		problem.Write(c, http.StatusNotFound, "group not found")
 		return

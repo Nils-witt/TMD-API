@@ -31,10 +31,13 @@ func Open(ctx context.Context, url string) (*redis.Client, error) {
 	return client, nil
 }
 
+// scanBatchSize is the COUNT hint for each SCAN call.
+const scanBatchSize = 100
+
 // scanKeys returns every key matching pattern.
 func scanKeys(ctx context.Context, client *redis.Client, pattern string) ([]string, error) {
 	var keys []string
-	iter := client.Scan(ctx, 0, pattern, 100).Iterator()
+	iter := client.Scan(ctx, 0, pattern, scanBatchSize).Iterator()
 	for iter.Next(ctx) {
 		keys = append(keys, iter.Val())
 	}

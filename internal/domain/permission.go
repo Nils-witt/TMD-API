@@ -335,20 +335,20 @@ func (s PermissionSet) withRequirements() PermissionSet {
 	for changed := true; changed; {
 		changed = false
 		for n := range s.names {
-			p, ok := LookupPermission(n)
-			if !ok {
-				continue
-			}
-			for _, r := range p.Requires {
-				if !s.Has(r) {
-					delete(s.names, n)
-					changed = true
-					break
-				}
+			if !s.requirementsMet(n) {
+				delete(s.names, n)
+				changed = true
 			}
 		}
 	}
 	return s
+}
+
+// requirementsMet reports whether s holds every permission the permission
+// name requires. Unknown permissions require none.
+func (s PermissionSet) requirementsMet(name string) bool {
+	p, ok := LookupPermission(name)
+	return !ok || !slices.ContainsFunc(p.Requires, func(r string) bool { return !s.Has(r) })
 }
 
 // Has reports whether the set contains name.

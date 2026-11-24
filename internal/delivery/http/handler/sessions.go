@@ -9,6 +9,7 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/middleware"
 	"github.com/nils-witt/universal-go-api/internal/delivery/http/problem"
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -78,19 +79,11 @@ type FunctionUHSResponse struct {
 
 func toUserFunctionResponse(f domain.UserFunction) UserFunctionResponse {
 	perms, groups := f.Permissions, f.GroupIDs
-	if perms == nil {
-		perms = []string{}
-	}
-	if groups == nil {
-		groups = []string{}
-	}
+	perms = slicesx.NonNil(perms)
+	groups = slicesx.NonNil(groups)
 	views, pages := f.Views, f.ResponsivePages
-	if views == nil {
-		views = []string{}
-	}
-	if pages == nil {
-		pages = []string{}
-	}
+	views = slicesx.NonNil(views)
+	pages = slicesx.NonNil(pages)
 	var uhs *FunctionUHSResponse
 	if f.UHSID != "" {
 		uhs = &FunctionUHSResponse{ID: f.UHSID, Name: f.UHSName, Scope: optionalID(f.UHSScopeID)}

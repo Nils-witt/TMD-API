@@ -6,7 +6,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/middleware"
 	"github.com/nils-witt/universal-go-api/internal/domain"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
@@ -32,21 +31,12 @@ type PreferencesResponse struct {
 // LayoutsHandler serves the /api/v1/layouts and /api/v1/me/preferences
 // routes.
 type LayoutsHandler struct {
-	layouts  LayoutService
-	identity IdentityService
+	layouts LayoutService
 }
 
-// NewLayoutsHandler creates a LayoutsHandler. identity decides who may write
-// the global layouts.
-func NewLayoutsHandler(layouts LayoutService, identity IdentityService) *LayoutsHandler {
-	return &LayoutsHandler{layouts: layouts, identity: identity}
-}
-
-func (h *LayoutsHandler) actor(c *gin.Context) usecase.LayoutActor {
-	p, _ := middleware.PrincipalFrom(c)
-	// layouts.manage writes the global and group layouts and sees them all.
-	manage := domain.PermissionsFrom(c.Request.Context()).Has(domain.PermissionLayoutsManage)
-	return usecase.LayoutActor{IsAdmin: manage, Groups: p.Groups}
+// NewLayoutsHandler creates a LayoutsHandler.
+func NewLayoutsHandler(layouts LayoutService) *LayoutsHandler {
+	return &LayoutsHandler{layouts: layouts}
 }
 
 // List returns a page of the layouts the caller sees (before, limit); with
@@ -60,7 +50,11 @@ func (h *LayoutsHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
-	layouts, next, err := h.layouts.List(c.Request.Context(), h.actor(c), all, p)
+	list := h.layouts.List
+	if all {
+		list = h.layouts.ListAll
+	}
+	layouts, next, err := list(c.Request.Context(), p)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -74,7 +68,7 @@ func (h *LayoutsHandler) List(c *gin.Context) {
 
 // Get returns the layout with the id path parameter.
 func (h *LayoutsHandler) Get(c *gin.Context) {
-	l, err := h.layouts.Get(c.Request.Context(), h.actor(c), c.Param("id"))
+	l, err := h.layouts.Get(c.Request.Context(), c.Param("id"))
 	if err != nil {
 		writeError(c, err)
 		return
@@ -96,7 +90,7 @@ func (h *LayoutsHandler) Create(c *gin.Context) {
 	if !d.finish(c, "owner") {
 		return
 	}
-	l, err := h.layouts.Create(c.Request.Context(), h.actor(c), domain.Layout{
+	l, err := h.layouts.Create(c.Request.Context(), domain.Layout{
 		Name: name.Value, Scope: domain.LayoutScope(scope.Value), Groups: groups.Value,
 		Monitors: monitors.Value, Channels: channels.Value,
 	})
@@ -131,7 +125,7 @@ func (h *LayoutsHandler) update(c *gin.Context, mode decodeMode) {
 	if !d.finish(c, "owner") {
 		return
 	}
-	l, err := h.layouts.Update(c.Request.Context(), h.actor(c), c.Param("id"), p)
+	l, err := h.layouts.Update(c.Request.Context(), c.Param("id"), p)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -141,7 +135,7 @@ func (h *LayoutsHandler) update(c *gin.Context, mode decodeMode) {
 
 // Delete soft-deletes the layout with the id path parameter.
 func (h *LayoutsHandler) Delete(c *gin.Context) {
-	if err := h.layouts.Delete(c.Request.Context(), h.actor(c), c.Param("id")); err != nil {
+	if err := h.layouts.Delete(c.Request.Context(), c.Param("id")); err != nil {
 		writeError(c, err)
 		return
 	}
@@ -150,7 +144,7 @@ func (h *LayoutsHandler) Delete(c *gin.Context) {
 
 // Preferences returns the caller's preferences.
 func (h *LayoutsHandler) Preferences(c *gin.Context) {
-	p, err := h.layouts.Preferences(c.Request.Context(), h.actor(c))
+	p, err := h.layouts.Preferences(c.Request.Context())
 	if err != nil {
 		writeError(c, err)
 		return
@@ -179,7 +173,7 @@ func (h *LayoutsHandler) updatePreferences(c *gin.Context, mode decodeMode) {
 		h.Preferences(c)
 		return
 	}
-	p, err := h.layouts.SetDefaultLayout(c.Request.Context(), h.actor(c), def.Value)
+	p, err := h.layouts.SetDefaultLayout(c.Request.Context(), def.Value)
 	if err != nil {
 		writeError(c, err)
 		return

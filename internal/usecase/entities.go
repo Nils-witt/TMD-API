@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 )
 
 // List page sizes.
@@ -60,9 +61,7 @@ func pageOf[T any](items []T, want int, id func(T) string) ([]T, string) {
 		items = items[:want]
 		next = id(items[want-1])
 	}
-	if items == nil {
-		items = []T{}
-	}
+	items = slicesx.NonNil(items)
 	return items, next
 }
 

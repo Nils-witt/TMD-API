@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 )
 
 // MessageService manages the chat messages of the session's scope. Reading
@@ -29,12 +30,24 @@ type MessageService struct {
 	blobs BlobStore
 }
 
-// NewMessageService creates a MessageService that keeps the attachments in
-// blobs.
-func NewMessageService(repo MessageRepository, tags MessageTagRepository, settings MessageSettingsRepository,
-	scopes CatalogRepository, functions UserFunctionRepository, blobs BlobStore,
-) *MessageService {
-	return &MessageService{repo: repo, tags: tags, settings: settings, scopes: scopes, functions: functions, blobs: blobs}
+// MessageDeps are the dependencies of a MessageService.
+type MessageDeps struct {
+	Messages MessageRepository
+	Tags     MessageTagRepository
+	Settings MessageSettingsRepository
+	// Scopes are the mission scopes the messages are sent in, Functions the
+	// user functions sending and receiving them.
+	Scopes    CatalogRepository
+	Functions UserFunctionRepository
+	// Blobs stores and serves the attachments.
+	Blobs BlobStore
+}
+
+// NewMessageService creates a MessageService.
+func NewMessageService(d MessageDeps) *MessageService {
+	return &MessageService{
+		repo: d.Messages, tags: d.Tags, settings: d.Settings, scopes: d.Scopes, functions: d.Functions, blobs: d.Blobs,
+	}
 }
 
 // MessageDraft is a message to send: the To and CC functions, the priority
@@ -140,9 +153,7 @@ func (s *MessageService) List(ctx context.Context, q MessageQuery) ([]domain.Mes
 		return nil, "", fmt.Errorf("listing messages: %w", err)
 	}
 	list, next := pageOf(list, want, func(m domain.Message) string { return m.ID })
-	if list == nil {
-		list = []domain.Message{}
-	}
+	list = slicesx.NonNil(list)
 	return list, next, nil
 }
 
@@ -177,27 +188,12 @@ func (s *MessageService) visible(ctx context.Context, sess domain.Session, id st
 // with AlwaysCC that is neither the sender nor already a receiver is added
 // as CC.
 func (s *MessageService) Create(ctx context.Context, d MessageDraft) (domain.Message, error) {
-	sess, err := messageSession(ctx, domain.PermissionMessagesSend)
+	sess, err := s.sendingSession(ctx)
 	if err != nil {
 		return domain.Message{}, err
-	}
-	on, err := s.chatEnabled(ctx, sess.ScopeID)
-	if err != nil {
-		return domain.Message{}, err
-	}
-	if !on {
-		return domain.Message{}, domain.ErrChatDisabled
 	}
 	if err := validateMessageDraft(d); err != nil {
 		return domain.Message{}, err
-	}
-	fns, err := s.functions.List(ctx)
-	if err != nil {
-		return domain.Message{}, fmt.Errorf("loading user functions: %w", err)
-	}
-	byID := make(map[string]domain.UserFunction, len(fns))
-	for _, f := range fns {
-		byID[f.ID] = f
 	}
 	m := domain.Message{
 		ScopeID: sess.ScopeID, SenderFunctionID: sess.FunctionID, SenderFunctionName: sess.FunctionName,
@@ -208,38 +204,8 @@ func (s *MessageService) Create(ctx context.Context, d MessageDraft) (domain.Mes
 	if m.TransmissionWayID != "" && !validID(m.TransmissionWayID) {
 		return domain.Message{}, fmt.Errorf("%w: transmission way %q does not exist", domain.ErrInvalidReference, m.TransmissionWayID)
 	}
-	add := func(id string, kind domain.MessageReceiverKind) error {
-		id = strings.ToLower(strings.TrimSpace(id))
-		if id == domain.AllPermissionsFunctionID {
-			return fmt.Errorf("%w: the %s function cannot receive messages", domain.ErrInvalid, domain.AllPermissionsFunctionName)
-		}
-		f, ok := byID[id]
-		switch {
-		case !validID(id) || !ok:
-			return fmt.Errorf("%w: user function %q does not exist", domain.ErrInvalidReference, id)
-		case !f.CanReceiveMessages:
-			return fmt.Errorf("%w: user function %q cannot receive messages", domain.ErrInvalid, f.Name)
-		}
-		if _, dup := m.Receiver(id); dup {
-			return fmt.Errorf("%w: user function %q is addressed twice", domain.ErrInvalid, f.Name)
-		}
-		m.Receivers = append(m.Receivers, domain.MessageReceiver{FunctionID: id, FunctionName: f.Name, Kind: kind})
-		return nil
-	}
-	for _, id := range d.To {
-		if err := add(id, domain.MessageTo); err != nil {
-			return domain.Message{}, err
-		}
-	}
-	for _, id := range d.CC {
-		if err := add(id, domain.MessageCC); err != nil {
-			return domain.Message{}, err
-		}
-	}
-	for _, f := range fns {
-		if _, already := m.Receiver(f.ID); f.AlwaysCC && f.CanReceiveMessages && f.ID != sess.FunctionID && !already {
-			m.Receivers = append(m.Receivers, domain.MessageReceiver{FunctionID: f.ID, FunctionName: f.Name, Kind: domain.MessageCC})
-		}
+	if m.Receivers, err = s.resolveReceivers(ctx, sess.FunctionID, d); err != nil {
+		return domain.Message{}, err
 	}
 	if m.TagIDs, err = s.checkTags(ctx, d.TagIDs, nil); err != nil {
 		return domain.Message{}, err
@@ -252,6 +218,82 @@ func (s *MessageService) Create(ctx context.Context, d MessageDraft) (domain.Mes
 		return domain.Message{}, fmt.Errorf("creating message: %w", err)
 	}
 	return out, nil
+}
+
+// sendingSession returns the session of a caller that may send messages in
+// a scope whose chat is on.
+func (s *MessageService) sendingSession(ctx context.Context) (domain.Session, error) {
+	sess, err := messageSession(ctx, domain.PermissionMessagesSend)
+	if err != nil {
+		return domain.Session{}, err
+	}
+	on, err := s.chatEnabled(ctx, sess.ScopeID)
+	if err != nil {
+		return domain.Session{}, err
+	}
+	if !on {
+		return domain.Session{}, domain.ErrChatDisabled
+	}
+	return sess, nil
+}
+
+// resolveReceivers returns the receivers of d sent by the function sender:
+// its To, its CC, then every AlwaysCC function not addressed yet.
+func (s *MessageService) resolveReceivers(ctx context.Context, sender string, d MessageDraft) ([]domain.MessageReceiver, error) {
+	fns, err := s.functions.List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("loading user functions: %w", err)
+	}
+	r := receivers{byID: make(map[string]domain.UserFunction, len(fns)), list: []domain.MessageReceiver{}}
+	for _, f := range fns {
+		r.byID[f.ID] = f
+	}
+	for _, id := range d.To {
+		if err := r.add(id, domain.MessageTo); err != nil {
+			return nil, err
+		}
+	}
+	for _, id := range d.CC {
+		if err := r.add(id, domain.MessageCC); err != nil {
+			return nil, err
+		}
+	}
+	for _, f := range fns {
+		if f.AlwaysCC && f.CanReceiveMessages && f.ID != sender && !r.has(f.ID) {
+			r.list = append(r.list, domain.MessageReceiver{FunctionID: f.ID, FunctionName: f.Name, Kind: domain.MessageCC})
+		}
+	}
+	return r.list, nil
+}
+
+// receivers collects the receivers of a message from the user functions.
+type receivers struct {
+	byID map[string]domain.UserFunction
+	list []domain.MessageReceiver
+}
+
+func (r *receivers) has(id string) bool {
+	return slices.ContainsFunc(r.list, func(x domain.MessageReceiver) bool { return x.FunctionID == id })
+}
+
+// add addresses the user function id as kind. It must exist, receive
+// messages and not be addressed yet.
+func (r *receivers) add(id string, kind domain.MessageReceiverKind) error {
+	id = strings.ToLower(strings.TrimSpace(id))
+	if id == domain.AllPermissionsFunctionID {
+		return fmt.Errorf("%w: the %s function cannot receive messages", domain.ErrInvalid, domain.AllPermissionsFunctionName)
+	}
+	f, ok := r.byID[id]
+	switch {
+	case !validID(id) || !ok:
+		return fmt.Errorf("%w: user function %q does not exist", domain.ErrInvalidReference, id)
+	case !f.CanReceiveMessages:
+		return fmt.Errorf("%w: user function %q cannot receive messages", domain.ErrInvalid, f.Name)
+	case r.has(id):
+		return fmt.Errorf("%w: user function %q is addressed twice", domain.ErrInvalid, f.Name)
+	}
+	r.list = append(r.list, domain.MessageReceiver{FunctionID: id, FunctionName: f.Name, Kind: kind})
+	return nil
 }
 
 // storeUploads puts the attachments into the blob store, each content
@@ -481,18 +523,27 @@ var tagColorRE = regexp.MustCompile(`^#[0-9a-f]{6}$`)
 
 // tagAccess checks that the caller may read the tags: with
 // domain.PermissionMessagesView, or as an admin.
-func tagAccess(ctx context.Context, isAdmin bool) error {
-	if isAdmin {
+func tagAccess(ctx context.Context) error {
+	if domain.CallerFrom(ctx).Admin {
 		return nil
 	}
 	return requirePermission(ctx, domain.PermissionMessagesView)
 }
 
 // List returns the global tags and those of the session's scope, global
-// first, each by name; deleted ones too with includeDeleted, so messages
-// can show them.
-func (s *MessageTagService) List(ctx context.Context, isAdmin, includeDeleted bool) ([]domain.MessageTag, error) {
-	if err := tagAccess(ctx, isAdmin); err != nil {
+// first, each by name.
+func (s *MessageTagService) List(ctx context.Context) ([]domain.MessageTag, error) {
+	return s.list(ctx, false)
+}
+
+// ListIncludingDeleted is List with the deleted tags too, so messages can
+// show them.
+func (s *MessageTagService) ListIncludingDeleted(ctx context.Context) ([]domain.MessageTag, error) {
+	return s.list(ctx, true)
+}
+
+func (s *MessageTagService) list(ctx context.Context, includeDeleted bool) ([]domain.MessageTag, error) {
+	if err := tagAccess(ctx); err != nil {
 		return nil, err
 	}
 	scope := domain.ScopeFilterFrom(ctx)
@@ -503,17 +554,15 @@ func (s *MessageTagService) List(ctx context.Context, isAdmin, includeDeleted bo
 	if err != nil {
 		return nil, fmt.Errorf("listing message tags: %w", err)
 	}
-	if list == nil {
-		list = []domain.MessageTag{}
-	}
+	list = slicesx.NonNil(list)
 	return list, nil
 }
 
 // Create adds a global tag (admins only) or one of the session's scope.
-func (s *MessageTagService) Create(ctx context.Context, isAdmin bool, t domain.MessageTag) (domain.MessageTag, error) {
+func (s *MessageTagService) Create(ctx context.Context, t domain.MessageTag) (domain.MessageTag, error) {
 	t = domain.MessageTag{Name: strings.TrimSpace(t.Name), Color: strings.ToLower(strings.TrimSpace(t.Color)), Global: t.Global}
 	if t.Global {
-		if !isAdmin {
+		if !domain.CallerFrom(ctx).Admin {
 			return domain.MessageTag{}, fmt.Errorf("%w: only admins create global tags", domain.ErrForbidden)
 		}
 	} else {
@@ -539,9 +588,9 @@ func (s *MessageTagService) Create(ctx context.Context, isAdmin bool, t domain.M
 // changeable checks that the caller may change t: a global tag as an admin,
 // a scope tag of its session's scope with domain.PermissionMessagesView or
 // as an admin. Others' scope tags do not exist for it.
-func changeable(ctx context.Context, isAdmin bool, t domain.MessageTag) error {
+func changeable(ctx context.Context, t domain.MessageTag) error {
 	if t.Global {
-		if !isAdmin {
+		if !domain.CallerFrom(ctx).Admin {
 			return fmt.Errorf("%w: only admins change global tags", domain.ErrForbidden)
 		}
 		return nil
@@ -549,19 +598,19 @@ func changeable(ctx context.Context, isAdmin bool, t domain.MessageTag) error {
 	if !domain.InScope(ctx, t.ScopeID) {
 		return fmt.Errorf("%w: message tag %q", domain.ErrNotFound, t.ID)
 	}
-	return tagAccess(ctx, isAdmin)
+	return tagAccess(ctx)
 }
 
 // Update renames or recolors the tag id.
-func (s *MessageTagService) Update(ctx context.Context, isAdmin bool, id string, p MessageTagPatch) (domain.MessageTag, error) {
-	if err := tagAccess(ctx, isAdmin); err != nil {
+func (s *MessageTagService) Update(ctx context.Context, id string, p MessageTagPatch) (domain.MessageTag, error) {
+	if err := tagAccess(ctx); err != nil {
 		return domain.MessageTag{}, err
 	}
 	if err := requireID(id); err != nil {
 		return domain.MessageTag{}, err
 	}
 	out, err := s.repo.Update(ctx, id, func(t *domain.MessageTag) error {
-		if err := changeable(ctx, isAdmin, *t); err != nil {
+		if err := changeable(ctx, *t); err != nil {
 			return err
 		}
 		p.Name.apply(&t.Name)
@@ -576,14 +625,14 @@ func (s *MessageTagService) Update(ctx context.Context, isAdmin bool, id string,
 }
 
 // Delete soft-deletes the tag id; messages keep showing it.
-func (s *MessageTagService) Delete(ctx context.Context, isAdmin bool, id string) error {
-	if err := tagAccess(ctx, isAdmin); err != nil {
+func (s *MessageTagService) Delete(ctx context.Context, id string) error {
+	if err := tagAccess(ctx); err != nil {
 		return err
 	}
 	if err := requireID(id); err != nil {
 		return err
 	}
-	if err := s.repo.Delete(ctx, id, func(t domain.MessageTag) error { return changeable(ctx, isAdmin, t) }); err != nil {
+	if err := s.repo.Delete(ctx, id, func(t domain.MessageTag) error { return changeable(ctx, t) }); err != nil {
 		return fmt.Errorf("deleting message tag %q: %w", id, err)
 	}
 	return nil

@@ -102,7 +102,6 @@ func TestWorkflowEngine_Patients(t *testing.T) {
 	ctx := t.Context()
 	scan := func() {
 		t.Helper()
-		time.Sleep(5 * time.Millisecond)
 		if err := e.engine.Scan(ctx); err != nil {
 			t.Fatal(err)
 		}

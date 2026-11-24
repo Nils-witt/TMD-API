@@ -85,14 +85,26 @@ type TokenRevocations interface {
 	Revoked(p domain.Principal) bool
 }
 
-// NewEventsHandler creates an EventsHandler. origins are the browser origins
-// allowed to connect besides the API's own; streams end when shutdown is done.
-func NewEventsHandler(
-	shutdown context.Context, auth middleware.Authenticator, proxy middleware.ProxyAuth, sessions SessionKeeper,
-	feed *usecase.ChangeFeed, origins []string, log *slog.Logger,
-) *EventsHandler {
+// EventsDeps are the dependencies of an EventsHandler.
+type EventsDeps struct {
+	// Auth and Proxy authenticate the clients.
+	Auth  middleware.Authenticator
+	Proxy middleware.ProxyAuth
+	// Sessions keeps the sessions of the streams alive.
+	Sessions SessionKeeper
+	// Feed announces the changes the streams send.
+	Feed *usecase.ChangeFeed
+	// Origins are the browser origins allowed to connect besides the API's
+	// own.
+	Origins []string
+	Log     *slog.Logger
+}
+
+// NewEventsHandler creates an EventsHandler whose streams end when shutdown
+// is done.
+func NewEventsHandler(shutdown context.Context, d EventsDeps) *EventsHandler {
 	return &EventsHandler{
-		auth: auth, proxy: proxy, sessions: sessions, feed: feed, origins: origins, shutdown: shutdown, log: log,
+		auth: d.Auth, proxy: d.Proxy, sessions: d.Sessions, feed: d.Feed, origins: d.Origins, shutdown: shutdown, log: d.Log,
 		streams: &streamCounter{open: map[string]int{}},
 	}
 }
@@ -147,14 +159,9 @@ func (c *streamCounter) release(subject string) {
 // {"type":"ready"} once authenticated, then {"type":"changed","types":[...]}
 // or {"type":"resync"} (changes may have been missed: reload everything).
 func (h *EventsHandler) Serve(c *gin.Context) {
-	var principal *domain.Principal
-	if subject, ok := h.proxy.Subject(c.Request); ok {
-		p, err := middleware.ProxyPrincipal(c.Request.Context(), h.auth, subject)
-		if err != nil {
-			middleware.WriteProxyError(c, err)
-			return
-		}
-		principal = &p
+	principal, ok := h.proxyPrincipal(c)
+	if !ok {
+		return
 	}
 
 	// Before the upgrade, so nothing changed after the client connected is
@@ -188,7 +195,28 @@ func (h *EventsHandler) Serve(c *gin.Context) {
 	if s.counted != "" {
 		h.streams.release(s.counted)
 	}
+	h.closeStream(ctx, conn, err)
+}
 
+// proxyPrincipal returns the principal of a client authenticated by the
+// reverse proxy's client certificate header, nil for any other. ok is false
+// if the header names no usable principal; the error is written then.
+func (h *EventsHandler) proxyPrincipal(c *gin.Context) (p *domain.Principal, ok bool) {
+	subject, isProxied := h.proxy.Subject(c.Request)
+	if !isProxied {
+		return nil, true
+	}
+	principal, err := middleware.ProxyPrincipal(c.Request.Context(), h.auth, subject)
+	if err != nil {
+		middleware.WriteProxyError(c, err)
+		return nil, false
+	}
+	return &principal, true
+}
+
+// closeStream closes conn after its stream ended with err, telling the
+// client why.
+func (h *EventsHandler) closeStream(ctx context.Context, conn *websocket.Conn, err error) {
 	var closeErr closeError
 	switch {
 	case h.shutdown.Err() != nil:
@@ -278,16 +306,7 @@ func (s *eventStream) run(ctx context.Context) error {
 		case <-expiry.C:
 			return closeError{code: statusUnauthenticated, reason: "authentication required"}
 		case r := <-s.auths:
-			if r.err != nil {
-				if errors.Is(r.err, domain.ErrUnauthenticated) {
-					return closeError{code: statusUnauthenticated, reason: "invalid or expired access token"}
-				}
-				return closeError{code: websocket.StatusTryAgainLater, reason: "identity backend unavailable"}
-			}
-			if r.session != "" {
-				s.session = r.session
-			}
-			if err := s.authenticated(ctx, r.principal, expiry); err != nil {
+			if err := s.reauthenticated(ctx, r, expiry); err != nil {
 				return err
 			}
 		case <-s.sub.Ready():
@@ -298,20 +317,42 @@ func (s *eventStream) run(ctx context.Context) error {
 				return err
 			}
 		case <-ping.C:
-			if s.principal != nil && s.h.revoked != nil && s.h.revoked.Revoked(*s.principal) {
-				return closeError{code: statusUnauthenticated, reason: "signed out"}
-			}
-			if err := s.keepAlive(ctx); err != nil {
+			if err := s.ping(ctx); err != nil {
 				return err
-			}
-			pctx, cancel := context.WithTimeout(ctx, eventsWriteTimeout)
-			err := s.conn.Ping(pctx)
-			cancel()
-			if err != nil {
-				return fmt.Errorf("ping: %w", err)
 			}
 		}
 	}
+}
+
+// reauthenticated handles the outcome r of a client's auth message.
+func (s *eventStream) reauthenticated(ctx context.Context, r authResult, expiry *time.Timer) error {
+	if r.err != nil {
+		if errors.Is(r.err, domain.ErrUnauthenticated) {
+			return closeError{code: statusUnauthenticated, reason: "invalid or expired access token"}
+		}
+		return closeError{code: websocket.StatusTryAgainLater, reason: "identity backend unavailable"}
+	}
+	if r.session != "" {
+		s.session = r.session
+	}
+	return s.authenticated(ctx, r.principal, expiry)
+}
+
+// ping ends a stream whose sign-in was revoked, keeps the session alive and
+// pings the client.
+func (s *eventStream) ping(ctx context.Context) error {
+	if s.principal != nil && s.h.revoked != nil && s.h.revoked.Revoked(*s.principal) {
+		return closeError{code: statusUnauthenticated, reason: "signed out"}
+	}
+	if err := s.keepAlive(ctx); err != nil {
+		return err
+	}
+	pctx, cancel := context.WithTimeout(ctx, eventsWriteTimeout)
+	defer cancel()
+	if err := s.conn.Ping(pctx); err != nil {
+		return fmt.Errorf("ping: %w", err)
+	}
+	return nil
 }
 
 // authenticated accepts p as the client's identity until its token expires.

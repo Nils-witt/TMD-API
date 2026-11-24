@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/testutil"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -171,10 +172,7 @@ func TestLogoutServiceBackchannelLogout(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { s.Run(ctx); close(done) }()
-	deadline := time.Now().Add(5 * time.Second)
-	for !repo.isAnnounced("l1") && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
+	testutil.Eventually(t, 5*time.Second, "the logout to be announced", func() bool { return repo.isAnnounced("l1") })
 	cancel()
 	<-done
 	if !repo.isAnnounced("l1") || bus.count() != 1 {

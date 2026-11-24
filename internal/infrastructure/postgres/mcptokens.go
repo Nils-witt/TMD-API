@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -37,18 +38,14 @@ func scanMCPToken(row pgx.Row) (domain.MCPToken, error) {
 		metaDest(&t.Meta)...)...); err != nil {
 		return domain.MCPToken{}, fmt.Errorf("scanning MCP token: %w", err)
 	}
-	if t.Scopes == nil {
-		t.Scopes = []string{}
-	}
+	t.Scopes = slicesx.NonNil(t.Scopes)
 	return t, nil
 }
 
 // Create stores t for the active user t.Username with the secret's hash.
 // An unknown or deleted user is domain.ErrInvalidReference.
 func (r *MCPTokenRepository) Create(ctx context.Context, t domain.MCPToken, hash []byte) (domain.MCPToken, error) {
-	if t.Scopes == nil {
-		t.Scopes = []string{}
-	}
+	t.Scopes = slicesx.NonNil(t.Scopes)
 	var out domain.MCPToken
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		var id string

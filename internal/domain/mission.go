@@ -2,8 +2,11 @@ package domain
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"time"
+
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 )
 
 // MissionStatus is the state of a mission.
@@ -50,6 +53,19 @@ func CheckStatusChange(from, to MissionStatus) error {
 type Coordinates struct {
 	Lat float64
 	Lon float64
+}
+
+// WGS 84 ranges, in degrees.
+const (
+	maxLatitude  = 90
+	maxLongitude = 180
+)
+
+// Valid reports whether c lies within WGS 84's latitude and longitude range.
+func (c Coordinates) Valid() bool {
+	return !math.IsNaN(c.Lat) && !math.IsNaN(c.Lon) &&
+		c.Lat >= -maxLatitude && c.Lat <= maxLatitude &&
+		c.Lon >= -maxLongitude && c.Lon <= maxLongitude
 }
 
 // Address is a place of a mission. All fields are optional.
@@ -233,9 +249,7 @@ func NormalizeTags(tags []string) []string {
 	out := slices.Clone(tags)
 	slices.Sort(out)
 	out = slices.Compact(out)
-	if out == nil {
-		out = []string{}
-	}
+	out = slicesx.NonNil(out)
 	return out
 }
 

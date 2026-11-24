@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"sort"
 	"time"
+
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 )
 
 // Lease names of the jobs only one instance of a cluster runs at a time.
@@ -52,17 +54,24 @@ type InstanceRegistry interface {
 	Instances(ctx context.Context) ([]InstanceInfo, error)
 }
 
-// RunExclusive runs fn while this instance holds the lease name, until ctx is
-// done: it tries to take the lease every retry, runs fn with a context
+// ExclusiveJob is a job one instance of a cluster runs at a time: the one
+// holding the lease Name of Leases. The others try to take it every Retry.
+type ExclusiveJob struct {
+	Leases LeaseManager
+	Name   string
+	Retry  time.Duration
+	Log    *slog.Logger
+}
+
+// RunExclusive runs fn while this instance holds the lease of job, until ctx
+// is done: it tries to take the lease every job.Retry, runs fn with a context
 // cancelled when the lease is lost, and releases the lease when fn returns.
 // Whichever instance holds the lease runs the job; when it stops or fails,
 // another takes over. It is meant to run in its own goroutine.
-func RunExclusive(ctx context.Context, leases LeaseManager, name string, retry time.Duration, log *slog.Logger,
-	fn func(context.Context),
-) {
-	log = log.With("lease", name)
+func RunExclusive(ctx context.Context, job ExclusiveJob, fn func(context.Context)) {
+	log := job.Log.With("lease", job.Name)
 	for ctx.Err() == nil {
-		lease, ok, err := leases.TryAcquire(ctx, name)
+		lease, ok, err := job.Leases.TryAcquire(ctx, job.Name)
 		switch {
 		case err != nil:
 			if ctx.Err() == nil {
@@ -74,7 +83,7 @@ func RunExclusive(ctx context.Context, leases LeaseManager, name string, retry t
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(retry):
+		case <-time.After(job.Retry):
 		}
 	}
 }
@@ -106,17 +115,26 @@ func runHolding(ctx context.Context, lease Lease, log *slog.Logger, fn func(cont
 	log.Info("cluster: released lease")
 }
 
-// RunHeartbeat announces info to registry every interval until ctx is done.
-// It is meant to run in its own goroutine.
-func RunHeartbeat(ctx context.Context, registry InstanceRegistry, info InstanceInfo, interval time.Duration,
-	now func() time.Time, log *slog.Logger,
-) {
-	t := time.NewTicker(interval)
+// Heartbeat announces the instance Info to Registry every Interval, with
+// the time of the clock Now.
+type Heartbeat struct {
+	Registry InstanceRegistry
+	Info     InstanceInfo
+	Interval time.Duration
+	Now      func() time.Time
+	Log      *slog.Logger
+}
+
+// RunHeartbeat announces the instance of hb until ctx is done. It is meant to
+// run in its own goroutine.
+func RunHeartbeat(ctx context.Context, hb Heartbeat) {
+	t := time.NewTicker(hb.Interval)
 	defer t.Stop()
+	info := hb.Info
 	for {
-		info.LastSeen = now().UTC()
-		if err := registry.Heartbeat(ctx, info); err != nil && ctx.Err() == nil {
-			log.Warn("cluster: sending heartbeat", "error", err)
+		info.LastSeen = hb.Now().UTC()
+		if err := hb.Registry.Heartbeat(ctx, info); err != nil && ctx.Err() == nil {
+			hb.Log.Warn("cluster: sending heartbeat", "error", err)
 		}
 		select {
 		case <-ctx.Done():
@@ -158,9 +176,7 @@ func (s *ClusterService) Status(ctx context.Context) (ClusterStatus, error) {
 	if err != nil {
 		return ClusterStatus{}, err
 	}
-	if instances == nil {
-		instances = []InstanceInfo{}
-	}
+	instances = slicesx.NonNil(instances)
 	if leases == nil {
 		leases = map[string]string{}
 	}

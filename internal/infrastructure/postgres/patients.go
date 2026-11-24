@@ -149,12 +149,13 @@ SELECT id::text, patient::text, mission::text, created_at, deleted_at FROM patie
 		}, "patient link", id)
 }
 
-// Create inserts p linked to the missions missionIDs, after guard approved
-// each of them, and with its first stay in the UHS uhsID if set, after
-// uhsGuard approved it.
-func (r *PatientRepository) Create(ctx context.Context, p domain.Patient, missionIDs []string, uhsID string,
+// Create inserts np.Patient linked to the missions np.MissionIDs, after
+// guard approved each of them, and with its first stay in the UHS np.UHSID
+// if set, after uhsGuard approved it.
+func (r *PatientRepository) Create(ctx context.Context, np usecase.NewPatient,
 	guard usecase.MissionGuard, uhsGuard usecase.UHSGuard,
 ) (domain.Patient, error) {
+	p, missionIDs, uhsID := np.Patient, np.MissionIDs, np.UHSID
 	var out domain.Patient
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		for _, m := range missionIDs {

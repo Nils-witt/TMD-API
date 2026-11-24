@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/infrastructure/httpx"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -25,6 +26,13 @@ var _ usecase.TaskActionExecutor = (*Client)(nil)
 
 // maxMessageBytes bounds the answer read from a failed request.
 const maxMessageBytes = 1 << 10
+
+// maxIdleConns bounds the idle connections kept to webhook targets.
+const maxIdleConns = 10
+
+// maxDrainBytes bounds how much of a successful response body is read so the
+// connection can be reused.
+const maxDrainBytes = 64 << 10
 
 // errBlockedAddress is returned when a webhook would reach an address it may
 // not.
@@ -70,7 +78,7 @@ func New(o Options) *Client {
 		Proxy:                 nil,
 		DialContext:           dialer.DialContext,
 		ForceAttemptHTTP2:     true,
-		MaxIdleConns:          10,
+		MaxIdleConns:          maxIdleConns,
 		IdleConnTimeout:       30 * time.Second,
 		TLSHandshakeTimeout:   o.Timeout,
 		ResponseHeaderTimeout: o.Timeout,
@@ -166,8 +174,8 @@ func (c *Client) Execute(ctx context.Context, req usecase.TaskActionRequest) (do
 		return domain.TaskActionResult{}, fmt.Errorf("sending webhook: %w", redact(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	if httpx.IsSuccess(resp.StatusCode) {
+		httpx.Drain(resp.Body, maxDrainBytes)
 		return domain.TaskActionResult{HTTPStatus: resp.StatusCode}, nil
 	}
 	msg, _ := io.ReadAll(io.LimitReader(resp.Body, maxMessageBytes))

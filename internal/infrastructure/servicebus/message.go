@@ -51,6 +51,12 @@ const MinSecretLen = 32
 // Older messages are dropped, so a recorded one can't be replayed later.
 const MaxSkew = 5 * time.Minute
 
+// nonceBytes is the number of random bytes in a message nonce.
+const nonceBytes = 16
+
+// tokenKeyBytes is the length of the AES-256 key that seals a token reply.
+const tokenKeyBytes = 32
+
 // Message types.
 const (
 	TypeAnnounce     = "announce"
@@ -138,7 +144,7 @@ func (c *codec) seal(typ string, body any) ([]byte, string, error) {
 		return nil, "", fmt.Errorf("encoding %s: %w", typ, err)
 	}
 
-	nonce, err := randomHex(16)
+	nonce, err := randomHex(nonceBytes)
 	if err != nil {
 		return nil, "", err
 	}
@@ -270,7 +276,7 @@ func (c *codec) openToken(requestNonce, sealed string) (string, error) {
 }
 
 func (c *codec) tokenAEAD(requestNonce string) (cipher.AEAD, error) {
-	key, err := hkdf.Key(sha256.New, c.secret, nil, "tmd.services token "+requestNonce, 32)
+	key, err := hkdf.Key(sha256.New, c.secret, nil, "tmd.services token "+requestNonce, tokenKeyBytes)
 	if err != nil {
 		return nil, fmt.Errorf("deriving token key: %w", err)
 	}

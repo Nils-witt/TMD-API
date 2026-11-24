@@ -40,7 +40,7 @@ WHERE ($1::text IS NULL OR entity_type = $1)
   AND ($4::uuid IS NULL OR id < $4)
 ORDER BY id DESC
 LIMIT $5`,
-		nullIfEmpty(f.EntityType), nullIfEmpty(f.EntityID), nullIfEmpty(f.Actor), nullIfEmpty(f.Before), f.Limit)
+		nullIfEmpty(string(f.EntityType)), nullIfEmpty(f.EntityID), nullIfEmpty(f.Actor), nullIfEmpty(f.Before), f.Limit)
 	if err != nil {
 		return nil, fmt.Errorf("listing audit log: %w", err)
 	}
@@ -68,7 +68,7 @@ func (r *AuditLogRepository) Record(ctx context.Context, e domain.AuditEntry) er
 		if _, err := tx.Exec(ctx, `
 INSERT INTO audit_log (actor, entity_type, entity_id, action, changes, function_id, function, scope_id, scope)
 VALUES (audit_actor(), $1, $2, $3, $4, audit_attribution('function_id'), audit_attribution('function'),
-        audit_attribution('scope_id'), audit_attribution('scope'))`, e.EntityType, e.EntityID, e.Action, changes); err != nil {
+        audit_attribution('scope_id'), audit_attribution('scope'))`, string(e.EntityType), e.EntityID, e.Action, changes); err != nil {
 			return fmt.Errorf("recording audit entry: %w", err)
 		}
 		return nil

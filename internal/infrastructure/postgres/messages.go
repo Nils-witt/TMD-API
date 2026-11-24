@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -90,9 +91,7 @@ func scanMessage(row pgx.Row) (domain.Message, error) {
 			m.Receivers[i].AcknowledgedBy = *r.AcknowledgedBy
 		}
 	}
-	if m.TagIDs == nil {
-		m.TagIDs = []string{}
-	}
+	m.TagIDs = slicesx.NonNil(m.TagIDs)
 	return m, nil
 }
 

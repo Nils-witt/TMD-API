@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -285,9 +286,7 @@ func toCoordinatesJSON(c *domain.Coordinates) *CoordinatesJSON {
 
 func toMissionResponse(m domain.Mission) MissionResponse {
 	tags := m.Tags
-	if tags == nil {
-		tags = []string{}
-	}
+	tags = slicesx.NonNil(tags)
 	return MissionResponse{
 		ID: m.ID, OccurredEvent: m.OccurredEvent, Status: string(m.Status), Tags: tags,
 		MissionType: optionalID(m.TypeID), MissionTypeGroup: optionalID(m.TypeGroupID),

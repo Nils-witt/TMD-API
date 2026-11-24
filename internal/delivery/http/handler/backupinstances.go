@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -112,9 +113,7 @@ func (h *BackupInstancesHandler) Delete(c *gin.Context) {
 
 func toBackupInstanceResponse(b domain.BackupInstance) BackupInstanceResponse {
 	jobs := b.Jobs
-	if jobs == nil {
-		jobs = []string{}
-	}
+	jobs = slicesx.NonNil(jobs)
 	return BackupInstanceResponse{
 		ID: b.ID, Name: b.Name, URL: b.URL, Jobs: jobs, HasToken: b.HasToken, MetaResponse: toMetaResponse(b.Meta),
 	}

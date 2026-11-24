@@ -12,6 +12,8 @@ import (
 
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
+
+	"github.com/nils-witt/universal-go-api/internal/testutil"
 )
 
 // brokerURL returns TEST_AMQP_URL, e.g. amqp://guest:guest@localhost:5672/,
@@ -234,13 +236,5 @@ func TestRunUnreachableBroker(t *testing.T) {
 
 func waitUntil(t *testing.T, cond func() bool) {
 	t.Helper()
-
-	deadline := time.Now().Add(15 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatal("condition not met in time")
-		}
-
-		time.Sleep(20 * time.Millisecond)
-	}
+	testutil.Eventually(t, 15*time.Second, "the condition", cond)
 }

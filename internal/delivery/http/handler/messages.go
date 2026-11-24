@@ -9,8 +9,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/middleware"
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -249,9 +249,7 @@ func (h *MessagesHandler) write(c *gin.Context, m domain.Message, err error) {
 
 func toMessageResponse(m domain.Message) MessageResponse {
 	tags := m.TagIDs
-	if tags == nil {
-		tags = []string{}
-	}
+	tags = slicesx.NonNil(tags)
 	receivers := make([]MessageReceiverResponse, len(m.Receivers))
 	for i, r := range m.Receivers {
 		receivers[i] = MessageReceiverResponse{
@@ -297,19 +295,12 @@ type MessageTagResponse struct {
 
 // MessageTagsHandler serves the /api/v1/message-tags routes.
 type MessageTagsHandler struct {
-	tags     MessageTagService
-	identity IdentityService
+	tags MessageTagService
 }
 
-// NewMessageTagsHandler creates a MessageTagsHandler; identity tells who is
-// an admin (global tags).
-func NewMessageTagsHandler(tags MessageTagService, identity IdentityService) *MessageTagsHandler {
-	return &MessageTagsHandler{tags: tags, identity: identity}
-}
-
-func (h *MessageTagsHandler) isAdmin(c *gin.Context) bool {
-	p, _ := middleware.PrincipalFrom(c)
-	return h.identity.IsAdmin(p)
+// NewMessageTagsHandler creates a MessageTagsHandler.
+func NewMessageTagsHandler(tags MessageTagService) *MessageTagsHandler {
+	return &MessageTagsHandler{tags: tags}
 }
 
 // List returns the global tags and the session scope's (deleted=true: with
@@ -319,7 +310,11 @@ func (h *MessageTagsHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
-	list, err := h.tags.List(c.Request.Context(), h.isAdmin(c), deleted)
+	listTags := h.tags.List
+	if deleted {
+		listTags = h.tags.ListIncludingDeleted
+	}
+	list, err := listTags(c.Request.Context())
 	if err != nil {
 		writeError(c, err)
 		return
@@ -343,7 +338,7 @@ func (h *MessageTagsHandler) Create(c *gin.Context) {
 	if !d.finish(c) {
 		return
 	}
-	t, err := h.tags.Create(c.Request.Context(), h.isAdmin(c), domain.MessageTag{Name: name.Value, Color: color.Value, Global: global.Value})
+	t, err := h.tags.Create(c.Request.Context(), domain.MessageTag{Name: name.Value, Color: color.Value, Global: global.Value})
 	if err != nil {
 		writeError(c, err)
 		return
@@ -361,7 +356,7 @@ func (h *MessageTagsHandler) Patch(c *gin.Context) {
 	if !d.finish(c, "global", "scope", "deleted") {
 		return
 	}
-	t, err := h.tags.Update(c.Request.Context(), h.isAdmin(c), c.Param("id"), p)
+	t, err := h.tags.Update(c.Request.Context(), c.Param("id"), p)
 	if err != nil {
 		writeError(c, err)
 		return
@@ -371,7 +366,7 @@ func (h *MessageTagsHandler) Patch(c *gin.Context) {
 
 // Delete soft-deletes a tag.
 func (h *MessageTagsHandler) Delete(c *gin.Context) {
-	if err := h.tags.Delete(c.Request.Context(), h.isAdmin(c), c.Param("id")); err != nil {
+	if err := h.tags.Delete(c.Request.Context(), c.Param("id")); err != nil {
 		writeError(c, err)
 		return
 	}
@@ -443,9 +438,7 @@ func (h *MessageSettingsHandler) Replace(c *gin.Context) {
 
 func toMessageSettingsResponse(m domain.MessageSettings) MessageSettingsResponse {
 	out := MessageSettingsResponse{PriorityLabels: m.PriorityLabels, GlobalChatEnabled: m.GlobalChatEnabled}
-	if out.PriorityLabels == nil {
-		out.PriorityLabels = []string{}
-	}
+	out.PriorityLabels = slicesx.NonNil(out.PriorityLabels)
 	if !m.CreatedAt.IsZero() {
 		meta := toMetaResponse(m.Meta)
 		out.MetaResponse = &meta

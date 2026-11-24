@@ -69,7 +69,7 @@ func TestRunExclusive(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		usecase.RunExclusive(ctx, leases, "job", 10*time.Millisecond, log, func(ctx context.Context) {
+		usecase.RunExclusive(ctx, usecase.ExclusiveJob{Leases: leases, Name: "job", Retry: 10 * time.Millisecond, Log: log}, func(ctx context.Context) {
 			runs <- struct{}{}
 			<-ctx.Done()
 			stopped <- struct{}{}
@@ -105,8 +105,8 @@ func TestRunExclusiveWaitsForHolder(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
 	ran := false
-	usecase.RunExclusive(ctx, leases, "job", 10*time.Millisecond, slog.New(slog.NewTextHandler(io.Discard, nil)),
-		func(context.Context) { ran = true })
+	job := usecase.ExclusiveJob{Leases: leases, Name: "job", Retry: 10 * time.Millisecond, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	usecase.RunExclusive(ctx, job, func(context.Context) { ran = true })
 	if ran {
 		t.Fatal("job ran while another instance held the lease")
 	}

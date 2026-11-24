@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
+	"github.com/nils-witt/universal-go-api/internal/slicesx"
 )
 
 // latestTimeZoneOffset is how far ahead of UTC the earliest time zone is: a
@@ -195,7 +196,7 @@ func (s *PatientService) Create(ctx context.Context, p domain.Patient, missionID
 	if err != nil {
 		return domain.Patient{}, err
 	}
-	out, err := s.repo.Create(ctx, p, ids, uhsID, func(m domain.Mission) error {
+	out, err := s.repo.Create(ctx, NewPatient{Patient: p, MissionIDs: ids, UHSID: uhsID}, func(m domain.Mission) error {
 		if err := missionInScope(ctx, m); err != nil {
 			return err
 		}
@@ -305,9 +306,7 @@ func (s *PatientService) Stays(ctx context.Context, id string) ([]domain.Patient
 	if err != nil {
 		return nil, fmt.Errorf("loading the stays of patient %q: %w", id, err)
 	}
-	if stays == nil {
-		stays = []domain.PatientStay{}
-	}
+	stays = slicesx.NonNil(stays)
 	return stays, nil
 }
 

@@ -185,10 +185,10 @@ func (s *TaskService) Update(ctx context.Context, id string, p TaskPatch) (domai
 	})
 }
 
-// SetDone marks the task with the UUID id as done by the caller, or as not
-// done. Marking a done task as done keeps its original time and user. An
-// action task is done only by executing it (domain.ErrTaskActionFinal).
-func (s *TaskService) SetDone(ctx context.Context, id string, done bool) (domain.Task, error) {
+// MarkDone marks the task with the UUID id as done by the caller. Marking a
+// done task as done keeps its original time and user. An action task is done
+// only by executing it (domain.ErrTaskActionFinal).
+func (s *TaskService) MarkDone(ctx context.Context, id string) (domain.Task, error) {
 	actor, err := actorOf(ctx)
 	if err != nil {
 		return domain.Task{}, err
@@ -197,20 +197,46 @@ func (s *TaskService) SetDone(ctx context.Context, id string, done bool) (domain
 		if t.Action != nil {
 			return domain.ErrTaskActionFinal
 		}
-		t.DoneAt, t.DoneBy = s.toggle(t.DoneAt, t.DoneBy, done, actor)
+		t.DoneAt, t.DoneBy = s.stamp(t.DoneAt, t.DoneBy, actor)
 		return nil
 	})
 }
 
-// SetArchived archives the task with the UUID id, or restores it. Archiving
-// an archived task keeps its original time and user.
-func (s *TaskService) SetArchived(ctx context.Context, id string, archived bool) (domain.Task, error) {
+// MarkUndone marks the task with the UUID id as not done. An action task is
+// done only by executing it (domain.ErrTaskActionFinal).
+func (s *TaskService) MarkUndone(ctx context.Context, id string) (domain.Task, error) {
+	if _, err := actorOf(ctx); err != nil {
+		return domain.Task{}, err
+	}
+	return s.update(ctx, id, func(t *domain.Task) error {
+		if t.Action != nil {
+			return domain.ErrTaskActionFinal
+		}
+		t.DoneAt, t.DoneBy = nil, ""
+		return nil
+	})
+}
+
+// Archive archives the task with the UUID id. Archiving an archived task
+// keeps its original time and user.
+func (s *TaskService) Archive(ctx context.Context, id string) (domain.Task, error) {
 	actor, err := actorOf(ctx)
 	if err != nil {
 		return domain.Task{}, err
 	}
 	return s.update(ctx, id, func(t *domain.Task) error {
-		t.ArchivedAt, t.ArchivedBy = s.toggle(t.ArchivedAt, t.ArchivedBy, archived, actor)
+		t.ArchivedAt, t.ArchivedBy = s.stamp(t.ArchivedAt, t.ArchivedBy, actor)
+		return nil
+	})
+}
+
+// Unarchive restores the archived task with the UUID id.
+func (s *TaskService) Unarchive(ctx context.Context, id string) (domain.Task, error) {
+	if _, err := actorOf(ctx); err != nil {
+		return domain.Task{}, err
+	}
+	return s.update(ctx, id, func(t *domain.Task) error {
+		t.ArchivedAt, t.ArchivedBy = nil, ""
 		return nil
 	})
 }
@@ -335,17 +361,14 @@ func (s *TaskService) update(ctx context.Context, id string, fn func(*domain.Tas
 	return t, nil
 }
 
-// toggle returns the new time and user of a done/archived flag.
-func (s *TaskService) toggle(at *time.Time, by string, on bool, actor string) (*time.Time, string) {
-	switch {
-	case !on:
-		return nil, ""
-	case at != nil:
+// stamp returns the time and user of a done/archived flag being set by
+// actor: the earlier ones if it was set already.
+func (s *TaskService) stamp(at *time.Time, by, actor string) (*time.Time, string) {
+	if at != nil {
 		return at, by
-	default:
-		now := s.now()
-		return &now, actor
 	}
+	now := s.now()
+	return &now, actor
 }
 
 func validateTask(t domain.Task) error {
