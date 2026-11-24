@@ -21,8 +21,13 @@ const (
 	TriggerUnitStatusChanged = "unit_status_changed"
 )
 
-// ActionReleaseUnit releases a unit from the mission it is assigned to.
-const ActionReleaseUnit = "release_unit"
+// The unit action kinds.
+const (
+	// ActionReleaseUnit releases a unit from the mission it is assigned to.
+	ActionReleaseUnit = "release_unit"
+	// ActionSendUnitAlarm alarms a unit to a mission over the units server.
+	ActionSendUnitAlarm = "send_unit_alarm"
+)
 
 // The keys of units and assignments in a workflow context.
 const (
@@ -220,6 +225,97 @@ func (a *ReleaseUnitAction) Run(ctx context.Context, fx WorkflowEffects, wc *Wor
 	return AssignmentContext(mu), nil
 }
 
+// SendUnitAlarmAction alarms the unit Unit to the mission Mission over the
+// units server: at the mission's coordinates, with the title Title and the
+// details Details, both templates. Address, a template too, defaults to the
+// mission's address. The mission's ID is the alarm's reference ID, so
+// alarming a unit to the same mission again updates its alarm. A mission
+// without coordinates is an error.
+type SendUnitAlarmAction struct {
+	actionOutput
+
+	Unit    WorkflowValue `json:"unit,omitzero"`
+	Mission WorkflowValue `json:"mission,omitzero"`
+	Title   string        `json:"title"`
+	Address string        `json:"address,omitempty"`
+	Details string        `json:"details,omitempty"`
+}
+
+// Kind implements WorkflowNode.
+func (*SendUnitAlarmAction) Kind() string { return ActionSendUnitAlarm }
+
+// Validate implements WorkflowNode.
+func (a *SendUnitAlarmAction) Validate() error {
+	if err := validateEntityValue(ctxKeyUnit, a.Unit); err != nil {
+		return err
+	}
+	if err := validateEntityValue(ctxKeyMission, a.Mission); err != nil {
+		return err
+	}
+	if err := validateRequiredTemplate("title", a.Title); err != nil {
+		return err
+	}
+	for name, s := range map[string]string{"address": a.Address, "details": a.Details} {
+		if s == "" {
+			continue
+		}
+		if err := ValidateWorkflowTemplate(s); err != nil {
+			return errWorkflowParam(name, err)
+		}
+	}
+	return a.validateOutput()
+}
+
+// Run implements WorkflowAction: it outputs the alarm.
+func (a *SendUnitAlarmAction) Run(ctx context.Context, fx WorkflowEffects, wc *WorkflowContext, now time.Time) (any, error) {
+	unitID, err := resolveUnitID(a.Unit, wc)
+	if err != nil {
+		return nil, err
+	}
+	missionID, err := a.Mission.ResolveID(wc)
+	if err != nil {
+		return nil, err
+	}
+	m, err := fx.Mission(ctx, missionID)
+	if err != nil {
+		return nil, err
+	}
+	c := m.Address.Coordinates
+	if c == nil {
+		return nil, fmt.Errorf("%w: mission %s has no coordinates to alarm the unit to", ErrWorkflowValue, m.ID)
+	}
+	title := strings.TrimSpace(RenderWorkflowTemplate(a.Title, wc))
+	if title == "" {
+		return nil, fmt.Errorf("%w: title %q is empty", ErrWorkflowValue, a.Title)
+	}
+	addr := m.Address.Text()
+	if a.Address != "" {
+		addr = RenderWorkflowTemplate(a.Address, wc)
+	}
+	sent, err := fx.SendUnitAlarm(ctx, UnitAlarm{
+		UnitID: unitID, Lat: c.Lat, Lon: c.Lon, Title: title, Address: strings.TrimSpace(addr),
+		Details: strings.TrimSpace(RenderWorkflowTemplate(a.Details, wc)), ReferenceID: m.ID, At: now.UTC(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return UnitAlarmContext(sent), nil
+}
+
+// unitAlarmContextPaths are the paths of the values in an alarm as put into
+// a workflow context.
+var unitAlarmContextPaths = []string{
+	ctxKeyID, ctxKeyUnitID, "lat", "lon", "title", "address", "details", "reference_id", "at",
+}
+
+// UnitAlarmContext returns a as a value of a workflow context.
+func UnitAlarmContext(a UnitAlarm) map[string]any {
+	return map[string]any{
+		ctxKeyID: a.ID, ctxKeyUnitID: a.UnitID, "lat": a.Lat, "lon": a.Lon, "title": a.Title,
+		"address": a.Address, "details": a.Details, "reference_id": a.ReferenceID, "at": formatContextTime(a.At),
+	}
+}
+
 // resolveUnitID returns the ID of the unit v names: the ID of the units
 // server as text, an assignment (its unit_id) or a unit (its id). The units
 // server's IDs need not be UUIDs.
@@ -247,6 +343,9 @@ var (
 	unitSeeds       = prefixPaths("trigger.unit", unitContextPaths)
 	assignmentSeeds = prefixPaths("trigger.assignment", assignmentContextPaths)
 )
+
+// defaultAlarmTitle is the title of a unit alarm unless one is given.
+const defaultAlarmTitle = "{{trigger.mission.occurred_event}}"
 
 // anyFMSStatusHelp tells that no FMS status given is any status.
 const anyFMSStatusHelp = "None: any status, unknown included."
@@ -298,5 +397,27 @@ var workflowUnitActionTypes = withPorts(WorkflowCategoryAction,
 		},
 		Output: assignmentContextPaths,
 		decode: decodeNode(func() *ReleaseUnitAction { return &ReleaseUnitAction{Unit: RefValue("trigger.unit")} }),
+	},
+	WorkflowNodeType{
+		Kind: ActionSendUnitAlarm, Label: "Send unit alarm",
+		Description: "Alarms the unit to the mission over the units server: at the mission's coordinates, which it " +
+			"needs, with a title, address and details. Alarming a unit to the same mission again updates its alarm.",
+		Params: []WorkflowParamSpec{
+			{
+				Name: ctxKeyUnit, Label: "Unit", Type: ParamValue, Required: true, Default: RefValue("trigger.unit"),
+				Help: "The unit: a unit or assignment in the context, or the units server's ID of one.",
+			},
+			missionParam,
+			{Name: "title", Label: "Title", Type: ParamTemplate, Required: true, Default: defaultAlarmTitle},
+			{Name: "address", Label: "Address", Type: ParamTemplate, Help: "None: the mission's address."},
+			{Name: "details", Label: "Details", Type: ParamMultiline, Help: "A template, like the title; line breaks are kept."},
+			outputVarParam,
+		},
+		Output: unitAlarmContextPaths,
+		decode: decodeNode(func() *SendUnitAlarmAction {
+			return &SendUnitAlarmAction{
+				Unit: RefValue("trigger.unit"), Mission: RefValue("trigger.mission"), Title: defaultAlarmTitle,
+			}
+		}),
 	},
 )

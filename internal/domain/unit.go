@@ -114,3 +114,20 @@ type UnitStatusChange struct {
 	ReceivedAt time.Time
 	Request    bool
 }
+
+// UnitAlarm is an alarm sent to a unit at the units server: where the unit
+// is alarmed to and why. Address, Details and ReferenceID are empty when not
+// given; the units server keeps one alarm per unit and ReferenceID, so
+// sending one with the same ReferenceID again updates it.
+type UnitAlarm struct {
+	// ID is the units server's ID of the alarm, set once it is sent.
+	ID          string
+	UnitID      string
+	Lat, Lon    float64
+	Title       string
+	Address     string
+	Details     string
+	ReferenceID string
+	// At is when the alarm was raised.
+	At time.Time
+}

@@ -2,6 +2,7 @@ package unitserver_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -48,6 +49,20 @@ func newServer(t *testing.T) *httptest.Server {
 		default:
 			http.Error(w, "boom", http.StatusInternalServerError)
 		}
+	}))
+	mux.HandleFunc("POST /api/units/{id}/alarms", authed(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if r.PathValue("id") != "u1" || json.NewDecoder(r.Body).Decode(&body) != nil {
+			http.Error(w, `{"error":"unit not found"}`, http.StatusNotFound)
+			return
+		}
+		if body["title"] != "Fire" || body["referenceId"] != "m1" || body["lat"] != 50.7 || body["address"] != nil {
+			http.Error(w, "unexpected body", http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":"a1","unitId":"u1","lat":50.7,"lon":7.1,"title":"Fire","address":null,` +
+			`"details":"Floor 3","referenceId":"m1","timestamp":"2026-11-13T12:00:00Z"}`))
 	}))
 	mux.HandleFunc("GET /api/units/events", authed(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
@@ -121,6 +136,18 @@ func TestClient(t *testing.T) {
 	var statusErr *unitserver.StatusError
 	if err := c.Acknowledge(t.Context(), "u1", 0); !errors.As(err, &statusErr) || statusErr.Status != 500 || errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("failed acknowledgement: %v", err)
+	}
+
+	alarm := domain.UnitAlarm{UnitID: "u1", Lat: 50.7, Lon: 7.1, Title: "Fire", Details: "Floor 3", ReferenceID: "m1"}
+	got, err := c.SendAlarm(t.Context(), alarm)
+	if err != nil || got.ID != "a1" || got.Details != "Floor 3" || got.Address != "" || got.ReferenceID != "m1" {
+		t.Errorf("alarm = %+v, %v", got, err)
+	}
+	for _, id := range []string{"u2", "../../admin"} {
+		alarm.UnitID = id
+		if _, err := c.SendAlarm(t.Context(), alarm); !errors.Is(err, domain.ErrNotFound) {
+			t.Errorf("alarm %q: %v, want ErrNotFound", id, err)
+		}
 	}
 
 	stream, err := c.Subscribe(t.Context())

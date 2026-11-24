@@ -49,6 +49,9 @@ type UnitSource interface {
 	// Acknowledge acknowledges the unit's pending request of code;
 	// domain.ErrNotFound if it has none.
 	Acknowledge(ctx context.Context, id string, code int) error
+	// SendAlarm sends the alarm a to the unit a.UnitID and returns it as
+	// stored; domain.ErrNotFound if there is no such unit.
+	SendAlarm(ctx context.Context, a domain.UnitAlarm) (domain.UnitAlarm, error)
 }
 
 // SourceChanges is implemented by a UnitSource whose endpoint can change,
@@ -394,6 +397,20 @@ func (f *UnitFeed) Acknowledge(ctx context.Context, id string, code int) error {
 		return fmt.Errorf("%w: no unit %q", domain.ErrNotFound, id)
 	}
 	return f.src.Acknowledge(ctx, id, code)
+}
+
+// SendAlarm sends the alarm a to the unit a.UnitID at the units server.
+// domain.ErrNotFound if the feed does not know the unit,
+// ErrUnitsUnavailable while disconnected. As with Acknowledge, only known
+// units are forwarded.
+func (f *UnitFeed) SendAlarm(ctx context.Context, a domain.UnitAlarm) (domain.UnitAlarm, error) {
+	if !f.Connected() {
+		return domain.UnitAlarm{}, ErrUnitsUnavailable
+	}
+	if _, ok := f.Unit(a.UnitID); !ok {
+		return domain.UnitAlarm{}, fmt.Errorf("%w: no unit %q", domain.ErrNotFound, a.UnitID)
+	}
+	return f.src.SendAlarm(ctx, a)
 }
 
 // Connected reports whether the event stream is up.

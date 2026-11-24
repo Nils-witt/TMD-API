@@ -196,12 +196,17 @@ func (w *wiring) taskActions(logbook *usecase.LogbookService) usecase.TaskAction
 // lease.
 func (w *wiring) startWorkflowEngine() {
 	r, s := w.repos, w.services
+	services := usecase.WorkflowServices{
+		Missions: s.missions, Logbook: s.logbook, Tasks: s.tasks, MissionUnits: s.missionUnits, Patients: s.patients,
+	}
+	if w.integrations.unitFeed != nil {
+		// Assigned only when set: a nil *UnitFeed in the interface would not
+		// be nil.
+		services.UnitAlarms = w.integrations.unitFeed
+	}
 	engine := usecase.NewWorkflowEngine(usecase.WorkflowEngineDeps{
 		Workflows: r.workflows, Store: r.workflows, Missions: r.missions, Tasks: r.tasks, Units: r.missionUnits,
-		Services: usecase.WorkflowServices{
-			Missions: s.missions, Logbook: s.logbook, Tasks: s.tasks, MissionUnits: s.missionUnits, Patients: s.patients,
-		},
-		State: rediscluster.NewWorkflowState(w.redis, w.cfg.Cluster.KeyPrefix), Changes: w.changes, Log: w.log,
+		Services: services, State: rediscluster.NewWorkflowState(w.redis, w.cfg.Cluster.KeyPrefix), Changes: w.changes, Log: w.log,
 	})
 	engine.SetPatients(r.patients)
 	if w.integrations.unitFeed != nil {
