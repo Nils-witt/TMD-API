@@ -82,6 +82,9 @@ type WorkflowEffects interface {
 	// ReleaseUnit releases the unit with the units server's ID unitID from
 	// the mission it is assigned to.
 	ReleaseUnit(ctx context.Context, unitID string) (MissionUnit, error)
+	// SendUnitAlarm sends the alarm a to the unit with the units server's ID
+	// a.UnitID and returns it as the units server stored it.
+	SendUnitAlarm(ctx context.Context, a UnitAlarm) (UnitAlarm, error)
 	// MissionPatients returns every patient linked to the mission, newest
 	// first.
 	MissionPatients(ctx context.Context, missionID string) ([]Patient, error)

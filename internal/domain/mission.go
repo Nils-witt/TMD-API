@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nils-witt/universal-go-api/internal/slicesx"
@@ -77,6 +78,19 @@ type Address struct {
 	// ObjectName is a building or site name.
 	ObjectName  string
 	Coordinates *Coordinates
+}
+
+// Text returns a on one line, e.g. "Town hall, Main St 1, Centre, Bonn";
+// parts that are not set are left out.
+func (a Address) Text() string {
+	street := strings.TrimSpace(a.Street + " " + a.HouseNumber)
+	var parts []string
+	for _, p := range []string{a.ObjectName, street, a.District, a.City} {
+		if p = strings.TrimSpace(p); p != "" {
+			parts = append(parts, p)
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 // Mission is an incident that is being handled.

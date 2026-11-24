@@ -35,6 +35,11 @@ type WorkflowMissionUnits interface {
 	ReleaseUnit(ctx context.Context, unitID string) (domain.MissionUnit, error)
 }
 
+// WorkflowUnitAlarms sends alarms to units for workflows (UnitFeed).
+type WorkflowUnitAlarms interface {
+	SendAlarm(ctx context.Context, a domain.UnitAlarm) (domain.UnitAlarm, error)
+}
+
 // WorkflowPatients reads and links patients for workflows (PatientService).
 type WorkflowPatients interface {
 	List(ctx context.Context, f domain.PatientFilter) ([]domain.Patient, string, error)
@@ -49,6 +54,9 @@ type WorkflowServices struct {
 	Tasks        WorkflowTasks
 	MissionUnits WorkflowMissionUnits
 	Patients     WorkflowPatients
+	// UnitAlarms is nil without a units server: sending an alarm then
+	// fails.
+	UnitAlarms WorkflowUnitAlarms
 }
 
 // workflowEffects implements domain.WorkflowEffects for one run of the
@@ -132,6 +140,13 @@ func (f *workflowEffects) ReleaseUnit(ctx context.Context, unitID string) (domai
 	}
 	f.changed(domain.EntityMissionUnits, mu.ID)
 	return mu, nil
+}
+
+func (f *workflowEffects) SendUnitAlarm(ctx context.Context, a domain.UnitAlarm) (domain.UnitAlarm, error) {
+	if f.svc.UnitAlarms == nil {
+		return domain.UnitAlarm{}, ErrUnitsUnavailable
+	}
+	return f.svc.UnitAlarms.SendAlarm(workflowContext(ctx, f.name), a)
 }
 
 func (f *workflowEffects) MissionPatients(ctx context.Context, missionID string) ([]domain.Patient, error) {

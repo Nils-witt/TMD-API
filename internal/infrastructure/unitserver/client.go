@@ -4,6 +4,7 @@
 package unitserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -331,8 +332,7 @@ func (c *Client) List(ctx context.Context) ([]domain.Unit, error) {
 // server under the API's own account. 202 means it forwarded it to the
 // instance it mirrors the unit from.
 func (c *Client) Acknowledge(ctx context.Context, id string, code int) error {
-	// The id is one path segment: JoinPath would resolve "/" and "..".
-	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, `/\`) {
+	if !validUnitID(id) {
 		return fmt.Errorf("%w: invalid unit id %q", domain.ErrNotFound, id)
 	}
 	base, token, err := c.endpoint()
@@ -360,6 +360,87 @@ func (c *Client) Acknowledge(ctx context.Context, id string, code int) error {
 		return fmt.Errorf("%w: %w", domain.ErrNotFound, statusErr)
 	}
 	return statusErr
+}
+
+// validUnitID reports whether id is safe as one path segment: JoinPath would
+// resolve "/" and "..".
+func validUnitID(id string) bool {
+	return id != "" && id != "." && id != ".." && !strings.ContainsAny(id, `/\`)
+}
+
+// alarmJSON is an alarm as the units server takes and serves it.
+type alarmJSON struct {
+	ID          string    `json:"id,omitempty"`
+	UnitID      string    `json:"unitId,omitempty"`
+	Lat         float64   `json:"lat"`
+	Lon         float64   `json:"lon"`
+	Title       string    `json:"title"`
+	Address     *string   `json:"address,omitempty"`
+	Details     *string   `json:"details,omitempty"`
+	ReferenceID *string   `json:"referenceId,omitempty"`
+	Timestamp   time.Time `json:"timestamp"`
+}
+
+func optional(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+// SendAlarm implements usecase.UnitSource: POST /api/units/{id}/alarms,
+// recorded at the units server under the API's own account. The units
+// server answers 201 for a new alarm, 200 when the reference ID updated one.
+func (c *Client) SendAlarm(ctx context.Context, a domain.UnitAlarm) (domain.UnitAlarm, error) {
+	if !validUnitID(a.UnitID) {
+		return domain.UnitAlarm{}, fmt.Errorf("%w: invalid unit id %q", domain.ErrNotFound, a.UnitID)
+	}
+	base, token, err := c.endpoint()
+	if err != nil {
+		return domain.UnitAlarm{}, err
+	}
+	body, err := json.Marshal(alarmJSON{
+		Lat: a.Lat, Lon: a.Lon, Title: a.Title, Address: optional(a.Address), Details: optional(a.Details),
+		ReferenceID: optional(a.ReferenceID), Timestamp: a.At.UTC(),
+	})
+	if err != nil {
+		return domain.UnitAlarm{}, fmt.Errorf("encode alarm: %w", err)
+	}
+	u := base.JoinPath("api", "units", url.PathEscape(a.UnitID), "alarms")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
+	if err != nil {
+		return domain.UnitAlarm{}, fmt.Errorf("build request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return domain.UnitAlarm{}, fmt.Errorf("send alarm: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if !httpx.IsSuccess(resp.StatusCode) {
+		statusErr := c.statusError(token, resp.StatusCode, resp.Body)
+		if resp.StatusCode == http.StatusNotFound {
+			return domain.UnitAlarm{}, fmt.Errorf("%w: %w", domain.ErrNotFound, statusErr)
+		}
+		return domain.UnitAlarm{}, statusErr
+	}
+	var got alarmJSON
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxEventBytes)).Decode(&got); err != nil {
+		return domain.UnitAlarm{}, fmt.Errorf("decode alarm: %w", err)
+	}
+	return domain.UnitAlarm{
+		ID: got.ID, UnitID: got.UnitID, Lat: got.Lat, Lon: got.Lon, Title: got.Title, Address: deref(got.Address),
+		Details: deref(got.Details), ReferenceID: deref(got.ReferenceID), At: got.Timestamp,
+	}, nil
 }
 
 // Subscribe implements usecase.UnitSource: it opens the units server's event

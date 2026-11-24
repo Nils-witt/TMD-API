@@ -166,6 +166,7 @@ type fakeEffects struct {
 	logs     []string
 	tasks    []domain.Task
 	released []string
+	alarms   []domain.UnitAlarm
 	// fail, if set, fails every mission change.
 	fail error
 }
@@ -225,6 +226,12 @@ func (f *fakeEffects) ReleaseUnit(_ context.Context, unitID string) (domain.Miss
 	f.released = append(f.released, unitID)
 	at := workflowNow
 	return domain.MissionUnit{ID: "assignment-1", MissionID: missionA, UnitID: unitID, ReleasedAt: &at, ReleasedBy: "workflow:test"}, nil
+}
+
+func (f *fakeEffects) SendUnitAlarm(_ context.Context, a domain.UnitAlarm) (domain.UnitAlarm, error) {
+	f.alarms = append(f.alarms, a)
+	a.ID = "alarm-1"
+	return a, nil
 }
 
 func (f *fakeEffects) MissionPatients(_ context.Context, missionID string) ([]domain.Patient, error) {
@@ -495,7 +502,77 @@ func TestWorkflowNodeTypes(t *testing.T) {
 		}
 	}
 	if categories[domain.WorkflowCategoryTrigger] != 12 || categories[domain.WorkflowCategoryFilter] != 3 ||
-		categories[domain.WorkflowCategoryAction] != 11 {
+		categories[domain.WorkflowCategoryAction] != 12 {
 		t.Errorf("categories = %v", categories)
+	}
+}
+
+func TestSendUnitAlarm(t *testing.T) {
+	t.Parallel()
+	graph := func(params map[string]any) *domain.Workflow {
+		return compile(t, domain.WorkflowGraph{
+			Nodes: []domain.WorkflowGraphNode{
+				node(t, "trigger", domain.TriggerUnitAssigned, nil),
+				node(t, "alarm", domain.ActionSendUnitAlarm, params),
+			},
+			Edges: []domain.WorkflowEdge{edge("trigger", "next", "alarm")},
+		})
+	}
+	mission := &domain.Mission{
+		ID: missionA, OccurredEvent: "Fire", Status: domain.MissionInProgress,
+		Address: domain.Address{Street: "Main St", HouseNumber: "1", City: "Bonn", Coordinates: &domain.Coordinates{Lat: 50.7, Lon: 7.1}},
+	}
+	assignment := domain.MissionUnit{ID: "assignment-1", MissionID: missionA, UnitID: "u1", UnitName: "RTW 1"}
+	ev := domain.UnitAssignmentEvent(domain.TriggerUnitAssigned, assignment, nil, *mission)
+
+	// The defaults: the trigger's unit and mission, the mission's address.
+	fx := newFakeEffects(mission)
+	run := graph(nil).Run(t.Context(), ev, fx, workflowNow)
+	if run.Err != nil || len(fx.alarms) != 1 {
+		t.Fatalf("run %+v, alarms %+v", run, fx.alarms)
+	}
+	want := domain.UnitAlarm{
+		UnitID: "u1", Lat: 50.7, Lon: 7.1, Title: "Fire", Address: "Main St 1, Bonn", ReferenceID: missionA,
+		At: workflowNow.UTC(),
+	}
+	if got := fx.alarms[0]; got != want {
+		t.Errorf("alarm = %+v, want %+v", got, want)
+	}
+	for path, want := range map[string]any{"steps.alarm.id": "alarm-1", "steps.alarm.reference_id": missionA} {
+		if got, _ := run.Context.Get(path); got != want {
+			t.Errorf("%s = %v, want %v", path, got, want)
+		}
+	}
+
+	// Templates given replace the defaults.
+	fx = newFakeEffects(mission)
+	run = graph(map[string]any{
+		"title": "Alarm: {{trigger.mission.occurred_event}}", "address": "Gate 2", "details": "Unit {{trigger.unit.name}}",
+	}).Run(t.Context(), ev, fx, workflowNow)
+	if run.Err != nil || len(fx.alarms) != 1 {
+		t.Fatalf("run %+v, alarms %+v", run, fx.alarms)
+	}
+	if a := fx.alarms[0]; a.Title != "Alarm: Fire" || a.Address != "Gate 2" || a.Details != "Unit RTW 1" {
+		t.Errorf("alarm = %+v", a)
+	}
+
+	// A mission without coordinates cannot be alarmed to.
+	noCoords := *mission
+	noCoords.Address.Coordinates = nil
+	fx = newFakeEffects(&noCoords)
+	if run := graph(nil).Run(t.Context(), ev, fx, workflowNow); !errors.Is(run.Err, domain.ErrWorkflowValue) || len(fx.alarms) != 0 {
+		t.Errorf("no coordinates: %v, alarms %+v", run.Err, fx.alarms)
+	}
+
+	// A title is required.
+	err := domain.CompileWorkflow(&domain.Workflow{Name: "x", Graph: domain.WorkflowGraph{
+		Nodes: []domain.WorkflowGraphNode{
+			node(t, "trigger", domain.TriggerUnitAssigned, nil),
+			node(t, "alarm", domain.ActionSendUnitAlarm, map[string]any{"title": " "}),
+		},
+		Edges: []domain.WorkflowEdge{edge("trigger", "next", "alarm")},
+	}})
+	if !errors.Is(err, domain.ErrInvalidWorkflow) {
+		t.Errorf("blank title: %v", err)
 	}
 }

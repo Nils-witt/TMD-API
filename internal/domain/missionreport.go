@@ -138,16 +138,9 @@ func (r MissionReport) mission() map[string]any {
 }
 
 func address(a Address) map[string]any {
-	street := strings.TrimSpace(a.Street + " " + a.HouseNumber)
-	var parts []string
-	for _, p := range []string{a.ObjectName, street, a.District, a.City} {
-		if p = strings.TrimSpace(p); p != "" {
-			parts = append(parts, p)
-		}
-	}
 	out := map[string]any{
 		"street": a.Street, "house_number": a.HouseNumber, "city": a.City, "district": a.District,
-		"object_name": a.ObjectName, "latitude": nil, "longitude": nil, reportKeyText: strings.Join(parts, ", "),
+		"object_name": a.ObjectName, "latitude": nil, "longitude": nil, reportKeyText: a.Text(),
 	}
 	if a.Coordinates != nil {
 		out["latitude"], out["longitude"] = a.Coordinates.Lat, a.Coordinates.Lon
