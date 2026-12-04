@@ -48,6 +48,8 @@ type entityEnv struct {
 	// engine runs the workflows when its Scan and HandleDue are called; it
 	// reads changes at once.
 	engine *usecase.WorkflowEngine
+	// worker runs the workflows of the inbox rows when its Drain is called.
+	worker *usecase.InboxWorker
 	t      *testing.T
 	// sessions are the sessions of the admin (true) and svc-backup (false)
 	// requests: the admin works as All permissions, svc-backup as the
@@ -135,6 +137,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 		t.Fatal(err)
 	}
 	var engine *usecase.WorkflowEngine
+	var worker *usecase.InboxWorker
 	hooks := newHookServer(t)
 	functions := newMemFunctions(memGroups{users: users})
 	env := newEnvWithUsers(t, adminGroup, users, func(d *httpdelivery.Deps) {
@@ -198,6 +201,14 @@ func newEntityEnv(t *testing.T) entityEnv {
 			Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		})
 		engine.SetPatients(postgres.NewPatientRepository(pool))
+		inbox := postgres.NewInboxRepository(pool)
+		worker = usecase.NewInboxWorker(inbox, nil, usecase.InboxWorkerConfig{ID: "test"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		worker.Handle(domain.InboxKindWorkflowPrefix, usecase.NewWorkflowInboxHandler(usecase.WorkflowInboxDeps{
+			Workflows: workflows, Store: inbox, Missions: missions, Tasks: postgres.NewTaskRepository(pool), Units: missionUnits,
+			Patients: postgres.NewPatientRepository(pool),
+			Services: usecase.WorkflowServices{Missions: missionsSvc, Logbook: logbookSvc, Tasks: tasksSvc, MissionUnits: missionUnitsSvc, Patients: patientsSvc},
+			Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+		}))
 		// The engine reads the audit log up to its clock's millisecond, so a
 		// clock a little ahead lets a scan see the changes just made.
 		engine.SetClock(func() time.Time { return time.Now().Add(engineClockLead) }, 0)
@@ -205,7 +216,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.MCPEnabled = true
 	})
 	e := entityEnv{
-		testEnv: env, admin: env.provider.Token(t, env.provider.Claims()), pdf: pdf, audit: audit, engine: engine, t: t,
+		testEnv: env, admin: env.provider.Token(t, env.provider.Claims()), pdf: pdf, audit: audit, engine: engine, worker: worker, t: t,
 		sessions: map[bool]string{}, hooks: hooks,
 	}
 	e.sessions[true] = e.startSession(true, domain.AllPermissionsFunctionID, "")

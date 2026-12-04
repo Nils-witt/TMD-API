@@ -132,10 +132,11 @@ func isRedisErr(err error, kind string) bool {
 	return errors.As(err, &re) && strings.HasPrefix(re.Error(), kind)
 }
 
-// createGroup creates the stream and its consumer group, reading from the
-// ids published from now on: older ones are found by the workers' scan.
+// createGroup creates the stream and its consumer group, reading the ids
+// in the stream already too: those published before the first worker
+// started. An id of a row handled since is skipped by the claim.
 func (s *InboxStream) createGroup(ctx context.Context) error {
-	err := s.client.XGroupCreateMkStream(ctx, s.key, inboxStreamGroup, "$").Err()
+	err := s.client.XGroupCreateMkStream(ctx, s.key, inboxStreamGroup, "0").Err()
 	if err != nil && !isRedisErr(err, "BUSYGROUP") {
 		return fmt.Errorf("redis: creating the inbox consumer group: %w", err)
 	}

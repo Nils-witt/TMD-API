@@ -60,18 +60,17 @@ func TestWorkflowEndpoints(t *testing.T) {
 	e.json(true, http.MethodGet, "/api/v1/workflows/"+id, "", 404)
 }
 
-func TestWorkflowEngine(t *testing.T) {
+func TestWorkflowInbox(t *testing.T) {
 	t.Parallel()
 	e := newEntityEnv(t)
 	ctx := t.Context()
 
-	// The first scan starts at the newest change: what came before triggers
-	// nothing.
+	// A change of a mission handled before: opening it matches no workflow.
 	before := e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"Before"}`, 201)["id"].(string)
 	e.json(true, http.MethodPost, "/api/v1/workflows", `{"name":"On done","graph":`+doneGraph+`}`, 201)
 	scan := func() {
 		t.Helper()
-		if err := e.engine.Scan(ctx); err != nil {
+		if err := e.worker.Drain(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}

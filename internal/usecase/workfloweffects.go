@@ -70,6 +70,13 @@ type workflowEffects struct {
 
 var _ domain.WorkflowEffects = (*workflowEffects)(nil)
 
+// noteChange calls changed, if set.
+func (f *workflowEffects) noteChange(entity domain.EntityType, id string) {
+	if f.changed != nil {
+		f.changed(entity, id)
+	}
+}
+
 // workflowContext returns ctx acting as the workflow named name, which holds
 // every permission: admins write workflows, and a workflow runs on its own.
 func workflowContext(ctx context.Context, name string) context.Context {
@@ -107,7 +114,7 @@ func (f *workflowEffects) UpdateMission(ctx context.Context, id string, p domain
 	if err != nil {
 		return domain.Mission{}, err
 	}
-	f.changed(domain.EntityMissions, m.ID)
+	f.noteChange(domain.EntityMissions, m.ID)
 	return m, nil
 }
 
@@ -129,7 +136,7 @@ func (f *workflowEffects) CreateTask(ctx context.Context, wt domain.WorkflowTask
 	if err != nil {
 		return domain.Task{}, err
 	}
-	f.changed(domain.EntityTasks, t.ID)
+	f.noteChange(domain.EntityTasks, t.ID)
 	return t, nil
 }
 
@@ -138,7 +145,7 @@ func (f *workflowEffects) ReleaseUnit(ctx context.Context, unitID string) (domai
 	if err != nil {
 		return domain.MissionUnit{}, err
 	}
-	f.changed(domain.EntityMissionUnits, mu.ID)
+	f.noteChange(domain.EntityMissionUnits, mu.ID)
 	return mu, nil
 }
 
@@ -172,7 +179,7 @@ func (f *workflowEffects) LinkPatient(ctx context.Context, patientID, missionID 
 		return domain.Patient{}, err
 	}
 	if link, ok := p.Link(missionID); ok {
-		f.changed(domain.EntityPatientMissions, link.ID)
+		f.noteChange(domain.EntityPatientMissions, link.ID)
 	}
 	return p, nil
 }

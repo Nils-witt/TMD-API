@@ -47,18 +47,19 @@ func TestInboxStream(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The stream deleted (e.g. Redis restarted): the group is made again.
+	// The stream deleted (e.g. Redis restarted) and an id published before
+	// any worker reads: the group is made again and reads it.
 	if err := client.Del(ctx, "t5:worker-inbox").Err(); err != nil {
 		t.Fatal(err)
-	}
-	if ids, err := s.Receive(ctx, "w1"); err != nil || len(ids) != 0 {
-		t.Fatalf("receive after the stream is gone = %v, %v", ids, err)
 	}
 	if err := s.Publish(ctx, "d"); err != nil {
 		t.Fatal(err)
 	}
 	if ids, err := s.Receive(ctx, "w1"); err != nil || !slices.Equal(ids, []string{"d"}) {
-		t.Fatalf("receive = %v, %v", ids, err)
+		t.Fatalf("receive after the stream is made again = %v, %v", ids, err)
+	}
+	if ids, err := s.Receive(ctx, "w1"); err != nil || len(ids) != 0 {
+		t.Fatalf("receive again = %v, %v", ids, err)
 	}
 	if err := rediscluster.NewInboxStream(client, "t6:").Leave(ctx, "w1"); err != nil {
 		t.Fatalf("leaving a stream that does not exist: %v", err)
