@@ -29,7 +29,7 @@ func TestActionTasks(t *testing.T) {
 	ctx := t.Context()
 	scan := func() {
 		t.Helper()
-		if err := e.engine.Scan(ctx); err != nil {
+		if err := e.worker.Drain(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}

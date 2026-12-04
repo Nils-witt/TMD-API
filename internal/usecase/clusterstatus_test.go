@@ -49,7 +49,7 @@ func (h *holderLeases) LeaseHolders(context.Context) (map[string]string, error) 
 func TestClusterStatus(t *testing.T) {
 	t.Parallel()
 	reg := &fakeRegistry{instances: []usecase.InstanceInfo{{ID: "b"}, {ID: "a"}}}
-	leases := &holderLeases{holders: map[string]string{usecase.LeaseWorkflowEngine: "a"}}
+	leases := &holderLeases{holders: map[string]string{usecase.LeaseWorkflowDue: "a"}}
 	st, err := usecase.NewClusterService("a", reg, leases).Status(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -57,7 +57,7 @@ func TestClusterStatus(t *testing.T) {
 	if st.Self != "a" || len(st.Instances) != 2 || st.Instances[0].ID != "a" || st.Instances[1].ID != "b" {
 		t.Errorf("status %+v", st)
 	}
-	if st.Leases[usecase.LeaseWorkflowEngine] != "a" {
+	if st.Leases[usecase.LeaseWorkflowDue] != "a" {
 		t.Errorf("leases %v", st.Leases)
 	}
 }

@@ -92,7 +92,7 @@ func buildApp(in infra) (app, error) {
 	if w.services, err = w.newServices(); err != nil {
 		return app{}, err
 	}
-	w.startWorkflowEngine()
+	w.startUnitStatusInbox()
 	if w.access, err = w.newAccess(); err != nil {
 		return app{}, err
 	}
@@ -194,29 +194,15 @@ func (w *wiring) taskActions(logbook *usecase.LogbookService) usecase.TaskAction
 	}
 }
 
-// startWorkflowEngine runs the workflows on whichever instance holds the
-// lease.
-func (w *wiring) startWorkflowEngine() {
-	r, s := w.repos, w.services
-	services := usecase.WorkflowServices{
-		Missions: s.missions, Logbook: s.logbook, Tasks: s.tasks, MissionUnits: s.missionUnits, Patients: s.patients,
+// startUnitStatusInbox records the FMS status changes of the units server
+// in the worker inbox, whose workers run the workflows they start. Every
+// instance records the changes it sees; the rows' dedup keys make them one
+// per change.
+func (w *wiring) startUnitStatusInbox() {
+	if w.integrations.unitFeed == nil {
+		return
 	}
-	if w.integrations.unitFeed != nil {
-		// Assigned only when set: a nil *UnitFeed in the interface would not
-		// be nil.
-		services.UnitAlarms = w.integrations.unitFeed
-	}
-	engine := usecase.NewWorkflowEngine(usecase.WorkflowEngineDeps{
-		Workflows: r.workflows, Store: r.workflows, Missions: r.missions, Tasks: r.tasks, Units: r.missionUnits,
-		Services: services, State: rediscluster.NewWorkflowState(w.redis, w.cfg.Cluster.KeyPrefix), Changes: w.changes, Log: w.log,
-	})
-	engine.SetPatients(r.patients)
-	if w.integrations.unitFeed != nil {
-		// Every instance records the FMS status changes it sees in the
-		// worker inbox; the rows' dedup keys make them one per change.
-		w.start(usecase.NewUnitStatusInbox(w.integrations.unitFeed, postgres.NewInboxRepository(w.pool), w.log).Run)
-	}
-	w.runExclusive(usecase.LeaseWorkflowEngine, engine.Run)
+	w.start(usecase.NewUnitStatusInbox(w.integrations.unitFeed, postgres.NewInboxRepository(w.pool), w.log).Run)
 }
 
 // access is who may call the API: authentication, sessions and permissions,
@@ -400,7 +386,7 @@ func (w *wiring) newMetrics() (prometheus.Registerer, error) {
 		return nil, err
 	}
 	if err := observability.RegisterLeases(reg, w.cfg.Cluster.InstanceID,
-		[]string{usecase.LeaseUserSync, usecase.LeaseWorkflowEngine}, w.cluster.leases.LeaseHolders); err != nil {
+		[]string{usecase.LeaseUserSync, usecase.LeaseWorkflowDue}, w.cluster.leases.LeaseHolders); err != nil {
 		return nil, err
 	}
 	w.start(observability.NewServer(w.cfg.MetricsAddr, reg, w.log).Run)

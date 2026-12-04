@@ -156,3 +156,12 @@ WHERE a.released_at IS NULL
 	}
 	return facts, nil
 }
+
+// entityTypeNames returns types as the strings the audit log stores.
+func entityTypeNames(types []domain.EntityType) []string {
+	names := make([]string, len(types))
+	for i, t := range types {
+		names[i] = string(t)
+	}
+	return names
+}

@@ -180,20 +180,11 @@ func TestRegistry(t *testing.T) {
 	}
 }
 
-func TestWorkflowState(t *testing.T) {
+func TestDueState(t *testing.T) {
 	t.Parallel()
 	client := newClient(t)
 	ctx := t.Context()
-	s := rediscluster.NewWorkflowState(client, "t5:")
-	if _, ok, err := s.Cause(ctx, "missions/x"); err != nil || ok {
-		t.Fatalf("cause before set = %v, %v", ok, err)
-	}
-	if err := s.SetCause(ctx, "missions/x", 3, time.Minute); err != nil {
-		t.Fatal(err)
-	}
-	if d, ok, err := s.Cause(ctx, "missions/x"); err != nil || !ok || d != 3 {
-		t.Fatalf("cause = %d, %v, %v", d, ok, err)
-	}
+	s := rediscluster.NewDueState(client, "t5:")
 	if _, ok, err := s.DueChecked(ctx); err != nil || ok {
 		t.Fatalf("due checked before set = %v, %v", ok, err)
 	}

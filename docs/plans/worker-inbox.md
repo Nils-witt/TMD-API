@@ -255,8 +255,11 @@ idempotent.
   `ChangeFeed` subscription for workflows.
 - `WorkflowEngineState.SetCause/Cause` and their Redis keys. `DueChecked` and
   `SetDueChecked` stay, for the due scanner.
-- `startWorkflowEngine` in `wiring.go`, and `LeaseWorkflowEngine` in the
-  leases metric list (the worker registers `LeaseWorkflowDue`).
+- `startWorkflowEngine` in `wiring.go`. `LeaseWorkflowEngine` becomes
+  `LeaseWorkflowDue` in the leases metric list and `GET /api/v1/cluster`,
+  which read the holders from Redis and so show the worker holding it.
+- `audit_log_type_id_idx` stays: the audit log API filters by entity type
+  with it.
 
 ### Observability
 
@@ -309,7 +312,7 @@ gap is accepted:
   rows, so they start no workflows. Old instances may still hold
   `LeaseWorkflowEngine` and run the audit-cursor engine, so changes may also
   run twice for a short time.
-- The `00046` migration drops `workflow_cursor`. An old instance still running
+- The `00047` migration drops `workflow_cursor`. An old instance still running
   the engine then fails its cursor reads and only logs errors until it is
   replaced, because the engine retries every `workflowRetry`. This is
   harmless, but expect error logs during the deploy.

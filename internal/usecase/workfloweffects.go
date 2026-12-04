@@ -60,22 +60,13 @@ type WorkflowServices struct {
 }
 
 // workflowEffects implements domain.WorkflowEffects for one run of the
-// workflow named name, attributing its changes to it. changed is called
-// with the type and id of every entity it changes.
+// workflow named name, attributing its changes to it.
 type workflowEffects struct {
-	svc     WorkflowServices
-	name    string
-	changed func(entity domain.EntityType, id string)
+	svc  WorkflowServices
+	name string
 }
 
 var _ domain.WorkflowEffects = (*workflowEffects)(nil)
-
-// noteChange calls changed, if set.
-func (f *workflowEffects) noteChange(entity domain.EntityType, id string) {
-	if f.changed != nil {
-		f.changed(entity, id)
-	}
-}
 
 // workflowContext returns ctx acting as the workflow named name, which holds
 // every permission: admins write workflows, and a workflow runs on its own.
@@ -110,12 +101,7 @@ func (f *workflowEffects) UpdateMission(ctx context.Context, id string, p domain
 		mp.CalleePhone = Set(*p.CalleePhone)
 	}
 	mp.TagsAdd, mp.TagsRemove = p.TagsAdd, p.TagsRemove
-	m, err := f.svc.Missions.Update(workflowContext(ctx, f.name), id, mp)
-	if err != nil {
-		return domain.Mission{}, err
-	}
-	f.noteChange(domain.EntityMissions, m.ID)
-	return m, nil
+	return f.svc.Missions.Update(workflowContext(ctx, f.name), id, mp)
 }
 
 func (f *workflowEffects) AddLogEntry(ctx context.Context, missionID, typeID, text string) (domain.LogEntry, error) {
@@ -129,24 +115,14 @@ func (f *workflowEffects) AddLogEntry(ctx context.Context, missionID, typeID, te
 }
 
 func (f *workflowEffects) CreateTask(ctx context.Context, wt domain.WorkflowTask) (domain.Task, error) {
-	t, err := f.svc.Tasks.CreateForWorkflow(workflowContext(ctx, f.name), domain.Task{
+	return f.svc.Tasks.CreateForWorkflow(workflowContext(ctx, f.name), domain.Task{
 		MissionID: wt.MissionID, Name: strings.TrimSpace(wt.Name), Description: wt.Description,
 		ScheduledAt: wt.ScheduledAt, Action: wt.Action,
 	})
-	if err != nil {
-		return domain.Task{}, err
-	}
-	f.noteChange(domain.EntityTasks, t.ID)
-	return t, nil
 }
 
 func (f *workflowEffects) ReleaseUnit(ctx context.Context, unitID string) (domain.MissionUnit, error) {
-	mu, err := f.svc.MissionUnits.ReleaseUnit(workflowContext(ctx, f.name), unitID)
-	if err != nil {
-		return domain.MissionUnit{}, err
-	}
-	f.noteChange(domain.EntityMissionUnits, mu.ID)
-	return mu, nil
+	return f.svc.MissionUnits.ReleaseUnit(workflowContext(ctx, f.name), unitID)
 }
 
 func (f *workflowEffects) SendUnitAlarm(ctx context.Context, a domain.UnitAlarm) (domain.UnitAlarm, error) {
@@ -174,12 +150,5 @@ func (f *workflowEffects) MissionPatients(ctx context.Context, missionID string)
 }
 
 func (f *workflowEffects) LinkPatient(ctx context.Context, patientID, missionID string) (domain.Patient, error) {
-	p, err := f.svc.Patients.Link(workflowContext(ctx, f.name), patientID, missionID)
-	if err != nil {
-		return domain.Patient{}, err
-	}
-	if link, ok := p.Link(missionID); ok {
-		f.noteChange(domain.EntityPatientMissions, link.ID)
-	}
-	return p, nil
+	return f.svc.Patients.Link(workflowContext(ctx, f.name), patientID, missionID)
 }

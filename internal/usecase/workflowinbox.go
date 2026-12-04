@@ -12,6 +12,11 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/domain"
 )
 
+// maxWorkflowCascade is how many workflow runs may follow one another, each
+// started by a change the one before made: beyond it, workflows starting
+// each other in a loop are stopped.
+const maxWorkflowCascade = 8
+
 // WorkflowInboxHandler runs the workflows of the workflow events of the
 // worker inbox (kinds starting with domain.InboxKindWorkflowPrefix). It
 // loads the entities an event is about anew; an event whose entity is gone
@@ -302,6 +307,20 @@ func (h *WorkflowInboxHandler) patientEvent(ctx context.Context, kind string, p 
 		return goneOrFailed(err)
 	}
 	return domain.PatientEvent(kind, patient, m), true, nil
+}
+
+// noEvent is the result of an event source for an entry that is no event.
+func noEvent() (domain.WorkflowEvent, bool, error) {
+	return domain.WorkflowEvent{}, false, nil
+}
+
+// goneOrFailed is the result of loading an entity of an event that failed
+// with err: no event if the entity is gone, else the error.
+func goneOrFailed(err error) (domain.WorkflowEvent, bool, error) {
+	if errors.Is(err, domain.ErrNotFound) {
+		return noEvent()
+	}
+	return domain.WorkflowEvent{}, false, err
 }
 
 // unit returns the unit from the units server, nil without one or if it

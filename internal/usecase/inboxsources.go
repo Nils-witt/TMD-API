@@ -10,10 +10,6 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/domain"
 )
 
-// LeaseWorkflowDue is the lease of the due task scanner (DueScanner): one
-// worker of a cluster at a time runs it.
-const LeaseWorkflowDue = "workflow-due"
-
 // UnitStatusFeed records the FMS status changes of the units server
 // (UnitFeed).
 type UnitStatusFeed interface {

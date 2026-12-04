@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"time"
 
@@ -15,14 +14,14 @@ import (
 )
 
 // WorkflowRepository implements usecase.WorkflowRepository and
-// usecase.WorkflowEngineStore.
+// usecase.DueTaskStore.
 type WorkflowRepository struct {
 	pool *pgxpool.Pool
 }
 
 var (
-	_ usecase.WorkflowRepository  = (*WorkflowRepository)(nil)
-	_ usecase.WorkflowEngineStore = (*WorkflowRepository)(nil)
+	_ usecase.WorkflowRepository = (*WorkflowRepository)(nil)
+	_ usecase.DueTaskStore       = (*WorkflowRepository)(nil)
 )
 
 // NewWorkflowRepository creates a WorkflowRepository.
@@ -116,83 +115,6 @@ func (r *WorkflowRepository) Delete(ctx context.Context, id string) error {
 	return writeTx(ctx, r.pool, func(tx pgx.Tx) error { return softDelete(ctx, tx, "workflows", id) })
 }
 
-// Cursor returns the last audit entry the engine handled, empty if it never
-// ran.
-func (r *WorkflowRepository) Cursor(ctx context.Context) (string, error) {
-	var id string
-	err := r.pool.QueryRow(ctx, `SELECT last_audit_id::text FROM workflow_cursor`).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("reading workflow cursor: %w", err)
-	}
-	return id, nil
-}
-
-// InitCursor records id as the last audit entry the engine handled unless a
-// cursor is recorded already, and returns the cursor recorded. The cursor is
-// engine state, not an audited entity: it needs no actor.
-func (r *WorkflowRepository) InitCursor(ctx context.Context, id string) (string, error) {
-	var cursor string
-	if err := r.pool.QueryRow(ctx, `
-WITH ins AS (
-    INSERT INTO workflow_cursor (last_audit_id) VALUES ($1::uuid)
-    ON CONFLICT (singleton) DO NOTHING
-    RETURNING last_audit_id
-)
-SELECT last_audit_id::text FROM ins
-UNION ALL
-SELECT last_audit_id::text FROM workflow_cursor
-LIMIT 1`, id).Scan(&cursor); err != nil {
-		return "", fmt.Errorf("initializing workflow cursor: %w", err)
-	}
-	return cursor, nil
-}
-
-// AdvanceCursor moves the cursor from from to to. It fails with
-// usecase.ErrWorkflowCursorMoved if the cursor is not at from, so an instance
-// that lost the engine's lease without noticing cannot move it back.
-func (r *WorkflowRepository) AdvanceCursor(ctx context.Context, from, to string) error {
-	tag, err := r.pool.Exec(ctx,
-		`UPDATE workflow_cursor SET last_audit_id = $2::uuid WHERE last_audit_id = $1::uuid`, from, to)
-	if err != nil {
-		return fmt.Errorf("writing workflow cursor: %w", err)
-	}
-	if tag.RowsAffected() == 0 {
-		return usecase.ErrWorkflowCursorMoved
-	}
-	return nil
-}
-
-// LatestAuditID returns the newest audit entry's id, empty if there is none.
-func (r *WorkflowRepository) LatestAuditID(ctx context.Context) (string, error) {
-	var id string
-	err := r.pool.QueryRow(ctx, `SELECT id::text FROM audit_log ORDER BY id DESC LIMIT 1`).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("reading the latest audit entry: %w", err)
-	}
-	return id, nil
-}
-
-// AuditAfter returns at most limit audit entries of the entity types types
-// with an id above after and below before (both may be empty for no bound),
-// oldest first.
-func (r *WorkflowRepository) AuditAfter(ctx context.Context, after, before string, types []domain.EntityType, limit int) ([]domain.AuditEntry, error) {
-	rows, err := r.pool.Query(ctx, `
-SELECT id::text, occurred_at, actor, entity_type, entity_id::text, action, changes
-FROM audit_log
-WHERE entity_type = ANY($1)
-  AND ($2::uuid IS NULL OR id > $2)
-  AND ($3::uuid IS NULL OR id < $3)
-ORDER BY id
-LIMIT $4`, entityTypeNames(types), nullIfEmpty(after), nullIfEmpty(before), limit)
-	return collectAuditEntries(rows, err)
-}
-
 // dueTaskCond selects, after selectTasks, the tasks that can become due:
 // neither done nor archived, of a mission neither closed nor deleted,
 // scheduled after they were last changed (a time already past when it was
@@ -221,13 +143,4 @@ WHERE t.deleted_at IS NULL`+dueTaskCond+` AND t.scheduled_at > $1`, after).Scan(
 		return nil, fmt.Errorf("reading the next due task: %w", err)
 	}
 	return at, nil
-}
-
-// entityTypeNames returns types as the strings the audit log stores.
-func entityTypeNames(types []domain.EntityType) []string {
-	names := make([]string, len(types))
-	for i, t := range types {
-		names[i] = string(t)
-	}
-	return names
 }

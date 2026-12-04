@@ -52,7 +52,7 @@ func TestDueScannerRun(t *testing.T) {
 	store := newMemInbox()
 	tasks := &dueTasks{}
 	changes := usecase.NewChangeFeed()
-	s := usecase.NewDueScanner(tasks, store, usecase.NewMemoryWorkflowState(time.Now), changes, discard)
+	s := usecase.NewDueScanner(tasks, store, usecase.NewMemoryDueState(), changes, discard)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {

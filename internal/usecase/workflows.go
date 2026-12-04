@@ -2,10 +2,8 @@ package usecase
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
 )
@@ -26,54 +24,6 @@ type WorkflowRepository interface {
 	// runs.
 	Update(ctx context.Context, id string, fn func(*domain.Workflow) error) (domain.Workflow, error)
 	Delete(ctx context.Context, id string) error
-}
-
-// WorkflowEngineStore is what the workflow engine reads and keeps: its
-// cursor in the audit log, the audit log itself and the tasks becoming due.
-type WorkflowEngineStore interface {
-	// Cursor returns the last audit entry the engine handled, empty if it
-	// never ran.
-	Cursor(ctx context.Context) (string, error)
-	// InitCursor records id as the cursor unless one is recorded already,
-	// and returns the cursor recorded.
-	InitCursor(ctx context.Context, id string) (string, error)
-	// AdvanceCursor moves the cursor from from to to, failing with
-	// ErrWorkflowCursorMoved if it is no longer at from: another instance
-	// handled the entries.
-	AdvanceCursor(ctx context.Context, from, to string) error
-	// LatestAuditID returns the newest audit entry's id, empty if none.
-	LatestAuditID(ctx context.Context) (string, error)
-	// AuditAfter returns at most limit audit entries of the entity types
-	// types with an id above after and below before (either empty for no
-	// bound), oldest first.
-	AuditAfter(ctx context.Context, after, before string, types []domain.EntityType, limit int) ([]domain.AuditEntry, error)
-	// DueTasks returns the tasks that become due after from, up to and
-	// including to: neither done nor archived, of a mission that is not
-	// closed, scheduled after they were last changed.
-	DueTasks(ctx context.Context, from, to time.Time) ([]domain.Task, error)
-	// NextDue returns the earliest time after after at which a task becomes
-	// due, nil if none will.
-	NextDue(ctx context.Context, after time.Time) (*time.Time, error)
-}
-
-// ErrWorkflowCursorMoved is returned by WorkflowEngineStore.AdvanceCursor
-// when the cursor is not where the engine left it.
-var ErrWorkflowCursorMoved = errors.New("workflow cursor moved by another instance")
-
-// WorkflowEngineState is the state of the workflow engine shared by the
-// instances of a cluster, so whichever runs the engine carries on where the
-// one before stopped.
-type WorkflowEngineState interface {
-	// SetCause records that a workflow run at the cascade depth depth
-	// changed entity ("<table>/<id>"), remembered for ttl.
-	SetCause(ctx context.Context, entity string, depth int, ttl time.Duration) error
-	// Cause returns the cascade depth recorded for entity; ok is false if
-	// none is.
-	Cause(ctx context.Context, entity string) (depth int, ok bool, err error)
-	// DueChecked returns the time up to which due tasks were handled; ok is
-	// false if never.
-	DueChecked(ctx context.Context) (t time.Time, ok bool, err error)
-	SetDueChecked(ctx context.Context, t time.Time) error
 }
 
 // WorkflowService manages the workflows.

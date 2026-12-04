@@ -84,8 +84,8 @@ type Cluster struct {
 	// InstanceID names this instance in the cluster. Defaults to the host
 	// name and a random suffix.
 	InstanceID string `env:"INSTANCE_ID"`
-	// LeaseTTL is how long a lease of a cluster job (workflow engine, LDAP
-	// sync) outlives an instance that stopped renewing it: the time until
+	// LeaseTTL is how long a lease of a cluster job (LDAP sync, due task
+	// scanner) outlives an instance that stopped renewing it: the time until
 	// another instance takes the job over.
 	LeaseTTL time.Duration `env:"LEASE_TTL" envDefault:"15s"`
 	// DrainDelay is how long a stopping instance answers /api/ready with 503

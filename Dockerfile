@@ -10,14 +10,17 @@ COPY . .
 ARG TARGETOS TARGETARCH
 # Build metadata reported by GET /api/version (.git is not in the context).
 ARG VERSION=dev COMMIT="" BUILD_TIME=""
+# One image, two commands: /server (the API, the entrypoint) and /worker
+# (runs the workflows; start it with --entrypoint /worker).
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X github.com/nils-witt/universal-go-api/internal/buildinfo.version=${VERSION} -X github.com/nils-witt/universal-go-api/internal/buildinfo.commit=${COMMIT} -X github.com/nils-witt/universal-go-api/internal/buildinfo.buildTime=${BUILD_TIME}" -o /out/server ./cmd/server
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w -X github.com/nils-witt/universal-go-api/internal/buildinfo.version=${VERSION} -X github.com/nils-witt/universal-go-api/internal/buildinfo.commit=${COMMIT} -X github.com/nils-witt/universal-go-api/internal/buildinfo.buildTime=${BUILD_TIME}" -o /out/ ./cmd/server ./cmd/worker
 # Blob directory owned by nonroot (distroless has no shell to create it later).
 RUN mkdir -p /out/data/blobs
 
 FROM gcr.io/distroless/static-debian12:nonroot
 LABEL org.opencontainers.image.source="https://github.com/Nils-witt/TMD-API"
 COPY --from=build /out/server /server
+COPY --from=build /out/worker /worker
 COPY --from=build --chown=nonroot:nonroot /out/data /data
 ENV BLOB_DIR=/data/blobs
 EXPOSE 8080

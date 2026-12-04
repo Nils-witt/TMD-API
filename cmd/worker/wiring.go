@@ -87,7 +87,7 @@ func startDueScanner(in infra, tasks usecase.DueTaskStore, inbox usecase.InboxSt
 	c := in.cfg.Cluster
 	changes := usecase.NewChangeFeed()
 	in.start(postgres.NewChangeListener(in.pool, changes, in.log).Run)
-	scanner := usecase.NewDueScanner(tasks, inbox, rediscluster.NewWorkflowState(in.redis, c.KeyPrefix), changes, in.log)
+	scanner := usecase.NewDueScanner(tasks, inbox, rediscluster.NewDueState(in.redis, c.KeyPrefix), changes, in.log)
 	leases := rediscluster.NewLeaseManager(in.redis, c.KeyPrefix, c.InstanceID, c.LeaseTTL)
 	in.start(func(ctx context.Context) {
 		usecase.RunExclusive(ctx, usecase.ExclusiveJob{

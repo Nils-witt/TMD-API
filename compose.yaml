@@ -8,8 +8,9 @@
 # both instances mount: in production that must be shared storage too.
 #
 # Try a failover: docker compose stop api1 — requests keep being served by
-# api2, which takes over the workflow engine and the LDAP sync
-# (GET /api/v1/cluster shows who holds what).
+# api2, which takes over the LDAP sync (GET /api/v1/cluster shows who holds
+# what). The workflows run on the workers (worker1, worker2): stop one and
+# the other carries on, taking over the due task scanner.
 
 x-api: &api
   build: .
@@ -60,6 +61,38 @@ services:
       <<: *api-env
       INSTANCE_ID: api-2
 
+  # Run the workflows from the worker inbox the API instances write. They
+  # start once api1 has migrated the database: a worker only verifies the
+  # schema.
+  worker1: &worker
+    image: universal-go-api:dev
+    restart: unless-stopped
+    entrypoint: ["/worker"]
+    # Finishing the workflows being run, before Docker kills the worker.
+    stop_grace_period: 60s
+    env_file:
+      - path: .env
+        required: false
+    environment: &worker-env
+      DATABASE_URL: postgres://${POSTGRES_USER:-app}:${POSTGRES_PASSWORD:-app}@db:5432/${POSTGRES_DB:-app}?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      INSTANCE_ID: worker-1
+    healthcheck:
+      test: ["CMD", "/worker", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    depends_on:
+      api1:
+        condition: service_healthy
+
+  worker2:
+    <<: *worker
+    environment:
+      <<: *worker-env
+      INSTANCE_ID: worker-2
+
   # Round-robins requests over the instances and skips one that is down.
   lb:
     image: nginx:1.29-alpine
@@ -72,8 +105,9 @@ services:
       - api1
       - api2
 
-  # Coordinates the instances: leases of the cluster jobs, heartbeats and
-  # the workflow engine's state. Reachable from the API only.
+  # Coordinates the instances: leases of the cluster jobs, heartbeats, and
+  # hands the worker inbox's rows to the workers. Reachable from the API and
+  # the workers only.
   redis:
     image: redis:7-alpine
     restart: unless-stopped
