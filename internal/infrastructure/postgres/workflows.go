@@ -190,20 +190,7 @@ WHERE entity_type = ANY($1)
   AND ($3::uuid IS NULL OR id < $3)
 ORDER BY id
 LIMIT $4`, entityTypeNames(types), nullIfEmpty(after), nullIfEmpty(before), limit)
-	if err != nil {
-		return nil, fmt.Errorf("listing audit log: %w", err)
-	}
-	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.AuditEntry, error) {
-		var e domain.AuditEntry
-		if err := row.Scan(&e.ID, &e.OccurredAt, &e.Actor, &e.EntityType, &e.EntityID, &e.Action, &e.Changes); err != nil {
-			return domain.AuditEntry{}, fmt.Errorf("scanning audit entry: %w", err)
-		}
-		return e, nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("scanning audit log: %w", err)
-	}
-	return entries, nil
+	return collectAuditEntries(rows, err)
 }
 
 // dueTaskCond selects, after selectTasks, the tasks that can become due:

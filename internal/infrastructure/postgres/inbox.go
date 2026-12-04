@@ -54,14 +54,19 @@ RETURNING id::text`, ev.Kind, payload, actor, depth, nullIfEmpty(ev.OrderKey), n
 	return id, nil
 }
 
-// Insert implements usecase.InboxStore.
+// Insert implements usecase.InboxStore. A row written is handed to the
+// pool's InboxPublisher (SetInboxPublisher).
 func (r *InboxRepository) Insert(ctx context.Context, ev domain.InboxEvent) (string, bool, error) {
 	actor, ok := domain.ActorFrom(ctx)
 	if !ok {
 		return "", false, domain.ErrNoActor
 	}
 	id, err := insertInboxEvent(ctx, r.pool, actor, domain.WorkflowDepthFrom(ctx), ev)
-	return id, id != "", err
+	if err != nil || id == "" {
+		return "", false, err
+	}
+	publishInbox(ctx, r.pool, []string{id})
+	return id, true, nil
 }
 
 // inboxColumns are the columns scanInboxRow reads, of worker_inbox i.
@@ -88,7 +93,7 @@ WHERE i.id = $1::uuid
   AND (i.status = 'pending' OR (i.status = 'claimed' AND i.claimed_until < now()))
   AND (i.order_key IS NULL OR NOT EXISTS (
       SELECT 1 FROM worker_inbox o
-      WHERE o.order_key = i.order_key AND o.id < i.id AND o.status <> 'failed'))
+      WHERE o.order_key = i.order_key AND o.seq < i.seq AND o.status <> 'failed'))
 RETURNING `+inboxColumns, id, worker, ttl.Milliseconds()))
 	if notFound(err) {
 		return domain.InboxRow{}, false, nil
@@ -211,7 +216,7 @@ func (r *InboxRepository) NextInOrder(ctx context.Context, orderKey string) (str
 	err := r.pool.QueryRow(ctx, `
 SELECT id::text FROM worker_inbox
 WHERE order_key = $1 AND status <> 'failed'
-ORDER BY id LIMIT 1`, orderKey).Scan(&id)
+ORDER BY seq LIMIT 1`, orderKey).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, nil
 	}

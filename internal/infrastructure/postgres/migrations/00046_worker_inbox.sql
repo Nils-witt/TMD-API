@@ -7,6 +7,9 @@
 -- an entity: rows are deleted, not soft-deleted, and not audited.
 CREATE TABLE worker_inbox (
     id            uuid PRIMARY KEY DEFAULT gen_uuid_v7(),
+    -- The order rows were written in: ids made in the same millisecond do
+    -- not sort in it.
+    seq           bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
     kind          text NOT NULL CHECK (btrim(kind) <> ''),
     payload       jsonb NOT NULL CHECK (jsonb_typeof(payload) = 'object'),
     -- Who made the change, and the workflow cascade depth it was made at.
@@ -29,7 +32,7 @@ CREATE TABLE worker_inbox (
 -- The outstanding rows, oldest first, for the workers' scans.
 CREATE INDEX worker_inbox_outstanding_idx ON worker_inbox (id) WHERE status <> 'failed';
 -- The rows of an order key not yet handled.
-CREATE INDEX worker_inbox_order_idx ON worker_inbox (order_key, id) WHERE status <> 'failed' AND order_key IS NOT NULL;
+CREATE INDEX worker_inbox_order_idx ON worker_inbox (order_key, seq) WHERE status <> 'failed' AND order_key IS NOT NULL;
 -- The failed rows, for the admins and the retention.
 CREATE INDEX worker_inbox_failed_idx ON worker_inbox (failed_at) WHERE status = 'failed';
 
@@ -47,15 +50,19 @@ CREATE TABLE worker_inbox_runs (
     PRIMARY KEY (inbox_id, target)
 );
 
--- The transaction of each audit entry, so a transaction finds the changes it
--- made and writes their inbox rows before it commits. Entries written before
--- this migration have none.
-ALTER TABLE audit_log ADD COLUMN tx_id xid8;
-ALTER TABLE audit_log ALTER COLUMN tx_id SET DEFAULT pg_current_xact_id();
+-- The transaction of each audit entry and the order it was written in, so a
+-- transaction finds the changes it made, in order, and writes their inbox
+-- rows before it commits. Entries written before this migration have
+-- neither. Only defaults are set: the table is not rewritten.
+CREATE SEQUENCE audit_log_tx_seq;
+ALTER TABLE audit_log ADD COLUMN tx_id xid8, ADD COLUMN tx_seq bigint;
+ALTER TABLE audit_log ALTER COLUMN tx_id SET DEFAULT pg_current_xact_id(),
+    ALTER COLUMN tx_seq SET DEFAULT nextval('audit_log_tx_seq');
 CREATE INDEX audit_log_tx_idx ON audit_log (tx_id) WHERE tx_id IS NOT NULL;
 
 -- +goose Down
 DROP INDEX audit_log_tx_idx;
-ALTER TABLE audit_log DROP COLUMN tx_id;
+ALTER TABLE audit_log DROP COLUMN tx_id, DROP COLUMN tx_seq;
+DROP SEQUENCE audit_log_tx_seq;
 DROP TABLE worker_inbox_runs;
 DROP TABLE worker_inbox;

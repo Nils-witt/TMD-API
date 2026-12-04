@@ -26,11 +26,16 @@ const errPreconditionCode = "UG412"
 // A domain.Precondition in ctx is handed to the triggers too (migration
 // 00022): updating its entity fails with domain.ErrPreconditionFailed unless
 // the entity is still at one of the expected versions.
+//
+// Before it commits, the transaction writes the worker inbox rows of the
+// changes fn made that start workflows (see writeInboxEvents); once
+// committed, they are handed to the pool's InboxPublisher.
 func writeTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) error {
 	actor, ok := domain.ActorFrom(ctx)
 	if !ok {
 		return domain.ErrNoActor
 	}
+	var inboxIDs []string
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT set_config('app.actor', $1, true)`, actor); err != nil {
 			return fmt.Errorf("setting actor: %w", err)
@@ -47,7 +52,12 @@ SELECT set_config('app.function_id', $1, true), set_config('app.function', $2, t
 				return fmt.Errorf("setting precondition: %w", err)
 			}
 		}
-		return fn(tx)
+		if err := fn(tx); err != nil {
+			return err
+		}
+		var err error
+		inboxIDs, err = writeInboxEvents(ctx, tx, actor)
+		return err
 	})
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == errPreconditionCode {
@@ -56,6 +66,7 @@ SELECT set_config('app.function_id', $1, true), set_config('app.function', $2, t
 	if err != nil {
 		return fmt.Errorf("write transaction: %w", err)
 	}
+	publishInbox(ctx, pool, inboxIDs)
 	return nil
 }
 
