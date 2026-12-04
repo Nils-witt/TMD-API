@@ -57,3 +57,12 @@ type InboxStore interface {
 	// returns how many.
 	PurgeFailed(ctx context.Context, retention time.Duration) (int64, error)
 }
+
+// InboxReceiver hands the ids of inbox rows to the workers, each to one.
+type InboxReceiver interface {
+	// Receive waits a little for ids and returns those received as the
+	// worker consumer: none if none came.
+	Receive(ctx context.Context, consumer string) ([]string, error)
+	// Leave tells that the worker consumer stopped.
+	Leave(ctx context.Context, consumer string) error
+}

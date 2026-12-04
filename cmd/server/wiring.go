@@ -74,6 +74,8 @@ type wiring struct {
 // buildApp wires the repositories, services, background jobs and router.
 func buildApp(in infra) (app, error) {
 	w := &wiring{infra: in, repos: newRepositories(in.pool), changes: usecase.NewChangeFeed()}
+	// The writes hand the inbox rows they commit to the workers.
+	postgres.SetInboxPublisher(in.pool, rediscluster.NewInboxStream(in.redis, in.cfg.Cluster.KeyPrefix))
 	w.cluster = w.startCluster()
 	w.listener = postgres.NewChangeListener(in.pool, w.changes, in.log)
 	in.start(w.listener.Run)
