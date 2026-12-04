@@ -212,7 +212,9 @@ func (w *wiring) startWorkflowEngine() {
 	})
 	engine.SetPatients(r.patients)
 	if w.integrations.unitFeed != nil {
-		engine.SetUnitFeed(w.integrations.unitFeed)
+		// Every instance records the FMS status changes it sees in the
+		// worker inbox; the rows' dedup keys make them one per change.
+		w.start(usecase.NewUnitStatusInbox(w.integrations.unitFeed, postgres.NewInboxRepository(w.pool), w.log).Run)
 	}
 	w.runExclusive(usecase.LeaseWorkflowEngine, engine.Run)
 }

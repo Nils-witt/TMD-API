@@ -76,8 +76,29 @@ func buildWorker(in infra) error {
 		Lookup: lookup, Services: services, Log: in.log,
 	}))
 	in.start(worker.Run)
+	startDueScanner(in, workflows, inbox)
 	return nil
 }
+
+// startDueScanner records the tasks becoming due, on whichever worker holds
+// the lease. It learns of changed tasks from the database's change
+// notifications.
+func startDueScanner(in infra, tasks usecase.DueTaskStore, inbox usecase.InboxStore) {
+	c := in.cfg.Cluster
+	changes := usecase.NewChangeFeed()
+	in.start(postgres.NewChangeListener(in.pool, changes, in.log).Run)
+	scanner := usecase.NewDueScanner(tasks, inbox, rediscluster.NewWorkflowState(in.redis, c.KeyPrefix), changes, in.log)
+	leases := rediscluster.NewLeaseManager(in.redis, c.KeyPrefix, c.InstanceID, c.LeaseTTL)
+	in.start(func(ctx context.Context) {
+		usecase.RunExclusive(ctx, usecase.ExclusiveJob{
+			Leases: leases, Name: usecase.LeaseWorkflowDue, Retry: c.LeaseTTL / leaseRenewDivisor, Log: in.log,
+		}, scanner.Run)
+	})
+}
+
+// leaseRenewDivisor sets how often the due scanner's lease is taken or
+// renewed: several times per TTL, as the API does.
+const leaseRenewDivisor = 3
 
 // startUnitFeed follows the units server, if configured, for the units the
 // workflows read and alarm; nil without one.

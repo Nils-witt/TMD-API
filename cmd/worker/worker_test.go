@@ -74,7 +74,7 @@ func TestWorkerRunsWorkflows(t *testing.T) {
 		postgres.SetInboxPublisher(pool, nil)
 	})
 	cfg := config.WorkerConfig{
-		Cluster: config.Cluster{KeyPrefix: "test:", InstanceID: "w1"},
+		Cluster: config.Cluster{KeyPrefix: "test:", InstanceID: "w1", LeaseTTL: 3 * time.Second},
 		Inbox: config.Inbox{
 			Concurrency: 2, ClaimTTL: 3 * time.Second, StaleInterval: time.Hour, StaleAge: time.Hour, FailedRetention: time.Hour,
 		},

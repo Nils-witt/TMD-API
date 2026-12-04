@@ -50,7 +50,11 @@ type entityEnv struct {
 	engine *usecase.WorkflowEngine
 	// worker runs the workflows of the inbox rows when its Drain is called.
 	worker *usecase.InboxWorker
-	t      *testing.T
+	// due records the due tasks when its Scan is called, unitStatus the FMS
+	// status changes passed to its Record.
+	due        *usecase.DueScanner
+	unitStatus *usecase.UnitStatusInbox
+	t          *testing.T
 	// sessions are the sessions of the admin (true) and svc-backup (false)
 	// requests: the admin works as All permissions, svc-backup as the
 	// operator function, both in the Global scope.
@@ -138,6 +142,8 @@ func newEntityEnv(t *testing.T) entityEnv {
 	}
 	var engine *usecase.WorkflowEngine
 	var worker *usecase.InboxWorker
+	var due *usecase.DueScanner
+	var unitStatus *usecase.UnitStatusInbox
 	hooks := newHookServer(t)
 	functions := newMemFunctions(memGroups{users: users})
 	env := newEnvWithUsers(t, adminGroup, users, func(d *httpdelivery.Deps) {
@@ -209,6 +215,9 @@ func newEntityEnv(t *testing.T) entityEnv {
 			Services: usecase.WorkflowServices{Missions: missionsSvc, Logbook: logbookSvc, Tasks: tasksSvc, MissionUnits: missionUnitsSvc, Patients: patientsSvc},
 			Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 		}))
+		due = usecase.NewDueScanner(workflows, inbox, usecase.NewMemoryWorkflowState(time.Now), usecase.NewChangeFeed(),
+			slog.New(slog.NewTextHandler(io.Discard, nil)))
+		unitStatus = usecase.NewUnitStatusInbox(nil, inbox, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		// The engine reads the audit log up to its clock's millisecond, so a
 		// clock a little ahead lets a scan see the changes just made.
 		engine.SetClock(func() time.Time { return time.Now().Add(engineClockLead) }, 0)
@@ -216,7 +225,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.MCPEnabled = true
 	})
 	e := entityEnv{
-		testEnv: env, admin: env.provider.Token(t, env.provider.Claims()), pdf: pdf, audit: audit, engine: engine, worker: worker, t: t,
+		testEnv: env, admin: env.provider.Token(t, env.provider.Claims()), pdf: pdf, audit: audit, engine: engine, worker: worker, due: due, unitStatus: unitStatus, t: t,
 		sessions: map[bool]string{}, hooks: hooks,
 	}
 	e.sessions[true] = e.startSession(true, domain.AllPermissionsFunctionID, "")

@@ -131,10 +131,16 @@ func TestWorkflowInbox(t *testing.T) {
 	}
 }
 
-func TestWorkflowEngine_TaskDue(t *testing.T) {
+func TestWorkflowInbox_TaskDue(t *testing.T) {
 	t.Parallel()
 	e := newEntityEnv(t)
 	ctx := t.Context()
+	drain := func() {
+		t.Helper()
+		if err := e.worker.Drain(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	e.json(true, http.MethodPost, "/api/v1/workflows", `{"name":"Due","graph":{"nodes":[
  {"id":"trigger","kind":"task_due","position":{"x":0,"y":0}},
@@ -144,11 +150,15 @@ func TestWorkflowEngine_TaskDue(t *testing.T) {
 	at := time.Now().Add(time.Hour).UTC()
 	e.json(false, http.MethodPost, "/api/v1/tasks",
 		`{"mission":"`+mission+`","name":"Call back","scheduled_at":"`+at.Format(time.RFC3339)+`"}`, 201)
+	// Done after it was recorded due, before it ran: it runs nothing.
+	done := e.json(false, http.MethodPost, "/api/v1/tasks",
+		`{"mission":"`+mission+`","name":"Done meanwhile","scheduled_at":"`+at.Format(time.RFC3339)+`"}`, 201)["id"].(string)
 
-	next, err := e.engine.HandleDue(ctx)
+	next, err := e.due.Scan(ctx)
 	if err != nil || next == nil || !next.Equal(at.Truncate(time.Second)) {
-		t.Fatalf("HandleDue() = %v, %v; want next %v", next, err, at)
+		t.Fatalf("Scan() = %v, %v; want next %v", next, err, at)
 	}
+	drain()
 	count := func() int {
 		return len(e.json(false, http.MethodGet, "/api/v1/log-entries?mission="+mission, "", 200)["log_entries"].([]any))
 	}
@@ -157,26 +167,33 @@ func TestWorkflowEngine_TaskDue(t *testing.T) {
 	}
 
 	// The time comes.
-	e.engine.SetClock(func() time.Time { return at.Add(time.Minute) }, 0)
-	if next, err := e.engine.HandleDue(ctx); err != nil || next != nil {
-		t.Fatalf("HandleDue() = %v, %v; want no next", next, err)
+	e.due.SetClock(func() time.Time { return at.Add(time.Minute) })
+	if next, err := e.due.Scan(ctx); err != nil || next != nil {
+		t.Fatalf("Scan() = %v, %v; want no next", next, err)
 	}
-	if n := count(); n != 1 {
-		t.Errorf("%d log entries once due, want 1", n)
+	e.json(false, http.MethodPost, "/api/v1/tasks/"+done+"/done", "", 200)
+	drain()
+	entries := e.json(false, http.MethodGet, "/api/v1/log-entries?mission="+mission, "", 200)["log_entries"].([]any)
+	if len(entries) != 1 || entries[0].(map[string]any)["text"] != "Due: Call back" {
+		t.Errorf("log entries once due: %v", entries)
 	}
 	// It is due once.
-	if _, err := e.engine.HandleDue(ctx); err != nil || count() != 1 {
-		t.Errorf("due again: %v, %d entries", err, count())
+	if _, err := e.due.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	drain()
+	if n := count(); n != 1 {
+		t.Errorf("due again: %d entries", n)
 	}
 }
 
-func TestWorkflowEngine_Units(t *testing.T) {
+func TestWorkflowInbox_Units(t *testing.T) {
 	t.Parallel()
 	e := newEntityEnv(t)
 	ctx := t.Context()
 	scan := func() {
 		t.Helper()
-		if err := e.engine.Scan(ctx); err != nil {
+		if err := e.worker.Drain(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -226,17 +243,22 @@ func TestWorkflowEngine_Units(t *testing.T) {
 
 	// A status change of a unit on no mission does not match assigned_only.
 	from, onScene := 3, 4
-	if err := e.engine.HandleUnitStatus(ctx, domain.UnitStatusChange{UnitID: "u2", From: &from, To: &onScene, At: time.Now()}); err != nil {
+	u2Change := domain.UnitStatusChange{UnitID: "u2", From: &from, To: &onScene, At: time.Now()}
+	if err := e.unitStatus.Record(ctx, u2Change); err != nil {
+		t.Fatal(err)
+	}
+	// Another instance recording the same change writes no second row.
+	if err := e.unitStatus.Record(ctx, u2Change); err != nil {
 		t.Fatal(err)
 	}
 	// u1 going on scene is released by the workflow, the last unit.
-	if err := e.engine.HandleUnitStatus(ctx, domain.UnitStatusChange{UnitID: "u1", From: &from, To: &onScene, At: time.Now()}); err != nil {
+	if err := e.unitStatus.Record(ctx, domain.UnitStatusChange{UnitID: "u1", From: &from, To: &onScene, At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
+	scan()
 	if v := e.json(false, http.MethodGet, "/api/v1/mission-units?active=true", "", 200); len(v["mission_units"].([]any)) != 0 {
 		t.Fatalf("not released: %v", v)
 	}
-	scan()
 	if got := texts(mission); len(got) != 3 || got[0] != "All released, last RTW 1" {
 		t.Fatalf("after the last release: %q", got)
 	}
