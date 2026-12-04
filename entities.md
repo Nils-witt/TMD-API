@@ -352,7 +352,8 @@ UserFunction gains `can_receive_messages` and `always_cc` (which needs
 ## Automation
 
 ### Workflow (`workflow`, `workflow*.go`)
-A no-code rule the API runs on its own (`usecase.WorkflowEngine`), ported from
+A no-code rule the workers run on their own (`cmd/worker`,
+`usecase.WorkflowInboxHandler`), ported from
 missioncontroller without its unit nodes. Admin group only.
 
 | Field | Stored as | Type | Notes |
@@ -383,14 +384,29 @@ Actions go through the mission, logbook and task use cases, as the actor
 `workflow:<name>` holding every permission, so they leave audit entries like
 users' changes. A log entry's sender is `Workflow <name>`.
 
-The engine reads the `missions` and `tasks` entries of the audit log in id
-order once they are 2 s old, and keeps its place in `workflow_cursor` (a plain
-table, not an entity), so a restart neither misses nor repeats a change. On
-its first start it begins at the newest entry. A task is due when its
+Every write transaction that may start workflows writes a row to the
+worker inbox (`worker_inbox`, below) before it commits, and hands the row's
+id to the workers over a Redis stream once committed. FMS status changes are
+written by the API instances following the units server, and due tasks by
+the worker holding the `workflow-due` lease. A task is due when its
 `scheduled_at`, set to a future time, comes while it is neither done nor
-archived and its mission is not closed. Times that pass while the API is not
-running are skipped. A run is not retried; runs that start one another stop
-after 8.
+archived and its mission is not closed. Times that pass while no worker
+runs are skipped beyond a minute. A run is not retried; runs that start one
+another stop after 8.
+
+### Worker inbox (`worker_inbox`, `worker_inbox_runs`, `inbox.go`)
+Plain tables, not entities: no audit entries, no soft delete. A row is an
+event that may start workflows: its kind (`workflow.<trigger>`), a JSON
+snapshot of the event, the actor and cascade depth of the change, an order
+key (the mission or unit, whose rows run one after the other) and a dedup
+key (rows written twice for one event, e.g. by two instances, are one).
+A worker claims a row (`claimed`, until `claimed_until`, renewed while it
+runs), plans one run per matching workflow in `worker_inbox_runs`, runs the
+runs not yet succeeded, and deletes the row once every run succeeded. A run
+that fails leaves the row `failed` with its runs' steps and errors; failed
+rows are deleted after `WORKER_FAILED_RETENTION`. Rows whose id was not
+handed over, or whose worker died, are found by each worker's scan every
+`WORKER_STALE_INTERVAL` and at start.
 
 ## Dashboard
 

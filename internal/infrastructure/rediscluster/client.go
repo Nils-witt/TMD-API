@@ -1,6 +1,7 @@
 // Package rediscluster coordinates the instances of the API through Redis:
 // leases for the jobs one instance at a time runs, a registry of the
-// instances alive, and the workflow engine's shared state.
+// instances alive, the stream handing worker inbox rows to the workers, and
+// the due task scanner's state.
 package rediscluster
 
 import (

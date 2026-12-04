@@ -115,13 +115,20 @@ tags:
       closed missions, signed once. PDFs need GOTENBERG_URL.
   - name: workflows
     description: |
-      No-code rules the API runs on its own (`workflows.view`, `.edit`, `.manage`): when the
+      No-code rules the workers run on their own (`workflows.view`, `.edit`, `.manage`): when the
       trigger of a workflow's graph happens (a mission created or its status
       changed, a task created, done, not done or due, a unit assigned to a
       mission, the last unit of a mission released, a unit's FMS status
       changed), its filters decide where the run goes on and its actions
       change missions, add log entries, create tasks and release units,
       recorded as made by the actor `workflow:<name>`.
+
+      Each such event is a row of the worker inbox until its workflows have
+      run: the workers delete it once every run succeeded, and keep a failed
+      row for a week (`WORKER_FAILED_RETENTION`) without retrying it. The
+      `/worker-inbox` routes show the rows and dismiss or retry failed ones.
+      A workflow may run more than once for one event if a worker dies
+      while running it.
   - name: auth
 paths:
   /api/health:
@@ -3806,6 +3813,88 @@ paths:
         "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/worker-inbox:
+    get:
+      tags: [workflows]
+      operationId: listWorkerInbox
+      summary: List the worker inbox
+      description: Requires `workflows.view`. The events waiting for their workflows to run, being run, or failed, newest first, each with its runs.
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, claimed, failed] }
+        - name: kind
+          in: query
+          description: Only rows of this kind, e.g. `workflow.task_due`.
+          schema: { type: string, maxLength: 200 }
+        - { $ref: "#/components/parameters/Before" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: A page of inbox rows.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkerInboxList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/worker-inbox/{id}:
+    get:
+      tags: [workflows]
+      operationId: getWorkerInboxRow
+      summary: Get a worker inbox row
+      description: Requires `workflows.view`. A row is gone once its workflows have run.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The inbox row.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkerInboxRow" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [workflows]
+      operationId: dismissWorkerInboxRow
+      summary: Dismiss a failed worker inbox row
+      description: Requires `workflows.manage`. Deletes a failed row without running its workflows again. Pending and claimed rows belong to the workers (409).
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "204":
+          description: Dismissed.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/worker-inbox/{id}/retry:
+    post:
+      tags: [workflows]
+      operationId: retryWorkerInboxRow
+      summary: Retry a failed worker inbox row
+      description: Requires `workflows.manage`. Hands a failed row to the workers again; its failed runs run again, its succeeded runs do not. A workflow deleted or disabled since fails its run again. Returns the row as handed over. Pending and claimed rows belong to the workers (409).
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The inbox row, pending again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WorkerInboxRow" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/map-settings:
     get:
       tags: [maps]
@@ -5838,6 +5927,74 @@ components:
           type: string
           format: uuid
           description: Cursor for the next page (`before`); absent on the last page.
+    WorkerInboxList:
+      type: object
+      required: [rows]
+      properties:
+        rows:
+          type: array
+          items: { $ref: "#/components/schemas/WorkerInboxRow" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.
+    WorkerInboxRow:
+      type: object
+      description: An event that may start workflows, until they have run. Not an entity - no audit entries, deleted once handled.
+      required: [id, kind, payload, actor, depth, order_key, status, claimed_by, claimed_until, attempts, created_at, failed_at, error, runs]
+      properties:
+        id: { type: string, format: uuid }
+        kind:
+          type: string
+          description: "`workflow.<trigger>`, e.g. `workflow.mission_created`."
+        payload:
+          type: object
+          additionalProperties: true
+          description: The event as recorded when it happened.
+        actor:
+          type: string
+          description: Who made the change.
+        depth:
+          type: integer
+          description: Workflow cascade depth of the change, 0 for a change by a user. Workflows stop starting each other at 8.
+        order_key:
+          type: [string, "null"]
+          description: The rows with the same key (`mission:<id>`, `unit:<id>`) run one after the other, oldest first.
+        status: { type: string, enum: [pending, claimed, failed] }
+        claimed_by:
+          type: [string, "null"]
+          description: The worker that claimed the row last.
+        claimed_until: { type: [string, "null"], format: date-time }
+        attempts:
+          type: integer
+          description: How often a worker claimed the row.
+        created_at: { type: string, format: date-time }
+        failed_at: { type: [string, "null"], format: date-time }
+        error: { type: [string, "null"] }
+        runs:
+          type: array
+          items: { $ref: "#/components/schemas/WorkerInboxRun" }
+    WorkerInboxRun:
+      type: object
+      description: The run of one workflow the event started.
+      required: [workflow_id, workflow_name, status, steps, error, started_at, finished_at]
+      properties:
+        workflow_id: { type: string }
+        workflow_name: { type: [string, "null"] }
+        status: { type: string, enum: [pending, succeeded, failed] }
+        steps:
+          type: array
+          items:
+            type: object
+            required: [node, kind]
+            properties:
+              node: { type: string }
+              kind: { type: string }
+              port: { type: string }
+              error: { type: string }
+        error: { type: [string, "null"] }
+        started_at: { type: [string, "null"], format: date-time }
+        finished_at: { type: [string, "null"], format: date-time }
     WorkflowCatalog:
       type: object
       required: [nodes, compare_ops]

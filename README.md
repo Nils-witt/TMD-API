@@ -218,7 +218,7 @@ Values come from environment variables. A `.env` file in the working directory i
 | `REDIS_URL` | — (required) | `redis://[user:pass@]host:port[/db]` or `rediss://…`. Coordinates the instances, see [High availability](#high-availability) |
 | `REDIS_KEY_PREFIX` | `universalgoapi:` | Prefix of every Redis key, so clusters can share one Redis |
 | `INSTANCE_ID` | host name + random suffix | Name of this instance in the cluster (logs, `GET /api/v1/cluster`) |
-| `LEASE_TTL` | `15s` | Time until another instance takes over a cluster job (workflow engine, LDAP sync) from an instance that died. At least `3s` |
+| `LEASE_TTL` | `15s` | Time until another instance takes over a cluster job (LDAP sync; the due task scanner on the workers) from an instance that died. At least `3s` |
 | `SHUTDOWN_DRAIN_DELAY` | `5s` | How long a stopping instance answers `GET /api/ready` with 503 while still serving, before it closes its listener |
 | `TRUSTED_PROXIES` | empty (none) | Comma-separated IPs/CIDRs of load balancers whose `X-Forwarded-For` sets the client address and whose `PROXY_AUTH_HEADER` is accepted |
 | `METRICS_ADDR` | empty (off) | Internal address (e.g. `:9090`) serving Prometheus `/metrics` and `/debug/pprof/`. Never expose it publicly |
@@ -229,6 +229,19 @@ Values come from environment variables. A `.env` file in the working directory i
 | `HTTP_TRANSFER_TIMEOUT` | `10m` | Deadline for routes uploading or downloading files (log entries with files, log file contents, signed reports, report PDFs) |
 | `HTTP_EXPORT_TIMEOUT` | `2m` | Deadline for routes rendering a PDF with Gotenberg (intermediate reports, template previews, creating reports) |
 | `HTTP_SHUTDOWN_TIMEOUT` | `15s` | How long the graceful shutdown waits for in-flight requests after draining |
+
+### Worker
+
+The workflow worker (`/worker` in the image, `cmd/worker`) reads `DATABASE_URL`, `REDIS_URL`, `REDIS_KEY_PREFIX`, `INSTANCE_ID`, `LEASE_TTL`, `METRICS_ADDR`, `LOG_LEVEL`, `UNITS_URL`/`UNITS_TOKEN` and the `TASK_WEBHOOK_*` settings like the API, and:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `WORKER_HTTP_ADDR` | `:8081` | Address serving `GET /health` (200 while the database answers); `worker healthcheck` probes it |
+| `WORKER_CONCURRENCY` | `4` | Inbox rows one worker handles at the same time |
+| `WORKER_CLAIM_TTL` | `60s` | How long a claim of a row outlives a worker that stopped renewing it: the time until another worker takes the row over |
+| `WORKER_STALE_INTERVAL` | `30s` | How often a worker scans for rows not handed to it |
+| `WORKER_STALE_AGE` | `30s` | How old a row must be before the scan takes it, so rows just handed over are left to their worker |
+| `WORKER_FAILED_RETENTION` | `168h` | How long a failed row is kept for inspection |
 
 ### Address suggestions
 
@@ -261,6 +274,11 @@ With `METRICS_ADDR` set, a separate internal listener serves Prometheus metrics 
 - `universalgoapi_change_listener_connected`, `universalgoapi_cluster_lease_held{lease}`: whether this instance follows the change feed and which cluster jobs it runs.
 - The Go runtime and process metrics.
 
+The workers serve, with their own `METRICS_ADDR`, the pool and runtime metrics and:
+
+- `universalgoapi_worker_inbox_rows{status}` and `universalgoapi_worker_inbox_oldest_seconds`: the rows waiting, being run and failed, and how long the oldest unhandled one has waited. They read the shared table, so every worker reports the same values; alert on failed rows and on a growing age. `universalgoapi_worker_inbox_scrape_error` is 1 if the table could not be read.
+- `universalgoapi_worker_inbox_handled_total{result}` (`completed`, `failed`, `claim_lost`) and `universalgoapi_workflow_runs_total{result}` (`succeeded`, `failed`): what this worker did since it started.
+
 ## Service discovery
 
 With `SERVICE_DISCOVERY_SECRET` and `AMQP_URL` set, the API announces itself on the RabbitMQ topic exchange `tmd.services`, like the other TMD services. Without `UNITS_URL` and `UNITS_TOKEN`, it also finds the units server there: the units server announces its URL, and the API asks it for an API token for this instance (the request and the encrypted reply are signed with the secret). The token acts as the units server's account `service:api`, is renewed at half its lifetime, and again after a 401 (e.g. when an administrator deleted the account). Until the units server is found, the units lists are empty and the units connection shows as disconnected. `internal/infrastructure/servicebus` is a verbatim copy of the tile server's package (also in address-serv and the units server); keep all copies identical.
@@ -271,7 +289,8 @@ Two or more instances can run side by side on the same PostgreSQL cluster. All o
 
 - **Requests** carry no server-side session: tokens are verified against the JWKS, and permissions and data are read from the database on each request. Writes use database transactions.
 - **Change events** (`/api/v1/events`) reach every instance through PostgreSQL `LISTEN/NOTIFY`, fired from the audit trigger on commit. A WebSocket client connected to any instance sees every change.
-- **Cluster jobs** (the workflow engine and the LDAP sync) must run once per cluster, not once per instance. Each one is guarded by a lease in Redis. The instance holding the lease runs the job and renews the lease. When that instance stops, it releases the lease and another instance takes the job over at once. When it dies, the takeover happens within `LEASE_TTL`. The workflow engine's cursor only moves from where the engine read it (compare-and-set in PostgreSQL), so an instance that lost its lease without noticing cannot move the cursor back. The cascade depths and the due time handled are kept in Redis, so the next instance carries on where the last one stopped.
+- **Cluster jobs** (the LDAP sync, and on the workers the due task scanner) must run once per cluster, not once per instance. Each one is guarded by a lease in Redis. The instance holding the lease runs the job and renews the lease. When that instance stops, it releases the lease and another instance takes the job over at once. When it dies, the takeover happens within `LEASE_TTL`. The due time handled is kept in Redis, so the next worker carries on where the last one stopped.
+- **Workflows** run on the workers (`cmd/worker`, the same image with `--entrypoint /worker`), any number side by side. Each change that may start workflows writes a row to the worker inbox table in its own transaction, and the row's id is handed to the workers over a Redis stream after the commit. A worker claims the row, runs the workflows and deletes it; a failed row stays for `WORKER_FAILED_RETENTION`. Rows whose id was lost, or whose worker died, are picked up by the workers' scan. If Redis is down, the rows wait for the scan. The workers verify the schema the API migrates, so start them after the API.
 - **Migrations** run under a PostgreSQL advisory lock, so instances can start at the same time.
 - **Readiness:** `GET /api/ready` answers 200 while the database answers and the instance listens for changes. On SIGTERM it answers 503 for `SHUTDOWN_DRAIN_DELAY` while still serving. Point the load balancer's active health check at it. `GET /api/health` is liveness only. Redis is not checked: if it is down, requests are still served and the cluster jobs pause until it is back.
 - **Status:** `GET /api/v1/cluster` (admin group) lists the instances alive and the lease holders.
@@ -325,11 +344,11 @@ internal/infrastructure/oidc/   TokenVerifier implementation (go-oidc, JWKS)
 internal/infrastructure/ldap/   UserDirectory implementation (go-ldap)
 internal/infrastructure/postgres/ repositories (pgx) + goose migrations; pgtest/ starts test containers
 internal/infrastructure/blobfs/ BlobStore implementation (content-addressed files)
-internal/infrastructure/rediscluster/ cluster coordination in Redis (leases, instance registry, workflow engine state)
+internal/infrastructure/rediscluster/ cluster coordination in Redis (leases, instance registry, worker inbox stream, due scan state)
 internal/delivery/http/         gin router, middleware, handlers, problem details
 internal/delivery/http/docs/    OpenAPI template + embedded Swagger UI
 ```
 
-Dependencies point inward: `delivery → usecase → domain`, and `infrastructure` implements the `usecase` ports. Everything is wired in `cmd/server/main.go`.
+Dependencies point inward: `delivery → usecase → domain`, and `infrastructure` implements the `usecase` ports. Everything is wired in `cmd/server` (the API) and `cmd/worker` (the workflow worker).
 
 To require a group on a route, use `middleware.RequireGroup("name")` after `middleware.Authenticate`.

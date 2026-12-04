@@ -84,8 +84,8 @@ type Cluster struct {
 	// InstanceID names this instance in the cluster. Defaults to the host
 	// name and a random suffix.
 	InstanceID string `env:"INSTANCE_ID"`
-	// LeaseTTL is how long a lease of a cluster job (workflow engine, LDAP
-	// sync) outlives an instance that stopped renewing it: the time until
+	// LeaseTTL is how long a lease of a cluster job (LDAP sync, due task
+	// scanner) outlives an instance that stopped renewing it: the time until
 	// another instance takes the job over.
 	LeaseTTL time.Duration `env:"LEASE_TTL" envDefault:"15s"`
 	// DrainDelay is how long a stopping instance answers /api/ready with 503
@@ -296,10 +296,12 @@ func parse(envFile string) (Config, error) {
 
 // loadUnits trims the units server settings, which are set together or not
 // at all.
-func loadUnits(cfg *Config) error {
-	cfg.Units.URL = strings.TrimSpace(cfg.Units.URL)
-	cfg.Units.Token = strings.TrimSpace(cfg.Units.Token)
-	if (cfg.Units.URL == "") != (cfg.Units.Token == "") {
+func loadUnits(cfg *Config) error { return trimUnits(&cfg.Units) }
+
+func trimUnits(u *Units) error {
+	u.URL = strings.TrimSpace(u.URL)
+	u.Token = strings.TrimSpace(u.Token)
+	if (u.URL == "") != (u.Token == "") {
 		return errors.New("UNITS_URL and UNITS_TOKEN must be set together")
 	}
 	return nil
@@ -373,7 +375,16 @@ func loadProxyAuth(cfg *Config) error {
 
 // loadCluster validates the cluster settings and fills in the instance id.
 func loadCluster(cfg *Config) error {
-	c := &cfg.Cluster
+	if err := validateCluster(&cfg.Cluster); err != nil {
+		return err
+	}
+	cfg.TrustedProxies = trimList(cfg.TrustedProxies)
+	return nil
+}
+
+// validateCluster validates the cluster settings c and fills in the
+// instance id.
+func validateCluster(c *Cluster) error {
 	c.RedisURL = strings.TrimSpace(c.RedisURL)
 	if !strings.HasPrefix(c.RedisURL, "redis://") && !strings.HasPrefix(c.RedisURL, "rediss://") {
 		return errors.New("REDIS_URL must start with redis:// or rediss://")
@@ -393,7 +404,6 @@ func loadCluster(cfg *Config) error {
 		_, _ = rand.Read(suffix)
 		c.InstanceID = host + "-" + hex.EncodeToString(suffix)
 	}
-	cfg.TrustedProxies = trimList(cfg.TrustedProxies)
 	return nil
 }
 

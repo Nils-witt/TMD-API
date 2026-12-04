@@ -36,7 +36,8 @@ var (
 	// plainTables are allowed without the entity convention.
 	plainTables = []string{
 		"audit_log", "backup_instance_tokens", "goose_db_version", "mcp_token_secrets", "message_files",
-		"message_receivers", "provider_logouts", "sessions", "task_action_secrets", "user_groups", "workflow_cursor",
+		"message_receivers", "provider_logouts", "sessions", "task_action_secrets", "user_groups",
+		"worker_inbox", "worker_inbox_runs",
 	}
 
 	// functions lists each required function (all take no arguments) with

@@ -1,4 +1,5 @@
 BINARY        := bin/server
+WORKER        := bin/worker
 PKG           := ./...
 SWAGGER_UI_VERSION := 5.33.3
 SWAGGER_UI_DIR     := internal/delivery/http/docs/swaggerui
@@ -16,6 +17,7 @@ all: lint test build
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o $(BINARY) ./cmd/server
+	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o $(WORKER) ./cmd/worker
 
 run:
 	go run ./cmd/server

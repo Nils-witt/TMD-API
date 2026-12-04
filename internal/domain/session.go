@@ -162,7 +162,7 @@ func SessionFrom(ctx context.Context) (Session, bool) {
 
 // ScopeFrom returns the mission scope the caller of ctx is limited to (empty
 // for Global). restricted is false without a session: the application
-// itself (e.g. the workflow engine) works in every scope, and a caller
+// itself (e.g. a workflow run) works in every scope, and a caller
 // without a session holds no functional permission anyway.
 func ScopeFrom(ctx context.Context) (scopeID string, restricted bool) {
 	s, ok := SessionFrom(ctx)

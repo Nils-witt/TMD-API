@@ -96,13 +96,13 @@ func TestPatientEndpoints(t *testing.T) {
 	}
 }
 
-func TestWorkflowEngine_Patients(t *testing.T) {
+func TestWorkflowInbox_Patients(t *testing.T) {
 	t.Parallel()
 	e := newEntityEnv(t)
 	ctx := t.Context()
 	scan := func() {
 		t.Helper()
-		if err := e.engine.Scan(ctx); err != nil {
+		if err := e.worker.Drain(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}

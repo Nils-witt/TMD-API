@@ -11,8 +11,10 @@ import (
 
 // Lease names of the jobs only one instance of a cluster runs at a time.
 const (
-	LeaseWorkflowEngine = "workflow-engine"
-	LeaseUserSync       = "ldap-user-sync"
+	// LeaseWorkflowDue is held by the worker running the due task scanner
+	// (DueScanner).
+	LeaseWorkflowDue = "workflow-due"
+	LeaseUserSync    = "ldap-user-sync"
 )
 
 // leaseReleaseTimeout bounds releasing a lease after its job ended.

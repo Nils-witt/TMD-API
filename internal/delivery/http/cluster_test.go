@@ -20,7 +20,7 @@ func (fakeCluster) Status(context.Context) (usecase.ClusterStatus, error) {
 	return usecase.ClusterStatus{
 		Self:      "api-1",
 		Instances: []usecase.InstanceInfo{{ID: "api-1", Version: "v1", StartedAt: at, LastSeen: at}},
-		Leases:    map[string]string{usecase.LeaseWorkflowEngine: "api-1"},
+		Leases:    map[string]string{usecase.LeaseWorkflowDue: "api-1"},
 	}, nil
 }
 
@@ -58,7 +58,7 @@ func TestClusterStatus(t *testing.T) {
 
 	rec := env.get("/api/v1/cluster", admin)
 	want := `{"self":"api-1","instances":[{"id":"api-1","hostname":"","version":"v1",` +
-		`"started_at":"2026-11-11T10:00:00Z","last_seen":"2026-11-11T10:00:00Z"}],"leases":{"workflow-engine":"api-1"}}`
+		`"started_at":"2026-11-11T10:00:00Z","last_seen":"2026-11-11T10:00:00Z"}],"leases":{"workflow-due":"api-1"}}`
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != want {
 		t.Fatalf("cluster: %d\n got %s\nwant %s", rec.Code, rec.Body, want)
 	}

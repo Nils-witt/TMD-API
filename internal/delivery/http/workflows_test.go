@@ -60,18 +60,17 @@ func TestWorkflowEndpoints(t *testing.T) {
 	e.json(true, http.MethodGet, "/api/v1/workflows/"+id, "", 404)
 }
 
-func TestWorkflowEngine(t *testing.T) {
+func TestWorkflowInbox(t *testing.T) {
 	t.Parallel()
 	e := newEntityEnv(t)
 	ctx := t.Context()
 
-	// The first scan starts at the newest change: what came before triggers
-	// nothing.
+	// A change of a mission handled before: opening it matches no workflow.
 	before := e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"Before"}`, 201)["id"].(string)
 	e.json(true, http.MethodPost, "/api/v1/workflows", `{"name":"On done","graph":`+doneGraph+`}`, 201)
 	scan := func() {
 		t.Helper()
-		if err := e.engine.Scan(ctx); err != nil {
+		if err := e.worker.Drain(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -132,10 +131,16 @@ func TestWorkflowEngine(t *testing.T) {
 	}
 }
 
-func TestWorkflowEngine_TaskDue(t *testing.T) {
+func TestWorkflowInbox_TaskDue(t *testing.T) {
 	t.Parallel()
 	e := newEntityEnv(t)
 	ctx := t.Context()
+	drain := func() {
+		t.Helper()
+		if err := e.worker.Drain(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	e.json(true, http.MethodPost, "/api/v1/workflows", `{"name":"Due","graph":{"nodes":[
  {"id":"trigger","kind":"task_due","position":{"x":0,"y":0}},
@@ -145,11 +150,15 @@ func TestWorkflowEngine_TaskDue(t *testing.T) {
 	at := time.Now().Add(time.Hour).UTC()
 	e.json(false, http.MethodPost, "/api/v1/tasks",
 		`{"mission":"`+mission+`","name":"Call back","scheduled_at":"`+at.Format(time.RFC3339)+`"}`, 201)
+	// Done after it was recorded due, before it ran: it runs nothing.
+	done := e.json(false, http.MethodPost, "/api/v1/tasks",
+		`{"mission":"`+mission+`","name":"Done meanwhile","scheduled_at":"`+at.Format(time.RFC3339)+`"}`, 201)["id"].(string)
 
-	next, err := e.engine.HandleDue(ctx)
+	next, err := e.due.Scan(ctx)
 	if err != nil || next == nil || !next.Equal(at.Truncate(time.Second)) {
-		t.Fatalf("HandleDue() = %v, %v; want next %v", next, err, at)
+		t.Fatalf("Scan() = %v, %v; want next %v", next, err, at)
 	}
+	drain()
 	count := func() int {
 		return len(e.json(false, http.MethodGet, "/api/v1/log-entries?mission="+mission, "", 200)["log_entries"].([]any))
 	}
@@ -158,26 +167,33 @@ func TestWorkflowEngine_TaskDue(t *testing.T) {
 	}
 
 	// The time comes.
-	e.engine.SetClock(func() time.Time { return at.Add(time.Minute) }, 0)
-	if next, err := e.engine.HandleDue(ctx); err != nil || next != nil {
-		t.Fatalf("HandleDue() = %v, %v; want no next", next, err)
+	e.due.SetClock(func() time.Time { return at.Add(time.Minute) })
+	if next, err := e.due.Scan(ctx); err != nil || next != nil {
+		t.Fatalf("Scan() = %v, %v; want no next", next, err)
 	}
-	if n := count(); n != 1 {
-		t.Errorf("%d log entries once due, want 1", n)
+	e.json(false, http.MethodPost, "/api/v1/tasks/"+done+"/done", "", 200)
+	drain()
+	entries := e.json(false, http.MethodGet, "/api/v1/log-entries?mission="+mission, "", 200)["log_entries"].([]any)
+	if len(entries) != 1 || entries[0].(map[string]any)["text"] != "Due: Call back" {
+		t.Errorf("log entries once due: %v", entries)
 	}
 	// It is due once.
-	if _, err := e.engine.HandleDue(ctx); err != nil || count() != 1 {
-		t.Errorf("due again: %v, %d entries", err, count())
+	if _, err := e.due.Scan(ctx); err != nil {
+		t.Fatal(err)
+	}
+	drain()
+	if n := count(); n != 1 {
+		t.Errorf("due again: %d entries", n)
 	}
 }
 
-func TestWorkflowEngine_Units(t *testing.T) {
+func TestWorkflowInbox_Units(t *testing.T) {
 	t.Parallel()
 	e := newEntityEnv(t)
 	ctx := t.Context()
 	scan := func() {
 		t.Helper()
-		if err := e.engine.Scan(ctx); err != nil {
+		if err := e.worker.Drain(ctx); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -227,17 +243,22 @@ func TestWorkflowEngine_Units(t *testing.T) {
 
 	// A status change of a unit on no mission does not match assigned_only.
 	from, onScene := 3, 4
-	if err := e.engine.HandleUnitStatus(ctx, domain.UnitStatusChange{UnitID: "u2", From: &from, To: &onScene, At: time.Now()}); err != nil {
+	u2Change := domain.UnitStatusChange{UnitID: "u2", From: &from, To: &onScene, At: time.Now()}
+	if err := e.unitStatus.Record(ctx, u2Change); err != nil {
+		t.Fatal(err)
+	}
+	// Another instance recording the same change writes no second row.
+	if err := e.unitStatus.Record(ctx, u2Change); err != nil {
 		t.Fatal(err)
 	}
 	// u1 going on scene is released by the workflow, the last unit.
-	if err := e.engine.HandleUnitStatus(ctx, domain.UnitStatusChange{UnitID: "u1", From: &from, To: &onScene, At: time.Now()}); err != nil {
+	if err := e.unitStatus.Record(ctx, domain.UnitStatusChange{UnitID: "u1", From: &from, To: &onScene, At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
+	scan()
 	if v := e.json(false, http.MethodGet, "/api/v1/mission-units?active=true", "", 200); len(v["mission_units"].([]any)) != 0 {
 		t.Fatalf("not released: %v", v)
 	}
-	scan()
 	if got := texts(mission); len(got) != 3 || got[0] != "All released, last RTW 1" {
 		t.Fatalf("after the last release: %q", got)
 	}
@@ -257,5 +278,87 @@ func TestWorkflowEngine_Units(t *testing.T) {
 	scan()
 	if got, want := texts(notes), []string{"Released Flood"}; !slices.Equal(got, want) {
 		t.Errorf("closing: %q, want %q", got, want)
+	}
+}
+
+func TestWorkerInboxRoutes(t *testing.T) {
+	t.Parallel()
+	e := newEntityEnv(t)
+	ctx := t.Context()
+	drain := func() {
+		t.Helper()
+		if err := e.worker.Drain(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	graph := func(logType string) string {
+		return `{"nodes":[
+ {"id":"trigger","kind":"mission_created","position":{"x":0,"y":0}},
+ {"id":"log","kind":"add_log_entry","params":{"type":"` + logType + `","text":"Hello"},"position":{"x":0,"y":100}}
+],"edges":[{"from":"trigger","port":"next","to":"log"}]}`
+	}
+	// The log entry type does not exist: the run fails.
+	wf := e.json(true, http.MethodPost, "/api/v1/workflows", `{"name":"Fails","graph":`+graph(missingID)+`}`, 201)
+	first := e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"First"}`, 201)["id"].(string)
+	e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"Second"}`, 201)
+	drain()
+
+	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/worker-inbox", "", 403), "needs permission")
+	wantDetail(t, e.json(true, http.MethodGet, "/api/v1/worker-inbox?status=done", "", 400), "status")
+	list := e.json(true, http.MethodGet, "/api/v1/worker-inbox?status=failed&kind=workflow.mission_created", "", 200)["rows"].([]any)
+	if len(list) != 2 {
+		t.Fatalf("failed rows: %v", list)
+	}
+	// Newest first: the second mission's row.
+	second, older := list[0].(map[string]any), list[1].(map[string]any)
+	if older["payload"].(map[string]any)["mission_id"] != first {
+		t.Errorf("older row %v", older)
+	}
+	if second["status"] != "failed" || second["actor"] != "svc-backup" || second["error"] == nil ||
+		second["claimed_until"] != nil || second["attempts"] != float64(1) {
+		t.Errorf("row %v", second)
+	}
+	runs := second["runs"].([]any)
+	if len(runs) != 1 {
+		t.Fatalf("runs %v", runs)
+	}
+	run := runs[0].(map[string]any)
+	if run["workflow_id"] != wf["id"] || run["workflow_name"] != "Fails" || run["status"] != "failed" ||
+		run["error"] == nil || len(run["steps"].([]any)) != 2 {
+		t.Errorf("run %v", run)
+	}
+	page := e.json(true, http.MethodGet, "/api/v1/worker-inbox?limit=1", "", 200)
+	if len(page["rows"].([]any)) != 1 || page["next_before"] != second["id"] {
+		t.Errorf("first page %v", page)
+	}
+
+	secondID, olderID := second["id"].(string), older["id"].(string)
+	e.json(true, http.MethodGet, "/api/v1/worker-inbox/"+secondID, "", 200)
+	e.json(true, http.MethodGet, "/api/v1/worker-inbox/"+missingID, "", 404)
+	e.json(false, http.MethodPost, "/api/v1/worker-inbox/"+secondID+"/retry", "", 403)
+
+	// Fix the workflow and retry one row: it runs and is gone.
+	e.json(true, http.MethodPatch, "/api/v1/workflows/"+wf["id"].(string), `{"graph":`+graph("")+`}`, 200)
+	retried := e.json(true, http.MethodPost, "/api/v1/worker-inbox/"+olderID+"/retry", "", 200)
+	if retried["status"] != "pending" || retried["error"] != nil || retried["failed_at"] != nil ||
+		retried["runs"].([]any)[0].(map[string]any)["status"] != "pending" {
+		t.Errorf("retried row %v", retried)
+	}
+	// Pending: it belongs to the workers.
+	wantDetail(t, e.json(true, http.MethodPost, "/api/v1/worker-inbox/"+olderID+"/retry", "", 409), "not failed")
+	wantDetail(t, e.json(true, http.MethodDelete, "/api/v1/worker-inbox/"+olderID, "", 409), "not failed")
+	drain()
+	e.json(true, http.MethodGet, "/api/v1/worker-inbox/"+olderID, "", 404)
+	entries := e.json(false, http.MethodGet, "/api/v1/log-entries?mission="+first, "", 200)["log_entries"].([]any)
+	if len(entries) != 1 || entries[0].(map[string]any)["text"] != "Hello" {
+		t.Errorf("log entries after the retry: %v", entries)
+	}
+
+	// Dismiss the other.
+	e.json(false, http.MethodDelete, "/api/v1/worker-inbox/"+secondID, "", 403)
+	e.json(true, http.MethodDelete, "/api/v1/worker-inbox/"+secondID, "", 204)
+	e.json(true, http.MethodDelete, "/api/v1/worker-inbox/"+secondID, "", 404)
+	if rows := e.json(true, http.MethodGet, "/api/v1/worker-inbox", "", 200)["rows"].([]any); len(rows) != 0 {
+		t.Errorf("rows left: %v", rows)
 	}
 }

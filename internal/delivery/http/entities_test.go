@@ -26,9 +26,6 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
-// engineClockLead is how far the test workflow engine's clock runs ahead.
-const engineClockLead = 5 * time.Millisecond
-
 const (
 	testMaxUpload = 4096
 	missingID     = "0196f3a0-0000-7000-8000-0000000000ff"
@@ -45,10 +42,13 @@ type entityEnv struct {
 	admin string
 	pdf   *fakePDF
 	audit *postgres.AuditLogRepository
-	// engine runs the workflows when its Scan and HandleDue are called; it
-	// reads changes at once.
-	engine *usecase.WorkflowEngine
-	t      *testing.T
+	// worker runs the workflows of the inbox rows when its Drain is called.
+	worker *usecase.InboxWorker
+	// due records the due tasks when its Scan is called, unitStatus the FMS
+	// status changes passed to its Record.
+	due        *usecase.DueScanner
+	unitStatus *usecase.UnitStatusInbox
+	t          *testing.T
 	// sessions are the sessions of the admin (true) and svc-backup (false)
 	// requests: the admin works as All permissions, svc-backup as the
 	// operator function, both in the Global scope.
@@ -134,7 +134,9 @@ func newEntityEnv(t *testing.T) entityEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var engine *usecase.WorkflowEngine
+	var worker *usecase.InboxWorker
+	var due *usecase.DueScanner
+	var unitStatus *usecase.UnitStatusInbox
 	hooks := newHookServer(t)
 	functions := newMemFunctions(memGroups{users: users})
 	env := newEnvWithUsers(t, adminGroup, users, func(d *httpdelivery.Deps) {
@@ -191,21 +193,23 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.BackupStatus = usecase.NewBackupStatusService(backups, fakeBackupClient)
 		workflows := postgres.NewWorkflowRepository(pool)
 		d.Workflows = usecase.NewWorkflowService(workflows)
-		engine = usecase.NewWorkflowEngine(usecase.WorkflowEngineDeps{
-			Workflows: workflows, Store: workflows, Missions: missions, Tasks: postgres.NewTaskRepository(pool), Units: missionUnits,
+		d.WorkerInbox = usecase.NewWorkerInboxService(postgres.NewInboxRepository(pool))
+		inbox := postgres.NewInboxRepository(pool)
+		worker = usecase.NewInboxWorker(inbox, nil, usecase.InboxWorkerConfig{ID: "test"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		worker.Handle(domain.InboxKindWorkflowPrefix, usecase.NewWorkflowInboxHandler(usecase.WorkflowInboxDeps{
+			Workflows: workflows, Store: inbox, Missions: missions, Tasks: postgres.NewTaskRepository(pool), Units: missionUnits,
+			Patients: postgres.NewPatientRepository(pool),
 			Services: usecase.WorkflowServices{Missions: missionsSvc, Logbook: logbookSvc, Tasks: tasksSvc, MissionUnits: missionUnitsSvc, Patients: patientsSvc},
-			State:    usecase.NewMemoryWorkflowState(time.Now), Changes: usecase.NewChangeFeed(),
-			Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		})
-		engine.SetPatients(postgres.NewPatientRepository(pool))
-		// The engine reads the audit log up to its clock's millisecond, so a
-		// clock a little ahead lets a scan see the changes just made.
-		engine.SetClock(func() time.Time { return time.Now().Add(engineClockLead) }, 0)
+			Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+		}))
+		due = usecase.NewDueScanner(workflows, inbox, usecase.NewMemoryDueState(), usecase.NewChangeFeed(),
+			slog.New(slog.NewTextHandler(io.Discard, nil)))
+		unitStatus = usecase.NewUnitStatusInbox(nil, inbox, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		d.MaxUploadBytes = testMaxUpload
 		d.MCPEnabled = true
 	})
 	e := entityEnv{
-		testEnv: env, admin: env.provider.Token(t, env.provider.Claims()), pdf: pdf, audit: audit, engine: engine, t: t,
+		testEnv: env, admin: env.provider.Token(t, env.provider.Claims()), pdf: pdf, audit: audit, worker: worker, due: due, unitStatus: unitStatus, t: t,
 		sessions: map[bool]string{}, hooks: hooks,
 	}
 	e.sessions[true] = e.startSession(true, domain.AllPermissionsFunctionID, "")

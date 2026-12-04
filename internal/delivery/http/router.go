@@ -84,6 +84,9 @@ type Deps struct {
 	Reports handler.ReportService
 	// Workflows manages the workflows the API runs on its own (admin only).
 	Workflows handler.WorkflowService
+	// WorkerInbox shows the events the workers run the workflows of, and
+	// dismisses or retries the failed ones.
+	WorkerInbox handler.WorkerInboxService
 	// BackupStatus reads the jobs of the go-backup-tool instances. Nil
 	// answers an empty, disabled status.
 	BackupStatus handler.BackupStatus
