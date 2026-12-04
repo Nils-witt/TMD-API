@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	promtest "github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/redis/go-redis/v9"
 	"github.com/testcontainers/testcontainers-go"
 	tcredis "github.com/testcontainers/testcontainers-go/modules/redis"
@@ -18,6 +21,7 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres/pgtest"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/rediscluster"
+	"github.com/nils-witt/universal-go-api/internal/observability"
 	"github.com/nils-witt/universal-go-api/internal/testutil"
 )
 
@@ -81,9 +85,10 @@ func TestWorkerRunsWorkflows(t *testing.T) {
 		TaskActions: config.TaskActions{WebhookTimeout: time.Second},
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	if err := buildWorker(infra{cfg: cfg, log: log, pool: pool, redis: client, start: func(job func(context.Context)) {
+	metrics, err := buildWorker(infra{cfg: cfg, log: log, pool: pool, redis: client, start: func(job func(context.Context)) {
 		jobs.Go(func() { job(ctx) })
-	}}); err != nil {
+	}})
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -116,4 +121,28 @@ func TestWorkerRunsWorkflows(t *testing.T) {
 	testutil.Eventually(t, 10*time.Second, "the inbox emptied", func() bool {
 		return count(`SELECT count(*) FROM worker_inbox`) == 0
 	})
+
+	// The metrics count the row and the run.
+	reg := prometheus.NewRegistry()
+	if err := observability.RegisterInbox(reg, metrics); err != nil {
+		t.Fatal(err)
+	}
+	if err := promtest.GatherAndCompare(reg, strings.NewReader(`
+# HELP universalgoapi_worker_inbox_handled_total Rows this worker handled, by result: completed, failed, claim_lost.
+# TYPE universalgoapi_worker_inbox_handled_total counter
+universalgoapi_worker_inbox_handled_total{result="claim_lost"} 0
+universalgoapi_worker_inbox_handled_total{result="completed"} 1
+universalgoapi_worker_inbox_handled_total{result="failed"} 0
+# HELP universalgoapi_worker_inbox_rows Rows of the worker inbox by status (the same on every worker).
+# TYPE universalgoapi_worker_inbox_rows gauge
+universalgoapi_worker_inbox_rows{status="claimed"} 0
+universalgoapi_worker_inbox_rows{status="failed"} 0
+universalgoapi_worker_inbox_rows{status="pending"} 0
+# HELP universalgoapi_workflow_runs_total Workflow runs of this worker, by result: succeeded, failed.
+# TYPE universalgoapi_workflow_runs_total counter
+universalgoapi_workflow_runs_total{result="failed"} 0
+universalgoapi_workflow_runs_total{result="succeeded"} 1
+`), "universalgoapi_worker_inbox_handled_total", "universalgoapi_worker_inbox_rows", "universalgoapi_workflow_runs_total"); err != nil {
+		t.Error(err)
+	}
 }

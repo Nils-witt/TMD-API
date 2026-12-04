@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
@@ -37,6 +38,15 @@ type WorkflowInboxHandler struct {
 	svc       WorkflowServices
 	log       *slog.Logger
 	now       func() time.Time
+
+	// succeeded and failed count the workflow runs, for RunCounts.
+	succeeded, failed atomic.Int64
+}
+
+// RunCounts returns the workflow runs that succeeded and failed since the
+// handler was created.
+func (h *WorkflowInboxHandler) RunCounts() (succeeded, failed int64) {
+	return h.succeeded.Load(), h.failed.Load()
 }
 
 // WorkflowInboxDeps are the dependencies of a WorkflowInboxHandler.
@@ -109,6 +119,9 @@ func (h *WorkflowInboxHandler) Handle(ctx context.Context, row domain.InboxRow) 
 		}
 		if result.Status == domain.InboxRunFailed {
 			failed++
+			h.failed.Add(1)
+		} else {
+			h.succeeded.Add(1)
 		}
 	}
 	if failed > 0 {

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nils-witt/universal-go-api/internal/domain"
@@ -82,6 +83,22 @@ type InboxWorker struct {
 	handlers map[string]InboxHandler
 	cfg      InboxWorkerConfig
 	log      *slog.Logger
+
+	// completed, failed and lost count the rows handled, for Counts.
+	completed, failed, lost atomic.Int64
+}
+
+// InboxWorkerCounts are the rows a worker handled since it started.
+type InboxWorkerCounts struct {
+	// Completed rows ran every workflow and were deleted; Failed rows were
+	// left failed; ClaimsLost rows were taken over by another worker while
+	// this one handled them.
+	Completed, Failed, ClaimsLost int64
+}
+
+// Counts returns the rows the worker handled since it started.
+func (w *InboxWorker) Counts() InboxWorkerCounts {
+	return InboxWorkerCounts{Completed: w.completed.Load(), Failed: w.failed.Load(), ClaimsLost: w.lost.Load()}
 }
 
 // NewInboxWorker returns a worker of store's rows, handed to it by
@@ -287,6 +304,7 @@ func (w *InboxWorker) handle(ctx context.Context, row domain.InboxRow) {
 
 	attrs := []any{"inbox_id", row.ID, "kind", row.Kind, "attempt", row.Attempts, "duration", time.Since(start)}
 	if errors.Is(context.Cause(runCtx), ErrInboxClaimLost) {
+		w.lost.Add(1)
 		w.log.Warn("inbox: lost the claim of a row while handling it; another worker takes it over", attrs...)
 		return
 	}
@@ -295,7 +313,9 @@ func (w *InboxWorker) handle(ctx context.Context, row domain.InboxRow) {
 	if err != nil {
 		if ferr := w.store.Fail(finishCtx, row.ID, w.cfg.ID, err.Error()); ferr != nil {
 			w.log.Error("inbox: marking a row failed", append(attrs, "error", ferr)...)
+			return
 		}
+		w.failed.Add(1)
 		w.log.Warn("inbox: handling a row failed", append(attrs, "error", err)...)
 		return
 	}
@@ -303,6 +323,7 @@ func (w *InboxWorker) handle(ctx context.Context, row domain.InboxRow) {
 		w.log.Error("inbox: completing a row", append(attrs, "error", err)...)
 		return
 	}
+	w.completed.Add(1)
 	w.log.Debug("inbox: handled a row", attrs...)
 }
 

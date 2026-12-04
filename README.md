@@ -274,6 +274,11 @@ With `METRICS_ADDR` set, a separate internal listener serves Prometheus metrics 
 - `universalgoapi_change_listener_connected`, `universalgoapi_cluster_lease_held{lease}`: whether this instance follows the change feed and which cluster jobs it runs.
 - The Go runtime and process metrics.
 
+The workers serve, with their own `METRICS_ADDR`, the pool and runtime metrics and:
+
+- `universalgoapi_worker_inbox_rows{status}` and `universalgoapi_worker_inbox_oldest_seconds`: the rows waiting, being run and failed, and how long the oldest unhandled one has waited. They read the shared table, so every worker reports the same values; alert on failed rows and on a growing age. `universalgoapi_worker_inbox_scrape_error` is 1 if the table could not be read.
+- `universalgoapi_worker_inbox_handled_total{result}` (`completed`, `failed`, `claim_lost`) and `universalgoapi_workflow_runs_total{result}` (`succeeded`, `failed`): what this worker did since it started.
+
 ## Service discovery
 
 With `SERVICE_DISCOVERY_SECRET` and `AMQP_URL` set, the API announces itself on the RabbitMQ topic exchange `tmd.services`, like the other TMD services. Without `UNITS_URL` and `UNITS_TOKEN`, it also finds the units server there: the units server announces its URL, and the API asks it for an API token for this instance (the request and the encrypted reply are signed with the secret). The token acts as the units server's account `service:api`, is renewed at half its lifetime, and again after a 401 (e.g. when an administrator deleted the account). Until the units server is found, the units lists are empty and the units connection shows as disconnected. `internal/infrastructure/servicebus` is a verbatim copy of the tile server's package (also in address-serv and the units server); keep all copies identical.

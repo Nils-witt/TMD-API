@@ -193,6 +193,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.BackupStatus = usecase.NewBackupStatusService(backups, fakeBackupClient)
 		workflows := postgres.NewWorkflowRepository(pool)
 		d.Workflows = usecase.NewWorkflowService(workflows)
+		d.WorkerInbox = usecase.NewWorkerInboxService(postgres.NewInboxRepository(pool))
 		inbox := postgres.NewInboxRepository(pool)
 		worker = usecase.NewInboxWorker(inbox, nil, usecase.InboxWorkerConfig{ID: "test"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 		worker.Handle(domain.InboxKindWorkflowPrefix, usecase.NewWorkflowInboxHandler(usecase.WorkflowInboxDeps{

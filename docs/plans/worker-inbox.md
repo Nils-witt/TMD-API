@@ -271,8 +271,9 @@ lost, publishes failed. Use structured logs as today (`workflow`, `name`,
 ### Admin API
 
 Failed rows are not retried automatically, so admins need to see and act on
-them. The routes go in the `/api` group in `router.go`, need the admin
-permission (`ADMIN_GROUP`, like the workflow changes), and are documented in
+them. The routes go in the `/api` group in `router.go`, next to the
+workflows and with their permissions (`workflows.view` reads,
+`workflows.manage` dismisses and retries), and are documented in
 `openapi.yaml.tmpl`:
 
 - `GET /api/v1/worker-inbox?status=failed|pending|claimed&kind=…&before=…&limit=…`:
@@ -288,9 +289,11 @@ permission (`ADMIN_GROUP`, like the workflow changes), and are documented in
   409 if the row is not `failed`. The planned workflow set is kept, so a
   workflow deleted since then is recorded as failed with "workflow gone".
 
-A `WorkerInboxService` usecase holds the permission check and the
-state-transition rules. The `InboxStore` gets `List`, `Get`, `Dismiss` and
-`Retry`, the last two as conditional `UPDATE`/`DELETE … WHERE status='failed'`.
+A `WorkerInboxService` usecase validates the input; the routes check the
+permissions. A separate `InboxAdminStore` port (implemented by the inbox
+repository) has `List`, `Get`, `Dismiss` and `Retry`, the last two as
+conditional `UPDATE`/`DELETE … WHERE status='failed'`. `Retry` returns the
+row as reset, since a worker may delete it before the caller reads it.
 Handler tests go in `internal/delivery/http`.
 
 ## Delivery semantics

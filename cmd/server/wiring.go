@@ -362,6 +362,7 @@ func (w *wiring) serviceDeps() httpdelivery.Deps {
 		MissionExport:   s.export,
 		Reports:         usecase.NewReportService(r.reports, w.blobs, s.export, r.users, r.missions),
 		Workflows:       usecase.NewWorkflowService(r.workflows),
+		WorkerInbox:     usecase.NewWorkerInboxService(postgres.NewInboxRepository(w.pool)),
 		BackupStatus: usecase.NewBackupStatusService(r.backupInstances, func(url, token string) (usecase.BackupStatusSource, error) {
 			return backupstatus.New(url, token)
 		}),

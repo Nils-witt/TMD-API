@@ -236,3 +236,165 @@ DELETE FROM worker_inbox WHERE status = 'failed' AND failed_at < now() - $1 * in
 	}
 	return tag.RowsAffected(), nil
 }
+
+var _ usecase.InboxAdminStore = (*InboxRepository)(nil)
+
+// List implements usecase.InboxAdminStore.
+func (r *InboxRepository) List(ctx context.Context, f domain.InboxFilter) ([]domain.InboxRow, error) {
+	rows, err := r.pool.Query(ctx, `
+SELECT `+inboxColumns+`
+FROM worker_inbox i
+WHERE ($1::text IS NULL OR i.status = $1)
+  AND ($2::text IS NULL OR i.kind = $2)
+  AND ($3::uuid IS NULL OR i.id < $3)
+ORDER BY i.id DESC
+LIMIT $4`, nullIfEmpty(string(f.Status)), nullIfEmpty(f.Kind), nullIfEmpty(f.Before), f.Limit)
+	list, err := collect(rows, err, scanInboxRow, "inbox rows")
+	if err != nil {
+		return nil, err
+	}
+	if err := withRuns(ctx, r.pool, list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+// Get implements usecase.InboxAdminStore.
+func (r *InboxRepository) Get(ctx context.Context, id string) (domain.InboxRow, error) {
+	return getInboxRow(ctx, r.pool, id)
+}
+
+// getInboxRow reads the row id with its runs through q.
+func getInboxRow(ctx context.Context, q inboxQuerier, id string) (domain.InboxRow, error) {
+	row, err := scanInboxRow(q.QueryRow(ctx, `SELECT `+inboxColumns+` FROM worker_inbox i WHERE i.id = $1::uuid`, id))
+	if notFound(err) {
+		return domain.InboxRow{}, fmt.Errorf("inbox row %q: %w", id, domain.ErrNotFound)
+	}
+	if err != nil {
+		return domain.InboxRow{}, err
+	}
+	rows := []domain.InboxRow{row}
+	if err := withRuns(ctx, q, rows); err != nil {
+		return domain.InboxRow{}, err
+	}
+	return rows[0], nil
+}
+
+// inboxQuerier is a pool or a transaction.
+type inboxQuerier interface {
+	queryRower
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// withRuns fills the runs of rows, with the names of their workflows.
+func withRuns(ctx context.Context, q inboxQuerier, rows []domain.InboxRow) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	index := make(map[string]int, len(rows))
+	ids := make([]string, len(rows))
+	for i, row := range rows {
+		index[row.ID], ids[i] = i, row.ID
+		rows[i].Runs = []domain.InboxRun{}
+	}
+	// Targets are workflow ids for the workflow kinds; compared as text so
+	// another kind's target is no error.
+	res, err := q.Query(ctx, `
+SELECT r.inbox_id::text, r.target, coalesce(w.name, ''), r.status, r.steps, r.error, r.started_at, r.finished_at
+FROM worker_inbox_runs r LEFT JOIN workflows w ON w.id::text = r.target
+WHERE r.inbox_id = ANY($1::uuid[])
+ORDER BY r.inbox_id, r.target`, ids)
+	if err != nil {
+		return fmt.Errorf("reading inbox runs: %w", err)
+	}
+	defer res.Close()
+	for res.Next() {
+		var (
+			inboxID string
+			run     domain.InboxRun
+			steps   []byte
+		)
+		if err := res.Scan(&inboxID, &run.Target, &run.TargetName, &run.Status, &steps, &run.Error,
+			&run.StartedAt, &run.FinishedAt); err != nil {
+			return fmt.Errorf("scanning inbox run: %w", err)
+		}
+		if err := json.Unmarshal(steps, &run.Steps); err != nil {
+			return fmt.Errorf("decoding the steps of inbox run %s: %w", run.Target, err)
+		}
+		i := index[inboxID]
+		rows[i].Runs = append(rows[i].Runs, run)
+	}
+	if err := res.Err(); err != nil {
+		return fmt.Errorf("reading inbox runs: %w", err)
+	}
+	return nil
+}
+
+// notFailed returns the error of a dismissal or retry of the row id that
+// changed nothing: it is gone, or not failed.
+func notFailed(ctx context.Context, q queryRower, id string) error {
+	var status domain.InboxStatus
+	err := q.QueryRow(ctx, `SELECT status FROM worker_inbox WHERE id = $1::uuid`, id).Scan(&status)
+	if notFound(err) {
+		return fmt.Errorf("inbox row %q: %w", id, domain.ErrNotFound)
+	}
+	if err != nil {
+		return fmt.Errorf("reading inbox row %q: %w", id, err)
+	}
+	return fmt.Errorf("%w: the inbox row is %s, not failed", domain.ErrConflict, status)
+}
+
+// Dismiss implements usecase.InboxAdminStore.
+func (r *InboxRepository) Dismiss(ctx context.Context, id string) error {
+	tag, err := r.pool.Exec(ctx, `DELETE FROM worker_inbox WHERE id = $1::uuid AND status = 'failed'`, id)
+	if err != nil {
+		return fmt.Errorf("dismissing inbox row %q: %w", id, err)
+	}
+	if tag.RowsAffected() == 0 {
+		return notFailed(ctx, r.pool, id)
+	}
+	return nil
+}
+
+// Retry implements usecase.InboxAdminStore. The row keeps its place in its
+// order key: newer rows of the key wait for it again.
+func (r *InboxRepository) Retry(ctx context.Context, id string) (domain.InboxRow, error) {
+	var row domain.InboxRow
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+UPDATE worker_inbox SET status = 'pending', claimed_by = '', claimed_until = NULL, failed_at = NULL, error = ''
+WHERE id = $1::uuid AND status = 'failed'`, id)
+		if err != nil {
+			return fmt.Errorf("retrying inbox row %q: %w", id, err)
+		}
+		if tag.RowsAffected() == 0 {
+			return notFailed(ctx, tx, id)
+		}
+		if _, err := tx.Exec(ctx, `
+UPDATE worker_inbox_runs SET status = 'pending', steps = '[]', error = '', started_at = NULL, finished_at = NULL
+WHERE inbox_id = $1::uuid AND status = 'failed'`, id); err != nil {
+			return fmt.Errorf("resetting the runs of inbox row %q: %w", id, err)
+		}
+		row, err = getInboxRow(ctx, tx, id)
+		return err
+	})
+	if err != nil {
+		return domain.InboxRow{}, err //nolint:wrapcheck // wrapped inside the transaction
+	}
+	publishInbox(ctx, r.pool, []string{id})
+	return row, nil
+}
+
+// Stats sums up the inbox, for the metrics.
+func (r *InboxRepository) Stats(ctx context.Context) (domain.InboxStats, error) {
+	var s domain.InboxStats
+	if err := r.pool.QueryRow(ctx, `
+SELECT count(*) FILTER (WHERE status = 'pending'),
+       count(*) FILTER (WHERE status = 'claimed'),
+       count(*) FILTER (WHERE status = 'failed'),
+       min(created_at) FILTER (WHERE status <> 'failed')
+FROM worker_inbox`).Scan(&s.Pending, &s.Claimed, &s.Failed, &s.OldestOutstanding); err != nil {
+		return domain.InboxStats{}, fmt.Errorf("summing up the worker inbox: %w", err)
+	}
+	return s, nil
+}

@@ -74,12 +74,16 @@ func run() error {
 	defer background.Wait()
 	start := func(job func(context.Context)) { background.Go(func() { job(ctx) }) }
 
-	if err := buildWorker(infra{cfg: cfg, log: log, pool: pool, redis: redisClient, start: start}); err != nil {
+	metrics, err := buildWorker(infra{cfg: cfg, log: log, pool: pool, redis: redisClient, start: start})
+	if err != nil {
 		return err
 	}
 	if cfg.MetricsAddr != "" {
 		reg := observability.NewRegistry()
 		if err := observability.RegisterPool(reg, pool); err != nil {
+			return err
+		}
+		if err := observability.RegisterInbox(reg, metrics); err != nil {
 			return err
 		}
 		start(observability.NewServer(cfg.MetricsAddr, reg, log).Run)

@@ -284,7 +284,17 @@ type WorkflowService interface {
 	Update(ctx context.Context, id string, p usecase.WorkflowPatch) (domain.Workflow, error)
 }
 
+// WorkerInboxService shows the worker inbox and dismisses or retries its
+// failed rows.
+type WorkerInboxService interface {
+	List(ctx context.Context, f domain.InboxFilter) ([]domain.InboxRow, string, error)
+	Get(ctx context.Context, id string) (domain.InboxRow, error)
+	Dismiss(ctx context.Context, id string) error
+	Retry(ctx context.Context, id string) (domain.InboxRow, error)
+}
+
 var (
+	_ WorkerInboxService     = (*usecase.WorkerInboxService)(nil)
 	_ AuditService           = (*usecase.AuditService)(nil)
 	_ BackupInstanceService  = (*usecase.BackupInstanceService)(nil)
 	_ MCPTokenService        = (*usecase.MCPTokenService)(nil)

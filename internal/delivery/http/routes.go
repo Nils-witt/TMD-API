@@ -344,7 +344,7 @@ func (rt v1Routes) exportTemplates() {
 }
 
 // workflows: workflows.view reads, workflows.edit changes, workflows.manage
-// deletes them.
+// deletes them; the worker inbox likewise.
 func (rt v1Routes) workflows() {
 	h, ifMatch := handler.NewWorkflowsHandler(rt.d.Workflows), rt.mw.ifMatch
 	view, edit := need(domain.PermissionWorkflowsView), need(domain.PermissionWorkflowsEdit)
@@ -355,6 +355,14 @@ func (rt v1Routes) workflows() {
 	rt.v1.PUT("/workflows/:id", edit, ifMatch, h.Replace)
 	rt.v1.PATCH("/workflows/:id", edit, ifMatch, h.Patch)
 	rt.v1.DELETE("/workflows/:id", need(domain.PermissionWorkflowsManage), ifMatch, h.Delete)
+
+	// The worker inbox: workflows.view reads it, workflows.manage dismisses
+	// and retries failed rows.
+	inbox, manage := handler.NewWorkerInboxHandler(rt.d.WorkerInbox), need(domain.PermissionWorkflowsManage)
+	rt.v1.GET("/worker-inbox", view, inbox.List)
+	rt.v1.GET("/worker-inbox/:id", view, inbox.Get)
+	rt.v1.DELETE("/worker-inbox/:id", manage, inbox.Dismiss)
+	rt.v1.POST("/worker-inbox/:id/retry", manage, inbox.Retry)
 }
 
 // reports are never deleted and their content never changes, so there is no

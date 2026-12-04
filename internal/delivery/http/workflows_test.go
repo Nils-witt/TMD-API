@@ -280,3 +280,85 @@ func TestWorkflowInbox_Units(t *testing.T) {
 		t.Errorf("closing: %q, want %q", got, want)
 	}
 }
+
+func TestWorkerInboxRoutes(t *testing.T) {
+	t.Parallel()
+	e := newEntityEnv(t)
+	ctx := t.Context()
+	drain := func() {
+		t.Helper()
+		if err := e.worker.Drain(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	graph := func(logType string) string {
+		return `{"nodes":[
+ {"id":"trigger","kind":"mission_created","position":{"x":0,"y":0}},
+ {"id":"log","kind":"add_log_entry","params":{"type":"` + logType + `","text":"Hello"},"position":{"x":0,"y":100}}
+],"edges":[{"from":"trigger","port":"next","to":"log"}]}`
+	}
+	// The log entry type does not exist: the run fails.
+	wf := e.json(true, http.MethodPost, "/api/v1/workflows", `{"name":"Fails","graph":`+graph(missingID)+`}`, 201)
+	first := e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"First"}`, 201)["id"].(string)
+	e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"Second"}`, 201)
+	drain()
+
+	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/worker-inbox", "", 403), "needs permission")
+	wantDetail(t, e.json(true, http.MethodGet, "/api/v1/worker-inbox?status=done", "", 400), "status")
+	list := e.json(true, http.MethodGet, "/api/v1/worker-inbox?status=failed&kind=workflow.mission_created", "", 200)["rows"].([]any)
+	if len(list) != 2 {
+		t.Fatalf("failed rows: %v", list)
+	}
+	// Newest first: the second mission's row.
+	second, older := list[0].(map[string]any), list[1].(map[string]any)
+	if older["payload"].(map[string]any)["mission_id"] != first {
+		t.Errorf("older row %v", older)
+	}
+	if second["status"] != "failed" || second["actor"] != "svc-backup" || second["error"] == nil ||
+		second["claimed_until"] != nil || second["attempts"] != float64(1) {
+		t.Errorf("row %v", second)
+	}
+	runs := second["runs"].([]any)
+	if len(runs) != 1 {
+		t.Fatalf("runs %v", runs)
+	}
+	run := runs[0].(map[string]any)
+	if run["workflow_id"] != wf["id"] || run["workflow_name"] != "Fails" || run["status"] != "failed" ||
+		run["error"] == nil || len(run["steps"].([]any)) != 2 {
+		t.Errorf("run %v", run)
+	}
+	page := e.json(true, http.MethodGet, "/api/v1/worker-inbox?limit=1", "", 200)
+	if len(page["rows"].([]any)) != 1 || page["next_before"] != second["id"] {
+		t.Errorf("first page %v", page)
+	}
+
+	secondID, olderID := second["id"].(string), older["id"].(string)
+	e.json(true, http.MethodGet, "/api/v1/worker-inbox/"+secondID, "", 200)
+	e.json(true, http.MethodGet, "/api/v1/worker-inbox/"+missingID, "", 404)
+	e.json(false, http.MethodPost, "/api/v1/worker-inbox/"+secondID+"/retry", "", 403)
+
+	// Fix the workflow and retry one row: it runs and is gone.
+	e.json(true, http.MethodPatch, "/api/v1/workflows/"+wf["id"].(string), `{"graph":`+graph("")+`}`, 200)
+	retried := e.json(true, http.MethodPost, "/api/v1/worker-inbox/"+olderID+"/retry", "", 200)
+	if retried["status"] != "pending" || retried["error"] != nil || retried["failed_at"] != nil ||
+		retried["runs"].([]any)[0].(map[string]any)["status"] != "pending" {
+		t.Errorf("retried row %v", retried)
+	}
+	// Pending: it belongs to the workers.
+	wantDetail(t, e.json(true, http.MethodPost, "/api/v1/worker-inbox/"+olderID+"/retry", "", 409), "not failed")
+	wantDetail(t, e.json(true, http.MethodDelete, "/api/v1/worker-inbox/"+olderID, "", 409), "not failed")
+	drain()
+	e.json(true, http.MethodGet, "/api/v1/worker-inbox/"+olderID, "", 404)
+	entries := e.json(false, http.MethodGet, "/api/v1/log-entries?mission="+first, "", 200)["log_entries"].([]any)
+	if len(entries) != 1 || entries[0].(map[string]any)["text"] != "Hello" {
+		t.Errorf("log entries after the retry: %v", entries)
+	}
+
+	// Dismiss the other.
+	e.json(false, http.MethodDelete, "/api/v1/worker-inbox/"+secondID, "", 403)
+	e.json(true, http.MethodDelete, "/api/v1/worker-inbox/"+secondID, "", 204)
+	e.json(true, http.MethodDelete, "/api/v1/worker-inbox/"+secondID, "", 404)
+	if rows := e.json(true, http.MethodGet, "/api/v1/worker-inbox", "", 200)["rows"].([]any); len(rows) != 0 {
+		t.Errorf("rows left: %v", rows)
+	}
+}

@@ -17,6 +17,7 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/rediscluster"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/unitserver"
 	"github.com/nils-witt/universal-go-api/internal/infrastructure/webhook"
+	"github.com/nils-witt/universal-go-api/internal/observability"
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
@@ -30,9 +31,9 @@ type infra struct {
 	start func(func(context.Context))
 }
 
-// buildWorker wires the use cases the workflows act through and starts the
-// inbox worker.
-func buildWorker(in infra) error {
+// buildWorker wires the use cases the workflows act through, starts the
+// inbox worker, and returns what its metrics read.
+func buildWorker(in infra) (observability.InboxSources, error) {
 	pool := in.pool
 	stream := rediscluster.NewInboxStream(in.redis, in.cfg.Cluster.KeyPrefix)
 	// The workflows' changes write inbox rows too: hand them on.
@@ -47,7 +48,7 @@ func buildWorker(in infra) error {
 
 	units, err := startUnitFeed(in)
 	if err != nil {
-		return err
+		return observability.InboxSources{}, err
 	}
 	logbookSvc := usecase.NewLogbookService(postgres.NewLogbookRepository(pool), missions, noBlobs{})
 	tasksSvc := usecase.NewTaskService(tasks, missions)
@@ -71,13 +72,21 @@ func buildWorker(in infra) error {
 		ID: in.cfg.Cluster.InstanceID, Concurrency: c.Concurrency, ClaimTTL: c.ClaimTTL,
 		StaleInterval: c.StaleInterval, StaleAge: c.StaleAge, FailedRetention: c.FailedRetention,
 	}, in.log)
-	worker.Handle(domain.InboxKindWorkflowPrefix, usecase.NewWorkflowInboxHandler(usecase.WorkflowInboxDeps{
+	handler := usecase.NewWorkflowInboxHandler(usecase.WorkflowInboxDeps{
 		Workflows: workflows, Store: inbox, Missions: missions, Tasks: tasks, Units: missionUnits, Patients: patients,
 		Lookup: lookup, Services: services, Log: in.log,
-	}))
+	})
+	worker.Handle(domain.InboxKindWorkflowPrefix, handler)
 	in.start(worker.Run)
 	startDueScanner(in, workflows, inbox)
-	return nil
+	return observability.InboxSources{
+		Stats: inbox.Stats,
+		Rows: func() (int64, int64, int64) {
+			c := worker.Counts()
+			return c.Completed, c.Failed, c.ClaimsLost
+		},
+		Runs: handler.RunCounts,
+	}, nil
 }
 
 // startDueScanner records the tasks becoming due, on whichever worker holds

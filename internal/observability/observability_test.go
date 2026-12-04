@@ -9,7 +9,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nils-witt/universal-go-api/internal/domain"
 	"github.com/nils-witt/universal-go-api/internal/observability"
 )
 
@@ -85,4 +87,42 @@ func TestRunStopsWithContext(t *testing.T) {
 	}()
 	cancel()
 	<-done
+}
+
+func TestInboxMetrics(t *testing.T) {
+	t.Parallel()
+	reg := observability.NewRegistry()
+	oldest := time.Now().Add(-90 * time.Second)
+	var statsErr error
+	if err := observability.RegisterInbox(reg, observability.InboxSources{
+		Stats: func(context.Context) (domain.InboxStats, error) {
+			return domain.InboxStats{Pending: 3, Claimed: 1, Failed: 2, OldestOutstanding: &oldest}, statsErr
+		},
+		Rows: func() (int64, int64, int64) { return 5, 2, 1 },
+		Runs: func() (int64, int64) { return 7, 3 },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := observability.NewServer("127.0.0.1:0", reg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	body := scrape(t, s)
+	for _, want := range []string{
+		`universalgoapi_worker_inbox_rows{status="pending"} 3`,
+		`universalgoapi_worker_inbox_rows{status="failed"} 2`,
+		`universalgoapi_worker_inbox_handled_total{result="completed"} 5`,
+		`universalgoapi_worker_inbox_handled_total{result="claim_lost"} 1`,
+		`universalgoapi_workflow_runs_total{result="failed"} 3`,
+		`universalgoapi_worker_inbox_scrape_error 0`,
+		`universalgoapi_worker_inbox_oldest_seconds 9`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("metrics lack %q", want)
+		}
+	}
+	// The inbox unreadable: the counters stay, the gauges go.
+	statsErr = errors.New("down")
+	body = scrape(t, s)
+	if !strings.Contains(body, `universalgoapi_worker_inbox_scrape_error 1`) || strings.Contains(body, "worker_inbox_rows{") ||
+		!strings.Contains(body, `universalgoapi_workflow_runs_total{result="succeeded"} 7`) {
+		t.Errorf("metrics with the inbox down:\n%s", body)
+	}
 }

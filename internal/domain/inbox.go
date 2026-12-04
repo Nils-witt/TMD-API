@@ -86,7 +86,10 @@ type InboxRow struct {
 // InboxRun is a run of a row: one workflow it started.
 type InboxRun struct {
 	// Target is what ran: the workflow's id.
-	Target     string
+	Target string
+	// TargetName names the target (the workflow's name) where the row is
+	// read for display; empty if unknown.
+	TargetName string
 	Status     InboxRunStatus
 	Steps      []InboxRunStep
 	Error      string
@@ -112,6 +115,14 @@ func InboxRunSteps(steps []WorkflowStep) []InboxRunStep {
 		}
 	}
 	return out
+}
+
+// InboxStats sums up the worker inbox.
+type InboxStats struct {
+	Pending, Claimed, Failed int64
+	// OldestOutstanding is when the oldest row neither handled nor failed
+	// was written; nil if there is none.
+	OldestOutstanding *time.Time
 }
 
 // InboxFilter selects inbox rows, newest first.
