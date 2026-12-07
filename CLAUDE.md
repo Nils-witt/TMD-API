@@ -1,6 +1,7 @@
 # TMD-API (universalGoApi)
 
 <!-- BEGIN TMD SHARED: identical in every TMD repository's CLAUDE.md; change it in all of them at once. -->
+
 ## TMD: shared instructions
 
 This section is the same in the CLAUDE.md of every TMD repository: the TMD root (the deployment), `api/`, `frontend/`, `Tiles/`, `address-serv/`, `address-collectors/` and `unitsServe/`. The project's own notes follow it.
@@ -15,15 +16,15 @@ This section is the same in the CLAUDE.md of every TMD repository: the TMD root 
 
 ### The stack
 
-| Directory | Repository | What |
-| --- | --- | --- |
-| `./` (TMD) | TMD | Deployment: `compose.yaml`, `.env.example`, `docs/REVERSE-PROXY.md`, `Backup.md` |
-| `api/` | TMD-API | Universam's API (Go, clean architecture, PostgreSQL) |
-| `frontend/` | TMD-SPA | Universam's SPA (Vite, React 19, TypeScript) |
-| `Tiles/` | TMD-Tiles | tileserve-go: map tiles, geo objects, layers (Go + embedded React UI) |
-| `address-serv/` | TMD-Address | Addresses, geo objects, suggestions, collectors (Go + embedded React UI) |
-| `address-collectors/` | address-collectors | Collector executables for address-serv (Go standard library only) |
-| `unitsServe/` | TMD-Units | go-unit-mangement: units, FMS status, positions (Go + embedded React UI) |
+| Directory             | Repository         | What                                                                             |
+| --------------------- | ------------------ | -------------------------------------------------------------------------------- |
+| `./` (TMD)            | TMD                | Deployment: `compose.yaml`, `.env.example`, `docs/REVERSE-PROXY.md`, `Backup.md` |
+| `api/`                | TMD-API            | Universam's API (Go, clean architecture, PostgreSQL)                             |
+| `frontend/`           | TMD-SPA            | Universam's SPA (Vite, React 19, TypeScript)                                     |
+| `Tiles/`              | TMD-Tiles          | tileserve-go: map tiles, geo objects, layers (Go + embedded React UI)            |
+| `address-serv/`       | TMD-Address        | Addresses, geo objects, suggestions, collectors (Go + embedded React UI)         |
+| `address-collectors/` | address-collectors | Collector executables for address-serv (Go standard library only)                |
+| `unitsServe/`         | TMD-Units          | go-unit-mangement: units, FMS status, positions (Go + embedded React UI)         |
 
 Each directory is its own Git repository with its own `main`. The TMD root does not track the others (they show as untracked there), so commit in the repository you changed. How the services depend on each other is in the TMD root's `README.md`.
 
@@ -37,6 +38,7 @@ Each directory is its own Git repository with its own `main`. The TMD root does 
   - Collectors implement address-serv's `docs/collectors/contract.md`.
 - Comments explain why. Don't restate names.
 - Before reporting work as done, run the repository's lint and tests (commands below). Tests that need PostgreSQL, Redis or RabbitMQ are skipped without their environment variable (in the API, without Docker, which they start containers in). Say so when they did not run.
+
 <!-- END TMD SHARED -->
 
 ## Project notes
