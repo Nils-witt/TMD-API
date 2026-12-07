@@ -78,6 +78,7 @@ func NewIdentityService(d IdentityDeps) *IdentityService {
 	case d.IdleTimeout < 0:
 		d.IdleTimeout = 0
 	}
+
 	return &IdentityService{d: d, now: time.Now}
 }
 
@@ -89,6 +90,7 @@ func (s *IdentityService) IsAdmin(p domain.Principal) bool {
 // WhoAmI describes the caller of a request with the access a.
 func (s *IdentityService) WhoAmI(p domain.Principal, a Access) Identity {
 	p.Groups = slicesx.NonNil(p.Groups)
+
 	return Identity{
 		Principal: p, Admin: s.IsAdmin(p), Session: a.Session,
 		Personal:   a.Permissions.NamesOfKind(domain.PermissionPersonal),
@@ -102,21 +104,27 @@ func (s *IdentityService) personal(ctx context.Context, p domain.Principal) ([]s
 	if s.IsAdmin(p) {
 		return domain.PermissionNames(domain.PermissionPersonal), nil
 	}
+
 	var names []string
+
 	if len(p.Groups) > 0 {
 		g, err := s.d.Grants.ForGroupNames(ctx, p.Groups)
 		if err != nil {
 			return nil, fmt.Errorf("loading group permissions of %q: %w", p.Username, err)
 		}
+
 		names = append(names, g...)
 	}
+
 	if p.Username != "" && s.d.UserGrants != nil {
 		u, err := s.d.UserGrants.ForUsername(ctx, domain.NormalizeUsername(p.Username))
 		if err != nil {
 			return nil, fmt.Errorf("loading permissions of %q: %w", p.Username, err)
 		}
+
 		names = append(names, u...)
 	}
+
 	return names, nil
 }
 
@@ -132,13 +140,16 @@ func (s *IdentityService) Functions(ctx context.Context, p domain.Principal) ([]
 			Views: slices.Clone(domain.Views), ResponsivePages: slices.Clone(domain.ResponsivePages),
 		})
 	}
+
 	if len(p.Groups) == 0 || s.d.Functions == nil {
 		return out, nil
 	}
+
 	fns, err := s.d.Functions.ForGroupNames(ctx, p.Groups)
 	if err != nil {
 		return nil, fmt.Errorf("loading user functions of %q: %w", p.Username, err)
 	}
+
 	return append(out, fns...), nil
 }
 
@@ -148,10 +159,12 @@ func (s *IdentityService) function(ctx context.Context, p domain.Principal, id s
 	if err != nil {
 		return domain.UserFunction{}, false, err
 	}
+
 	i := slices.IndexFunc(fns, func(f domain.UserFunction) bool { return f.ID == id })
 	if i < 0 {
 		return domain.UserFunction{}, false, nil
 	}
+
 	return fns[i], true, nil
 }
 
@@ -164,19 +177,24 @@ func (s *IdentityService) Access(ctx context.Context, p domain.Principal, sessio
 	if err != nil {
 		return Access{}, err
 	}
+
 	if p.Token != nil {
 		return s.tokenAccess(ctx, p, personal)
 	}
+
 	if sessionID == "" {
 		return Access{Permissions: domain.ResolvePermissions(personal, nil)}, nil
 	}
+
 	sess, fn, err := s.activeSession(ctx, p, sessionID)
 	if err != nil {
 		return Access{}, err
 	}
+
 	if err := s.d.Sessions.Touch(ctx, sess.ID, s.now(), sessionTouchInterval); err != nil {
 		return Access{}, fmt.Errorf("recording session use: %w", err)
 	}
+
 	return Access{Permissions: domain.ResolvePermissions(personal, fn.Permissions), Session: &sess}, nil
 }
 
@@ -187,32 +205,41 @@ func (s *IdentityService) activeSession(ctx context.Context, p domain.Principal,
 	if !validID(id) {
 		return domain.Session{}, domain.UserFunction{}, invalid
 	}
+
 	sess, err := s.d.Sessions.Get(ctx, id)
 	if errors.Is(err, domain.ErrNotFound) {
 		return domain.Session{}, domain.UserFunction{}, invalid
 	}
+
 	if err != nil {
 		return domain.Session{}, domain.UserFunction{}, fmt.Errorf("loading session: %w", err)
 	}
+
 	if sess.Username != domain.NormalizeUsername(p.Username) {
 		return domain.Session{}, domain.UserFunction{}, invalid
 	}
+
 	if sess.Ended() {
 		return domain.Session{}, domain.UserFunction{}, domain.SessionEndedError{Reason: sess.EndReason}
 	}
+
 	now := s.now()
 	if sess.Idle(now, s.d.IdleTimeout) {
 		return domain.Session{}, domain.UserFunction{}, s.end(ctx, sess.ID, domain.SessionIdle)
 	}
+
 	fn, ok, err := s.function(ctx, p, sess.FunctionID)
 	if err != nil {
 		return domain.Session{}, domain.UserFunction{}, err
 	}
+
 	if !ok {
 		return domain.Session{}, domain.UserFunction{}, s.end(ctx, sess.ID, domain.SessionFunctionRevoked)
 	}
+
 	sess.Views, sess.ResponsivePages = fn.Views, fn.ResponsivePages
 	sess.UHSID = fn.UHSID
+
 	return sess, fn, nil
 }
 
@@ -221,6 +248,7 @@ func (s *IdentityService) end(ctx context.Context, id string, reason domain.Sess
 	if err := s.d.Sessions.End(ctx, id, reason, s.now()); err != nil {
 		return fmt.Errorf("ending session: %w", err)
 	}
+
 	return domain.SessionEndedError{Reason: reason}
 }
 
@@ -230,22 +258,27 @@ func (s *IdentityService) tokenAccess(ctx context.Context, p domain.Principal, p
 	if t.FunctionID == "" {
 		return Access{Permissions: domain.ResolvePermissions(personal, nil).Intersect(t.Scopes)}, nil
 	}
+
 	fn, ok, err := s.function(ctx, p, t.FunctionID)
 	if err != nil {
 		return Access{}, err
 	}
+
 	if !ok || t.FunctionID == domain.AllPermissionsFunctionID {
 		return Access{}, domain.SessionEndedError{Reason: domain.SessionFunctionRevoked}
 	}
+
 	scopeName, err := s.scopeName(ctx, t.ScopeID)
 	if err != nil {
 		return Access{}, err
 	}
+
 	sess := domain.Session{
 		Username: domain.NormalizeUsername(p.Username), FunctionID: fn.ID, FunctionName: fn.Name,
 		ScopeID: t.ScopeID, ScopeName: scopeName, UHSID: fn.UHSID,
 		Views: fn.Views, ResponsivePages: fn.ResponsivePages,
 	}
+
 	return Access{Permissions: domain.ResolvePermissions(personal, fn.Permissions).Intersect(t.Scopes), Session: &sess}, nil
 }
 
@@ -264,13 +297,16 @@ func (s *IdentityService) CheckChoice(ctx context.Context, p domain.Principal, c
 	if c.FunctionID == "" {
 		return domain.Session{}, fmt.Errorf("%w: function is required", domain.ErrInvalid)
 	}
+
 	fn, ok, err := s.function(ctx, p, c.FunctionID)
 	if err != nil {
 		return domain.Session{}, err
 	}
+
 	if !ok {
 		return domain.Session{}, fmt.Errorf("%w: you may not choose the user function %q", domain.ErrForbidden, c.FunctionID)
 	}
+
 	scopeID := strings.ToLower(strings.TrimSpace(c.ScopeID))
 	if scopeID == domain.MissionScopeGlobal {
 		scopeID = ""
@@ -279,10 +315,12 @@ func (s *IdentityService) CheckChoice(ctx context.Context, p domain.Principal, c
 	if fn.UHSID != "" && scopeID != fn.UHSScopeID {
 		return domain.Session{}, fmt.Errorf("%w: the user function %q works only in the scope of its UHS", domain.ErrInvalid, fn.Name)
 	}
+
 	scopeName, err := s.scopeName(ctx, scopeID)
 	if err != nil {
 		return domain.Session{}, err
 	}
+
 	return domain.Session{
 		Username: domain.NormalizeUsername(p.Username), Subject: p.Subject, ProviderSID: p.ProviderSID,
 		FunctionID: fn.ID, FunctionName: fn.Name, ScopeID: scopeID, ScopeName: scopeName, UHSID: fn.UHSID,
@@ -295,16 +333,20 @@ func (s *IdentityService) scopeName(ctx context.Context, id string) (string, err
 	if id == "" {
 		return domain.GlobalScopeName, nil
 	}
+
 	if !validID(id) || s.d.Scopes == nil {
 		return "", fmt.Errorf("%w: unknown scope %q", domain.ErrInvalidReference, id)
 	}
+
 	e, err := s.d.Scopes.Get(ctx, domain.CatalogScopes, id)
 	if errors.Is(err, domain.ErrNotFound) {
 		return "", fmt.Errorf("%w: unknown scope %q", domain.ErrInvalidReference, id)
 	}
+
 	if err != nil {
 		return "", fmt.Errorf("loading scope %q: %w", id, err)
 	}
+
 	return e.Name, nil
 }
 
@@ -315,18 +357,23 @@ func (s *IdentityService) StartSession(ctx context.Context, p domain.Principal, 
 	if err != nil {
 		return domain.Session{}, Access{}, err
 	}
+
 	if len(userAgent) > 500 {
 		userAgent = userAgent[:500]
 	}
+
 	draft.UserAgent = userAgent
+
 	sess, err := s.d.Sessions.Create(ctx, draft)
 	if err != nil {
 		return domain.Session{}, Access{}, fmt.Errorf("starting session: %w", err)
 	}
+
 	a, err := s.Access(ctx, p, sess.ID)
 	if err != nil {
 		return domain.Session{}, Access{}, err
 	}
+
 	return sess, a, nil
 }
 
@@ -337,12 +384,15 @@ func (s *IdentityService) SwitchSession(ctx context.Context, p domain.Principal,
 	if _, _, err := s.activeSession(ctx, p, currentID); err != nil {
 		return domain.Session{}, Access{}, err
 	}
+
 	if _, err := s.CheckChoice(ctx, p, c); err != nil {
 		return domain.Session{}, Access{}, err
 	}
+
 	if err := s.d.Sessions.End(ctx, currentID, domain.SessionSwitched, s.now()); err != nil {
 		return domain.Session{}, Access{}, fmt.Errorf("ending session: %w", err)
 	}
+
 	return s.StartSession(ctx, p, c, userAgent)
 }
 
@@ -352,16 +402,20 @@ func (s *IdentityService) EndOwnSession(ctx context.Context, p domain.Principal,
 	if err := requireID(id); err != nil {
 		return err
 	}
+
 	sess, err := s.d.Sessions.Get(ctx, id)
 	if err != nil {
 		return fmt.Errorf("loading session: %w", err)
 	}
+
 	if sess.Username != domain.NormalizeUsername(p.Username) {
 		return fmt.Errorf("%w: session %q", domain.ErrNotFound, id)
 	}
+
 	if err := s.d.Sessions.End(ctx, id, domain.SessionLogout, s.now()); err != nil {
 		return fmt.Errorf("ending session: %w", err)
 	}
+
 	return nil
 }
 
@@ -372,9 +426,11 @@ func (s *IdentityService) KeepAlive(ctx context.Context, p domain.Principal, id 
 	if err != nil {
 		return err
 	}
+
 	if err := s.d.Sessions.Touch(ctx, sess.ID, s.now(), sessionTouchInterval); err != nil {
 		return fmt.Errorf("recording session use: %w", err)
 	}
+
 	return nil
 }
 
@@ -389,6 +445,7 @@ func (s *IdentityService) Sessions(ctx context.Context) ([]domain.Session, error
 	if err := requirePermission(ctx, domain.PermissionSessionsView); err != nil {
 		return nil, err
 	}
+
 	return s.listSessions(ctx, "")
 }
 
@@ -400,16 +457,19 @@ func (s *IdentityService) ScopeSessions(ctx context.Context) ([]domain.Session, 
 	if !ok {
 		return nil, domain.ErrSessionRequired
 	}
+
 	list, err := s.listSessions(ctx, "")
 	if err != nil {
 		return nil, err
 	}
+
 	inScope := list[:0]
 	for _, sess := range list {
 		if sess.ScopeID == own.ScopeID {
 			inScope = append(inScope, sess)
 		}
 	}
+
 	return inScope, nil
 }
 
@@ -421,16 +481,19 @@ func (s *IdentityService) listSessions(ctx context.Context, username string) ([]
 	// A session idles without another request (its tab was closed), so
 	// activeSession never sees it: end it here instead of listing it.
 	now := s.now()
+
 	active := make([]domain.Session, 0, len(list))
 	for _, sess := range list {
 		if !sess.Idle(now, s.d.IdleTimeout) {
 			active = append(active, sess)
 			continue
 		}
+
 		if err := s.d.Sessions.End(ctx, sess.ID, domain.SessionIdle, now); err != nil {
 			return nil, fmt.Errorf("ending idle session: %w", err)
 		}
 	}
+
 	return active, nil
 }
 
@@ -440,15 +503,19 @@ func (s *IdentityService) EndSession(ctx context.Context, id string) error {
 	if err := requirePermission(ctx, domain.PermissionSessionsManage); err != nil {
 		return err
 	}
+
 	if err := requireID(id); err != nil {
 		return err
 	}
+
 	if _, err := s.d.Sessions.Get(ctx, id); err != nil {
 		return fmt.Errorf("loading session: %w", err)
 	}
+
 	if err := s.d.Sessions.End(ctx, id, domain.SessionEndedByAdmin, s.now()); err != nil {
 		return fmt.Errorf("ending session: %w", err)
 	}
+
 	return nil
 }
 

@@ -24,12 +24,14 @@ type Provider struct {
 }
 
 // New starts a fake provider and registers cleanup on t.
-func New(t testing.TB, clientID string) *Provider {
-	t.Helper()
+func New(tb testing.TB, clientID string) *Provider {
+	tb.Helper()
+
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
-		t.Fatalf("generating key: %v", err)
+		tb.Fatalf("generating key: %v", err)
 	}
+
 	p := &Provider{Key: key, KeyID: "test-key", ClientID: clientID}
 
 	mux := http.NewServeMux()
@@ -50,7 +52,8 @@ func New(t testing.TB, clientID string) *Provider {
 		}}})
 	})
 	p.Server = httptest.NewServer(mux)
-	t.Cleanup(p.Server.Close)
+	tb.Cleanup(p.Server.Close)
+
 	return p
 }
 
@@ -62,6 +65,7 @@ func (p *Provider) Issuer() string {
 // Claims returns a valid default claim set for an access token.
 func (p *Provider) Claims() map[string]any {
 	now := time.Now()
+
 	return map[string]any{
 		"iss":                p.Issuer(),
 		"aud":                p.ClientID,
@@ -80,6 +84,7 @@ func (p *Provider) Claims() map[string]any {
 // user-123 in the provider session sid-1.
 func (p *Provider) LogoutClaims() map[string]any {
 	now := time.Now()
+
 	return map[string]any{
 		"iss":    p.Issuer(),
 		"aud":    p.ClientID,
@@ -93,34 +98,40 @@ func (p *Provider) LogoutClaims() map[string]any {
 }
 
 // Token signs claims with the provider's RSA key.
-func (p *Provider) Token(t testing.TB, claims map[string]any) string {
-	t.Helper()
+func (p *Provider) Token(tb testing.TB, claims map[string]any) string {
+	tb.Helper()
+
 	signer, err := jose.NewSigner(
 		jose.SigningKey{Algorithm: jose.RS256, Key: p.Key},
 		(&jose.SignerOptions{}).WithType("JWT").WithHeader("kid", p.KeyID),
 	)
 	if err != nil {
-		t.Fatalf("creating signer: %v", err)
+		tb.Fatalf("creating signer: %v", err)
 	}
-	return sign(t, signer, claims)
+
+	return sign(tb, signer, claims)
 }
 
 // TokenWith signs claims with an arbitrary key and algorithm (for negative tests).
-func TokenWith(t testing.TB, alg jose.SignatureAlgorithm, key any, claims map[string]any) string {
-	t.Helper()
+func TokenWith(tb testing.TB, alg jose.SignatureAlgorithm, key any, claims map[string]any) string {
+	tb.Helper()
+
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: alg, Key: key}, (&jose.SignerOptions{}).WithType("JWT"))
 	if err != nil {
-		t.Fatalf("creating signer: %v", err)
+		tb.Fatalf("creating signer: %v", err)
 	}
-	return sign(t, signer, claims)
+
+	return sign(tb, signer, claims)
 }
 
-func sign(t testing.TB, signer jose.Signer, claims map[string]any) string {
-	t.Helper()
+func sign(tb testing.TB, signer jose.Signer, claims map[string]any) string {
+	tb.Helper()
+
 	tok, err := jwt.Signed(signer).Claims(claims).Serialize()
 	if err != nil {
-		t.Fatalf("signing token: %v", err)
+		tb.Fatalf("signing token: %v", err)
 	}
+
 	return tok
 }
 

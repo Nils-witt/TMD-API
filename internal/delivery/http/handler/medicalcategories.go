@@ -34,15 +34,18 @@ func (h *MedicalCategoriesHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	cs, next, err := h.categories.List(c.Request.Context(), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	resp := make([]MedicalCategoryResponse, 0, len(cs))
 	for _, mc := range cs {
 		resp = append(resp, toMedicalCategoryResponse(mc))
 	}
+
 	writeList(c, "medical_categories", resp, next)
 }
 
@@ -53,6 +56,7 @@ func (h *MedicalCategoriesHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toMedicalCategoryResponse(mc))
 }
 
@@ -62,16 +66,20 @@ func (h *MedicalCategoriesHandler) Create(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	name := requiredField[string](d, "name")
+
 	parent := nullableID(field[*string](d, "parent_id"))
 	if !d.finish(c) {
 		return
 	}
+
 	mc, err := h.categories.Create(c.Request.Context(), domain.MedicalCategory{Name: name.Value, ParentID: parent.Value})
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeCreated(c, "/api/v1/medical-categories/"+mc.ID, toMedicalCategoryResponse(mc))
 }
 
@@ -86,6 +94,7 @@ func (h *MedicalCategoriesHandler) update(c *gin.Context, mode decodeMode) {
 	if d == nil {
 		return
 	}
+
 	p := usecase.MedicalCategoryPatch{
 		Name:     field[string](d, "name"),
 		ParentID: nullableID(field[*string](d, "parent_id")),
@@ -93,11 +102,13 @@ func (h *MedicalCategoriesHandler) update(c *gin.Context, mode decodeMode) {
 	if !d.finish(c) {
 		return
 	}
+
 	mc, err := h.categories.Update(c.Request.Context(), c.Param("id"), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toMedicalCategoryResponse(mc))
 }
 
@@ -107,6 +118,7 @@ func (h *MedicalCategoriesHandler) Delete(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	c.Status(http.StatusNoContent)
 }
 

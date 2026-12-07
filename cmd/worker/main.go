@@ -35,6 +35,7 @@ func main() {
 		runHealthcheck()
 		return
 	}
+
 	if err := run(); err != nil {
 		slog.Error("worker stopped", "error", err)
 		os.Exit(1)
@@ -48,8 +49,10 @@ func run() error {
 	if err != nil {
 		return err
 	}
+
 	log := slog.New(logctx.NewHandler(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel})))
 	slog.SetDefault(log)
+
 	build := buildinfo.Get()
 	log.Info("starting worker", "version", build.Version, "commit", build.Commit, "build_time", build.BuildTime,
 		"instance", cfg.Cluster.InstanceID)
@@ -61,7 +64,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
+
 	defer pool.Close()
+
 	redisClient, err := rediscluster.Open(ctx, cfg.Cluster.RedisURL)
 	if err != nil {
 		return err
@@ -72,22 +77,27 @@ func run() error {
 	// pool close (deferred above, so they run after this).
 	var background sync.WaitGroup
 	defer background.Wait()
+
 	start := func(job func(context.Context)) { background.Go(func() { job(ctx) }) }
 
 	metrics, err := buildWorker(infra{cfg: cfg, log: log, pool: pool, redis: redisClient, start: start})
 	if err != nil {
 		return err
 	}
+
 	if cfg.MetricsAddr != "" {
 		reg := observability.NewRegistry()
 		if err := observability.RegisterPool(reg, pool); err != nil {
 			return err
 		}
+
 		if err := observability.RegisterInbox(reg, metrics); err != nil {
 			return err
 		}
+
 		start(observability.NewServer(cfg.MetricsAddr, reg, log).Run)
 	}
+
 	return serveHealth(ctx, cfg.HTTPAddr, pool, log)
 }
 
@@ -98,10 +108,12 @@ func openDatabase(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, err
 	}
+
 	if err := postgres.Verify(ctx, pool); err != nil {
 		pool.Close()
 		return nil, err
 	}
+
 	return pool, nil
 }
 
@@ -114,27 +126,36 @@ func serveHealth(ctx context.Context, addr string, pool *pgxpool.Pool, log *slog
 			http.Error(w, "database: "+err.Error(), http.StatusServiceUnavailable)
 			return
 		}
+
 		w.WriteHeader(http.StatusOK)
 	})
 	srv := &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	errCh := make(chan error, 1)
+
 	go func() {
 		log.Info("worker health listening", "addr", addr)
+
 		errCh <- srv.ListenAndServe()
 	}()
+
 	select {
 	case err := <-errCh:
 		if !errors.Is(err, http.ErrServerClosed) {
 			return fmt.Errorf("health listener: %w", err)
 		}
+
 		return nil
 	case <-ctx.Done():
 	}
+
 	log.Info("stopping worker")
+
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
 	defer cancel()
+
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("stopping the health listener: %w", err)
 	}
+
 	return nil
 }

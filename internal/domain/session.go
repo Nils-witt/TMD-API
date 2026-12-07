@@ -169,6 +169,7 @@ func ScopeFrom(ctx context.Context) (scopeID string, restricted bool) {
 	if !ok {
 		return "", false
 	}
+
 	return s.ScopeID, true
 }
 

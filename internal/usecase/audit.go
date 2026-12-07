@@ -41,9 +41,11 @@ func (s *AuditService) List(ctx context.Context, f domain.AuditFilter) (entries 
 	case f.Limit > MaxAuditLimit:
 		f.Limit = MaxAuditLimit
 	}
+
 	if f.EntityID != "" && !validID(f.EntityID) {
 		return nil, "", fmt.Errorf("%w: entity_id is not a UUID", ErrInvalidFilter)
 	}
+
 	if f.Before != "" && !validID(f.Before) {
 		return nil, "", fmt.Errorf("%w: before is not a UUID", ErrInvalidFilter)
 	}
@@ -51,14 +53,18 @@ func (s *AuditService) List(ctx context.Context, f domain.AuditFilter) (entries 
 	// Fetch one extra entry to learn whether another page exists.
 	want := f.Limit
 	f.Limit++
+
 	entries, err = s.log.List(ctx, f)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing audit log: %w", err)
 	}
+
 	if len(entries) > want {
 		entries = entries[:want]
 		next = entries[want-1].ID
 	}
+
 	entries = slicesx.NonNil(entries)
+
 	return entries, next, nil
 }

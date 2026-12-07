@@ -21,10 +21,12 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("postgres: parsing config: %w", err)
 	}
+
 	if err := pool.Ping(ctx); err != nil {
 		pool.Close()
 		return nil, fmt.Errorf("postgres: connecting: %w", err)
 	}
+
 	return pool, nil
 }
 
@@ -34,6 +36,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 		if _, err := p.Up(ctx); err != nil {
 			return fmt.Errorf("postgres: applying migrations: %w", err)
 		}
+
 		return nil
 	})
 }
@@ -43,15 +46,18 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 // instances starting together apply the migrations one after the other.
 func withProvider(pool *pgxpool.Pool, fn func(*goose.Provider) error) error {
 	db := stdlib.OpenDBFromPool(pool)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
+
 	locker, err := lock.NewPostgresSessionLocker()
 	if err != nil {
 		return fmt.Errorf("creating migration locker: %w", err)
 	}
+
 	provider, err := goose.NewProvider(goose.DialectPostgres, db, mustSub(migrations, "migrations"),
 		goose.WithSessionLocker(locker))
 	if err != nil {
 		return fmt.Errorf("creating migration provider: %w", err)
 	}
+
 	return fn(provider)
 }

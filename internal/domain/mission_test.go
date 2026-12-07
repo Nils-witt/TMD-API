@@ -10,6 +10,7 @@ import (
 
 func TestApplyTagChanges(t *testing.T) {
 	t.Parallel()
+
 	tests := []struct {
 		name              string
 		tags, add, remove []string
@@ -23,10 +24,12 @@ func TestApplyTagChanges(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+
 			orig := slices.Clone(tc.tags)
 			if got := domain.ApplyTagChanges(tc.tags, tc.add, tc.remove); !slices.Equal(got, tc.want) {
 				t.Errorf("got %q, want %q", got, tc.want)
 			}
+
 			if !slices.Equal(tc.tags, orig) {
 				t.Errorf("input modified: %q", tc.tags)
 			}
@@ -36,6 +39,7 @@ func TestApplyTagChanges(t *testing.T) {
 
 func TestCheckStatusChange(t *testing.T) {
 	t.Parallel()
+
 	tests := []struct {
 		from, to domain.MissionStatus
 		want     error

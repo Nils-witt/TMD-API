@@ -45,14 +45,17 @@ func (s *MissionUnitService) List(ctx context.Context, f domain.MissionUnitFilte
 	if err != nil {
 		return nil, "", err
 	}
+
 	f.Page = page
 	if err := s.authorizeList(ctx, f); err != nil {
 		return nil, "", err
 	}
+
 	list, err := s.repo.List(ctx, f)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing mission units: %w", err)
 	}
+
 	list, next := pageOf(list, want, func(u domain.MissionUnit) string { return u.ID })
 	if f.MissionID == "" {
 		// Every current assignment: only those of readable missions, filtered
@@ -61,6 +64,7 @@ func (s *MissionUnitService) List(ctx context.Context, f domain.MissionUnitFilte
 			return nil, "", err
 		}
 	}
+
 	return list, next, nil
 }
 
@@ -72,6 +76,7 @@ func (s *MissionUnitService) authorizeList(ctx context.Context, f domain.Mission
 		if !validID(f.MissionID) {
 			return fmt.Errorf("%w: mission is not a UUID", ErrInvalidFilter)
 		}
+
 		return loadAccessibleMission(ctx, s.missions, f.MissionID)
 	case !f.Active:
 		return fmt.Errorf("%w: mission or active is required", ErrInvalidFilter)
@@ -84,6 +89,7 @@ func (s *MissionUnitService) authorizeList(ctx context.Context, f domain.Mission
 // may read, in place.
 func (s *MissionUnitService) filterReadable(ctx context.Context, list []domain.MissionUnit) ([]domain.MissionUnit, error) {
 	readable := map[string]bool{}
+
 	out := list[:0]
 	for _, u := range list {
 		ok, seen := readable[u.MissionID]
@@ -92,12 +98,15 @@ func (s *MissionUnitService) filterReadable(ctx context.Context, list []domain.M
 			if ok, err = s.missionReadable(ctx, u.MissionID); err != nil {
 				return nil, err
 			}
+
 			readable[u.MissionID] = ok
 		}
+
 		if ok {
 			out = append(out, u)
 		}
 	}
+
 	return out, nil
 }
 
@@ -120,13 +129,16 @@ func (s *MissionUnitService) Get(ctx context.Context, id string) (domain.Mission
 	if err := requireID(id); err != nil {
 		return domain.MissionUnit{}, err
 	}
+
 	u, err := s.repo.Get(ctx, id)
 	if err != nil {
 		return domain.MissionUnit{}, fmt.Errorf("loading mission unit %q: %w", id, err)
 	}
+
 	if err := loadAccessibleMission(ctx, s.missions, u.MissionID); err != nil {
 		return domain.MissionUnit{}, err
 	}
+
 	return u, nil
 }
 
@@ -137,16 +149,20 @@ func (s *MissionUnitService) Assign(ctx context.Context, missionID, unitID strin
 	if err := checkRequiredRef("mission", missionID); err != nil {
 		return domain.MissionUnit{}, err
 	}
+
 	if unitID == "" {
 		return domain.MissionUnit{}, fmt.Errorf("%w: unit_id is required", domain.ErrInvalid)
 	}
+
 	if s.units == nil {
 		return domain.MissionUnit{}, fmt.Errorf("%w: no units server is configured", domain.ErrInvalid)
 	}
+
 	unit, ok := s.units.Unit(unitID)
 	if !ok {
 		return domain.MissionUnit{}, fmt.Errorf("%w: unknown unit %q", domain.ErrInvalidReference, unitID)
 	}
+
 	if err := s.requireUnitInScope(ctx, unit.ID); err != nil {
 		return domain.MissionUnit{}, err
 	}
@@ -154,6 +170,7 @@ func (s *MissionUnitService) Assign(ctx context.Context, missionID, unitID strin
 	if err := s.checkFree(ctx, unit); err != nil {
 		return domain.MissionUnit{}, err
 	}
+
 	mu, err := s.repo.Create(ctx, domain.MissionUnit{
 		MissionID: missionID, UnitID: unit.ID, UnitName: unit.Name, UnitCallSign: unit.CallSign,
 		UnitFunction: unit.Function,
@@ -161,6 +178,7 @@ func (s *MissionUnitService) Assign(ctx context.Context, missionID, unitID strin
 	if err != nil {
 		return domain.MissionUnit{}, fmt.Errorf("assigning unit %q: %w", unitID, err)
 	}
+
 	return mu, nil
 }
 
@@ -171,13 +189,16 @@ func (s *MissionUnitService) requireUnitInScope(ctx context.Context, unitID stri
 	if !restricted || s.scopes == nil {
 		return nil
 	}
+
 	scopes, err := s.scopes.Scopes(ctx)
 	if err != nil {
 		return fmt.Errorf("loading unit scopes: %w", err)
 	}
+
 	if scopes[unitID] != scope {
 		return fmt.Errorf("%w: unit %q is not in your scope", domain.ErrInvalidReference, unitID)
 	}
+
 	return nil
 }
 
@@ -186,9 +207,11 @@ func (s *MissionUnitService) checkFree(ctx context.Context, unit domain.Unit) er
 	if errors.Is(err, domain.ErrNotFound) {
 		return nil
 	}
+
 	if err != nil {
 		return fmt.Errorf("checking unit %q: %w", unit.ID, err)
 	}
+
 	label := unit.CallSign
 	if label == "" {
 		label = unit.Name
@@ -198,6 +221,7 @@ func (s *MissionUnitService) checkFree(ctx context.Context, unit domain.Unit) er
 	if err != nil {
 		return fmt.Errorf("%w: unit %s is assigned to another mission", domain.ErrConflict, label)
 	}
+
 	return fmt.Errorf("%w: unit %s is assigned to mission %q", domain.ErrConflict, label, m.OccurredEvent)
 }
 
@@ -206,14 +230,17 @@ func (s *MissionUnitService) Release(ctx context.Context, id string) (domain.Mis
 	if err := requireID(id); err != nil {
 		return domain.MissionUnit{}, err
 	}
+
 	actor, err := actorOf(ctx)
 	if err != nil {
 		return domain.MissionUnit{}, err
 	}
+
 	u, err := s.repo.Release(ctx, id, actor, openAndAccessible(ctx))
 	if err != nil {
 		return domain.MissionUnit{}, fmt.Errorf("releasing mission unit %q: %w", id, err)
 	}
+
 	return u, nil
 }
 
@@ -224,9 +251,11 @@ func (s *MissionUnitService) ReleaseUnit(ctx context.Context, unitID string) (do
 	if unitID == "" {
 		return domain.MissionUnit{}, fmt.Errorf("%w: unit_id is required", domain.ErrInvalid)
 	}
+
 	cur, err := s.repo.ActiveForUnit(ctx, unitID)
 	if err != nil {
 		return domain.MissionUnit{}, fmt.Errorf("unit %q is not assigned to a mission: %w", unitID, err)
 	}
+
 	return s.Release(ctx, cur.ID)
 }

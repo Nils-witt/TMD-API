@@ -97,36 +97,46 @@ func (s *MCPTokenService) Scopes() []domain.PermissionInfo {
 // one).
 func (s *MCPTokenService) Create(ctx context.Context, owner domain.Principal, spec MCPTokenSpec) (domain.MCPToken, string, error) {
 	name, scopes, expiresAt := strings.TrimSpace(spec.Name), spec.Scopes, spec.ExpiresAt
+
 	var functionID, scopeID string
+
 	if spec.FunctionID != "" {
 		if spec.FunctionID == domain.AllPermissionsFunctionID || s.choices == nil {
 			return domain.MCPToken{}, "", fmt.Errorf("%w: an MCP token cannot work as user function %q", domain.ErrInvalid, spec.FunctionID)
 		}
+
 		sess, err := s.choices.CheckChoice(ctx, owner, SessionChoice{FunctionID: spec.FunctionID, ScopeID: spec.ScopeID})
 		if err != nil {
 			return domain.MCPToken{}, "", err
 		}
+
 		functionID, scopeID = sess.FunctionID, sess.ScopeID
 	} else if spec.ScopeID != "" {
 		return domain.MCPToken{}, "", fmt.Errorf("%w: a scope needs a user function", domain.ErrInvalid)
 	}
+
 	if err := checkNotBlank("name", name); err != nil {
 		return domain.MCPToken{}, "", err
 	}
+
 	if err := checkMaxLen("name", name, maxMCPTokenName); err != nil {
 		return domain.MCPToken{}, "", err
 	}
+
 	scopes, err := normalizeMCPScopes(scopes)
 	if err != nil {
 		return domain.MCPToken{}, "", err
 	}
+
 	if expiresAt != nil && !expiresAt.After(s.now()) {
 		return domain.MCPToken{}, "", fmt.Errorf("%w: expires_at must be in the future", domain.ErrInvalid)
 	}
+
 	secret, err := newMCPTokenSecret()
 	if err != nil {
 		return domain.MCPToken{}, "", err
 	}
+
 	t, err := s.repo.Create(ctx, domain.MCPToken{
 		Username: domain.NormalizeUsername(owner.Username), Name: name, Scopes: scopes, ExpiresAt: expiresAt,
 		FunctionID: functionID, ScopeID: scopeID,
@@ -134,6 +144,7 @@ func (s *MCPTokenService) Create(ctx context.Context, owner domain.Principal, sp
 	if err != nil {
 		return domain.MCPToken{}, "", fmt.Errorf("creating MCP token: %w", err)
 	}
+
 	return t, secret, nil
 }
 
@@ -148,9 +159,11 @@ func (s *MCPTokenService) GetOwn(ctx context.Context, owner, id string) (domain.
 	if err != nil {
 		return domain.MCPToken{}, err
 	}
+
 	if t.Username != domain.NormalizeUsername(owner) {
 		return domain.MCPToken{}, fmt.Errorf("%w: MCP token %q", domain.ErrNotFound, id)
 	}
+
 	return t, nil
 }
 
@@ -159,6 +172,7 @@ func (s *MCPTokenService) RevokeOwn(ctx context.Context, owner, id string) error
 	if _, err := s.GetOwn(ctx, owner, id); err != nil {
 		return err
 	}
+
 	return s.Revoke(ctx, id)
 }
 
@@ -169,6 +183,7 @@ func (s *MCPTokenService) List(ctx context.Context, username string) ([]domain.M
 	if err != nil {
 		return nil, fmt.Errorf("listing MCP tokens: %w", err)
 	}
+
 	return list, nil
 }
 
@@ -177,10 +192,12 @@ func (s *MCPTokenService) Get(ctx context.Context, id string) (domain.MCPToken, 
 	if err := requireID(id); err != nil {
 		return domain.MCPToken{}, err
 	}
+
 	t, err := s.repo.Get(ctx, id)
 	if err != nil {
 		return domain.MCPToken{}, fmt.Errorf("loading MCP token: %w", err)
 	}
+
 	return t, nil
 }
 
@@ -189,9 +206,11 @@ func (s *MCPTokenService) Revoke(ctx context.Context, id string) error {
 	if err := requireID(id); err != nil {
 		return err
 	}
+
 	if err := s.repo.Revoke(ctx, id); err != nil {
 		return fmt.Errorf("revoking MCP token: %w", err)
 	}
+
 	return nil
 }
 
@@ -203,29 +222,36 @@ func (s *MCPTokenService) Authenticate(ctx context.Context, raw string) (domain.
 	if !strings.HasPrefix(raw, domain.MCPTokenPrefix) {
 		return domain.Principal{}, fmt.Errorf("%w: not an MCP token", domain.ErrUnauthenticated)
 	}
+
 	t, err := s.repo.ByHash(ctx, hashMCPToken(raw))
 	if errors.Is(err, domain.ErrNotFound) {
 		return domain.Principal{}, fmt.Errorf("%w: unknown or revoked MCP token", domain.ErrUnauthenticated)
 	}
+
 	if err != nil {
 		return domain.Principal{}, fmt.Errorf("loading MCP token: %w", err)
 	}
+
 	now := s.now()
 	if t.Expired(now) {
 		return domain.Principal{}, fmt.Errorf("%w: MCP token %q has expired", domain.ErrUnauthenticated, t.ID)
 	}
+
 	p, err := s.users.AuthenticateUsername(ctx, t.Username)
 	if err != nil {
 		return domain.Principal{}, err
 	}
+
 	p.Token = &domain.TokenAuth{ID: t.ID, Scopes: slices.Clone(t.Scopes), FunctionID: t.FunctionID, ScopeID: t.ScopeID}
 	if t.ExpiresAt != nil {
 		p.ExpiresAt = *t.ExpiresAt
 	}
+
 	if err := s.repo.TouchUsed(ctx, t.ID, now, mcpTokenUsageInterval); err != nil {
 		// The request may go ahead; only the usage record is stale.
 		slog.WarnContext(ctx, "recording MCP token use failed", "token", t.ID, "error", err)
 	}
+
 	return p, nil
 }
 
@@ -237,9 +263,12 @@ func normalizeMCPScopes(scopes []string) ([]string, error) {
 		if !domain.IsGrantablePermission(sc) {
 			return nil, fmt.Errorf("%w: unknown scope %q", domain.ErrInvalid, sc)
 		}
+
 		out = append(out, sc)
 	}
+
 	slices.Sort(out)
+
 	return slices.Compact(out), nil
 }
 
@@ -248,6 +277,7 @@ func newMCPTokenSecret() (string, error) {
 	if _, err := rand.Read(b); err != nil {
 		return "", fmt.Errorf("generating MCP token: %w", err)
 	}
+
 	return domain.MCPTokenPrefix + base64.RawURLEncoding.EncodeToString(b), nil
 }
 

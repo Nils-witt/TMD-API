@@ -31,13 +31,16 @@ func (s *TransportService) Request(ctx context.Context, id, typeID string) (doma
 	if err := s.patients.requireWrite(ctx, id); err != nil {
 		return domain.TransportRequest{}, err
 	}
+
 	own := domain.SessionUHS(ctx)
 	if own == "" {
 		return domain.TransportRequest{}, fmt.Errorf("%w: only an UHS function can request a transport", domain.ErrForbidden)
 	}
+
 	if err := checkRequiredRef("mission_type", typeID); err != nil {
 		return domain.TransportRequest{}, err
 	}
+
 	r, err := s.repo.Request(ctx, id, typeID, s.patients.writable(ctx),
 		func(p domain.Patient, u domain.UHS, t domain.MissionType, open bool) (domain.Mission, string, error) {
 			stay := p.CurrentStay()
@@ -52,6 +55,7 @@ func (s *TransportService) Request(ctx context.Context, id, typeID string) (doma
 			case open:
 				return domain.Mission{}, "", fmt.Errorf("%w: the patient has an open transport request", domain.ErrConflict)
 			}
+
 			m := domain.Mission{
 				OccurredEvent: t.Name, Status: domain.MissionOpen, TypeID: t.ID, ScopeID: u.ScopeID,
 				Tags: domain.NormalizeTags([]string{domain.TransportTag, u.Name}), Address: u.Address,
@@ -59,11 +63,13 @@ func (s *TransportService) Request(ctx context.Context, id, typeID string) (doma
 			if err := validateMission(m); err != nil {
 				return domain.Mission{}, "", err
 			}
+
 			return m, "Transport requested by UHS " + u.Name, nil
 		})
 	if err != nil {
 		return domain.TransportRequest{}, fmt.Errorf("requesting the transport of patient %q: %w", id, err)
 	}
+
 	return r, nil
 }
 
@@ -73,10 +79,12 @@ func (s *TransportService) Latest(ctx context.Context, id string) (domain.Transp
 	if _, err := s.patients.Get(ctx, id); err != nil {
 		return domain.TransportRequest{}, err
 	}
+
 	r, err := s.repo.Latest(ctx, id, domain.SessionUHS(ctx))
 	if err != nil {
 		return domain.TransportRequest{}, fmt.Errorf("loading the transport request of patient %q: %w", id, err)
 	}
+
 	return r, nil
 }
 
@@ -88,26 +96,34 @@ func (s *TransportService) UpdateDestination(ctx context.Context, missionID stri
 	if err := requirePermission(ctx, domain.PermissionPatientsEdit); err != nil {
 		return domain.TransportRequest{}, err
 	}
+
 	if err := requireID(missionID); err != nil {
 		return domain.TransportRequest{}, err
 	}
+
 	writable := s.patients.writable(ctx)
+
 	r, err := s.repo.UpdateDestination(ctx, missionID, func(r domain.TransportRequest, pt domain.Patient, dst *domain.Address) error {
 		if err := writable(pt); err != nil {
 			return fmt.Errorf("%w: transport request of mission %q", domain.ErrNotFound, missionID)
 		}
+
 		if own := domain.SessionUHS(ctx); own != "" && r.UHSID != own {
 			return fmt.Errorf("%w: transport request of mission %q", domain.ErrNotFound, missionID)
 		}
+
 		if r.Mission.Status == domain.MissionClosed {
 			return domain.ErrMissionClosed
 		}
+
 		p.apply(dst)
 		*dst = trimAddress(*dst)
+
 		return checkCoordinates(dst.Coordinates)
 	})
 	if err != nil {
 		return domain.TransportRequest{}, fmt.Errorf("updating the destination of mission %q: %w", missionID, err)
 	}
+
 	return r, nil
 }

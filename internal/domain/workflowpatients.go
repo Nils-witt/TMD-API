@@ -70,10 +70,12 @@ func PatientContext(p Patient) map[string]any {
 	if p.BirthDate != nil {
 		birth = p.BirthDate.Format(time.DateOnly)
 	}
+
 	missions := make([]any, len(p.Missions))
 	for i, m := range p.Missions {
 		missions[i] = m.MissionID
 	}
+
 	return map[string]any{
 		ctxKeyID: p.ID, "first_name": p.FirstName, "last_name": p.LastName, "birth_date": birth,
 		"event": p.Event, "critical_category": string(p.CriticalCategory),
@@ -97,6 +99,7 @@ func (a *LoadPatientsAction) Validate() error {
 	if err := validateEntityValue(ctxKeyMission, a.Mission); err != nil {
 		return err
 	}
+
 	return a.validateOutput()
 }
 
@@ -107,14 +110,17 @@ func (a *LoadPatientsAction) Run(ctx context.Context, fx WorkflowEffects, wc *Wo
 	if err != nil {
 		return nil, err
 	}
+
 	patients, err := fx.MissionPatients(ctx, id)
 	if err != nil {
 		return nil, err
 	}
+
 	list := make([]any, len(patients))
 	for i, p := range patients {
 		list[i] = PatientContext(p)
 	}
+
 	return map[string]any{"count": len(patients), "patients": list}, nil
 }
 
@@ -134,9 +140,11 @@ func (a *LinkPatientAction) Validate() error {
 	if err := validateEntityValue(ctxKeyPatient, a.Patient); err != nil {
 		return err
 	}
+
 	if err := validateEntityValue(ctxKeyMission, a.Mission); err != nil {
 		return err
 	}
+
 	return a.validateOutput()
 }
 
@@ -146,14 +154,17 @@ func (a *LinkPatientAction) Run(ctx context.Context, fx WorkflowEffects, wc *Wor
 	if err != nil {
 		return nil, err
 	}
+
 	missionID, err := a.Mission.ResolveID(wc)
 	if err != nil {
 		return nil, err
 	}
+
 	p, err := fx.LinkPatient(ctx, patientID, missionID)
 	if err != nil {
 		return nil, err
 	}
+
 	return PatientContext(p), nil
 }
 

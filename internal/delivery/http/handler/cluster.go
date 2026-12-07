@@ -31,5 +31,6 @@ func (h *ClusterHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	c.JSON(http.StatusOK, s)
 }

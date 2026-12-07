@@ -20,7 +20,9 @@ var pathParamRE = regexp.MustCompile(`:([a-z_]+)`)
 // spec with its method, and that every documented operation is routed.
 func TestSpecMatchesRouter(t *testing.T) {
 	t.Parallel()
+
 	var spec []byte
+
 	env := newEnvWithUsers(t, adminGroup, newMemRepo(), func(d *httpdelivery.Deps) {
 		// Turn on the optional routes, so all documented ones exist.
 		d.Cluster = usecase.NewClusterService("test", nil, nil)
@@ -36,7 +38,9 @@ func TestSpecMatchesRouter(t *testing.T) {
 	if err := yaml.Unmarshal(spec, &doc); err != nil {
 		t.Fatal(err)
 	}
+
 	documented := map[string]bool{}
+
 	for path, item := range doc.Paths {
 		for method := range item {
 			if slices.Contains([]string{"get", "put", "post", "patch", "delete"}, method) {
@@ -46,10 +50,12 @@ func TestSpecMatchesRouter(t *testing.T) {
 	}
 
 	routed := map[string]bool{}
+
 	for _, r := range env.router.Routes() {
 		if strings.HasPrefix(r.Path, "/docs") || r.Method == http.MethodHead {
 			continue // the docs themselves
 		}
+
 		routed[r.Method+" "+pathParamRE.ReplaceAllString(r.Path, "{$1}")] = true
 	}
 
@@ -57,11 +63,13 @@ func TestSpecMatchesRouter(t *testing.T) {
 	if len(routed) < 100 || len(documented) < 100 {
 		t.Fatalf("only %d routes and %d documented operations", len(routed), len(documented))
 	}
+
 	for op := range routed {
 		if !documented[op] {
 			t.Errorf("route %s is not documented in openapi.yaml.tmpl", op)
 		}
 	}
+
 	for op := range documented {
 		if !routed[op] {
 			t.Errorf("documented operation %s has no route", op)

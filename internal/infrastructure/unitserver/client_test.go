@@ -25,6 +25,7 @@ const unitJSON = `{"id":"u1","name":"RTW 1","status":{"code":3,"timestamp":"2026
 
 func newServer(t *testing.T) *httptest.Server {
 	t.Helper()
+
 	mux := http.NewServeMux()
 	authed := func(h http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -32,6 +33,7 @@ func newServer(t *testing.T) *httptest.Server {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}
+
 			h(w, r)
 		}
 	}
@@ -56,10 +58,12 @@ func newServer(t *testing.T) *httptest.Server {
 			http.Error(w, `{"error":"unit not found"}`, http.StatusNotFound)
 			return
 		}
+
 		if body["title"] != "Fire" || body["referenceId"] != "m1" || body["lat"] != 50.7 || body["address"] != nil {
 			http.Error(w, "unexpected body", http.StatusBadRequest)
 			return
 		}
+
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":"a1","unitId":"u1","lat":50.7,"lon":7.1,"title":"Fire","address":null,` +
 			`"details":"Floor 3","referenceId":"m1","timestamp":"2026-11-13T12:00:00Z"}`))
@@ -70,6 +74,7 @@ func newServer(t *testing.T) *httptest.Server {
 			return
 		}
 		defer func() { _ = conn.CloseNow() }()
+
 		ctx := r.Context()
 		for _, msg := range []string{
 			`not json`,
@@ -81,40 +86,50 @@ func newServer(t *testing.T) *httptest.Server {
 				return
 			}
 		}
+
 		_ = conn.Close(websocket.StatusNormalClosure, "")
 	}))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
+
 	return srv
 }
 
 func TestClient(t *testing.T) {
 	t.Parallel()
 	srv := newServer(t)
+
 	c, err := unitserver.New(srv.URL+"/", token)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	units, err := c.List(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if len(units) != 2 {
 		t.Fatalf("units = %+v", units)
 	}
+
 	u := units[0]
 	if u.CallSign != "Rotkreuz Musterstadt 12/83-1" || u.Function != "83" || u.Status == nil || u.Status.Code != 3 {
 		t.Errorf("unit = %+v", u)
 	}
+
 	if n := u.TacticalName; n == nil || n.Organisation != "Rotkreuz" || n.Number != "1" || len(u.Symbol) != 1 || u.Symbol["grundzeichen"] != "fahrzeug" {
 		t.Errorf("tactical name = %+v, symbol = %v", u.TacticalName, u.Symbol)
 	}
+
 	if p := u.Position; p == nil || p.Lat != 50.7 || p.Lon != 7.1 || p.Accuracy == nil || *p.Accuracy != 5 || p.Course != nil || p.At == nil {
 		t.Errorf("position = %+v", u.Position)
 	}
+
 	if units[1].Status != nil || units[1].CallSign != "" || units[1].Function != "" || units[1].Requests != nil || units[1].Position != nil || units[1].TacticalName != nil || units[1].Symbol != nil {
 		t.Errorf("unit without status = %+v", units[1])
 	}
+
 	if r := u.Requests; len(r) != 2 || r[0].Code != 5 || !r[0].Pending() || r[1].Pending() || r[1].AcknowledgedBy != "universam" {
 		t.Errorf("requests = %+v", r)
 	}
@@ -124,6 +139,7 @@ func TestClient(t *testing.T) {
 			t.Errorf("acknowledge %s: %v", id, err)
 		}
 	}
+
 	if err := c.Acknowledge(t.Context(), "u1", 9); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("acknowledge without request: %v, want ErrNotFound", err)
 	}
@@ -133,16 +149,19 @@ func TestClient(t *testing.T) {
 			t.Errorf("acknowledge %q: %v, want ErrNotFound", id, err)
 		}
 	}
+
 	var statusErr *unitserver.StatusError
 	if err := c.Acknowledge(t.Context(), "u1", 0); !errors.As(err, &statusErr) || statusErr.Status != 500 || errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("failed acknowledgement: %v", err)
 	}
 
 	alarm := domain.UnitAlarm{UnitID: "u1", Lat: 50.7, Lon: 7.1, Title: "Fire", Details: "Floor 3", ReferenceID: "m1"}
+
 	got, err := c.SendAlarm(t.Context(), alarm)
 	if err != nil || got.ID != "a1" || got.Details != "Floor 3" || got.Address != "" || got.ReferenceID != "m1" {
 		t.Errorf("alarm = %+v, %v", got, err)
 	}
+
 	for _, id := range []string{"u2", "../../admin"} {
 		alarm.UnitID = id
 		if _, err := c.SendAlarm(t.Context(), alarm); !errors.Is(err, domain.ErrNotFound) {
@@ -155,14 +174,17 @@ func TestClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = stream.Close() }()
+
 	ev, err := stream.Next(t.Context())
 	if err != nil || ev.Type != domain.UnitUpdated || ev.Unit == nil || ev.Unit.Status.Code != 3 {
 		t.Fatalf("first event = %+v, %v; want the update, skipping what is not understood", ev, err)
 	}
+
 	ev, err = stream.Next(t.Context())
 	if err != nil || ev.Type != domain.UnitDeleted || ev.ID != "u2" {
 		t.Fatalf("second event = %+v, %v", ev, err)
 	}
+
 	if _, err := stream.Next(t.Context()); err == nil {
 		t.Error("closed stream: no error")
 	}
@@ -171,14 +193,17 @@ func TestClient(t *testing.T) {
 func TestClient_Unauthorized(t *testing.T) {
 	t.Parallel()
 	srv := newServer(t)
+
 	c, err := unitserver.New(srv.URL, "wrong")
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	var se *unitserver.StatusError
 	if _, err := c.List(t.Context()); !errors.As(err, &se) || se.Status != 401 {
 		t.Errorf("list: %v, want 401", err)
 	}
+
 	if _, err := c.Subscribe(context.Background()); !errors.As(err, &se) || se.Status != 401 {
 		t.Errorf("subscribe: %v, want 401", err)
 	}
@@ -186,14 +211,17 @@ func TestClient_Unauthorized(t *testing.T) {
 
 func TestNew(t *testing.T) {
 	t.Parallel()
+
 	for _, url := range []string{"ftp://localhost", "https://", "http://"} {
 		if _, err := unitserver.New(url, token); err == nil {
 			t.Errorf("%s accepted", url)
 		}
 	}
+
 	if _, err := unitserver.New("https://units.example.org", ""); err == nil {
 		t.Error("empty token accepted")
 	}
+
 	for _, url := range []string{"http://127.0.0.1:8081", "http://units:8080"} {
 		if _, err := unitserver.New(url, token); err != nil {
 			t.Errorf("%s: %v", url, err)
@@ -204,14 +232,17 @@ func TestNew(t *testing.T) {
 // newHoldingServer serves an event stream that stays open without events.
 func newHoldingServer(t *testing.T) *httptest.Server {
 	t.Helper()
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
 		}
 		defer func() { _ = conn.CloseNow() }()
+
 		_, _, _ = conn.Read(r.Context())
 	}))
 	t.Cleanup(srv.Close)
+
 	return srv
 }

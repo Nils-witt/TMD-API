@@ -31,6 +31,7 @@ func scanMapStyle(row pgx.Row) (domain.MapStyle, error) {
 	if err := row.Scan(append([]any{&s.ID, &s.Name, &s.URL, &s.IsDefault}, metaDest(&s.Meta)...)...); err != nil {
 		return domain.MapStyle{}, fmt.Errorf("scanning map style: %w", err)
 	}
+
 	return s, nil
 }
 
@@ -39,6 +40,7 @@ func (r *MapStyleRepository) List(ctx context.Context, p domain.Page) ([]domain.
 	rows, err := r.pool.Query(ctx, selectMapStyles+`
   AND ($1::uuid IS NULL OR s.id < $1)
 ORDER BY s.id DESC LIMIT $2`, nullIfEmpty(p.Before), p.Limit)
+
 	return collect(rows, err, scanMapStyle, "map styles")
 }
 
@@ -50,21 +52,27 @@ func (r *MapStyleRepository) Get(ctx context.Context, id string) (domain.MapStyl
 // Create inserts s; a default replaces the previous one.
 func (r *MapStyleRepository) Create(ctx context.Context, s domain.MapStyle) (domain.MapStyle, error) {
 	var out domain.MapStyle
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		if s.IsDefault {
 			if err := clearDefaultMapStyle(ctx, tx, ""); err != nil {
 				return err
 			}
 		}
+
 		var id string
 		if err := tx.QueryRow(ctx, `INSERT INTO map_styles (name, url, is_default) VALUES ($1, $2, $3) RETURNING id::text`,
 			s.Name, s.URL, s.IsDefault).Scan(&id); err != nil {
 			return mapWriteErr(err)
 		}
+
 		var err error
+
 		out, err = scanOne(tx.QueryRow(ctx, selectMapStyles+` AND s.id = $1::uuid`, id), scanMapStyle, "map style", id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -72,26 +80,33 @@ func (r *MapStyleRepository) Create(ctx context.Context, s domain.MapStyle) (dom
 // default replaces the previous one.
 func (r *MapStyleRepository) Update(ctx context.Context, id string, fn func(*domain.MapStyle) error) (domain.MapStyle, error) {
 	var out domain.MapStyle
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		s, err := scanOne(tx.QueryRow(ctx, selectMapStyles+` AND s.id = $1::uuid FOR UPDATE`, id), scanMapStyle, "map style", id)
 		if err != nil {
 			return err
 		}
+
 		if err := fn(&s); err != nil {
 			return err
 		}
+
 		if s.IsDefault {
 			if err := clearDefaultMapStyle(ctx, tx, id); err != nil {
 				return err
 			}
 		}
+
 		if _, err := tx.Exec(ctx, `UPDATE map_styles SET name = $2, url = $3, is_default = $4 WHERE id = $1::uuid`,
 			id, s.Name, s.URL, s.IsDefault); err != nil {
 			return mapWriteErr(err)
 		}
+
 		out, err = scanOne(tx.QueryRow(ctx, selectMapStyles+` AND s.id = $1::uuid`, id), scanMapStyle, "map style", id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -107,5 +122,6 @@ func clearDefaultMapStyle(ctx context.Context, tx pgx.Tx, except string) error {
 WHERE is_default AND deleted_at IS NULL AND ($1::uuid IS NULL OR id <> $1::uuid)`, nullIfEmpty(except)); err != nil {
 		return fmt.Errorf("clearing the default map style: %w", err)
 	}
+
 	return nil
 }

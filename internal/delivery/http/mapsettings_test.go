@@ -12,14 +12,17 @@ func TestMapSettingsEndpoints(t *testing.T) {
 
 	overlays := func(m map[string]any) []string {
 		t.Helper()
+
 		raw, ok := m["default_overlays"].([]any)
 		if !ok {
 			t.Fatalf("default_overlays missing in %v", m)
 		}
+
 		out := make([]string, len(raw))
 		for i, v := range raw {
 			out[i], _ = v.(string)
 		}
+
 		return out
 	}
 
@@ -28,6 +31,7 @@ func TestMapSettingsEndpoints(t *testing.T) {
 	if got := overlays(initial); len(got) != 0 {
 		t.Fatalf("initial overlays %v", got)
 	}
+
 	if _, ok := initial["created_at"]; ok {
 		t.Errorf("initial settings carry metadata: %v", initial)
 	}
@@ -44,9 +48,11 @@ func TestMapSettingsEndpoints(t *testing.T) {
 	if got := overlays(put); !slices.Equal(got, []string{"a", "b"}) {
 		t.Errorf("put overlays %v", got)
 	}
-	if put["updated_by"] != "jdoe" {
+
+	if put["updated_by"] != userJDoe {
 		t.Errorf("put %v", put)
 	}
+
 	if got := overlays(e.json(false, http.MethodGet, "/api/v1/map-settings", "", 200)); !slices.Equal(got, []string{"a", "b"}) {
 		t.Errorf("read back %v", got)
 	}
@@ -55,6 +61,7 @@ func TestMapSettingsEndpoints(t *testing.T) {
 	if got := overlays(e.json(true, http.MethodPatch, "/api/v1/map-settings", `{}`, 200)); !slices.Equal(got, []string{"a", "b"}) {
 		t.Errorf("empty patch %v", got)
 	}
+
 	if got := overlays(e.json(true, http.MethodPatch, "/api/v1/map-settings", `{"default_overlays":null}`, 200)); len(got) != 0 {
 		t.Errorf("cleared %v", got)
 	}

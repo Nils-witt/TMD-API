@@ -72,15 +72,18 @@ func (h *TasksHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	tasks, next, err := h.tasks.List(c.Request.Context(), domain.TaskFilter{MissionID: c.Query("mission"), Page: p})
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	resp := make([]TaskResponse, 0, len(tasks))
 	for _, t := range tasks {
 		resp = append(resp, toTaskResponse(t))
 	}
+
 	writeList(c, "tasks", resp, next)
 }
 
@@ -91,6 +94,7 @@ func (h *TasksHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toTaskResponse(t))
 }
 
@@ -100,13 +104,16 @@ func (h *TasksHandler) Create(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	mission := requiredField[string](d, "mission")
 	name := requiredField[string](d, "name")
 	description := field[string](d, "description")
+
 	scheduled := nullableTime(d, "scheduled_at", field[*string](d, "scheduled_at"))
 	if !d.finish(c) {
 		return
 	}
+
 	t, err := h.tasks.Create(c.Request.Context(), domain.Task{
 		MissionID: mission.Value, Name: name.Value, Description: description.Value, ScheduledAt: scheduled.Value,
 	})
@@ -114,6 +121,7 @@ func (h *TasksHandler) Create(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeCreated(c, "/api/v1/tasks/"+t.ID, toTaskResponse(t))
 }
 
@@ -129,6 +137,7 @@ func (h *TasksHandler) update(c *gin.Context, mode decodeMode) {
 	if d == nil {
 		return
 	}
+
 	p := usecase.TaskPatch{
 		Name:        field[string](d, "name"),
 		Description: field[string](d, "description"),
@@ -137,6 +146,7 @@ func (h *TasksHandler) update(c *gin.Context, mode decodeMode) {
 	if !d.finish(c, taskReadOnly...) {
 		return
 	}
+
 	t, err := h.tasks.Update(c.Request.Context(), c.Param("id"), p)
 	h.write(c, t, err)
 }
@@ -178,6 +188,7 @@ func (h *TasksHandler) write(c *gin.Context, t domain.Task, err error) {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toTaskResponse(t))
 }
 
@@ -195,6 +206,7 @@ func toTaskActionResponse(a domain.TaskAction) *TaskActionResponse {
 	if a == nil {
 		return nil
 	}
+
 	out := &TaskActionResponse{Kind: a.Kind()}
 	if w, ok := a.(*domain.WebhookTaskAction); ok {
 		out.URL, out.Method, out.Body = w.URL, w.Method, w.Body
@@ -203,9 +215,11 @@ func toTaskActionResponse(a domain.TaskAction) *TaskActionResponse {
 			if !hd.Secret {
 				r.Value = &hd.Value
 			}
+
 			out.Headers = append(out.Headers, r)
 		}
 	}
+
 	return out
 }
 
@@ -213,11 +227,13 @@ func toTaskActionRunResponse(r *domain.TaskActionRun) *TaskActionRunResponse {
 	if r == nil {
 		return nil
 	}
+
 	out := &TaskActionRunResponse{
 		Status: string(r.Status), At: formatTime(r.At), By: r.By, FinishedAt: optionalTime(r.FinishedAt), Error: r.Error,
 	}
 	if r.HTTPStatus != 0 {
 		out.HTTPStatus = &r.HTTPStatus
 	}
+
 	return out
 }

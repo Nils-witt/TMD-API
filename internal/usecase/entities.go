@@ -45,11 +45,14 @@ func normalizePage(p domain.Page) (domain.Page, int, error) {
 	case p.Limit > MaxPageLimit:
 		p.Limit = MaxPageLimit
 	}
+
 	if p.Before != "" && !validID(p.Before) {
 		return p, 0, fmt.Errorf("%w: before is not a UUID", ErrInvalidFilter)
 	}
+
 	want := p.Limit
 	p.Limit++
+
 	return p, want, nil
 }
 
@@ -57,11 +60,14 @@ func normalizePage(p domain.Page) (domain.Page, int, error) {
 // cursor of the next page, empty on the last one. The result is never nil.
 func pageOf[T any](items []T, want int, id func(T) string) ([]T, string) {
 	var next string
+
 	if len(items) > want {
 		items = items[:want]
 		next = id(items[want-1])
 	}
+
 	items = slicesx.NonNil(items)
+
 	return items, next
 }
 
@@ -70,6 +76,7 @@ func requireID(id string) error {
 	if !validID(id) {
 		return fmt.Errorf("%w: invalid id %q", domain.ErrNotFound, id)
 	}
+
 	return nil
 }
 
@@ -78,6 +85,7 @@ func checkRef(field, id string) error {
 	if id != "" && !validID(id) {
 		return fmt.Errorf("%w: %s is not a UUID", domain.ErrInvalid, field)
 	}
+
 	return nil
 }
 
@@ -86,6 +94,7 @@ func checkRequiredRef(field, id string) error {
 	if id == "" {
 		return fmt.Errorf("%w: %s is required", domain.ErrInvalid, field)
 	}
+
 	return checkRef(field, id)
 }
 
@@ -94,6 +103,7 @@ func checkNotBlank(field, s string) error {
 	if strings.TrimSpace(s) == "" {
 		return fmt.Errorf("%w: %s must not be blank", domain.ErrInvalid, field)
 	}
+
 	return nil
 }
 
@@ -102,6 +112,7 @@ func checkMaxLen(field, s string, maxLen int) error {
 	if utf8.RuneCountInString(s) > maxLen {
 		return fmt.Errorf("%w: %s is longer than %d characters", domain.ErrInvalid, field, maxLen)
 	}
+
 	return nil
 }
 
@@ -115,13 +126,16 @@ func requireMissionAccess(ctx context.Context, m domain.Mission) error {
 	if !domain.InScope(ctx, m.ScopeID) {
 		return fmt.Errorf("%w: mission %q", domain.ErrNotFound, m.ID)
 	}
+
 	if err := requirePermission(ctx, domain.PermissionMissionsView); err != nil {
 		return err
 	}
+
 	if m.ClosedLongAgo(time.Now()) && !domain.PermissionsFrom(ctx).Has(domain.PermissionMissionsHistoryView) {
 		return fmt.Errorf("%w: mission %q was closed more than %s ago (needs permission %s)",
 			domain.ErrForbidden, m.ID, domain.ClosedMissionRetention, domain.PermissionMissionsHistoryView)
 	}
+
 	return nil
 }
 
@@ -140,9 +154,11 @@ func openAndWritable(ctx context.Context, perm string) MissionGuard {
 		if err := requireMissionAccess(ctx, m); err != nil {
 			return err
 		}
+
 		if err := requirePermission(ctx, perm); err != nil {
 			return err
 		}
+
 		return requireOpen(m)
 	}
 }
@@ -161,9 +177,11 @@ func loadReadableMission(ctx context.Context, repo MissionRepository, missionID 
 	if err != nil {
 		return domain.Mission{}, fmt.Errorf("loading mission %q: %w", missionID, err)
 	}
+
 	if err := requireMissionAccess(ctx, m); err != nil {
 		return domain.Mission{}, err
 	}
+
 	return m, nil
 }
 
@@ -172,6 +190,7 @@ func requireOpen(m domain.Mission) error {
 	if m.Status == domain.MissionClosed {
 		return domain.ErrMissionClosed
 	}
+
 	return nil
 }
 
@@ -181,5 +200,6 @@ func actorOf(ctx context.Context) (string, error) {
 	if !ok {
 		return "", domain.ErrNoActor
 	}
+
 	return actor, nil
 }

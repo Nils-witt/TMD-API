@@ -71,6 +71,7 @@ func (s *TaskService) SetActions(a TaskActions) {
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
 	}
+
 	if s.staleAfter <= 0 {
 		s.staleAfter = defaultTaskActionStaleAfter
 	}
@@ -101,21 +102,27 @@ func (s *TaskService) List(ctx context.Context, f domain.TaskFilter) ([]domain.T
 	if err != nil {
 		return nil, "", err
 	}
+
 	f.Page = page
 	if f.MissionID == "" {
 		return nil, "", fmt.Errorf("%w: mission is required", ErrInvalidFilter)
 	}
+
 	if !validID(f.MissionID) {
 		return nil, "", fmt.Errorf("%w: mission is not a UUID", ErrInvalidFilter)
 	}
+
 	if err := loadAccessibleMission(ctx, s.missions, f.MissionID); err != nil {
 		return nil, "", err
 	}
+
 	tasks, err := s.repo.List(ctx, f)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing tasks: %w", err)
 	}
+
 	tasks, next := pageOf(tasks, want, func(t domain.Task) string { return t.ID })
+
 	return tasks, next, nil
 }
 
@@ -124,13 +131,16 @@ func (s *TaskService) Get(ctx context.Context, id string) (domain.Task, error) {
 	if err := requireID(id); err != nil {
 		return domain.Task{}, err
 	}
+
 	t, err := s.repo.Get(ctx, id)
 	if err != nil {
 		return domain.Task{}, fmt.Errorf("loading task %q: %w", id, err)
 	}
+
 	if err := loadAccessibleMission(ctx, s.missions, t.MissionID); err != nil {
 		return domain.Task{}, err
 	}
+
 	return t, nil
 }
 
@@ -148,14 +158,17 @@ func (s *TaskService) CreateForWorkflow(ctx context.Context, t domain.Task) (dom
 	if err != nil {
 		return domain.Task{}, err
 	}
+
 	if !strings.HasPrefix(actor, WorkflowActorPrefix) {
 		return domain.Task{}, fmt.Errorf("%w: only workflows create action tasks", domain.ErrForbidden)
 	}
+
 	if t.Action != nil {
 		if err := t.Action.Validate(); err != nil {
 			return domain.Task{}, err
 		}
 	}
+
 	return s.create(ctx, domain.Task{
 		MissionID: t.MissionID, Name: t.Name, Description: t.Description, ScheduledAt: t.ScheduledAt, Action: t.Action,
 	})
@@ -165,13 +178,16 @@ func (s *TaskService) create(ctx context.Context, t domain.Task) (domain.Task, e
 	if err := checkRequiredRef("mission", t.MissionID); err != nil {
 		return domain.Task{}, err
 	}
+
 	if err := validateTask(t); err != nil {
 		return domain.Task{}, err
 	}
+
 	t, err := s.repo.Create(ctx, t, openAndAccessible(ctx))
 	if err != nil {
 		return domain.Task{}, fmt.Errorf("creating task: %w", err)
 	}
+
 	return t, nil
 }
 
@@ -181,6 +197,7 @@ func (s *TaskService) Update(ctx context.Context, id string, p TaskPatch) (domai
 		p.Name.apply(&t.Name)
 		p.Description.apply(&t.Description)
 		p.ScheduledAt.apply(&t.ScheduledAt)
+
 		return validateTask(*t)
 	})
 }
@@ -193,11 +210,14 @@ func (s *TaskService) MarkDone(ctx context.Context, id string) (domain.Task, err
 	if err != nil {
 		return domain.Task{}, err
 	}
+
 	return s.update(ctx, id, func(t *domain.Task) error {
 		if t.Action != nil {
 			return domain.ErrTaskActionFinal
 		}
+
 		t.DoneAt, t.DoneBy = s.stamp(t.DoneAt, t.DoneBy, actor)
+
 		return nil
 	})
 }
@@ -208,11 +228,14 @@ func (s *TaskService) MarkUndone(ctx context.Context, id string) (domain.Task, e
 	if _, err := actorOf(ctx); err != nil {
 		return domain.Task{}, err
 	}
+
 	return s.update(ctx, id, func(t *domain.Task) error {
 		if t.Action != nil {
 			return domain.ErrTaskActionFinal
 		}
+
 		t.DoneAt, t.DoneBy = nil, ""
+
 		return nil
 	})
 }
@@ -224,6 +247,7 @@ func (s *TaskService) Archive(ctx context.Context, id string) (domain.Task, erro
 	if err != nil {
 		return domain.Task{}, err
 	}
+
 	return s.update(ctx, id, func(t *domain.Task) error {
 		t.ArchivedAt, t.ArchivedBy = s.stamp(t.ArchivedAt, t.ArchivedBy, actor)
 		return nil
@@ -235,6 +259,7 @@ func (s *TaskService) Unarchive(ctx context.Context, id string) (domain.Task, er
 	if _, err := actorOf(ctx); err != nil {
 		return domain.Task{}, err
 	}
+
 	return s.update(ctx, id, func(t *domain.Task) error {
 		t.ArchivedAt, t.ArchivedBy = nil, ""
 		return nil
@@ -253,15 +278,20 @@ func (s *TaskService) Execute(ctx context.Context, id string) (domain.Task, erro
 	if err != nil {
 		return domain.Task{}, err
 	}
+
 	if err := requireID(id); err != nil {
 		return domain.Task{}, err
 	}
+
 	at := s.now().UTC()
+
 	claimed, err := s.repo.Update(ctx, id, func(t *domain.Task) error {
 		if err := s.checkExecutable(*t, at); err != nil {
 			return err
 		}
+
 		t.ActionRun = &domain.TaskActionRun{Status: domain.TaskActionRunning, At: at, By: actor}
+
 		return nil
 	}, openAndAccessible(ctx))
 	if err != nil {
@@ -272,6 +302,7 @@ func (s *TaskService) Execute(ctx context.Context, id string) (domain.Task, erro
 	ctx = context.WithoutCancel(ctx)
 	result, runErr := s.run(ctx, claimed, actor, at)
 	finished := s.now().UTC()
+
 	run := &domain.TaskActionRun{At: at, By: actor, FinishedAt: &finished, HTTPStatus: result.HTTPStatus}
 	if runErr == nil {
 		run.Status = domain.TaskActionSucceeded
@@ -281,21 +312,26 @@ func (s *TaskService) Execute(ctx context.Context, id string) (domain.Task, erro
 			run.HTTPStatus = ae.HTTPStatus
 		}
 	}
+
 	out, err := s.repo.Update(ctx, id, func(t *domain.Task) error {
 		if t.ActionRun == nil || t.ActionRun.Status != domain.TaskActionRunning || !t.ActionRun.At.Equal(at) {
 			// A later run took over this one as stale.
 			return domain.ErrTaskActionRunning
 		}
+
 		t.ActionRun = run
 		if run.Status == domain.TaskActionSucceeded {
 			t.DoneAt, t.DoneBy = &finished, actor
 		}
+
 		return nil
 	}, func(m domain.Mission) error { return requireMissionAccess(ctx, m) })
 	if err != nil {
 		return domain.Task{}, fmt.Errorf("recording the run of task %q: %w", id, err)
 	}
+
 	s.logRun(ctx, out)
+
 	return out, nil
 }
 
@@ -314,6 +350,7 @@ func (s *TaskService) checkExecutable(t domain.Task, at time.Time) error {
 	case s.executors[t.Action.Kind()] == nil:
 		return fmt.Errorf("%w: task actions of kind %s cannot be executed", domain.ErrConflict, t.Action.Kind())
 	}
+
 	return nil
 }
 
@@ -323,10 +360,12 @@ func (s *TaskService) run(ctx context.Context, t domain.Task, actor string, at t
 	if err != nil {
 		return domain.TaskActionResult{}, fmt.Errorf("loading mission: %w", err)
 	}
+
 	secrets, err := s.repo.ActionSecrets(ctx, t.ID)
 	if err != nil {
 		return domain.TaskActionResult{}, err
 	}
+
 	return s.executors[t.Action.Kind()].Execute(ctx, TaskActionRequest{
 		Task: t, Mission: m, Action: domain.WithTaskActionSecrets(t.Action, secrets), Actor: actor, At: at,
 	})
@@ -338,13 +377,16 @@ func (s *TaskService) logRun(ctx context.Context, t domain.Task) {
 	if s.logbook == nil || t.ActionRun == nil {
 		return
 	}
+
 	text := fmt.Sprintf("Task %q executed (%s)", t.Name, t.Action.Kind())
 	if t.ActionRun.HTTPStatus != 0 {
 		text += fmt.Sprintf(": HTTP %d", t.ActionRun.HTTPStatus)
 	}
+
 	if t.ActionRun.Status == domain.TaskActionFailed {
 		text = fmt.Sprintf("Task %q failed to execute (%s): %s", t.Name, t.Action.Kind(), t.ActionRun.Error)
 	}
+
 	if _, _, err := s.logbook.CreateEntry(ctx, domain.LogEntry{MissionID: t.MissionID, Text: text}, nil); err != nil {
 		s.log.WarnContext(ctx, "recording task action run in the logbook", "task", t.ID, "error", err)
 	}
@@ -354,10 +396,12 @@ func (s *TaskService) update(ctx context.Context, id string, fn func(*domain.Tas
 	if err := requireID(id); err != nil {
 		return domain.Task{}, err
 	}
+
 	t, err := s.repo.Update(ctx, id, fn, openAndAccessible(ctx))
 	if err != nil {
 		return domain.Task{}, fmt.Errorf("updating task %q: %w", id, err)
 	}
+
 	return t, nil
 }
 
@@ -367,7 +411,9 @@ func (s *TaskService) stamp(at *time.Time, by, actor string) (*time.Time, string
 	if at != nil {
 		return at, by
 	}
+
 	now := s.now()
+
 	return &now, actor
 }
 
@@ -375,8 +421,10 @@ func validateTask(t domain.Task) error {
 	if err := checkNotBlank("name", t.Name); err != nil {
 		return err
 	}
+
 	if err := checkMaxLen("name", t.Name, domain.MaxTaskNameLength); err != nil {
 		return err
 	}
+
 	return checkMaxLen("description", t.Description, domain.MaxTaskDescriptionLength)
 }

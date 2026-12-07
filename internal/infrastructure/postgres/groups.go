@@ -38,25 +38,30 @@ ORDER BY g.name, g.dn`)
 	if err != nil {
 		return nil, fmt.Errorf("listing groups: %w", err)
 	}
+
 	groups, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.Group, error) {
 		return scanGroup(row)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("scanning groups: %w", err)
 	}
+
 	return groups, nil
 }
 
 // Get returns the group with the UUID id.
 func (r *GroupRepository) Get(ctx context.Context, id string) (domain.Group, error) {
 	row := r.pool.QueryRow(ctx, `SELECT `+groupColumns+` FROM groups g WHERE g.id = $1::uuid AND g.deleted_at IS NULL`, id)
+
 	g, err := scanGroup(row)
 	if notFound(err) {
 		return domain.Group{}, fmt.Errorf("%w: %q", domain.ErrGroupNotFound, id)
 	}
+
 	if err != nil {
 		return domain.Group{}, fmt.Errorf("selecting group %q: %w", id, err)
 	}
+
 	return g, nil
 }
 
@@ -72,20 +77,24 @@ ORDER BY u.username NULLS LAST, u.id`, id)
 	if err != nil {
 		return nil, fmt.Errorf("listing members of group %q: %w", id, err)
 	}
+
 	users, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.User, error) {
 		var u domain.User
 		if err := row.Scan(&u.ID, &u.DirectoryID, &u.Username, &u.Email, &u.Name, &u.Disabled,
 			&u.CreatedAt, &u.CreatedBy, &u.UpdatedAt, &u.UpdatedBy); err != nil {
 			return domain.User{}, fmt.Errorf("scanning member: %w", err)
 		}
+
 		return u, nil
 	})
 	if notFound(err) { // id is not a UUID
 		return nil, nil
 	}
+
 	if err != nil {
 		return nil, fmt.Errorf("scanning members of group %q: %w", id, err)
 	}
+
 	return users, nil
 }
 
@@ -94,5 +103,6 @@ func scanGroup(row pgx.Row) (domain.Group, error) {
 	if err := row.Scan(&g.ID, &g.DN, &g.Name, &g.CreatedAt, &g.CreatedBy, &g.UpdatedAt, &g.UpdatedBy); err != nil {
 		return domain.Group{}, fmt.Errorf("scanning group: %w", err)
 	}
+
 	return g, nil
 }

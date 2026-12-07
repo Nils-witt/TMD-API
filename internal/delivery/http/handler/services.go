@@ -8,6 +8,17 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/usecase"
 )
 
+// EntityService is the shape of a service managing one kind of entity: T is
+// the entity, P the patch Update applies to it. List returns a page and the
+// cursor of the next one.
+type EntityService[T, P any] interface {
+	Create(ctx context.Context, e T) (T, error)
+	Delete(ctx context.Context, id string) error
+	Get(ctx context.Context, id string) (T, error)
+	List(ctx context.Context, p domain.Page) ([]T, string, error)
+	Update(ctx context.Context, id string, p P) (T, error)
+}
+
 // The use cases the handlers depend on, as consumer-side interfaces holding
 // only the methods the handlers call, so handlers can be tested with fakes.
 // The usecase services implement them (checked below).
@@ -64,11 +75,7 @@ type MessageSettingsService interface {
 
 // ExportTemplateService manages the export templates.
 type ExportTemplateService interface {
-	Create(ctx context.Context, t domain.ExportTemplate) (domain.ExportTemplate, error)
-	Delete(ctx context.Context, id string) error
-	Get(ctx context.Context, id string) (domain.ExportTemplate, error)
-	List(ctx context.Context, p domain.Page) ([]domain.ExportTemplate, string, error)
-	Update(ctx context.Context, id string, p usecase.ExportTemplatePatch) (domain.ExportTemplate, error)
+	EntityService[domain.ExportTemplate, usecase.ExportTemplatePatch]
 }
 
 // GroupService lists groups and their members.
@@ -144,11 +151,7 @@ type MapSettingsService interface {
 
 // MapStyleService manages the map styles.
 type MapStyleService interface {
-	Create(ctx context.Context, st domain.MapStyle) (domain.MapStyle, error)
-	Delete(ctx context.Context, id string) error
-	Get(ctx context.Context, id string) (domain.MapStyle, error)
-	List(ctx context.Context, p domain.Page) ([]domain.MapStyle, string, error)
-	Update(ctx context.Context, id string, p usecase.MapStylePatch) (domain.MapStyle, error)
+	EntityService[domain.MapStyle, usecase.MapStylePatch]
 }
 
 // MissionExportService renders missions with export templates.
@@ -169,20 +172,12 @@ type MissionService interface {
 
 // MedicalCategoryService manages the medical categories.
 type MedicalCategoryService interface {
-	Create(ctx context.Context, c domain.MedicalCategory) (domain.MedicalCategory, error)
-	Delete(ctx context.Context, id string) error
-	Get(ctx context.Context, id string) (domain.MedicalCategory, error)
-	List(ctx context.Context, p domain.Page) ([]domain.MedicalCategory, string, error)
-	Update(ctx context.Context, id string, p usecase.MedicalCategoryPatch) (domain.MedicalCategory, error)
+	EntityService[domain.MedicalCategory, usecase.MedicalCategoryPatch]
 }
 
 // MissionTypeService manages the mission types.
 type MissionTypeService interface {
-	Create(ctx context.Context, t domain.MissionType) (domain.MissionType, error)
-	Delete(ctx context.Context, id string) error
-	Get(ctx context.Context, id string) (domain.MissionType, error)
-	List(ctx context.Context, p domain.Page) ([]domain.MissionType, string, error)
-	Update(ctx context.Context, id string, p usecase.MissionTypePatch) (domain.MissionType, error)
+	EntityService[domain.MissionType, usecase.MissionTypePatch]
 }
 
 // MissionUnitService assigns units to missions.

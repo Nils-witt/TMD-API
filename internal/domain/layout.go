@@ -55,8 +55,10 @@ func (l Layout) VisibleTo(v Viewer) bool {
 		return true
 	case LayoutScopeGroup:
 		return slices.ContainsFunc(l.Groups, func(g string) bool { return slices.Contains(v.Groups, g) })
-	default:
+	case LayoutScopeUser:
 		return v.Username != "" && l.Owner == v.Username
+	default:
+		return false
 	}
 }
 

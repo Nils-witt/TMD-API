@@ -144,6 +144,17 @@ func ValidateWorkflowPath(path string) error {
 	return nil
 }
 
+// normalizeMap is normalizeValue for a map, typed so callers need no
+// assertion.
+func normalizeMap(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, e := range m {
+		out[k] = normalizeValue(e)
+	}
+
+	return out
+}
+
 // normalizeValue returns v as JSON would decode it: maps, lists, strings,
 // float64 numbers, bools and nil.
 func normalizeValue(v any) any {
@@ -151,12 +162,7 @@ func normalizeValue(v any) any {
 	case nil, string, bool, float64:
 		return v
 	case map[string]any:
-		out := make(map[string]any, len(v))
-		for k, e := range v {
-			out[k] = normalizeValue(e)
-		}
-
-		return out
+		return normalizeMap(v)
 	case []any:
 		out := make([]any, len(v))
 		for i, e := range v {
@@ -196,13 +202,18 @@ type WorkflowValue struct {
 // Unknown fields are an error, as for the node around it.
 func (v *WorkflowValue) UnmarshalJSON(raw []byte) error {
 	type plain WorkflowValue
+
 	var p plain
+
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
+
 	if err := dec.Decode(&p); err != nil {
 		return fmt.Errorf("%w: %w", ErrWorkflowValue, err)
 	}
+
 	*v = WorkflowValue(p)
+
 	return nil
 }
 
@@ -271,17 +282,21 @@ func (v WorkflowValue) ResolveID(c *WorkflowContext) (string, error) {
 	if err != nil {
 		return "", err
 	}
+
 	if m, ok := got.(map[string]any); ok {
 		got = m[ctxKeyID]
 	}
+
 	s, ok := got.(string)
 	if !ok {
 		return "", fmt.Errorf("%w: %s is not an ID", ErrWorkflowValue, v.describe())
 	}
+
 	id, err := uuid.Parse(s)
 	if err != nil || len(s) != 36 {
 		return "", fmt.Errorf("%w: %s is not an ID", ErrWorkflowValue, v.describe())
 	}
+
 	return id.String(), nil
 }
 
@@ -388,13 +403,17 @@ const (
 	ctxKeyObjectName  = "object_name"
 	ctxKeyCreatedAt   = "created_at"
 	ctxKeyCreatedBy   = "created_by"
+	ctxKeyAddress     = "address"
+	ctxKeyTypeID      = "type_id"
+	ctxKeyMissionID   = "mission_id"
+	ctxKeyDetails     = "details"
 )
 
 // missionContextPaths are the paths of the values in a mission as put into a
 // workflow context.
 var missionContextPaths = []string{
 	ctxKeyID, ctxKeyOccurred, ctxKeyStatus, ctxKeyCallee, ctxKeyCalleePhone, "tags",
-	"type_id", "type_group_id", "scope_id", "address.street", "address.house_number", "address.city",
+	ctxKeyTypeID, "type_group_id", "scope_id", "address.street", "address.house_number", "address.city",
 	"address.district", "address.object_name", "address.lat", "address.lon",
 	"destination.street", "destination.house_number", "destination.city", "destination.district",
 	"destination.object_name", "destination.lat", "destination.lon",
@@ -407,11 +426,12 @@ func MissionContext(m Mission) map[string]any {
 	for i, t := range m.Tags {
 		tags[i] = t
 	}
+
 	return map[string]any{
 		ctxKeyID: m.ID, ctxKeyOccurred: m.OccurredEvent, ctxKeyStatus: string(m.Status),
 		ctxKeyCallee: m.Callee, ctxKeyCalleePhone: m.CalleePhone, "tags": tags,
-		"type_id": m.TypeID, "type_group_id": m.TypeGroupID, "scope_id": m.ScopeID,
-		"address": addressContext(m.Address), "destination": addressContext(m.Destination),
+		ctxKeyTypeID: m.TypeID, "type_group_id": m.TypeGroupID, "scope_id": m.ScopeID,
+		ctxKeyAddress: addressContext(m.Address), "destination": addressContext(m.Destination),
 		ctxKeyCreatedBy: m.CreatedBy, ctxKeyCreatedAt: formatContextTime(m.CreatedAt),
 		"updated_at": formatContextTime(m.UpdatedAt),
 	}
@@ -425,6 +445,7 @@ func addressContext(a Address) map[string]any {
 	if c := a.Coordinates; c != nil {
 		out["lat"], out["lon"] = c.Lat, c.Lon
 	}
+
 	return out
 }
 
@@ -437,9 +458,11 @@ func formatContextTime(t time.Time) string {
 // prefix itself.
 func prefixPaths(prefix string, paths []string) []string {
 	out := make([]string, 0, len(paths)+1)
+
 	out = append(out, prefix)
 	for _, p := range paths {
 		out = append(out, prefix+"."+p)
 	}
+
 	return out
 }

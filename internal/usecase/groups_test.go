@@ -21,10 +21,12 @@ func (f *fakeGroups) List(context.Context) ([]domain.Group, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
+
 	var gs []domain.Group
 	for _, g := range f.groups {
 		gs = append(gs, g)
 	}
+
 	return gs, nil
 }
 
@@ -33,10 +35,12 @@ func (f *fakeGroups) Get(_ context.Context, id string) (domain.Group, error) {
 	if f.err != nil {
 		return domain.Group{}, f.err
 	}
+
 	g, ok := f.groups[id]
 	if !ok {
 		return domain.Group{}, domain.ErrGroupNotFound
 	}
+
 	return g, nil
 }
 
@@ -47,6 +51,7 @@ func (f *fakeGroups) Members(_ context.Context, id string) ([]domain.User, error
 func TestGroupServiceList(t *testing.T) {
 	t.Parallel()
 	admin := domain.WithCaller(t.Context(), domain.Caller{Admin: true})
+
 	got, err := usecase.NewGroupService(&fakeGroups{}).List(admin)
 	if err != nil || got == nil || len(got) != 0 {
 		t.Errorf("empty list = %#v, %v; want non-nil empty", got, err)
@@ -59,13 +64,16 @@ func TestGroupServiceList(t *testing.T) {
 
 	ops := domain.Group{ID: "0196f3a0-0000-7000-8000-000000000001", Name: "ops"}
 	dev := domain.Group{ID: "0196f3a0-0000-7000-8000-000000000002", Name: "dev"}
+
 	s := usecase.NewGroupService(&fakeGroups{groups: map[string]domain.Group{ops.ID: ops, dev.ID: dev}})
 	if got, err := s.List(domain.WithCaller(t.Context(), domain.Caller{Groups: []string{"ops", "unknown"}})); err != nil || len(got) != 1 || got[0] != ops {
 		t.Errorf("member list = %+v, %v; want only ops", got, err)
 	}
+
 	if got, err := s.List(t.Context()); err != nil || got == nil || len(got) != 0 {
 		t.Errorf("list without groups = %#v, %v; want non-nil empty", got, err)
 	}
+
 	if got, err := s.List(admin); err != nil || len(got) != 2 {
 		t.Errorf("admin list = %+v, %v; want both", got, err)
 	}
@@ -73,11 +81,12 @@ func TestGroupServiceList(t *testing.T) {
 
 func TestGroupServiceMembers(t *testing.T) {
 	t.Parallel()
-	admins := domain.Group{ID: "0196f3a0-0000-7000-8000-00000000000a", DN: "cn=admins,ou=groups,dc=example", Name: "admins"}
+
+	admins := domain.Group{ID: "0196f3a0-0000-7000-8000-00000000000a", DN: "cn=admins,ou=groups,dc=example", Name: groupAdmins}
 	empty := domain.Group{ID: "0196f3a0-0000-7000-8000-00000000000e", DN: "cn=empty,dc=example", Name: "empty"}
 	repo := &fakeGroups{
 		groups:  map[string]domain.Group{admins.ID: admins, empty.ID: empty},
-		members: map[string][]domain.User{admins.ID: {{ID: "a", Username: "alice"}}},
+		members: map[string][]domain.User{admins.ID: {{ID: "a", Username: userAlice}}},
 	}
 	s := usecase.NewGroupService(repo)
 	admin := domain.WithCaller(t.Context(), domain.Caller{Admin: true})
@@ -86,6 +95,7 @@ func TestGroupServiceMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if repo.gotID != admins.ID || g != admins || len(members) != 1 || members[0].ID != "a" {
 		t.Errorf("got id %q, group %+v, members %+v", repo.gotID, g, members)
 	}
@@ -100,10 +110,11 @@ func TestGroupServiceMembers(t *testing.T) {
 		}
 	}
 
-	member := domain.WithCaller(t.Context(), domain.Caller{Groups: []string{"admins"}})
+	member := domain.WithCaller(t.Context(), domain.Caller{Groups: []string{groupAdmins}})
 	if _, members, err := s.Members(member, admins.ID); err != nil || len(members) != 1 {
 		t.Errorf("member Members = %+v, %v", members, err)
 	}
+
 	if _, _, err := s.Members(member, empty.ID); !errors.Is(err, domain.ErrGroupNotFound) {
 		t.Errorf("non-member Members error = %v, want ErrGroupNotFound", err)
 	}

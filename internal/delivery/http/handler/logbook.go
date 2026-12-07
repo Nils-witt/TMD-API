@@ -81,19 +81,23 @@ func (h *LogbookHandler) ListEntries(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	if c.Query("entry") != "" {
 		problem.Write(c, http.StatusBadRequest, "unknown query parameter entry")
 		return
 	}
+
 	entries, next, err := h.logbook.ListEntries(c.Request.Context(), f)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	resp := make([]LogEntryResponse, 0, len(entries))
 	for _, e := range entries {
 		resp = append(resp, toLogEntryResponse(e))
 	}
+
 	writeList(c, "log_entries", resp, next)
 }
 
@@ -104,6 +108,7 @@ func (h *LogbookHandler) GetEntry(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toLogEntryResponse(e))
 }
 
@@ -113,6 +118,7 @@ func (h *LogbookHandler) GetEntry(c *gin.Context) {
 func (h *LogbookHandler) CreateEntry(c *gin.Context) {
 	d, uploads, cleanup := readBodyWithFiles(c, h.maxUpload, "entry")
 	defer cleanup()
+
 	if d == nil {
 		return
 	}
@@ -124,31 +130,38 @@ func (h *LogbookHandler) CreateEntry(c *gin.Context) {
 		Sender:    field[string](d, "sender").Value,
 		Receiver:  field[string](d, "receiver").Value,
 	}
+
 	metas := field[[]fileMeta](d, "files").Value
 	if !d.finish(c) {
 		return
 	}
+
 	if len(metas) != len(uploads) {
 		problem.Write(c, http.StatusBadRequest,
 			fmt.Sprintf("entry.files describes %d files but %d files parts were sent", len(metas), len(uploads)))
+
 		return
 	}
 
 	files, closeAll, err := openUploads(metas, uploads)
 	defer closeAll()
+
 	if err != nil {
 		internalError(c, err)
 		return
 	}
+
 	entry, stored, err := h.logbook.CreateEntry(c.Request.Context(), e, files)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	resp := LogEntryCreatedResponse{Entry: toLogEntryResponse(entry), Files: make([]LogFileResponse, 0, len(stored))}
 	for _, f := range stored {
 		resp.Files = append(resp.Files, toLogFileResponse(f))
 	}
+
 	writeCreated(c, "/api/v1/log-entries/"+entry.ID, resp)
 }
 
@@ -159,31 +172,37 @@ func (h *LogbookHandler) CreateEntry(c *gin.Context) {
 // and must be called in either case.
 func readBodyWithFiles(c *gin.Context, maxUpload int64, part string) (*bodyDecoder, []*multipart.FileHeader, func()) {
 	noop := func() {}
+
 	mediaType, _, _ := mime.ParseMediaType(c.ContentType())
 	switch mediaType {
 	case "multipart/form-data":
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxUpload)
 		if err := c.Request.ParseMultipartForm(multipartMemory); err != nil {
-			var tooLarge *http.MaxBytesError
-			if errors.As(err, &tooLarge) {
+			if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 				problem.Write(c, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body larger than %d bytes", maxUpload))
 				return nil, nil, noop
 			}
+
 			problem.Write(c, http.StatusBadRequest, "malformed multipart body")
+
 			return nil, nil, noop
 		}
+
 		form := c.Request.MultipartForm
 		cleanup := func() { _ = form.RemoveAll() }
+
 		body, err := jsonPart(form, part)
 		if err != nil {
 			problem.Write(c, http.StatusBadRequest, err.Error())
 			return nil, nil, cleanup
 		}
+
 		d, err := decodeObject(body, modeCreate)
 		if err != nil {
 			problem.Write(c, http.StatusBadRequest, part+": "+err.Error())
 			return nil, nil, cleanup
 		}
+
 		return d, form.File["files"], cleanup
 	case "application/json":
 		return readBody(c, modeCreate), nil, noop
@@ -206,13 +225,16 @@ func jsonPart(form *multipart.Form, name string) ([]byte, error) {
 			return nil, fmt.Errorf("reading %s part: %w", name, err)
 		}
 		defer func() { _ = f.Close() }()
+
 		b, err := io.ReadAll(io.LimitReader(f, maxJSONBody+1))
 		if err != nil {
 			return nil, fmt.Errorf("reading %s part: %w", name, err)
 		}
+
 		if len(b) > maxJSONBody {
 			return nil, fmt.Errorf("%s part too large", name)
 		}
+
 		return b, nil
 	default:
 		return nil, fmt.Errorf("exactly one %s part is required", name)
@@ -222,27 +244,33 @@ func jsonPart(form *multipart.Form, name string) ([]byte, error) {
 // openUploads opens the uploaded files. The returned function closes them.
 func openUploads(metas []fileMeta, uploads []*multipart.FileHeader) ([]usecase.FileUpload, func(), error) {
 	var opened []io.Closer
+
 	closeAll := func() {
 		for _, f := range opened {
 			_ = f.Close()
 		}
 	}
+
 	files := make([]usecase.FileUpload, 0, len(uploads))
 	for i, fh := range uploads {
 		f, err := fh.Open()
 		if err != nil {
 			return nil, closeAll, fmt.Errorf("opening upload %d: %w", i, err)
 		}
+
 		opened = append(opened, f)
+
 		name := metas[i].Name
 		if name == "" {
 			name = fh.Filename
 		}
+
 		files = append(files, usecase.FileUpload{
 			Name: name, TypeID: metas[i].Type, ContentText: metas[i].ContentText,
 			MediaType: fh.Header.Get("Content-Type"), Content: f,
 		})
 	}
+
 	return files, closeAll, nil
 }
 
@@ -252,11 +280,13 @@ func (h *LogbookHandler) RevokeEntry(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	e, err := h.logbook.RevokeEntry(c.Request.Context(), c.Param("id"), reason)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toLogEntryResponse(e))
 }
 
@@ -267,16 +297,20 @@ func (h *LogbookHandler) ListFiles(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	f.EntryID = c.Query("entry")
+
 	files, next, err := h.logbook.ListFiles(c.Request.Context(), f)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	resp := make([]LogFileResponse, 0, len(files))
 	for _, lf := range files {
 		resp = append(resp, toLogFileResponse(lf))
 	}
+
 	writeList(c, "log_files", resp, next)
 }
 
@@ -288,6 +322,7 @@ func (h *LogbookHandler) GetFile(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toLogFileResponse(f))
 }
 
@@ -300,9 +335,10 @@ func (h *LogbookHandler) FileContent(c *gin.Context) {
 		return
 	}
 	defer func() { _ = content.Close() }()
+
 	hdr := c.Writer.Header()
 	hdr.Set("Content-Type", f.MediaType)
-	hdr.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": f.Name}))
+	hdr.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{dispositionFilename: f.Name}))
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	hdr.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	hdr.Set("ETag", `"`+f.Digest+`"`)
@@ -315,11 +351,13 @@ func (h *LogbookHandler) RevokeFile(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	f, err := h.logbook.RevokeFile(c.Request.Context(), c.Param("id"), reason)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toLogFileResponse(f))
 }
 
@@ -340,6 +378,7 @@ func (h *LogbookHandler) writeLogFile(c *gin.Context, f domain.LogFile, err erro
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toLogFileResponse(f))
 }
 
@@ -348,10 +387,12 @@ func parseLogFilter(c *gin.Context) (domain.LogFilter, bool) {
 	if !ok {
 		return domain.LogFilter{}, false
 	}
+
 	revoked, ok := parseBool(c, "include_revoked")
 	if !ok {
 		return domain.LogFilter{}, false
 	}
+
 	return domain.LogFilter{MissionID: c.Query("mission"), IncludeRevoked: revoked, Page: p}, true
 }
 
@@ -373,5 +414,6 @@ func toLogFileResponse(f domain.LogFile) LogFileResponse {
 		at := formatTime(f.Pinned.At)
 		r.PinnedAt, r.PinnedBy = &at, &f.Pinned.By
 	}
+
 	return r
 }

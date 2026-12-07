@@ -36,6 +36,7 @@ type ViewsResponse struct {
 
 func toViewsResponse(views, pages []string) *ViewsResponse {
 	pages = slicesx.NonNil(pages)
+
 	return &ViewsResponse{
 		Desktop: slices.Contains(views, domain.ViewDesktop), Responsive: slices.Contains(views, domain.ViewResponsive),
 		ResponsivePages: pages,
@@ -65,6 +66,7 @@ func (h *WhoAmIHandler) Get(c *gin.Context) {
 		problem.Write(c, http.StatusUnauthorized, "not authenticated")
 		return
 	}
+
 	c.JSON(http.StatusOK, whoAmI(h.identity, p, requestAccess(c)))
 }
 
@@ -74,11 +76,13 @@ func requestAccess(c *gin.Context) usecase.Access {
 	if s, ok := domain.SessionFrom(c.Request.Context()); ok {
 		a.Session = &s
 	}
+
 	return a
 }
 
 func whoAmI(identity IdentityService, p domain.Principal, a usecase.Access) WhoAmIResponse {
 	id := identity.WhoAmI(p, a)
+
 	resp := WhoAmIResponse{
 		Principal: id.Principal, Admin: id.Admin,
 		Permissions: PermissionsResponse{Personal: id.Personal, Functional: id.Functional},
@@ -88,5 +92,6 @@ func whoAmI(identity IdentityService, p domain.Principal, a usecase.Access) WhoA
 		resp.Session = &s
 		resp.Views = toViewsResponse(id.Session.Views, id.Session.ResponsivePages)
 	}
+
 	return resp
 }

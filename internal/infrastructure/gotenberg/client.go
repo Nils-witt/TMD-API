@@ -145,17 +145,22 @@ func (c *Client) Version(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("build Gotenberg request: %w", err)
 	}
+
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("gotenberg version: %w", err)
 	}
+
 	defer func() { _ = resp.Body.Close() }()
+
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxMessageBytes))
 	if err != nil {
 		return "", fmt.Errorf("read Gotenberg version: %w", err)
 	}
+
 	if !httpx.IsSuccess(resp.StatusCode) {
 		return "", &usecase.ServiceStatusError{Status: resp.StatusCode}
 	}
+
 	return usecase.ReleaseVersion(string(body), ""), nil
 }

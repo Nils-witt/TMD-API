@@ -33,8 +33,10 @@ func (s *GroupService) List(ctx context.Context) ([]domain.Group, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listing groups: %w", err)
 	}
+
 	groups = slices.DeleteFunc(groups, func(g domain.Group) bool { return !seesGroup(ctx, g) })
 	groups = slicesx.NonNil(groups)
+
 	return groups, nil
 }
 
@@ -45,17 +47,22 @@ func (s *GroupService) Members(ctx context.Context, id string) (domain.Group, []
 	if !validID(id) {
 		return domain.Group{}, nil, fmt.Errorf("%w: invalid id %q", domain.ErrGroupNotFound, id)
 	}
+
 	g, err := s.groups.Get(ctx, id)
 	if err != nil {
 		return domain.Group{}, nil, fmt.Errorf("loading group %q: %w", id, err)
 	}
+
 	if !seesGroup(ctx, g) {
 		return domain.Group{}, nil, fmt.Errorf("%w: %q", domain.ErrGroupNotFound, id)
 	}
+
 	members, err := s.groups.Members(ctx, id)
 	if err != nil {
 		return domain.Group{}, nil, fmt.Errorf("listing members of group %q: %w", id, err)
 	}
+
 	members = slicesx.NonNil(members)
+
 	return g, members, nil
 }

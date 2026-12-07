@@ -187,23 +187,28 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	if err := d.validate(); err != nil {
 		return nil, err
 	}
+
 	r, err := newEngine(d)
 	if err != nil {
 		return nil, err
 	}
+
 	proxyAuth, err := middleware.NewProxyAuth(d.ProxyAuthHeader, d.TrustedProxies)
 	if err != nil {
 		return nil, fmt.Errorf("configuring proxy authentication: %w", err)
 	}
+
 	authn := middleware.Authenticate(d.Auth, proxyAuth)
 	mw := newRouteMiddleware(d)
 
 	api := r.Group("/api")
 	registerPublic(api, d)
 	registerEvents(api, d, proxyAuth)
+
 	if d.MCPEnabled {
 		registerMCP(api, d, mcpAuthentication(d, authn, proxyAuth), mw)
 	}
+
 	v1 := api.Group("/v1", authn, middleware.Permissions(d.Identity),
 		middleware.OnlyWrites(middleware.RateLimiter(d.RateLimits.Writes)))
 	newV1Routes(v1, d, mw).register()
@@ -215,12 +220,14 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 
 	r.NoRoute(func(c *gin.Context) { problem.Write(c, http.StatusNotFound, "") })
 	r.NoMethod(func(c *gin.Context) { problem.Write(c, http.StatusMethodNotAllowed, "") })
+
 	return r, nil
 }
 
 // validate reports the dependencies NewRouter cannot do without.
 func (d Deps) validate() error {
 	var missing []error
+
 	for name, set := range map[string]bool{
 		"identity service":      d.Identity != nil,
 		"user function service": d.UserFunctions != nil,
@@ -233,6 +240,7 @@ func (d Deps) validate() error {
 			missing = append(missing, fmt.Errorf("%s is required", name))
 		}
 	}
+
 	return errors.Join(missing...)
 }
 
@@ -245,9 +253,11 @@ func newEngine(d Deps) (*gin.Engine, error) {
 	if len(d.TrustedProxies) > 0 {
 		proxies = d.TrustedProxies
 	}
+
 	if err := r.SetTrustedProxies(proxies); err != nil {
 		return nil, fmt.Errorf("setting trusted proxies: %w", err)
 	}
+
 	r.HandleMethodNotAllowed = true
 	// Match routes on the escaped path so that path parameters may contain
 	// encoded slashes (group DNs); parameter values are still unescaped.
@@ -255,17 +265,22 @@ func newEngine(d Deps) (*gin.Engine, error) {
 	r.UnescapePathValues = true
 
 	r.Use(middleware.RequestID(), middleware.Recovery(d.Logger), middleware.Logger(d.Logger))
+
 	if d.Metrics != nil {
 		metrics, err := middleware.Metrics(d.Metrics)
 		if err != nil {
 			return nil, err
 		}
+
 		r.Use(metrics)
 	}
+
 	r.Use(middleware.Deadline(d.Timeouts.Request))
+
 	if len(d.AllowedOrigins) > 0 {
 		r.Use(middleware.CORS(d.AllowedOrigins))
 	}
+
 	return r, nil
 }
 
@@ -313,6 +328,7 @@ func mcpAuthentication(d Deps, authn gin.HandlerFunc, proxyAuth middleware.Proxy
 	if d.MCPTokens == nil {
 		return authn
 	}
+
 	return middleware.AuthenticateMCP(d.Auth, proxyAuth, d.MCPTokens)
 }
 
@@ -332,6 +348,7 @@ func registerAuth(auth *gin.RouterGroup, d Deps, authn gin.HandlerFunc) {
 	authH := handler.NewAuthHandler(d.AuthConfig)
 	auth.GET("/config", authH.Config)
 	auth.GET("/me", authn, authH.Me)
+
 	if d.Logouts != nil {
 		// Not rate limited: the provider is its only caller, and a burst of
 		// sign-outs must not be dropped.
@@ -345,5 +362,6 @@ func requireAdmin(adminGroup string) gin.HandlerFunc {
 	if adminGroup == "" {
 		return middleware.DenyAll("no admin group configured")
 	}
+
 	return middleware.RequireGroup(adminGroup)
 }

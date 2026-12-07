@@ -51,6 +51,7 @@ func viewer(ctx context.Context) (domain.Viewer, error) {
 	if err != nil {
 		return domain.Viewer{}, err
 	}
+
 	return domain.Viewer{Username: user, Groups: domain.CallerFrom(ctx).Groups}, nil
 }
 
@@ -73,6 +74,7 @@ func (s *LayoutService) ListAll(ctx context.Context, p domain.Page) ([]domain.La
 	if !managesLayouts(ctx) {
 		return nil, "", fmt.Errorf("%w: listing every user's layouts needs the admin group", domain.ErrForbidden)
 	}
+
 	return s.list(ctx, true, p)
 }
 
@@ -81,15 +83,19 @@ func (s *LayoutService) list(ctx context.Context, all bool, p domain.Page) ([]do
 	if err != nil {
 		return nil, "", err
 	}
+
 	p, want, err := normalizePage(p)
 	if err != nil {
 		return nil, "", err
 	}
+
 	layouts, err := s.repo.List(ctx, v, all, p)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing layouts: %w", err)
 	}
+
 	layouts, next := pageOf(layouts, want, func(l domain.Layout) string { return l.ID })
+
 	return layouts, next, nil
 }
 
@@ -100,16 +106,20 @@ func (s *LayoutService) Get(ctx context.Context, id string) (domain.Layout, erro
 	if err != nil {
 		return domain.Layout{}, err
 	}
+
 	if err := requireID(id); err != nil {
 		return domain.Layout{}, err
 	}
+
 	l, err := s.repo.Get(ctx, id)
 	if err == nil && !sees(ctx, v, l) {
 		err = fmt.Errorf("%w: layout %q", domain.ErrNotFound, id)
 	}
+
 	if err != nil {
 		return domain.Layout{}, fmt.Errorf("loading layout %q: %w", id, err)
 	}
+
 	return l, nil
 }
 
@@ -120,29 +130,37 @@ func (s *LayoutService) Create(ctx context.Context, l domain.Layout) (domain.Lay
 	if err != nil {
 		return domain.Layout{}, err
 	}
+
 	if l.Scope == "" {
 		l.Scope = domain.LayoutScopeUser
 	}
+
 	if !l.Scope.Valid() {
 		return domain.Layout{}, errScope
 	}
+
 	if err := checkWrite(ctx, l.Scope); err != nil {
 		return domain.Layout{}, err
 	}
+
 	if len(l.Channels) == 0 {
 		l.Channels = json.RawMessage("[]")
 	}
+
 	l = domain.Layout{Name: l.Name, Scope: l.Scope, Groups: l.Groups, Monitors: l.Monitors, Channels: l.Channels}
 	if l.Scope == domain.LayoutScopeUser {
 		l.Owner = user
 	}
+
 	if err := validateLayout(&l); err != nil {
 		return domain.Layout{}, err
 	}
+
 	l, err = s.repo.Create(ctx, l)
 	if err != nil {
 		return domain.Layout{}, fmt.Errorf("creating layout: %w", err)
 	}
+
 	return l, nil
 }
 
@@ -153,27 +171,34 @@ func (s *LayoutService) Update(ctx context.Context, id string, p LayoutPatch) (d
 	if err != nil {
 		return domain.Layout{}, err
 	}
+
 	if err := requireID(id); err != nil {
 		return domain.Layout{}, err
 	}
+
 	l, err := s.repo.Update(ctx, id, func(l *domain.Layout) error {
 		if !sees(ctx, v, *l) {
 			return fmt.Errorf("%w: layout %q", domain.ErrNotFound, id)
 		}
+
 		if err := checkWrite(ctx, l.Scope); err != nil {
 			return err
 		}
+
 		if err := share(ctx, v.Username, l, p); err != nil {
 			return err
 		}
+
 		p.Name.apply(&l.Name)
 		p.Monitors.apply(&l.Monitors)
 		p.Channels.apply(&l.Channels)
+
 		return validateLayout(l)
 	})
 	if err != nil {
 		return domain.Layout{}, fmt.Errorf("updating layout %q: %w", id, err)
 	}
+
 	return l, nil
 }
 
@@ -184,12 +209,15 @@ func (s *LayoutService) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+
 	if err := checkWrite(ctx, l.Scope); err != nil {
 		return err
 	}
+
 	if err := s.repo.Delete(ctx, id); err != nil {
 		return fmt.Errorf("deleting layout %q: %w", id, err)
 	}
+
 	return nil
 }
 
@@ -199,10 +227,12 @@ func (s *LayoutService) Preferences(ctx context.Context) (domain.Preferences, er
 	if err != nil {
 		return domain.Preferences{}, err
 	}
+
 	p, err := s.repo.Preferences(ctx, v)
 	if err != nil {
 		return domain.Preferences{}, fmt.Errorf("loading preferences: %w", err)
 	}
+
 	return p, nil
 }
 
@@ -214,18 +244,22 @@ func (s *LayoutService) SetDefaultLayout(ctx context.Context, id string) (domain
 	if err != nil {
 		return domain.Preferences{}, err
 	}
+
 	if err := checkRef("default_layout_id", id); err != nil {
 		return domain.Preferences{}, err
 	}
+
 	p, err := s.repo.SetPreferences(ctx, v.Username, domain.Preferences{DefaultLayoutID: id}, func(l domain.Layout) error {
 		if !l.VisibleTo(v) {
 			return fmt.Errorf("%w: default_layout_id %q does not exist", domain.ErrInvalidReference, id)
 		}
+
 		return nil
 	})
 	if err != nil {
 		return domain.Preferences{}, fmt.Errorf("storing preferences: %w", err)
 	}
+
 	return p, nil
 }
 
@@ -241,27 +275,34 @@ func sees(ctx context.Context, v domain.Viewer, l domain.Layout) bool {
 // drops them.
 func share(ctx context.Context, user string, l *domain.Layout, p LayoutPatch) error {
 	scopeChanged := p.Scope.Set && p.Scope.Value != l.Scope
+
 	groupsChanged := p.Groups.Set && !slices.Equal(normalizeGroups(p.Groups.Value), l.Groups)
 	if !scopeChanged && !groupsChanged {
 		return nil
 	}
+
 	if p.Scope.Set && !p.Scope.Value.Valid() {
 		return errScope
 	}
+
 	if !managesLayouts(ctx) {
 		return fmt.Errorf("%w: sharing a layout is changed by the admin group", domain.ErrForbidden)
 	}
+
 	p.Scope.apply(&l.Scope)
 	p.Groups.apply(&l.Groups)
+
 	if scopeChanged {
 		l.Owner = ""
 		if l.Scope == domain.LayoutScopeUser {
 			l.Owner = user
 		}
+
 		if l.Scope != domain.LayoutScopeGroup && !p.Groups.Set {
 			l.Groups = nil
 		}
 	}
+
 	return nil
 }
 
@@ -269,6 +310,7 @@ func checkWrite(ctx context.Context, scope domain.LayoutScope) error {
 	if scope != domain.LayoutScopeUser && !managesLayouts(ctx) {
 		return fmt.Errorf("%w: global and group layouts are changed by the admin group", domain.ErrForbidden)
 	}
+
 	return nil
 }
 
@@ -278,7 +320,9 @@ func normalizeGroups(groups []string) []string {
 	for _, g := range groups {
 		out = append(out, strings.TrimSpace(g))
 	}
+
 	slices.Sort(out)
+
 	return slices.Compact(out)
 }
 
@@ -294,14 +338,17 @@ func validateGroups(l *domain.Layout) error {
 	case len(l.Groups) > maxLayoutGroups:
 		return fmt.Errorf("%w: groups has more than %d entries", domain.ErrInvalid, maxLayoutGroups)
 	}
+
 	for _, g := range l.Groups {
 		if err := checkNotBlank("group name", g); err != nil {
 			return err
 		}
+
 		if err := checkMaxLen("group name", g, maxGroupName); err != nil {
 			return err
 		}
 	}
+
 	return nil
 }
 
@@ -310,50 +357,83 @@ func validateLayout(l *domain.Layout) error {
 	if err := checkNotBlank("name", l.Name); err != nil {
 		return err
 	}
+
 	if err := validateGroups(l); err != nil {
 		return err
 	}
+
 	if err := checkMaxLen("name", l.Name, maxLayoutName); err != nil {
 		return err
 	}
-	monitors, err := objects("monitors", l.Monitors, maxLayoutMonitors)
+
+	ids, err := validateMonitors(l.Monitors)
 	if err != nil {
 		return err
 	}
-	if len(monitors) == 0 {
-		return fmt.Errorf("%w: monitors must not be empty", domain.ErrInvalid)
+
+	if err := validateChannels(l.Channels, ids); err != nil {
+		return err
 	}
+
+	if l.Monitors, err = compact(l.Monitors); err != nil {
+		return err
+	}
+
+	l.Channels, err = compact(l.Channels)
+
+	return err
+}
+
+// validateMonitors checks the monitors of a layout and returns their ids.
+func validateMonitors(raw json.RawMessage) (map[string]bool, error) {
+	monitors, err := objects("monitors", raw, maxLayoutMonitors)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(monitors) == 0 {
+		return nil, fmt.Errorf("%w: monitors must not be empty", domain.ErrInvalid)
+	}
+
 	ids := map[string]bool{}
+
 	for i, m := range monitors {
 		id, ok := stringMember(m, "id")
 		if !ok || id == "" || ids[id] {
-			return fmt.Errorf("%w: monitors[%d] needs a unique, non-empty string id", domain.ErrInvalid, i)
+			return nil, fmt.Errorf("%w: monitors[%d] needs a unique, non-empty string id", domain.ErrInvalid, i)
 		}
+
 		ids[id] = true
+
 		if w, ok := m["widgets"]; !ok || !isArray(w) {
-			return fmt.Errorf("%w: monitors[%d].widgets must be an array", domain.ErrInvalid, i)
+			return nil, fmt.Errorf("%w: monitors[%d].widgets must be an array", domain.ErrInvalid, i)
 		}
 	}
-	channels, err := objects("channels", l.Channels, maxLayoutChannels)
+
+	return ids, nil
+}
+
+// validateChannels checks that every channel names monitors among ids.
+func validateChannels(raw json.RawMessage, ids map[string]bool) error {
+	channels, err := objects("channels", raw, maxLayoutChannels)
 	if err != nil {
 		return err
 	}
+
 	for i, c := range channels {
 		var members []string
 		if err := json.Unmarshal(c["monitors"], &members); err != nil {
 			return fmt.Errorf("%w: channels[%d].monitors must be an array of monitor ids", domain.ErrInvalid, i)
 		}
+
 		for _, m := range members {
 			if !ids[m] {
 				return fmt.Errorf("%w: channels[%d] names the unknown monitor %q", domain.ErrInvalid, i, m)
 			}
 		}
 	}
-	if l.Monitors, err = compact(l.Monitors); err != nil {
-		return err
-	}
-	l.Channels, err = compact(l.Channels)
-	return err
+
+	return nil
 }
 
 // objects decodes raw as an array of at most maxLen JSON objects.
@@ -362,14 +442,17 @@ func objects(field string, raw json.RawMessage, maxLen int) ([]map[string]json.R
 	if !isArray(raw) || json.Unmarshal(raw, &items) != nil {
 		return nil, fmt.Errorf("%w: %s must be an array of objects", domain.ErrInvalid, field)
 	}
+
 	for _, it := range items {
 		if it == nil {
 			return nil, fmt.Errorf("%w: %s must be an array of objects", domain.ErrInvalid, field)
 		}
 	}
+
 	if len(items) > maxLen {
 		return nil, fmt.Errorf("%w: %s has more than %d entries", domain.ErrInvalid, field, maxLen)
 	}
+
 	return items, nil
 }
 
@@ -389,5 +472,6 @@ func compact(raw json.RawMessage) (json.RawMessage, error) {
 	if err := json.Compact(&b, raw); err != nil {
 		return nil, fmt.Errorf("%w: malformed JSON", domain.ErrInvalid)
 	}
+
 	return b.Bytes(), nil
 }

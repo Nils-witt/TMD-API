@@ -3,6 +3,8 @@ package http_test
 import (
 	"net/http"
 	"testing"
+
+	"github.com/nils-witt/universal-go-api/internal/testutil"
 )
 
 func TestMapStyleEndpoints(t *testing.T) {
@@ -13,11 +15,13 @@ func TestMapStyleEndpoints(t *testing.T) {
 	list := e.json(false, http.MethodGet, "/api/v1/map-styles", "", 200)
 	seeded, _ := list["map_styles"].([]any)
 	defaults := 0
+
 	for _, s := range seeded {
-		if s.(map[string]any)["is_default"] == true {
+		if testutil.As[map[string]any](t, s)["is_default"] == true {
 			defaults++
 		}
 	}
+
 	if len(seeded) != 3 || defaults != 1 {
 		t.Fatalf("seeded styles %v", list)
 	}
@@ -31,18 +35,22 @@ func TestMapStyleEndpoints(t *testing.T) {
 
 	// A new default replaces the previous one.
 	topo := e.json(true, http.MethodPost, "/api/v1/map-styles", body, 201)
+
 	id, _ := topo["id"].(string)
-	if topo["is_default"] != true || topo["created_by"] != "jdoe" {
+	if topo["is_default"] != true || topo["created_by"] != userJDoe {
 		t.Fatalf("created %v", topo)
 	}
+
 	countDefaults := func() (n int, defaultID string) {
 		t.Helper()
-		for _, s := range e.json(false, http.MethodGet, "/api/v1/map-styles", "", 200)["map_styles"].([]any) {
-			if m := s.(map[string]any); m["is_default"] == true {
+
+		for _, s := range testutil.As[[]any](t, e.json(false, http.MethodGet, "/api/v1/map-styles", "", 200)["map_styles"]) {
+			if m := testutil.As[map[string]any](t, s); m["is_default"] == true {
 				n++
 				defaultID, _ = m["id"].(string)
 			}
 		}
+
 		return n, defaultID
 	}
 	if n, d := countDefaults(); n != 1 || d != id {
@@ -50,18 +58,21 @@ func TestMapStyleEndpoints(t *testing.T) {
 	}
 
 	// Making another the default clears this one.
-	other := seeded[0].(map[string]any)["id"].(string)
+	other := testutil.As[string](t, testutil.As[map[string]any](t, seeded[0])["id"])
 	e.json(true, http.MethodPatch, "/api/v1/map-styles/"+other, `{"is_default":true}`, 200)
+
 	if v := e.json(false, http.MethodGet, "/api/v1/map-styles/"+id, "", 200); v["is_default"] != false {
 		t.Errorf("old default %v", v)
 	}
+
 	if n, d := countDefaults(); n != 1 || d != other {
 		t.Errorf("defaults = %d (%s), want only %s", n, d, other)
 	}
 
 	// PUT needs every field.
 	wantDetail(t, e.json(true, http.MethodPut, "/api/v1/map-styles/"+id, `{"name":"Topo","url":"https://a.example/s.json"}`, 400), "is_default is required")
-	if v := e.json(true, http.MethodPut, "/api/v1/map-styles/"+id, `{"name":"Topo 2","url":" https://a.example/s.json ","is_default":false}`, 200); v["name"] != "Topo 2" || v["url"] != "https://a.example/s.json" {
+
+	if v := e.json(true, http.MethodPut, "/api/v1/map-styles/"+id, `{"name":"Topo 2","url":" https://a.example/s.json ","is_default":false}`, 200); v[fieldName] != "Topo 2" || v["url"] != "https://a.example/s.json" {
 		t.Errorf("put %v", v)
 	}
 

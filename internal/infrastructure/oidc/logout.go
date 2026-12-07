@@ -37,18 +37,22 @@ func (v *Verifier) VerifyLogoutToken(ctx context.Context, rawToken string) (doma
 	if err != nil {
 		return domain.ProviderLogout{}, fmt.Errorf("%w: logout token: %w", domain.ErrInvalid, err)
 	}
+
 	var claims logoutTokenClaims
 	if err := tok.Claims(&claims); err != nil {
 		return domain.ProviderLogout{}, fmt.Errorf("%w: logout token claims: %w", domain.ErrInvalid, err)
 	}
+
 	l, err := logoutFromClaims(tok.Issuer, tok.Subject, claims)
 	if err != nil {
 		return domain.ProviderLogout{}, fmt.Errorf("%w: logout token: %w", domain.ErrInvalid, err)
 	}
+
 	l.IssuedAt = tok.IssuedAt
 	if l.IssuedAt.IsZero() {
 		return domain.ProviderLogout{}, fmt.Errorf("%w: logout token: missing iat claim", domain.ErrInvalid)
 	}
+
 	return l, nil
 }
 
@@ -63,6 +67,7 @@ func logoutFromClaims(issuer, subject string, claims logoutTokenClaims) (domain.
 	case len(claims.Nonce) > 0:
 		return domain.ProviderLogout{}, errors.New("nonce claim present")
 	}
+
 	return domain.ProviderLogout{
 		ID: LogoutID(issuer, claims.JTI), Issuer: issuer, Subject: subject, SID: claims.SID,
 	}, nil
@@ -80,6 +85,8 @@ func isJSONObject(raw json.RawMessage) bool {
 	if len(trimmed) == 0 || trimmed[0] != '{' {
 		return false
 	}
+
 	var obj map[string]json.RawMessage
+
 	return json.Unmarshal(trimmed, &obj) == nil
 }

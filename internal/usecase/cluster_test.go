@@ -2,7 +2,6 @@ package usecase_test
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"sync"
 	"testing"
@@ -29,21 +28,27 @@ func (l *fakeLease) Lost() <-chan struct{} { return l.lost }
 func (l *fakeLease) Release(context.Context) error {
 	l.owner.mu.Lock()
 	defer l.owner.mu.Unlock()
+
 	if l.owner.held[l.name] == l {
 		delete(l.owner.held, l.name)
 	}
+
 	l.owner.released++
+
 	return nil
 }
 
 func (f *fakeLeases) TryAcquire(_ context.Context, name string) (usecase.Lease, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	if f.held[name] != nil {
 		return nil, false, nil
 	}
+
 	l := &fakeLease{owner: f, name: name, lost: make(chan struct{})}
 	f.held[name] = l
+
 	return l, true, nil
 }
 
@@ -53,6 +58,7 @@ func (f *fakeLeases) LeaseHolders(context.Context) (map[string]string, error) { 
 func (f *fakeLeases) lose(name string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	if l := f.held[name]; l != nil {
 		delete(f.held, name)
 		close(l.lost)
@@ -61,17 +67,22 @@ func (f *fakeLeases) lose(name string) {
 
 func TestRunExclusive(t *testing.T) {
 	t.Parallel()
+
 	leases := &fakeLeases{held: map[string]*fakeLease{}}
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	log := slog.New(slog.DiscardHandler)
 	ctx, cancel := context.WithCancel(t.Context())
 	runs := make(chan struct{}, 4)
 	stopped := make(chan struct{}, 4)
+
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+
 		usecase.RunExclusive(ctx, usecase.ExclusiveJob{Leases: leases, Name: "job", Retry: 10 * time.Millisecond, Log: log}, func(ctx context.Context) {
 			runs <- struct{}{}
+
 			<-ctx.Done()
+
 			stopped <- struct{}{}
 		})
 	}()
@@ -81,16 +92,19 @@ func TestRunExclusive(t *testing.T) {
 	// taken anew.
 	leases.lose("job")
 	<-stopped
+
 	select {
 	case <-runs:
 	case <-time.After(time.Second):
 		t.Fatal("job not restarted after taking the lease anew")
 	}
+
 	cancel()
 	<-stopped
 	<-done
 	leases.mu.Lock()
 	defer leases.mu.Unlock()
+
 	if leases.held["job"] != nil || leases.released != 2 {
 		t.Fatalf("held %v, released %d", leases.held, leases.released)
 	}
@@ -98,15 +112,19 @@ func TestRunExclusive(t *testing.T) {
 
 func TestRunExclusiveWaitsForHolder(t *testing.T) {
 	t.Parallel()
+
 	leases := &fakeLeases{held: map[string]*fakeLease{}}
 	if _, ok, _ := leases.TryAcquire(t.Context(), "job"); !ok {
 		t.Fatal("setup")
 	}
+
 	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
+
 	ran := false
-	job := usecase.ExclusiveJob{Leases: leases, Name: "job", Retry: 10 * time.Millisecond, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	job := usecase.ExclusiveJob{Leases: leases, Name: "job", Retry: 10 * time.Millisecond, Log: slog.New(slog.DiscardHandler)}
 	usecase.RunExclusive(ctx, job, func(context.Context) { ran = true })
+
 	if ran {
 		t.Fatal("job ran while another instance held the lease")
 	}

@@ -61,6 +61,7 @@ func (h *WorkerInboxHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	rows, next, err := h.inbox.List(c.Request.Context(), domain.InboxFilter{
 		Status: domain.InboxStatus(c.Query("status")), Kind: c.Query("kind"), Page: p,
 	})
@@ -68,10 +69,12 @@ func (h *WorkerInboxHandler) List(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	resp := make([]WorkerInboxRowResponse, 0, len(rows))
 	for _, r := range rows {
 		resp = append(resp, toWorkerInboxRowResponse(r))
 	}
+
 	writeList(c, "rows", resp, next)
 }
 
@@ -82,6 +85,7 @@ func (h *WorkerInboxHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	c.JSON(http.StatusOK, toWorkerInboxRowResponse(row))
 }
 
@@ -91,6 +95,7 @@ func (h *WorkerInboxHandler) Dismiss(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	c.Status(http.StatusNoContent)
 }
 
@@ -102,6 +107,7 @@ func (h *WorkerInboxHandler) Retry(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	c.JSON(http.StatusOK, toWorkerInboxRowResponse(row))
 }
 
@@ -116,16 +122,19 @@ func toWorkerInboxRowResponse(r domain.InboxRow) WorkerInboxRowResponse {
 	if len(resp.Payload) == 0 {
 		resp.Payload = json.RawMessage("{}")
 	}
+
 	for _, run := range r.Runs {
 		steps := run.Steps
 		if steps == nil {
 			steps = []domain.InboxRunStep{}
 		}
+
 		resp.Runs = append(resp.Runs, WorkerInboxRunResponse{
 			WorkflowID: run.Target, WorkflowName: optionalString(run.TargetName), Status: string(run.Status),
 			Steps: steps, Error: optionalString(run.Error),
 			StartedAt: optionalTime(run.StartedAt), FinishedAt: optionalTime(run.FinishedAt),
 		})
 	}
+
 	return resp
 }

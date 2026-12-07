@@ -11,7 +11,8 @@ import (
 
 func TestSpecIsValidYAML(t *testing.T) {
 	t.Parallel()
-	h, err := docs.New(docs.Options{
+
+	h, err := docs.New(docs.Options{ //nolint:gosec // G101: OAuth endpoint URLs, not credentials
 		AuthorizationURL: "https://auth.example.com/application/o/authorize/",
 		TokenURL:         "https://auth.example.com/application/o/token/",
 		Scopes:           []string{"openid", "profile", "email", "goauthentik.io/api"},
@@ -46,9 +47,11 @@ func TestSpecIsValidYAML(t *testing.T) {
 	if err := yaml.Unmarshal(h.Spec(), &spec); err != nil {
 		t.Fatalf("spec is not valid YAML: %v\n%s", err, h.Spec())
 	}
+
 	if !strings.HasPrefix(spec.OpenAPI, "3.") {
 		t.Errorf("openapi = %q", spec.OpenAPI)
 	}
+
 	for _, p := range []string{
 		"/api/health", "/api/v1/whoami", "/auth/config", "/auth/me",
 		"/api/v1/missions", "/api/v1/missions/{id}", "/api/v1/log-entries", "/api/v1/log-entries/{id}/revoke",
@@ -60,14 +63,17 @@ func TestSpecIsValidYAML(t *testing.T) {
 			t.Errorf("missing path %s", p)
 		}
 	}
+
 	flow := spec.Components.SecuritySchemes.OAuth2.Flows.AuthorizationCode
 	if flow.TokenURL != "https://auth.example.com/application/o/token/" ||
 		flow.AuthorizationURL != "https://auth.example.com/application/o/authorize/" {
 		t.Errorf("flow urls: %+v", flow)
 	}
+
 	if _, ok := flow.Scopes["goauthentik.io/api"]; !ok || len(flow.Scopes) != 4 {
 		t.Errorf("scopes: %v", flow.Scopes)
 	}
+
 	if px := spec.Components.SecuritySchemes.Proxy; px.Type != "apiKey" || px.In != "header" || px.Name != "X-SSL-Client-DN" {
 		t.Errorf("proxy scheme: %+v", px)
 	}
@@ -75,14 +81,17 @@ func TestSpecIsValidYAML(t *testing.T) {
 
 func TestSpecWithoutProxyAuth(t *testing.T) {
 	t.Parallel()
-	h, err := docs.New(docs.Options{AuthorizationURL: "https://a/", TokenURL: "https://t/"})
+
+	h, err := docs.New(docs.Options{AuthorizationURL: "https://a/", TokenURL: "https://t/"}) //nolint:gosec // G101: OAuth endpoint URLs, not credentials
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	var spec map[string]any
 	if err := yaml.Unmarshal(h.Spec(), &spec); err != nil {
 		t.Fatalf("spec is not valid YAML: %v\n%s", err, h.Spec())
 	}
+
 	if strings.Contains(string(h.Spec()), "proxyClientDN") {
 		t.Error("proxy scheme must not be documented when disabled")
 	}

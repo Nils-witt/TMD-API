@@ -41,6 +41,7 @@ func selectCatalog(table string) string {
 	if table == string(domain.CatalogScopes) {
 		chat = "c.chat_enabled"
 	}
+
 	return `SELECT c.id::text, c.name, ` + chat + `, ` + metaColumns("c") + ` FROM ` + table + ` c WHERE c.deleted_at IS NULL`
 }
 
@@ -49,6 +50,7 @@ func scanCatalogEntry(row pgx.Row) (domain.CatalogEntry, error) {
 	if err := row.Scan(append([]any{&e.ID, &e.Name, &e.ChatEnabled}, metaDest(&e.Meta)...)...); err != nil {
 		return domain.CatalogEntry{}, fmt.Errorf("scanning catalog entry: %w", err)
 	}
+
 	return e, nil
 }
 
@@ -58,9 +60,11 @@ func (r *CatalogRepository) List(ctx context.Context, kind domain.CatalogKind, p
 	if err != nil {
 		return nil, err
 	}
+
 	rows, err := r.pool.Query(ctx, selectCatalog(table)+`
   AND ($1::uuid IS NULL OR c.id < $1)
 ORDER BY c.id DESC LIMIT $2`, nullIfEmpty(p.Before), p.Limit)
+
 	return collect(rows, err, scanCatalogEntry, table)
 }
 
@@ -70,6 +74,7 @@ func (r *CatalogRepository) Get(ctx context.Context, kind domain.CatalogKind, id
 	if err != nil {
 		return domain.CatalogEntry{}, err
 	}
+
 	return scanOne(r.pool.QueryRow(ctx, selectCatalog(table)+` AND c.id = $1::uuid`, id), scanCatalogEntry, table, id)
 }
 
@@ -79,21 +84,29 @@ func (r *CatalogRepository) Create(ctx context.Context, kind domain.CatalogKind,
 	if err != nil {
 		return domain.CatalogEntry{}, err
 	}
+
 	var out domain.CatalogEntry
+
 	err = writeTx(ctx, r.pool, func(tx pgx.Tx) error {
-		var id string
-		var err error
+		var (
+			id  string
+			err error
+		)
 		if kind == domain.CatalogScopes {
 			err = tx.QueryRow(ctx, `INSERT INTO scopes (name, chat_enabled) VALUES ($1, $2) RETURNING id::text`, e.Name, e.ChatEnabled).Scan(&id)
 		} else {
 			err = tx.QueryRow(ctx, `INSERT INTO `+table+` (name) VALUES ($1) RETURNING id::text`, e.Name).Scan(&id)
 		}
+
 		if err != nil {
 			return mapWriteErr(err)
 		}
+
 		out, err = scanOne(tx.QueryRow(ctx, selectCatalog(table)+` AND c.id = $1::uuid`, id), scanCatalogEntry, table, id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -103,26 +116,34 @@ func (r *CatalogRepository) Update(ctx context.Context, kind domain.CatalogKind,
 	if err != nil {
 		return domain.CatalogEntry{}, err
 	}
+
 	var out domain.CatalogEntry
+
 	err = writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		e, err := scanOne(tx.QueryRow(ctx, selectCatalog(table)+` AND c.id = $1::uuid FOR UPDATE`, id), scanCatalogEntry, table, id)
 		if err != nil {
 			return err
 		}
+
 		if err := fn(&e); err != nil {
 			return err
 		}
+
 		if kind == domain.CatalogScopes {
 			_, err = tx.Exec(ctx, `UPDATE scopes SET name = $2, chat_enabled = $3 WHERE id = $1::uuid`, id, e.Name, e.ChatEnabled)
 		} else {
 			_, err = tx.Exec(ctx, `UPDATE `+table+` SET name = $2 WHERE id = $1::uuid`, id, e.Name)
 		}
+
 		if err != nil {
 			return mapWriteErr(err)
 		}
+
 		out, err = scanOne(tx.QueryRow(ctx, selectCatalog(table)+` AND c.id = $1::uuid`, id), scanCatalogEntry, table, id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -132,6 +153,7 @@ func (r *CatalogRepository) Delete(ctx context.Context, kind domain.CatalogKind,
 	if err != nil {
 		return err
 	}
+
 	return writeTx(ctx, r.pool, func(tx pgx.Tx) error { return softDelete(ctx, tx, table, id) })
 }
 
@@ -155,6 +177,7 @@ func scanMissionType(row pgx.Row) (domain.MissionType, error) {
 	if err := row.Scan(append([]any{&t.ID, &t.Name, &t.GroupID, &t.Description, &t.TransportRequest}, metaDest(&t.Meta)...)...); err != nil {
 		return domain.MissionType{}, fmt.Errorf("scanning mission type: %w", err)
 	}
+
 	return t, nil
 }
 
@@ -163,6 +186,7 @@ func (r *MissionTypeRepository) List(ctx context.Context, p domain.Page) ([]doma
 	rows, err := r.pool.Query(ctx, selectMissionTypes+`
   AND ($1::uuid IS NULL OR t.id < $1)
 ORDER BY t.id DESC LIMIT $2`, nullIfEmpty(p.Before), p.Limit)
+
 	return collect(rows, err, scanMissionType, "mission types")
 }
 
@@ -174,20 +198,26 @@ func (r *MissionTypeRepository) Get(ctx context.Context, id string) (domain.Miss
 // Create inserts t into its (active) group.
 func (r *MissionTypeRepository) Create(ctx context.Context, t domain.MissionType) (domain.MissionType, error) {
 	var out domain.MissionType
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		if err := requireActive(ctx, tx, "mission_type_groups", "group_id", t.GroupID); err != nil {
 			return err
 		}
+
 		var id string
 		if err := tx.QueryRow(ctx, `
 INSERT INTO mission_types (name, group_id, description, transport_request) VALUES ($1, $2::uuid, $3, $4) RETURNING id::text`,
 			t.Name, t.GroupID, t.Description, t.TransportRequest).Scan(&id); err != nil {
 			return mapWriteErr(err)
 		}
+
 		var err error
+
 		out, err = scanOne(tx.QueryRow(ctx, selectMissionTypes+` AND t.id = $1::uuid`, id), scanMissionType, "mission type", id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -195,28 +225,35 @@ INSERT INTO mission_types (name, group_id, description, transport_request) VALUE
 // new group must be active.
 func (r *MissionTypeRepository) Update(ctx context.Context, id string, fn func(*domain.MissionType) error) (domain.MissionType, error) {
 	var out domain.MissionType
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		t, err := scanOne(tx.QueryRow(ctx, selectMissionTypes+` AND t.id = $1::uuid FOR UPDATE`, id), scanMissionType, "mission type", id)
 		if err != nil {
 			return err
 		}
+
 		oldGroup := t.GroupID
 		if err := fn(&t); err != nil {
 			return err
 		}
+
 		if t.GroupID != oldGroup {
 			if err := requireActive(ctx, tx, "mission_type_groups", "group_id", t.GroupID); err != nil {
 				return err
 			}
 		}
+
 		if _, err := tx.Exec(ctx, `
 UPDATE mission_types SET name = $2, group_id = $3::uuid, description = $4, transport_request = $5 WHERE id = $1::uuid`,
 			id, t.Name, t.GroupID, t.Description, t.TransportRequest); err != nil {
 			return mapWriteErr(err)
 		}
+
 		out, err = scanOne(tx.QueryRow(ctx, selectMissionTypes+` AND t.id = $1::uuid`, id), scanMissionType, "mission type", id)
+
 		return err
 	})
+
 	return out, err
 }
 

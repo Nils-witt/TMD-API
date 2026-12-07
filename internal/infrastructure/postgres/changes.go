@@ -14,8 +14,8 @@ import (
 const changesChannel = "entity_changes"
 
 const (
-	listenRetryMin = time.Second
-	listenRetryMax = 30 * time.Second
+	listenRetryFirst = time.Second
+	listenRetryLast  = 30 * time.Second
 )
 
 // ChangeSink receives the entity types announced on the changes channel.
@@ -54,27 +54,35 @@ func (l *ChangeListener) Connected() bool { return l.connected.Load() }
 // Run listens until ctx is done. It is meant to run in its own goroutine.
 func (l *ChangeListener) Run(ctx context.Context) {
 	defer l.connected.Store(false)
-	delay := listenRetryMin
+
+	delay := listenRetryFirst
+
 	for connected := false; ctx.Err() == nil; {
 		err := listen(ctx, l.pool, func() {
 			if connected {
 				l.sink.Resync()
 			}
+
 			connected = true
 			l.connected.Store(true)
-			delay = listenRetryMin
+
+			delay = listenRetryFirst
 		}, l.sink.Publish)
 		l.connected.Store(false)
+
 		if ctx.Err() != nil {
 			return
 		}
+
 		l.log.Warn("listening for entity changes", "error", err, "retry_in", delay)
+
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(delay):
 		}
-		delay = min(delay*2, listenRetryMax)
+
+		delay = min(delay*2, listenRetryLast)
 	}
 }
 
@@ -93,12 +101,15 @@ func listen(ctx context.Context, pool *pgxpool.Pool, listening func(), publish f
 	if _, err := conn.Exec(ctx, "LISTEN "+changesChannel); err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
+
 	listening()
+
 	for {
 		n, err := conn.Conn().WaitForNotification(ctx)
 		if err != nil {
 			return fmt.Errorf("waiting for notification: %w", err)
 		}
+
 		publish(n.Payload)
 	}
 }

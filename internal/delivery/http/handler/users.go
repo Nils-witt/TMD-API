@@ -44,10 +44,12 @@ func (h *UsersHandler) List(c *gin.Context) {
 		internalError(c, err)
 		return
 	}
+
 	resp := UserListResponse{Users: make([]UserResponse, 0, len(users))}
 	for _, u := range users {
 		resp.Users = append(resp.Users, toUserResponse(u))
 	}
+
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -58,10 +60,12 @@ func (h *UsersHandler) Get(c *gin.Context) {
 		problem.Write(c, http.StatusNotFound, "user not found")
 		return
 	}
+
 	if err != nil {
 		internalError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toUserResponse(u))
 }
 
@@ -70,6 +74,7 @@ func toUserResponse(u domain.User) UserResponse {
 	for _, g := range u.Groups {
 		groups = append(groups, toGroupResponse(g))
 	}
+
 	return UserResponse{
 		ID: u.ID, DirectoryID: u.DirectoryID, Username: u.Username, Email: u.Email, Name: u.Name,
 		Disabled: u.Disabled, Groups: groups, MetaResponse: toMetaResponse(u.Meta),

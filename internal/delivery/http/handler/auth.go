@@ -54,10 +54,12 @@ func (h *AuthHandler) Me(c *gin.Context) {
 		problem.Write(c, http.StatusUnauthorized, "not authenticated")
 		return
 	}
+
 	claims := p.Claims
 	if claims == nil {
 		claims = map[string]any{} // proxy-authenticated callers have no token
 	}
+
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, MeResponse{Subject: p.Subject, ExpiresAt: p.ExpiresAt, Claims: claims})
 }

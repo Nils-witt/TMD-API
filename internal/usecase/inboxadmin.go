@@ -46,19 +46,25 @@ func (s *WorkerInboxService) List(ctx context.Context, f domain.InboxFilter) ([]
 	if f.Status != "" && !f.Status.Valid() {
 		return nil, "", fmt.Errorf("%w: unknown status %q", ErrInvalidFilter, f.Status)
 	}
+
 	if len(f.Kind) > maxInboxKind {
 		return nil, "", fmt.Errorf("%w: kind is longer than %d characters", ErrInvalidFilter, maxInboxKind)
 	}
+
 	p, want, err := normalizePage(f.Page)
 	if err != nil {
 		return nil, "", err
 	}
+
 	f.Page = p
+
 	rows, err := s.store.List(ctx, f)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing the worker inbox: %w", err)
 	}
+
 	rows, next := pageOf(rows, want, func(r domain.InboxRow) string { return r.ID })
+
 	return rows, next, nil
 }
 
@@ -67,10 +73,12 @@ func (s *WorkerInboxService) Get(ctx context.Context, id string) (domain.InboxRo
 	if err := requireID(id); err != nil {
 		return domain.InboxRow{}, err
 	}
+
 	row, err := s.store.Get(ctx, id)
 	if err != nil {
 		return domain.InboxRow{}, fmt.Errorf("loading inbox row %q: %w", id, err)
 	}
+
 	return row, nil
 }
 
@@ -79,9 +87,11 @@ func (s *WorkerInboxService) Dismiss(ctx context.Context, id string) error {
 	if err := requireID(id); err != nil {
 		return err
 	}
+
 	if err := s.store.Dismiss(ctx, id); err != nil {
 		return fmt.Errorf("dismissing inbox row %q: %w", id, err)
 	}
+
 	return nil
 }
 
@@ -92,9 +102,11 @@ func (s *WorkerInboxService) Retry(ctx context.Context, id string) (domain.Inbox
 	if err := requireID(id); err != nil {
 		return domain.InboxRow{}, err
 	}
+
 	row, err := s.store.Retry(ctx, id)
 	if err != nil {
 		return domain.InboxRow{}, fmt.Errorf("retrying inbox row %q: %w", id, err)
 	}
+
 	return row, nil
 }

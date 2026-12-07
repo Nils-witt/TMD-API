@@ -9,6 +9,7 @@ import (
 
 func TestVerifyMigratedSchema(t *testing.T) {
 	t.Parallel()
+
 	pool := newPool(t)
 	if err := postgres.Verify(t.Context(), pool); err != nil {
 		t.Fatal(err)
@@ -17,10 +18,12 @@ func TestVerifyMigratedSchema(t *testing.T) {
 
 func TestVerifyPendingMigration(t *testing.T) {
 	t.Parallel()
+
 	pool := newEmptyPool(t)
 	if err := postgres.MigrateTo(t.Context(), pool, 3); err != nil {
 		t.Fatal(err)
 	}
+
 	err := postgres.Verify(t.Context(), pool)
 	for _, want := range []string{"migration 4 (00004_missions.sql) is pending", "table missions is missing", "function log_immutable() is missing"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
@@ -32,6 +35,7 @@ func TestVerifyPendingMigration(t *testing.T) {
 func TestVerifyDetectsDrift(t *testing.T) {
 	t.Parallel()
 	pool := newPool(t)
+
 	ctx := t.Context()
 	if _, err := pool.Exec(ctx, `
 DROP TRIGGER missions_audit ON missions;
@@ -52,6 +56,7 @@ INSERT INTO goose_db_version (version_id, is_applied) VALUES (99999, true);`); e
 	if err == nil {
 		t.Fatal("Verify() = nil, want drift reported")
 	}
+
 	for _, want := range []string{
 		"trigger missions_audit on missions is missing",
 		"trigger tasks_meta on tasks is disabled",
@@ -71,12 +76,14 @@ INSERT INTO goose_db_version (version_id, is_applied) VALUES (99999, true);`); e
 func TestVerifyDetectsChangedFunction(t *testing.T) {
 	t.Parallel()
 	pool := newPool(t)
+
 	ctx := t.Context()
 	if _, err := pool.Exec(ctx, `
 DROP FUNCTION audit_actor() CASCADE;
 CREATE FUNCTION audit_actor() RETURNS integer LANGUAGE sql AS 'SELECT 1';`); err != nil {
 		t.Fatal(err)
 	}
+
 	err := postgres.Verify(ctx, pool)
 	if want := "function audit_actor() returns integer, want text"; err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("Verify() = %v, want it to report %q", err, want)
@@ -92,6 +99,7 @@ func TestVerifyDetectsChangedFunctionBody(t *testing.T) {
 CREATE OR REPLACE FUNCTION audit_actor() RETURNS text LANGUAGE sql STABLE AS $$ SELECT 'anonymous' $$;`); err != nil {
 		t.Fatal(err)
 	}
+
 	err := postgres.Verify(ctx, pool)
 	if want := "function audit_actor() body hash is "; err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("Verify() = %v, want it to report %q", err, want)

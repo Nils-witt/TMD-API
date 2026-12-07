@@ -29,6 +29,7 @@ func toPermissionInfoResponse(i domain.PermissionInfo) PermissionInfoResponse {
 	implies, requires := i.Implies, i.Requires
 	implies = slicesx.NonNil(implies)
 	requires = slicesx.NonNil(requires)
+
 	return PermissionInfoResponse{
 		Name: i.Name, Area: i.Area, Kind: string(i.Kind), Implies: implies, Requires: requires, Description: i.Description,
 	}
@@ -58,10 +59,12 @@ func NewPermissionsHandler(permissions PermissionService) *PermissionsHandler {
 // Catalog returns the grantable permissions.
 func (h *PermissionsHandler) Catalog(c *gin.Context) {
 	infos := h.permissions.Catalog()
+
 	resp := PermissionCatalogResponse{Permissions: make([]PermissionInfoResponse, 0, len(infos))}
 	for _, i := range infos {
 		resp.Permissions = append(resp.Permissions, toPermissionInfoResponse(i))
 	}
+
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -72,6 +75,7 @@ func (h *PermissionsHandler) Get(c *gin.Context) {
 		writeGroupPermissionsError(c, err)
 		return
 	}
+
 	c.JSON(http.StatusOK, GroupPermissionsBody{Permissions: perms})
 }
 
@@ -81,15 +85,18 @@ func (h *PermissionsHandler) Replace(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	perms := requiredField[[]string](d, "permissions")
 	if !d.finish(c) {
 		return
 	}
+
 	set, err := h.permissions.SetGroupPermissions(c.Request.Context(), c.Param("id"), perms.Value)
 	if err != nil {
 		writeGroupPermissionsError(c, err)
 		return
 	}
+
 	c.JSON(http.StatusOK, GroupPermissionsBody{Permissions: set})
 }
 
@@ -101,6 +108,7 @@ func (h *PermissionsHandler) GetUser(c *gin.Context) {
 		writeUserPermissionsError(c, err)
 		return
 	}
+
 	c.JSON(http.StatusOK, GroupPermissionsBody{Permissions: perms})
 }
 
@@ -111,11 +119,13 @@ func (h *PermissionsHandler) ReplaceUser(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	set, err := h.permissions.SetUserPermissions(c.Request.Context(), c.Param("id"), perms)
 	if err != nil {
 		writeUserPermissionsError(c, err)
 		return
 	}
+
 	c.JSON(http.StatusOK, GroupPermissionsBody{Permissions: set})
 }
 
@@ -124,6 +134,7 @@ func writeUserPermissionsError(c *gin.Context, err error) {
 		problem.Write(c, http.StatusNotFound, "user not found")
 		return
 	}
+
 	writeError(c, err)
 }
 
@@ -132,5 +143,6 @@ func writeGroupPermissionsError(c *gin.Context, err error) {
 		problem.Write(c, http.StatusNotFound, "group not found")
 		return
 	}
+
 	writeError(c, err)
 }

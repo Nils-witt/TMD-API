@@ -65,7 +65,9 @@ func TaskActionKinds() []string {
 	for k := range taskActionKinds {
 		kinds = append(kinds, k)
 	}
+
 	slices.Sort(kinds)
+
 	return kinds
 }
 
@@ -82,14 +84,17 @@ func EncodeTaskAction(a TaskAction) ([]byte, error) {
 	if a == nil {
 		return nil, nil
 	}
+
 	params, err := json.Marshal(a)
 	if err != nil {
 		return nil, fmt.Errorf("encoding task action: %w", err)
 	}
+
 	out, err := json.Marshal(taskActionEnvelope{Kind: a.Kind(), Params: params})
 	if err != nil {
 		return nil, fmt.Errorf("encoding task action: %w", err)
 	}
+
 	return out, nil
 }
 
@@ -100,23 +105,29 @@ func DecodeTaskAction(data []byte) (TaskAction, error) {
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil, nil
 	}
+
 	var env taskActionEnvelope
 	if err := json.Unmarshal(trimmed, &env); err != nil {
 		return nil, fmt.Errorf("%w: task action: %w", ErrInvalid, err)
 	}
+
 	newAction, ok := taskActionKinds[env.Kind]
 	if !ok {
 		return nil, fmt.Errorf("%w: unknown task action kind %q", ErrInvalid, env.Kind)
 	}
+
 	a := newAction()
 	dec := json.NewDecoder(bytes.NewReader(env.Params))
 	dec.DisallowUnknownFields()
+
 	if err := dec.Decode(a); err != nil {
 		return nil, fmt.Errorf("%w: task action %s: %w", ErrInvalid, env.Kind, err)
 	}
+
 	if err := a.Validate(); err != nil {
 		return nil, err
 	}
+
 	return a, nil
 }
 
@@ -139,6 +150,7 @@ func SplitTaskActionSecrets(a TaskAction) (TaskAction, map[string]string) {
 	if s, ok := a.(TaskActionSecrets); ok {
 		return s.SplitSecrets()
 	}
+
 	return a, nil
 }
 
@@ -147,6 +159,7 @@ func WithTaskActionSecrets(a TaskAction, secrets map[string]string) TaskAction {
 	if s, ok := a.(TaskActionSecrets); ok && len(secrets) > 0 {
 		return s.WithSecrets(secrets)
 	}
+
 	return a
 }
 
@@ -230,40 +243,52 @@ func (a *WebhookTaskAction) Validate() error {
 	if err := ValidateWebhookURL(a.URL); err != nil {
 		return err
 	}
+
 	a.Method = strings.ToUpper(strings.TrimSpace(a.Method))
 	if a.Method == "" {
 		a.Method = http.MethodPost
 	}
+
 	if !slices.Contains(webhookMethods, a.Method) {
 		return fmt.Errorf("%w: webhook method %q is not one of %s", ErrInvalid, a.Method, strings.Join(webhookMethods, ", "))
 	}
+
 	if len(a.Headers) > MaxWebhookHeaders {
 		return fmt.Errorf("%w: a webhook has at most %d headers", ErrInvalid, MaxWebhookHeaders)
 	}
+
 	seen := map[string]bool{}
+
 	for i, h := range a.Headers {
 		name := http.CanonicalHeaderKey(strings.TrimSpace(h.Name))
 		if !validHeaderName(name) {
 			return fmt.Errorf("%w: webhook header name %q is invalid", ErrInvalid, h.Name)
 		}
+
 		if slices.Contains(forbiddenWebhookHeaders, name) {
 			return fmt.Errorf("%w: webhook header %s cannot be set", ErrInvalid, name)
 		}
+
 		if seen[name] {
 			return fmt.Errorf("%w: webhook header %s is set twice", ErrInvalid, name)
 		}
+
 		seen[name] = true
 		if utf8.RuneCountInString(h.Value) > MaxWebhookHeaderValue || strings.ContainsAny(h.Value, "\r\n\x00") {
 			return fmt.Errorf("%w: the value of webhook header %s is invalid or too long", ErrInvalid, name)
 		}
+
 		a.Headers[i].Name = name
 	}
+
 	if utf8.RuneCountInString(a.Body) > MaxWebhookBodyLength {
 		return fmt.Errorf("%w: a webhook body is at most %d characters", ErrInvalid, MaxWebhookBodyLength)
 	}
+
 	if err := ValidateWorkflowTemplate(a.Body); err != nil {
 		return fmt.Errorf("%w: webhook body: %w", ErrInvalid, err)
 	}
+
 	return nil
 }
 
@@ -273,22 +298,28 @@ func ValidateWebhookURL(u string) error {
 	if u == "" {
 		return fmt.Errorf("%w: a webhook needs a URL", ErrInvalid)
 	}
+
 	if utf8.RuneCountInString(u) > MaxWebhookURLLength {
 		return fmt.Errorf("%w: a webhook URL is at most %d characters", ErrInvalid, MaxWebhookURLLength)
 	}
+
 	parsed, err := url.Parse(u)
 	if err != nil {
 		return fmt.Errorf("%w: webhook URL: %w", ErrInvalid, err)
 	}
+
 	if parsed.Scheme != "http" && parsed.Scheme != "https" {
 		return fmt.Errorf("%w: a webhook URL must be http or https", ErrInvalid)
 	}
+
 	if parsed.Hostname() == "" {
 		return fmt.Errorf("%w: a webhook URL needs a host", ErrInvalid)
 	}
+
 	if parsed.User != nil {
 		return fmt.Errorf("%w: a webhook URL cannot contain credentials; use a header", ErrInvalid)
 	}
+
 	return nil
 }
 
@@ -296,12 +327,14 @@ func validHeaderName(name string) bool {
 	if name == "" || len(name) > 200 {
 		return false
 	}
+
 	for _, r := range name {
 		// RFC 9110 token characters.
 		if r > 0x7e || r <= 0x20 || strings.ContainsRune(`"(),/:;<=>?@[\]{}`, r) {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -310,29 +343,36 @@ func validHeaderName(name string) bool {
 func (a *WebhookTaskAction) SplitSecrets() (TaskAction, map[string]string) {
 	out := *a
 	out.Headers = slices.Clone(a.Headers)
+
 	var secrets map[string]string
+
 	for i, h := range out.Headers {
 		if !h.Secret {
 			continue
 		}
+
 		if secrets == nil {
 			secrets = map[string]string{}
 		}
+
 		secrets[h.Name] = h.Value
 		out.Headers[i].Value = ""
 	}
+
 	return &out, secrets
 }
 
 // WithSecrets implements TaskActionSecrets.
 func (a *WebhookTaskAction) WithSecrets(secrets map[string]string) TaskAction {
 	out := *a
+
 	out.Headers = slices.Clone(a.Headers)
 	for i, h := range out.Headers {
 		if v, ok := secrets[h.Name]; ok && h.Secret {
 			out.Headers[i].Value = v
 		}
 	}
+
 	return &out
 }
 
@@ -347,11 +387,11 @@ type WebhookRequest struct {
 // TaskActionContext returns the values the templates of an action see:
 // task, mission and execution (by, at).
 func TaskActionContext(t Task, m Mission, actor string, at time.Time) *WorkflowContext {
-	return &WorkflowContext{data: normalizeValue(map[string]any{
+	return &WorkflowContext{data: normalizeMap(map[string]any{
 		ctxKeyTask:    TaskContext(t),
 		ctxKeyMission: MissionContext(m),
 		"execution":   map[string]any{"by": actor, "at": formatContextTime(at)},
-	}).(map[string]any)}
+	})}
 }
 
 // Request returns the request a executes for the task t of the mission m,
@@ -361,7 +401,9 @@ func (a *WebhookTaskAction) Request(t Task, m Mission, actor string, at time.Tim
 	if req.Method == "" {
 		req.Method = http.MethodPost
 	}
+
 	wc := TaskActionContext(t, m, actor, at)
+
 	switch {
 	case a.Body != "":
 		req.Body = []byte(RenderWorkflowTemplate(a.Body, wc))
@@ -370,11 +412,13 @@ func (a *WebhookTaskAction) Request(t Task, m Mission, actor string, at time.Tim
 		if err != nil {
 			return WebhookRequest{}, fmt.Errorf("encoding webhook body: %w", err)
 		}
+
 		req.Body = body
 		if !req.hasHeader("Content-Type") {
 			req.Headers = append(req.Headers, TaskActionHeader{Name: "Content-Type", Value: "application/json"})
 		}
 	}
+
 	return req, nil
 }
 
@@ -388,10 +432,12 @@ func TruncateTaskActionError(err error) string {
 	if err == nil {
 		return ""
 	}
+
 	msg := err.Error()
 	if utf8.RuneCountInString(msg) <= MaxTaskActionError {
 		return msg
 	}
+
 	return string([]rune(msg)[:MaxTaskActionError]) + "…"
 }
 
@@ -399,6 +445,8 @@ func TruncateTaskActionError(err error) string {
 // and returns it.
 func IsTaskActionError(err error) (*TaskActionError, bool) {
 	var ae *TaskActionError
+
 	ok := errors.As(err, &ae)
+
 	return ae, ok
 }

@@ -44,15 +44,18 @@ func (h *ExportTemplatesHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	list, next, err := h.templates.List(c.Request.Context(), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	resp := make([]ExportTemplateResponse, 0, len(list))
 	for _, t := range list {
 		resp = append(resp, toExportTemplateResponse(t))
 	}
+
 	writeList(c, "export_templates", resp, next)
 }
 
@@ -63,6 +66,7 @@ func (h *ExportTemplatesHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toExportTemplateResponse(t))
 }
 
@@ -72,16 +76,20 @@ func (h *ExportTemplatesHandler) Create(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	name := requiredField[string](d, "name")
+
 	source := field[string](d, "source")
 	if !d.finish(c) {
 		return
 	}
+
 	t, err := h.templates.Create(c.Request.Context(), domain.ExportTemplate{Name: name.Value, Source: source.Value})
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeCreated(c, "/api/v1/export-templates/"+t.ID, toExportTemplateResponse(t))
 }
 
@@ -96,15 +104,18 @@ func (h *ExportTemplatesHandler) update(c *gin.Context, mode decodeMode) {
 	if d == nil {
 		return
 	}
+
 	p := usecase.ExportTemplatePatch{Name: field[string](d, "name"), Source: field[string](d, "source")}
 	if !d.finish(c) {
 		return
 	}
+
 	t, err := h.templates.Update(c.Request.Context(), c.Param("id"), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toExportTemplateResponse(t))
 }
 
@@ -114,6 +125,7 @@ func (h *ExportTemplatesHandler) Delete(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	c.Status(http.StatusNoContent)
 }
 
@@ -125,17 +137,21 @@ func (h *ExportTemplatesHandler) Preview(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	mission := requiredField[string](d, "mission")
 	source := requiredField[string](d, "source")
+
 	intermediate := field[bool](d, "is_intermediate")
 	if !d.finish(c) {
 		return
 	}
+
 	page, err := h.export.Preview(c.Request.Context(), mission.Value, source.Value, intermediate.Value)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	c.JSON(http.StatusOK, PreviewResponse{HTML: page})
 }
 
@@ -148,18 +164,21 @@ func (h *ExportTemplatesHandler) IntermediateReport(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	tpl := requiredField[string](d, "template")
 	if !d.finish(c) {
 		return
 	}
+
 	pdf, err := h.export.IntermediateReport(c.Request.Context(), c.Param("id"), tpl.Value)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	hdr := c.Writer.Header()
 	hdr.Set("Content-Type", "application/pdf")
-	hdr.Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": pdfFilename(pdf.Title)}))
+	hdr.Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{dispositionFilename: pdfFilename(pdf.Title)}))
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	hdr.Set("Cache-Control", "no-store")
 	c.Status(http.StatusOK)
@@ -174,11 +193,13 @@ func pdfFilename(title string) string {
 		if r == '/' || r == '\\' || unicode.IsControl(r) {
 			return '_'
 		}
+
 		return r
 	}, title))
 	if name == "" {
 		name = "mission"
 	}
+
 	return name + ".pdf"
 }
 

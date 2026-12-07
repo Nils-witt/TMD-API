@@ -103,6 +103,7 @@ func (m Message) File(id string) (MessageFile, bool) {
 	if i < 0 {
 		return MessageFile{}, false
 	}
+
 	return m.Files[i], true
 }
 
@@ -124,6 +125,7 @@ func (m Message) Receiver(functionID string) (MessageReceiver, bool) {
 	if i < 0 {
 		return MessageReceiver{}, false
 	}
+
 	return m.Receivers[i], true
 }
 
@@ -134,11 +136,14 @@ func (m Message) Acknowledgements() (acknowledged, total int) {
 		if r.Kind != MessageTo {
 			continue
 		}
+
 		total++
+
 		if r.AcknowledgedAt != nil {
 			acknowledged++
 		}
 	}
+
 	return acknowledged, total
 }
 
@@ -153,7 +158,9 @@ func (m Message) VisibleTo(functionID string) bool {
 	if m.SenderFunctionID == functionID {
 		return true
 	}
+
 	_, ok := m.Receiver(functionID)
+
 	return ok
 }
 

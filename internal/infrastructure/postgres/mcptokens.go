@@ -38,7 +38,9 @@ func scanMCPToken(row pgx.Row) (domain.MCPToken, error) {
 		metaDest(&t.Meta)...)...); err != nil {
 		return domain.MCPToken{}, fmt.Errorf("scanning MCP token: %w", err)
 	}
+
 	t.Scopes = slicesx.NonNil(t.Scopes)
+
 	return t, nil
 }
 
@@ -46,24 +48,32 @@ func scanMCPToken(row pgx.Row) (domain.MCPToken, error) {
 // An unknown or deleted user is domain.ErrInvalidReference.
 func (r *MCPTokenRepository) Create(ctx context.Context, t domain.MCPToken, hash []byte) (domain.MCPToken, error) {
 	t.Scopes = slicesx.NonNil(t.Scopes)
+
 	var out domain.MCPToken
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		var id string
+
 		err := tx.QueryRow(ctx, `INSERT INTO mcp_tokens (user_id, name, scopes, expires_at, function, scope)
 SELECT u.id, $2, $3, $4, $5::uuid, $6::uuid FROM users u WHERE u.username = $1 AND u.deleted_at IS NULL
 RETURNING id::text`, t.Username, t.Name, t.Scopes, t.ExpiresAt, nullIfEmpty(t.FunctionID), nullIfEmpty(t.ScopeID)).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return fmt.Errorf("%w: unknown user %q", domain.ErrInvalidReference, t.Username)
 		}
+
 		if err != nil {
 			return mapWriteErr(err)
 		}
+
 		if _, err := tx.Exec(ctx, `INSERT INTO mcp_token_secrets (token_id, token_hash) VALUES ($1::uuid, $2)`, id, hash); err != nil {
 			return fmt.Errorf("storing MCP token hash: %w", mapWriteErr(err))
 		}
+
 		out, err = scanOne(tx.QueryRow(ctx, selectMCPTokens+` AND t.id = $1::uuid`, id), scanMCPToken, "MCP token", id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -99,5 +109,6 @@ func (r *MCPTokenRepository) TouchUsed(ctx context.Context, id string, now time.
 WHERE token_id = $1::uuid AND (last_used_at IS NULL OR last_used_at <= $3)`, id, now, now.Add(-every)); err != nil {
 		return fmt.Errorf("recording MCP token use: %w", err)
 	}
+
 	return nil
 }

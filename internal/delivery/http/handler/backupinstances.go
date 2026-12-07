@@ -39,10 +39,12 @@ func (h *BackupInstancesHandler) List(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	resp := make([]BackupInstanceResponse, 0, len(list))
 	for _, b := range list {
 		resp = append(resp, toBackupInstanceResponse(b))
 	}
+
 	writeList(c, "backup_instances", resp, "")
 }
 
@@ -53,6 +55,7 @@ func (h *BackupInstancesHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toBackupInstanceResponse(b))
 }
 
@@ -62,19 +65,23 @@ func (h *BackupInstancesHandler) Create(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	name := requiredField[string](d, "name")
 	u := requiredField[string](d, "url")
 	token := requiredField[string](d, "token")
+
 	jobs := field[[]string](d, "jobs")
 	if !d.finish(c) {
 		return
 	}
+
 	b, err := h.instances.Create(c.Request.Context(),
 		domain.BackupInstance{Name: name.Value, URL: u.Value, Jobs: jobs.Value}, token.Value)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeCreated(c, "/api/v1/backup-instances/"+b.ID, toBackupInstanceResponse(b))
 }
 
@@ -85,6 +92,7 @@ func (h *BackupInstancesHandler) Patch(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	p := usecase.BackupInstancePatch{
 		Name:  field[string](d, "name"),
 		URL:   field[string](d, "url"),
@@ -94,11 +102,13 @@ func (h *BackupInstancesHandler) Patch(c *gin.Context) {
 	if !d.finish(c) {
 		return
 	}
+
 	b, err := h.instances.Update(c.Request.Context(), c.Param("id"), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toBackupInstanceResponse(b))
 }
 
@@ -108,12 +118,14 @@ func (h *BackupInstancesHandler) Delete(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	c.Status(http.StatusNoContent)
 }
 
 func toBackupInstanceResponse(b domain.BackupInstance) BackupInstanceResponse {
 	jobs := b.Jobs
 	jobs = slicesx.NonNil(jobs)
+
 	return BackupInstanceResponse{
 		ID: b.ID, Name: b.Name, URL: b.URL, Jobs: jobs, HasToken: b.HasToken, MetaResponse: toMetaResponse(b.Meta),
 	}

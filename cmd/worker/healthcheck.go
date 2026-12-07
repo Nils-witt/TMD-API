@@ -19,16 +19,20 @@ func healthcheck() error {
 	if addr == "" {
 		addr = defaultHTTPAddr
 	}
+
 	url := "http://" + loopbackAddr(addr) + "/health"
 	client := &http.Client{Timeout: 3 * time.Second}
+
 	resp, err := client.Get(url) //nolint:noctx,gosec // one-shot probe of our own loopback port, bounded by the client timeout
 	if err != nil {
 		return fmt.Errorf("healthcheck: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
+
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("healthcheck: %s returned %s", url, resp.Status)
 	}
+
 	return nil
 }
 
@@ -39,9 +43,11 @@ func loopbackAddr(listen string) string {
 	if err != nil {
 		return listen
 	}
+
 	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
 		host = "127.0.0.1"
 	}
+
 	return net.JoinHostPort(host, port)
 }
 

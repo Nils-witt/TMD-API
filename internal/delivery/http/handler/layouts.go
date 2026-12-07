@@ -46,23 +46,28 @@ func (h *LayoutsHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	all, ok := parseBool(c, "all")
 	if !ok {
 		return
 	}
+
 	list := h.layouts.List
 	if all {
 		list = h.layouts.ListAll
 	}
+
 	layouts, next, err := list(c.Request.Context(), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	resp := make([]LayoutResponse, 0, len(layouts))
 	for _, l := range layouts {
 		resp = append(resp, toLayoutResponse(l))
 	}
+
 	writeList(c, "layouts", resp, next)
 }
 
@@ -73,6 +78,7 @@ func (h *LayoutsHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toLayoutResponse(l))
 }
 
@@ -82,14 +88,17 @@ func (h *LayoutsHandler) Create(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	name := requiredField[string](d, "name")
 	scope := field[string](d, "scope")
 	groups := field[[]string](d, "groups")
 	monitors := requiredField[json.RawMessage](d, "monitors")
+
 	channels := field[json.RawMessage](d, "channels")
 	if !d.finish(c, "owner") {
 		return
 	}
+
 	l, err := h.layouts.Create(c.Request.Context(), domain.Layout{
 		Name: name.Value, Scope: domain.LayoutScope(scope.Value), Groups: groups.Value,
 		Monitors: monitors.Value, Channels: channels.Value,
@@ -98,6 +107,7 @@ func (h *LayoutsHandler) Create(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeCreated(c, "/api/v1/layouts/"+l.ID, toLayoutResponse(l))
 }
 
@@ -114,7 +124,9 @@ func (h *LayoutsHandler) update(c *gin.Context, mode decodeMode) {
 	if d == nil {
 		return
 	}
+
 	scope := decodeField[string](d, "scope", false)
+
 	p := usecase.LayoutPatch{
 		Groups:   decodeField[[]string](d, "groups", false),
 		Name:     field[string](d, "name"),
@@ -125,11 +137,13 @@ func (h *LayoutsHandler) update(c *gin.Context, mode decodeMode) {
 	if !d.finish(c, "owner") {
 		return
 	}
+
 	l, err := h.layouts.Update(c.Request.Context(), c.Param("id"), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toLayoutResponse(l))
 }
 
@@ -139,6 +153,7 @@ func (h *LayoutsHandler) Delete(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	c.Status(http.StatusNoContent)
 }
 
@@ -149,6 +164,7 @@ func (h *LayoutsHandler) Preferences(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toPreferencesResponse(p))
 }
 
@@ -164,6 +180,7 @@ func (h *LayoutsHandler) updatePreferences(c *gin.Context, mode decodeMode) {
 	if d == nil {
 		return
 	}
+
 	def := nullableID(field[*string](d, "default_layout_id"))
 	if !d.finish(c) {
 		return
@@ -173,11 +190,13 @@ func (h *LayoutsHandler) updatePreferences(c *gin.Context, mode decodeMode) {
 		h.Preferences(c)
 		return
 	}
+
 	p, err := h.layouts.SetDefaultLayout(c.Request.Context(), def.Value)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toPreferencesResponse(p))
 }
 
@@ -186,6 +205,7 @@ func toLayoutResponse(l domain.Layout) LayoutResponse {
 	if l.Owner != "" {
 		owner = &l.Owner
 	}
+
 	return LayoutResponse{
 		ID: l.ID, Name: l.Name, Scope: string(l.Scope), Owner: owner, Groups: groupsOf(l),
 		Monitors: l.Monitors, Channels: l.Channels, MetaResponse: toMetaResponse(l.Meta),
@@ -201,5 +221,6 @@ func groupsOf(l domain.Layout) []string {
 	if l.Groups == nil {
 		return []string{}
 	}
+
 	return l.Groups
 }

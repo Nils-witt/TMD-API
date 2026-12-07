@@ -56,6 +56,7 @@ func scanMission(row pgx.Row) (domain.Mission, error) {
 		status            string
 		coords, dstCoords []byte
 	)
+
 	dest := []any{
 		&m.ID, &m.OccurredEvent, &status, &m.Tags, &m.TypeID, &m.TypeGroupID,
 		&m.Address.Street, &m.Address.HouseNumber, &m.Address.City, &m.Address.District,
@@ -66,14 +67,18 @@ func scanMission(row pgx.Row) (domain.Mission, error) {
 	if err := row.Scan(append(dest, metaDest(&m.Meta)...)...); err != nil {
 		return domain.Mission{}, fmt.Errorf("scanning mission: %w", err)
 	}
+
 	m.Status = domain.MissionStatus(status)
+
 	var err error
 	if m.Address.Coordinates, err = decodeCoordinates(coords); err != nil {
 		return domain.Mission{}, fmt.Errorf("address of mission %q: %w", m.ID, err)
 	}
+
 	if m.Destination.Coordinates, err = decodeCoordinates(dstCoords); err != nil {
 		return domain.Mission{}, fmt.Errorf("destination of mission %q: %w", m.ID, err)
 	}
+
 	return m, nil
 }
 
@@ -81,10 +86,12 @@ func decodeCoordinates(b []byte) (*domain.Coordinates, error) {
 	if b == nil {
 		return nil, nil
 	}
+
 	var c coordinatesJSON
 	if err := json.Unmarshal(b, &c); err != nil {
 		return nil, fmt.Errorf("decoding coordinates: %w", err)
 	}
+
 	return &domain.Coordinates{Lat: c.Lat, Lon: c.Lon}, nil
 }
 
@@ -92,10 +99,12 @@ func encodeCoordinates(c *domain.Coordinates) ([]byte, error) {
 	if c == nil {
 		return nil, nil
 	}
+
 	b, err := json.Marshal(coordinatesJSON{Lat: c.Lat, Lon: c.Lon})
 	if err != nil {
 		return nil, fmt.Errorf("encoding coordinates: %w", err)
 	}
+
 	return b, nil
 }
 
@@ -106,10 +115,12 @@ func (r *MissionRepository) List(ctx context.Context, f domain.MissionFilter) ([
 	if len(f.Tags) > 0 {
 		tags = f.Tags
 	}
+
 	var closedSince *time.Time
 	if !f.ClosedSince.IsZero() {
 		closedSince = &f.ClosedSince
 	}
+
 	rows, err := r.pool.Query(ctx, selectMissions+`
   AND ($1::text IS NULL OR m.status = $1)
   AND ($2::text[] IS NULL OR m.tags @> $2)
@@ -118,6 +129,7 @@ func (r *MissionRepository) List(ctx context.Context, f domain.MissionFilter) ([
   AND ($6::text IS NULL OR ($6 = '`+domain.MissionScopeGlobal+`' AND m.scope IS NULL) OR m.scope::text = $6)
 ORDER BY m.id DESC LIMIT $4`, nullIfEmpty(string(f.Status)), tags, nullIfEmpty(f.Before), f.Limit, closedSince,
 		nullIfEmpty(strings.ToLower(f.Scope)))
+
 	return collect(rows, err, scanMission, "missions")
 }
 
@@ -161,9 +173,11 @@ func searchArgs(s domain.MissionSearch) []any {
 	if !s.CreatedFrom.IsZero() {
 		from = &s.CreatedFrom
 	}
+
 	if !s.CreatedTo.IsZero() {
 		to = &s.CreatedTo
 	}
+
 	return []any{
 		nullIfEmpty(string(s.Status)), nullIfEmpty(s.TypeID), nullIfEmpty(s.TypeGroupID),
 		containsPattern(s.OccurredEvent), containsPattern(s.Street), containsPattern(s.City),
@@ -178,6 +192,7 @@ func nullIfZero(t time.Time) *time.Time {
 	if t.IsZero() {
 		return nil
 	}
+
 	return &t
 }
 
@@ -202,11 +217,14 @@ func (r *MissionRepository) Search(ctx context.Context, s domain.MissionSearch) 
 	if !ok {
 		return nil, 0, fmt.Errorf("unknown mission sort %q", s.Sort)
 	}
+
 	dir := "ASC"
 	if s.Order == domain.SortDescending {
 		dir = "DESC"
 	}
+
 	args := searchArgs(s)
+
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
 	if err != nil {
 		return nil, 0, fmt.Errorf("searching missions: %w", err)
@@ -220,6 +238,7 @@ SELECT count(*) FROM missions m LEFT JOIN mission_types mt ON mt.id = m.mission_
 WHERE m.deleted_at IS NULL`+searchConditions, args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("counting missions: %w", err)
 	}
+
 	if total == 0 {
 		return nil, 0, nil
 	}
@@ -227,10 +246,12 @@ WHERE m.deleted_at IS NULL`+searchConditions, args...).Scan(&total); err != nil 
 	rows, err := tx.Query(ctx, selectMissions+searchConditions+`
 ORDER BY `+key+` `+dir+`, m.id DESC LIMIT $18 OFFSET $19`,
 		append(args, s.PageSize, (s.Page-1)*s.PageSize)...)
+
 	missions, err := collect(rows, err, scanMission, "missions")
 	if err != nil {
 		return nil, 0, err
 	}
+
 	return missions, total, nil
 }
 
@@ -240,7 +261,9 @@ func containsPattern(s string) *string {
 	if s == "" {
 		return nil
 	}
+
 	p := "%" + likeEscaper.Replace(s) + "%"
+
 	return &p
 }
 
@@ -255,14 +278,18 @@ func (r *MissionRepository) Get(ctx context.Context, id string) (domain.Mission,
 // Create inserts m. Its mission type and scope, if any, must be active.
 func (r *MissionRepository) Create(ctx context.Context, m domain.Mission) (domain.Mission, error) {
 	var out domain.Mission
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		id, err := insertMission(ctx, tx, m)
 		if err != nil {
 			return err
 		}
+
 		out, err = scanOne(tx.QueryRow(ctx, selectMissions+` AND m.id = $1::uuid`, id), scanMission, "mission", id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -273,20 +300,24 @@ func insertMission(ctx context.Context, tx pgx.Tx, m domain.Mission) (string, er
 	if err != nil {
 		return "", err
 	}
+
 	dstCoords, err := encodeCoordinates(m.Destination.Coordinates)
 	if err != nil {
 		return "", err
 	}
+
 	if m.TypeID != "" {
 		if err := requireActive(ctx, tx, "mission_types", "mission_type", m.TypeID); err != nil {
 			return "", err
 		}
 	}
+
 	if m.ScopeID != "" {
 		if err := requireActive(ctx, tx, "scopes", "scope", m.ScopeID); err != nil {
 			return "", err
 		}
 	}
+
 	var id string
 	if err := tx.QueryRow(ctx, `
 INSERT INTO missions (occurred_event, status, tags, mission_type,
@@ -304,6 +335,7 @@ RETURNING id::text`,
 	).Scan(&id); err != nil {
 		return "", mapWriteErr(err)
 	}
+
 	return id, nil
 }
 
@@ -311,33 +343,40 @@ RETURNING id::text`,
 // mission type or scope must be active.
 func (r *MissionRepository) Update(ctx context.Context, id string, fn func(*domain.Mission) error) (domain.Mission, error) {
 	var out domain.Mission
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		m, err := scanOne(tx.QueryRow(ctx, selectMissions+` AND m.id = $1::uuid FOR UPDATE OF m`, id), scanMission, "mission", id)
 		if err != nil {
 			return err
 		}
+
 		oldType, oldScope := m.TypeID, m.ScopeID
 		if err := fn(&m); err != nil {
 			return err
 		}
+
 		if m.TypeID != oldType && m.TypeID != "" {
 			if err := requireActive(ctx, tx, "mission_types", "mission_type", m.TypeID); err != nil {
 				return err
 			}
 		}
+
 		if m.ScopeID != oldScope && m.ScopeID != "" {
 			if err := requireActive(ctx, tx, "scopes", "scope", m.ScopeID); err != nil {
 				return err
 			}
 		}
+
 		coords, err := encodeCoordinates(m.Address.Coordinates)
 		if err != nil {
 			return err
 		}
+
 		dstCoords, err := encodeCoordinates(m.Destination.Coordinates)
 		if err != nil {
 			return err
 		}
+
 		if _, err := tx.Exec(ctx, `
 UPDATE missions SET occurred_event = $2, status = $3, tags = $4, mission_type = $5::uuid,
     address_street = $6, address_house_number = $7, address_city = $8, address_district = $9,
@@ -354,9 +393,12 @@ WHERE id = $1::uuid`,
 		); err != nil {
 			return mapWriteErr(err)
 		}
+
 		out, err = scanOne(tx.QueryRow(ctx, selectMissions+` AND m.id = $1::uuid`, id), scanMission, "mission", id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -367,9 +409,11 @@ func (r *MissionRepository) Delete(ctx context.Context, id string, check func(do
 		if err != nil {
 			return err
 		}
+
 		if err := check(m); err != nil {
 			return err
 		}
+
 		return softDelete(ctx, tx, "missions", id)
 	})
 }
@@ -382,8 +426,10 @@ func lockMission(ctx context.Context, tx pgx.Tx, id string, guard usecase.Missio
 	if notFound(err) {
 		return fmt.Errorf("%w: mission %q does not exist", domain.ErrInvalidReference, id)
 	}
+
 	if err != nil {
 		return fmt.Errorf("locking mission %q: %w", id, err)
 	}
+
 	return guard(m)
 }

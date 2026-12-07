@@ -66,6 +66,7 @@ func authenticate(a Authenticator, proxy ProxyAuth, tokens MCPTokenAuthenticator
 		if !ok {
 			c.Header("WWW-Authenticate", `Bearer`)
 			problem.Write(c, http.StatusUnauthorized, "missing bearer token")
+
 			return
 		}
 
@@ -73,24 +74,29 @@ func authenticate(a Authenticator, proxy ProxyAuth, tokens MCPTokenAuthenticator
 			p   domain.Principal
 			err error
 		)
+
 		switch {
 		case !strings.HasPrefix(raw, domain.MCPTokenPrefix):
 			p, err = a.AuthenticateBearer(c.Request.Context(), raw)
 		case tokens == nil:
 			c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
 			problem.Write(c, http.StatusUnauthorized, "MCP tokens are only accepted on /api/v1/mcp")
+
 			return
 		default:
 			p, err = tokens.Authenticate(c.Request.Context(), raw)
 		}
+
 		if err != nil {
 			if !errors.Is(err, domain.ErrUnauthenticated) {
 				backendFailure(c, err)
 				return
 			}
+
 			slog.DebugContext(c.Request.Context(), "bearer authentication rejected", "error", err)
 			c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
 			problem.Write(c, http.StatusUnauthorized, "invalid or expired access token")
+
 			return
 		}
 
@@ -105,6 +111,7 @@ func authenticateProxy(c *gin.Context, a Authenticator, subjectDN string) {
 		WriteProxyError(c, err)
 		return
 	}
+
 	setPrincipal(c, p)
 	c.Next()
 }
@@ -117,10 +124,12 @@ func ProxyPrincipal(ctx context.Context, a Authenticator, subjectDN string) (dom
 	if err != nil {
 		return domain.Principal{}, fmt.Errorf("%w: %w: %w", domain.ErrUnauthenticated, errInvalidSubject, err)
 	}
+
 	p, err := a.AuthenticateUsername(ctx, cn)
 	if err != nil && errors.Is(err, domain.ErrUnauthenticated) {
 		return domain.Principal{}, fmt.Errorf("%w: unknown client certificate user %q: %w", domain.ErrUnauthenticated, cn, err)
 	}
+
 	return p, err
 }
 
@@ -130,11 +139,14 @@ func WriteProxyError(c *gin.Context, err error) {
 		backendFailure(c, err)
 		return
 	}
+
 	slog.DebugContext(c.Request.Context(), "client certificate rejected", "error", err)
+
 	detail := "unknown client certificate user"
 	if errors.Is(err, errInvalidSubject) {
 		detail = "invalid client certificate subject"
 	}
+
 	problem.Write(c, http.StatusUnauthorized, detail)
 }
 
@@ -142,6 +154,7 @@ func WriteProxyError(c *gin.Context, err error) {
 // changes made while handling the request (domain.WithActor).
 func setPrincipal(c *gin.Context, p domain.Principal) {
 	c.Set(principalKey, p)
+
 	if p.Username != "" {
 		c.Request = c.Request.WithContext(domain.WithActor(c.Request.Context(), domain.NormalizeUsername(p.Username)))
 	}
@@ -161,11 +174,14 @@ func RequireGroup(group string) gin.HandlerFunc {
 			problem.Write(c, http.StatusUnauthorized, "not authenticated")
 			return
 		}
+
 		if !p.InGroup(group) {
 			c.Header("WWW-Authenticate", `Bearer error="insufficient_scope"`)
 			problem.Write(c, http.StatusForbidden, "missing required group")
+
 			return
 		}
+
 		c.Next()
 	}
 }
@@ -176,7 +192,9 @@ func PrincipalFrom(c *gin.Context) (domain.Principal, bool) {
 	if !ok {
 		return domain.Principal{}, false
 	}
+
 	p, ok := v.(domain.Principal)
+
 	return p, ok
 }
 
@@ -185,7 +203,9 @@ func bearerToken(header string) (string, bool) {
 	if !found || !strings.EqualFold(scheme, "Bearer") {
 		return "", false
 	}
+
 	token = strings.TrimSpace(token)
+
 	return token, token != ""
 }
 

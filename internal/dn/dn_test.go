@@ -8,6 +8,7 @@ import (
 
 func TestFirstCN(t *testing.T) {
 	t.Parallel()
+
 	tests := []struct {
 		in      string
 		want    string
@@ -28,13 +29,16 @@ func TestFirstCN(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.in, func(t *testing.T) {
 			t.Parallel()
+
 			got, err := dn.FirstCN(tc.in)
 			if tc.wantErr {
 				if err == nil {
 					t.Fatalf("expected error, got %q", got)
 				}
+
 				return
 			}
+
 			if err != nil || got != tc.want {
 				t.Fatalf("FirstCN(%q) = %q, %v; want %q", tc.in, got, err, tc.want)
 			}
@@ -44,6 +48,7 @@ func TestFirstCN(t *testing.T) {
 
 func TestNormalize(t *testing.T) {
 	t.Parallel()
+
 	tests := []struct {
 		in      string
 		want    string
@@ -58,13 +63,16 @@ func TestNormalize(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.in, func(t *testing.T) {
 			t.Parallel()
+
 			got, err := dn.Normalize(tc.in)
 			if tc.wantErr {
 				if err == nil {
 					t.Fatalf("expected error, got %q", got)
 				}
+
 				return
 			}
+
 			if err != nil || got != tc.want {
 				t.Fatalf("Normalize(%q) = %q, %v; want %q", tc.in, got, err, tc.want)
 			}

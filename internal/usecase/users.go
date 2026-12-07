@@ -24,7 +24,9 @@ func (s *UserService) List(ctx context.Context) ([]domain.User, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listing users: %w", err)
 	}
+
 	users = slicesx.NonNil(users)
+
 	return users, nil
 }
 
@@ -34,9 +36,11 @@ func (s *UserService) Get(ctx context.Context, id string) (domain.User, error) {
 	if !validID(id) {
 		return domain.User{}, fmt.Errorf("%w: invalid id %q", domain.ErrUserNotFound, id)
 	}
+
 	u, err := s.users.GetByID(ctx, id)
 	if err != nil {
 		return domain.User{}, fmt.Errorf("loading user %q: %w", id, err)
 	}
+
 	return u, nil
 }

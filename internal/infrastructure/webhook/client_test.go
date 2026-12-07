@@ -25,12 +25,17 @@ func request(url string, headers ...domain.TaskActionHeader) usecase.TaskActionR
 
 func TestExecute(t *testing.T) {
 	t.Parallel()
-	var got *http.Request
-	var body string
+
+	var (
+		got  *http.Request
+		body string
+	)
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got = r
 		b, _ := io.ReadAll(r.Body)
 		body = string(b)
+
 		switch r.URL.Path {
 		case "/redirect":
 			http.Redirect(w, r, "/ok", http.StatusFound)
@@ -41,18 +46,21 @@ func TestExecute(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
+
 	c := New(Options{Timeout: 5 * time.Second, AllowPrivate: true, UserAgent: "test/1"})
 
 	res, err := c.Execute(t.Context(), request(srv.URL+"/ok", domain.TaskActionHeader{Name: "Authorization", Value: "Bearer x", Secret: true}))
 	if err != nil || res.HTTPStatus != http.StatusAccepted {
 		t.Fatalf("Execute = %+v, %v", res, err)
 	}
+
 	if body != "Pump" || got.Header.Get("Authorization") != "Bearer x" || got.Header.Get("User-Agent") != "test/1" {
 		t.Errorf("request %v %q", got.Header, body)
 	}
 
 	// Non-2xx answers fail, with the status and what the server said.
 	res, err = c.Execute(t.Context(), request(srv.URL+"/fail"))
+
 	ae, ok := domain.IsTaskActionError(err)
 	if !ok || ae.HTTPStatus != http.StatusBadGateway || res.HTTPStatus != http.StatusBadGateway || !strings.Contains(err.Error(), "broken") {
 		t.Errorf("failing Execute = %+v, %v", res, err)
@@ -66,14 +74,17 @@ func TestExecute(t *testing.T) {
 
 func TestExecuteBlocksPrivateAddresses(t *testing.T) {
 	t.Parallel()
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 	t.Cleanup(srv.Close)
 
 	c := New(Options{Timeout: 5 * time.Second})
+
 	_, err := c.Execute(t.Context(), request(srv.URL))
 	if !errors.Is(err, errBlockedAddress) {
 		t.Errorf("loopback: %v, want blocked", err)
 	}
+
 	if strings.Contains(err.Error(), srv.URL) {
 		t.Errorf("error %v contains the URL", err)
 	}
@@ -86,6 +97,7 @@ func TestExecuteBlocksPrivateAddresses(t *testing.T) {
 
 func TestCheckAddress(t *testing.T) {
 	t.Parallel()
+
 	for addr, ok := range map[string]bool{
 		"8.8.8.8:443":           true,
 		"[2001:4860::8888]:443": true,

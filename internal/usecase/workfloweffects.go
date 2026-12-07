@@ -75,7 +75,9 @@ func workflowContext(ctx context.Context, name string) context.Context {
 	for i, p := range domain.GrantablePermissions {
 		all[i] = p.Name
 	}
+
 	ctx = domain.WithActor(ctx, WorkflowActorPrefix+name)
+
 	return domain.WithPermissions(ctx, domain.NewPermissionSet(all...))
 }
 
@@ -88,19 +90,25 @@ func (f *workflowEffects) UpdateMission(ctx context.Context, id string, p domain
 	if p.Status != nil {
 		mp.Status = Set(*p.Status)
 	}
+
 	if p.OccurredEvent != nil {
 		mp.OccurredEvent = Set(*p.OccurredEvent)
 	}
+
 	if p.ObjectName != nil {
 		mp.AddressObjectName = Set(*p.ObjectName)
 	}
+
 	if p.Callee != nil {
 		mp.Callee = Set(*p.Callee)
 	}
+
 	if p.CalleePhone != nil {
 		mp.CalleePhone = Set(*p.CalleePhone)
 	}
+
 	mp.TagsAdd, mp.TagsRemove = p.TagsAdd, p.TagsRemove
+
 	return f.svc.Missions.Update(workflowContext(ctx, f.name), id, mp)
 }
 
@@ -111,6 +119,7 @@ func (f *workflowEffects) AddLogEntry(ctx context.Context, missionID, typeID, te
 	if err != nil {
 		return domain.LogEntry{}, err
 	}
+
 	return e, nil
 }
 
@@ -129,22 +138,27 @@ func (f *workflowEffects) SendUnitAlarm(ctx context.Context, a domain.UnitAlarm)
 	if f.svc.UnitAlarms == nil {
 		return domain.UnitAlarm{}, ErrUnitsUnavailable
 	}
+
 	return f.svc.UnitAlarms.SendAlarm(workflowContext(ctx, f.name), a)
 }
 
 func (f *workflowEffects) MissionPatients(ctx context.Context, missionID string) ([]domain.Patient, error) {
 	ctx = workflowContext(ctx, f.name)
-	filter := domain.PatientFilter{MissionID: missionID, IncludeClosed: true, Page: domain.Page{Limit: MaxPageLimit}}
+	filter := domain.PatientFilter{MissionID: missionID, IncludeClosed: true, Limit: MaxPageLimit}
+
 	var out []domain.Patient
+
 	for {
 		page, next, err := f.svc.Patients.List(ctx, filter)
 		if err != nil {
 			return nil, err
 		}
+
 		out = append(out, page...)
 		if next == "" {
 			return out, nil
 		}
+
 		filter.Before = next
 	}
 }

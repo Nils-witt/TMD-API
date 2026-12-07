@@ -44,17 +44,20 @@ LIMIT $5`,
 	if err != nil {
 		return nil, fmt.Errorf("listing audit log: %w", err)
 	}
+
 	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.AuditEntry, error) {
 		var e domain.AuditEntry
 		if err := row.Scan(&e.ID, &e.OccurredAt, &e.Actor, &e.EntityType, &e.EntityID, &e.Action, &e.Changes,
 			&e.FunctionID, &e.Function, &e.ScopeID, &e.Scope); err != nil {
 			return domain.AuditEntry{}, fmt.Errorf("scanning audit entry: %w", err)
 		}
+
 		return e, nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("scanning audit log: %w", err)
 	}
+
 	return entries, nil
 }
 
@@ -64,6 +67,7 @@ func (r *AuditLogRepository) Record(ctx context.Context, e domain.AuditEntry) er
 	if err != nil {
 		return fmt.Errorf("encoding audit changes: %w", err)
 	}
+
 	return writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `
 INSERT INTO audit_log (actor, entity_type, entity_id, action, changes, function_id, function, scope_id, scope)
@@ -71,6 +75,7 @@ VALUES (audit_actor(), $1, $2, $3, $4, audit_attribution('function_id'), audit_a
         audit_attribution('scope_id'), audit_attribution('scope'))`, string(e.EntityType), e.EntityID, e.Action, changes); err != nil {
 			return fmt.Errorf("recording audit entry: %w", err)
 		}
+
 		return nil
 	})
 }
@@ -80,5 +85,6 @@ func nullIfEmpty(s string) *string {
 	if s == "" {
 		return nil
 	}
+
 	return &s
 }

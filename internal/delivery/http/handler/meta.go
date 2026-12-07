@@ -51,5 +51,6 @@ func writeEntity(c *gin.Context, status int, v any) {
 			c.Header("ETag", tag)
 		}
 	}
+
 	c.JSON(status, v)
 }

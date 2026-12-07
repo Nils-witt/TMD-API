@@ -1,8 +1,7 @@
 package rediscluster_test
 
 import (
-	"io"
 	"log/slog"
 )
 
-func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
+func discardLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }

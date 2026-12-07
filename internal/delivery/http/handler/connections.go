@@ -50,11 +50,14 @@ func (h *ConnectionsHandler) List(c *gin.Context) {
 			if s.Error != "" {
 				r.Error = &s.Error
 			}
+
 			if s.Version != "" {
 				r.Version = &s.Version
 			}
+
 			out.Connections = append(out.Connections, r)
 		}
 	}
+
 	c.JSON(http.StatusOK, out)
 }

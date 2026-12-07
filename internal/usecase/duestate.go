@@ -24,6 +24,7 @@ func NewMemoryDueState() *MemoryDueState {
 func (s *MemoryDueState) DueChecked(context.Context) (time.Time, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	return s.checked, !s.checked.IsZero(), nil
 }
 
@@ -31,6 +32,8 @@ func (s *MemoryDueState) DueChecked(context.Context) (time.Time, bool, error) {
 func (s *MemoryDueState) SetDueChecked(_ context.Context, t time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	s.checked = t
+
 	return nil
 }

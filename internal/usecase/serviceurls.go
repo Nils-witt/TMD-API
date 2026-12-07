@@ -38,6 +38,7 @@ func (s *ServiceURLsService) Get(ctx context.Context) (domain.ServiceURLs, error
 	if err != nil {
 		return domain.ServiceURLs{}, fmt.Errorf("loading service URLs: %w", err)
 	}
+
 	return u, nil
 }
 
@@ -54,22 +55,27 @@ func (s *ServiceURLsService) Update(ctx context.Context, p ServiceURLsPatch) (do
 		{"tiles_url", p.TilesURL, func(u *domain.ServiceURLs) *string { return &u.TilesURL }},
 		{"mtls_tiles_url", p.MTLSTilesURL, func(u *domain.ServiceURLs) *string { return &u.MTLSTilesURL }},
 	}
+
 	out, err := s.repo.Update(ctx, func(u *domain.ServiceURLs) error {
 		for _, fl := range fields {
 			if !fl.f.Set {
 				continue
 			}
+
 			v, err := normalizeServiceURL(fl.name, fl.f.Value)
 			if err != nil {
 				return err
 			}
+
 			*fl.dst(u) = v
 		}
+
 		return nil
 	})
 	if err != nil {
 		return domain.ServiceURLs{}, fmt.Errorf("updating service URLs: %w", err)
 	}
+
 	return out, nil
 }
 
@@ -81,15 +87,19 @@ func normalizeServiceURL(field, raw string) (string, error) {
 	if raw == "" {
 		return "", nil
 	}
+
 	if err := checkMaxLen(field, raw, maxServiceURL); err != nil {
 		return "", err
 	}
+
 	u, err := url.Parse(raw)
+
 	ok := err == nil && u.Host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && !u.ForceQuery &&
 		(u.Scheme == "https" || u.Scheme == "http" && isLoopbackHost(u.Hostname()))
 	if !ok {
 		return "", fmt.Errorf("%w: %s must be an absolute https URL without credentials, query or fragment (http only for loopback hosts)", domain.ErrInvalid, field)
 	}
+
 	return raw, nil
 }
 
@@ -97,6 +107,8 @@ func isLoopbackHost(host string) bool {
 	if host == "localhost" {
 		return true
 	}
+
 	ip := net.ParseIP(host)
+
 	return ip != nil && ip.IsLoopback()
 }

@@ -29,8 +29,10 @@ func NewUserSync(users UserRepository, dir UserDirectory, interval time.Duration
 // cancelled.
 func (s *UserSync) Run(ctx context.Context) {
 	s.syncAndLog(ctx)
+
 	t := time.NewTicker(s.interval)
 	defer t.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -52,40 +54,54 @@ func (s *UserSync) syncAndLog(ctx context.Context) {
 // Changes are attributed to domain.SystemActor.
 func (s *UserSync) SyncOnce(ctx context.Context) error {
 	ctx = domain.WithActor(ctx, domain.SystemActor)
+
 	known, err := s.users.List(ctx)
 	if err != nil {
 		return fmt.Errorf("listing users: %w", err)
 	}
+
 	var updated, disabled, failed int
+
 	for _, k := range known {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf("user sync interrupted: %w", err)
 		}
+
 		u, err := s.dir.FindByID(ctx, k.DirectoryID)
 		switch {
 		case err == nil:
 			u.Username = domain.NormalizeUsername(u.Username)
 			if _, err := s.users.Upsert(ctx, u); err != nil {
 				failed++
+
 				s.log.ErrorContext(ctx, "user sync: storing user", "id", k.ID, "error", err)
+
 				continue
 			}
+
 			updated++
 		case errors.Is(err, domain.ErrUserNotFound):
 			if k.Disabled {
 				continue
 			}
+
 			if err := s.users.Disable(ctx, k.ID); err != nil {
 				failed++
+
 				s.log.ErrorContext(ctx, "user sync: disabling user", "id", k.ID, "error", err)
+
 				continue
 			}
+
 			disabled++
 		default:
 			failed++
+
 			s.log.ErrorContext(ctx, "user sync: directory lookup", "id", k.ID, "error", err)
 		}
 	}
+
 	s.log.InfoContext(ctx, "user sync finished", "users", len(known), "updated", updated, "disabled", disabled, "failed", failed)
+
 	return nil
 }

@@ -115,8 +115,10 @@ func (f *UnitFeed) SubscribeStatusChanges() *UnitStatusSubscription {
 	if f.subs == nil {
 		f.subs = map[*UnitStatusSubscription]struct{}{}
 	}
+
 	f.subs[s] = struct{}{}
 	f.subsMu.Unlock()
+
 	return s
 }
 
@@ -124,6 +126,7 @@ func (f *UnitFeed) SubscribeStatusChanges() *UnitStatusSubscription {
 func (f *UnitFeed) announce(c domain.UnitStatusChange) {
 	f.subsMu.Lock()
 	defer f.subsMu.Unlock()
+
 	for s := range f.subs {
 		select {
 		case s.ch <- c:
@@ -145,20 +148,25 @@ func (f *UnitFeed) Run(ctx context.Context) {
 	if sc, ok := f.src.(SourceChanges); ok {
 		changed = sc.Changed()
 	}
+
 	backoff := unitsMinBackoff
+
 	for {
 		connected, err := f.follow(ctx)
 		if ctx.Err() != nil {
 			return
 		}
+
 		if connected {
 			backoff = unitsMinBackoff
 		}
+
 		if errors.Is(err, ErrUnitsNotFound) {
 			f.log.Debug("units server not found yet, waiting", "retry_in", backoff)
 		} else {
 			f.log.Warn("units server connection failed, retrying", "error", err, "retry_in", backoff)
 		}
+
 		select {
 		case <-ctx.Done():
 			return
@@ -167,6 +175,7 @@ func (f *UnitFeed) Run(ctx context.Context) {
 			continue
 		case <-time.After(backoff):
 		}
+
 		if !connected {
 			backoff = min(2*backoff, unitsMaxBackoff)
 		}
@@ -183,18 +192,23 @@ func (f *UnitFeed) follow(ctx context.Context) (connected bool, err error) {
 		return false, err
 	}
 	defer func() { _ = stream.Close() }()
+
 	units, err := f.src.List(ctx)
 	if err != nil {
 		return false, err
 	}
+
 	f.load(units)
+
 	f.log.Info("units server connected", "units", len(units))
 	defer f.disconnected()
+
 	for {
 		ev, err := stream.Next(ctx)
 		if err != nil {
 			return true, err
 		}
+
 		f.apply(ev)
 	}
 }
@@ -205,6 +219,7 @@ func (f *UnitFeed) follow(ctx context.Context) (connected bool, err error) {
 func (f *UnitFeed) load(units []domain.Unit) {
 	f.mu.Lock()
 	received := f.now().UTC()
+
 	next := make(map[string]domain.Unit, len(units))
 	for _, u := range units {
 		next[u.ID] = u
@@ -215,14 +230,18 @@ func (f *UnitFeed) load(units []domain.Unit) {
 		if prev, ok := f.units[u.ID]; ok {
 			before = prev.Status
 		}
+
 		if !sameStatusCode(before, u.Status) {
 			f.record(u, before, received)
 		}
+
 		f.recordRequests(f.units[u.ID], u, received)
 	}
+
 	if !f.connected {
 		f.connectedSince = received
 	}
+
 	f.units, f.connected, f.seeded = next, true, true
 	f.mu.Unlock()
 	f.changes.Publish(UnitsChangeType)
@@ -232,6 +251,7 @@ func (f *UnitFeed) load(units []domain.Unit) {
 // skipped: it was sent before the list was read.
 func (f *UnitFeed) apply(ev domain.UnitEvent) {
 	f.mu.Lock()
+
 	prev, had := f.units[ev.ID]
 	switch ev.Type {
 	case domain.UnitDeleted:
@@ -239,6 +259,7 @@ func (f *UnitFeed) apply(ev domain.UnitEvent) {
 			f.mu.Unlock()
 			return
 		}
+
 		delete(f.units, ev.ID)
 	case domain.UnitCreated, domain.UnitUpdated:
 		u := *ev.Unit
@@ -246,14 +267,18 @@ func (f *UnitFeed) apply(ev domain.UnitEvent) {
 			f.mu.Unlock()
 			return
 		}
+
 		f.units[u.ID] = u
+
 		var before *domain.UnitStatus
 		if had {
 			before = prev.Status
 		}
+
 		if !sameStatusCode(before, u.Status) {
 			f.record(u, before, f.now().UTC())
 		}
+
 		f.recordRequests(prev, u, f.now().UTC())
 	default:
 		f.mu.Unlock()
@@ -280,6 +305,7 @@ func (f *UnitFeed) record(u domain.Unit, before *domain.UnitStatus, received tim
 	if u.Status != nil {
 		c.At = u.Status.At.UTC()
 	}
+
 	f.insert(c)
 }
 
@@ -293,6 +319,7 @@ func (f *UnitFeed) recordRequests(prev, u domain.Unit, received time.Time) {
 		}) {
 			continue
 		}
+
 		code := r.Code
 		f.insert(domain.UnitStatusChange{
 			UnitID: u.ID, Name: u.Name, CallSign: u.CallSign,
@@ -310,12 +337,15 @@ func (f *UnitFeed) insert(c domain.UnitStatusChange) {
 		if h.At.After(at) {
 			return 1
 		}
+
 		return -1
 	})
+
 	f.history = slices.Insert(f.history, i, c)
 	if f.seeded {
 		f.announce(c)
 	}
+
 	if over := len(f.history) - MaxUnitStatusChanges; over > 0 {
 		f.history = slices.Delete(f.history, 0, over)
 	}
@@ -325,7 +355,9 @@ func statusCode(s *domain.UnitStatus) *int {
 	if s == nil {
 		return nil
 	}
+
 	code := s.Code
+
 	return &code
 }
 
@@ -335,29 +367,37 @@ func sameStatusCode(a, b *domain.UnitStatus) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
+
 	return a.Code == b.Code
 }
 
 // Units returns the units, ordered by call sign (else name).
 func (f *UnitFeed) Units() []domain.Unit {
 	f.mu.RLock()
+
 	out := make([]domain.Unit, 0, len(f.units))
 	for _, u := range f.units {
 		out = append(out, u)
 	}
+
 	f.mu.RUnlock()
+
 	label := func(u domain.Unit) string {
 		if u.CallSign != "" {
 			return strings.ToLower(u.CallSign)
 		}
+
 		return strings.ToLower(u.Name)
 	}
+
 	slices.SortFunc(out, func(a, b domain.Unit) int {
 		if c := strings.Compare(label(a), label(b)); c != 0 {
 			return c
 		}
+
 		return strings.Compare(a.ID, b.ID)
 	})
+
 	return out
 }
 
@@ -365,7 +405,9 @@ func (f *UnitFeed) Units() []domain.Unit {
 func (f *UnitFeed) Unit(id string) (domain.Unit, bool) {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
+
 	u, ok := f.units[id]
+
 	return u, ok
 }
 
@@ -373,11 +415,14 @@ func (f *UnitFeed) Unit(id string) (domain.Unit, bool) {
 func (f *UnitFeed) StatusChanges(limit int) []domain.UnitStatusChange {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
+
 	n := min(max(limit, 0), len(f.history))
+
 	out := make([]domain.UnitStatusChange, n)
 	for i := range n {
 		out[i] = f.history[len(f.history)-1-i]
 	}
+
 	return out
 }
 
@@ -390,12 +435,15 @@ func (f *UnitFeed) Acknowledge(ctx context.Context, id string, code int) error {
 	if !domain.IsUnitRequestCode(code) {
 		return fmt.Errorf("%w: FMS status %d is no request", domain.ErrNotFound, code)
 	}
+
 	if !f.Connected() {
 		return ErrUnitsUnavailable
 	}
+
 	if _, ok := f.Unit(id); !ok {
 		return fmt.Errorf("%w: no unit %q", domain.ErrNotFound, id)
 	}
+
 	return f.src.Acknowledge(ctx, id, code)
 }
 
@@ -407,9 +455,11 @@ func (f *UnitFeed) SendAlarm(ctx context.Context, a domain.UnitAlarm) (domain.Un
 	if !f.Connected() {
 		return domain.UnitAlarm{}, ErrUnitsUnavailable
 	}
+
 	if _, ok := f.Unit(a.UnitID); !ok {
 		return domain.UnitAlarm{}, fmt.Errorf("%w: no unit %q", domain.ErrNotFound, a.UnitID)
 	}
+
 	return f.src.SendAlarm(ctx, a)
 }
 
@@ -417,6 +467,7 @@ func (f *UnitFeed) SendAlarm(ctx context.Context, a domain.UnitAlarm) (domain.Un
 func (f *UnitFeed) Connected() bool {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
+
 	return f.connected
 }
 
@@ -425,5 +476,6 @@ func (f *UnitFeed) Connected() bool {
 func (f *UnitFeed) ConnectionState() (connected bool, since time.Time) {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
+
 	return f.connected, f.connectedSince
 }

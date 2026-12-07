@@ -41,6 +41,7 @@ func attributionOf(id, name string) *AttributionResponse {
 	if id == "" && name == "" {
 		return nil
 	}
+
 	return &AttributionResponse{ID: id, Name: name}
 }
 
@@ -76,6 +77,7 @@ func (h *AuditHandler) List(c *gin.Context) {
 			problem.Write(c, http.StatusBadRequest, "limit must be an integer")
 			return
 		}
+
 		f.Limit = n
 	}
 
@@ -84,21 +86,25 @@ func (h *AuditHandler) List(c *gin.Context) {
 		problem.Write(c, http.StatusBadRequest, err.Error())
 		return
 	}
+
 	if err != nil {
 		internalError(c, err)
 		return
 	}
+
 	resp := AuditLogResponse{Entries: make([]AuditEntryResponse, 0, len(entries)), NextBefore: next}
 	for _, e := range entries {
 		changes := e.Changes
 		if changes == nil {
 			changes = map[string]domain.FieldChange{}
 		}
+
 		resp.Entries = append(resp.Entries, AuditEntryResponse{
 			ID: e.ID, OccurredAt: formatTime(e.OccurredAt), Actor: e.Actor,
 			EntityType: string(e.EntityType), EntityID: e.EntityID, Action: e.Action, Changes: changes,
 			Function: attributionOf(e.FunctionID, e.Function), Scope: attributionOf(e.ScopeID, e.Scope),
 		})
 	}
+
 	c.JSON(http.StatusOK, resp)
 }

@@ -31,6 +31,7 @@ func scanExportTemplate(row pgx.Row) (domain.ExportTemplate, error) {
 	if err := row.Scan(append([]any{&t.ID, &t.Name, &t.Source}, metaDest(&t.Meta)...)...); err != nil {
 		return domain.ExportTemplate{}, fmt.Errorf("scanning export template: %w", err)
 	}
+
 	return t, nil
 }
 
@@ -39,6 +40,7 @@ func (r *ExportTemplateRepository) List(ctx context.Context, p domain.Page) ([]d
 	rows, err := r.pool.Query(ctx, selectExportTemplates+`
   AND ($1::uuid IS NULL OR t.id < $1)
 ORDER BY t.id DESC LIMIT $2`, nullIfEmpty(p.Before), p.Limit)
+
 	return collect(rows, err, scanExportTemplate, "export templates")
 }
 
@@ -50,38 +52,34 @@ func (r *ExportTemplateRepository) Get(ctx context.Context, id string) (domain.E
 // Create inserts t.
 func (r *ExportTemplateRepository) Create(ctx context.Context, t domain.ExportTemplate) (domain.ExportTemplate, error) {
 	var out domain.ExportTemplate
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		var id string
 		if err := tx.QueryRow(ctx, `INSERT INTO export_templates (name, source) VALUES ($1, $2) RETURNING id::text`,
 			t.Name, t.Source).Scan(&id); err != nil {
 			return mapWriteErr(err)
 		}
+
 		var err error
+
 		out, err = scanOne(tx.QueryRow(ctx, selectExportTemplates+` AND t.id = $1::uuid`, id), scanExportTemplate, "export template", id)
+
 		return err
 	})
+
 	return out, err
 }
 
 // Update changes the active export template with the UUID id as fn decides.
 func (r *ExportTemplateRepository) Update(ctx context.Context, id string, fn func(*domain.ExportTemplate) error) (domain.ExportTemplate, error) {
-	var out domain.ExportTemplate
-	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
-		t, err := scanOne(tx.QueryRow(ctx, selectExportTemplates+` AND t.id = $1::uuid FOR UPDATE`, id), scanExportTemplate, "export template", id)
-		if err != nil {
-			return err
-		}
-		if err := fn(&t); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE export_templates SET name = $2, source = $3 WHERE id = $1::uuid`,
-			id, t.Name, t.Source); err != nil {
-			return mapWriteErr(err)
-		}
-		out, err = scanOne(tx.QueryRow(ctx, selectExportTemplates+` AND t.id = $1::uuid`, id), scanExportTemplate, "export template", id)
-		return err
-	})
-	return out, err
+	return rowUpdate[domain.ExportTemplate]{
+		what:      "export template",
+		lockSQL:   selectExportTemplates + ` AND t.id = $1::uuid FOR UPDATE`,
+		readSQL:   selectExportTemplates + ` AND t.id = $1::uuid`,
+		updateSQL: `UPDATE export_templates SET name = $2, source = $3 WHERE id = $1::uuid`,
+		scan:      scanExportTemplate,
+		args:      func(t domain.ExportTemplate) []any { return []any{t.Name, t.Source} },
+	}.run(ctx, r.pool, id, fn)
 }
 
 // Delete soft-deletes the active export template with the UUID id.

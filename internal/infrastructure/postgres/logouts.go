@@ -31,6 +31,7 @@ func scanLogout(row pgx.Row) (domain.ProviderLogout, error) {
 	if err := row.Scan(&l.ID, &l.Issuer, &l.Subject, &l.SID, &l.IssuedAt, &l.Origin); err != nil {
 		return domain.ProviderLogout{}, fmt.Errorf("scanning provider logout: %w", err)
 	}
+
 	return l, nil
 }
 
@@ -43,6 +44,7 @@ ON CONFLICT (id) DO NOTHING`, l.ID, l.Issuer, l.Subject, l.SID, l.IssuedAt, l.Or
 	if err != nil {
 		return false, fmt.Errorf("storing provider logout: %w", err)
 	}
+
 	return tag.RowsAffected() == 1, nil
 }
 
@@ -64,6 +66,7 @@ func (r *LogoutRepository) MarkAnnounced(ctx context.Context, id string) error {
 WHERE id = $1 AND announced_at IS NULL`, id); err != nil {
 		return fmt.Errorf("marking provider logout announced: %w", err)
 	}
+
 	return nil
 }
 
@@ -72,5 +75,6 @@ func (r *LogoutRepository) DeleteBefore(ctx context.Context, t time.Time) error 
 	if _, err := r.pool.Exec(ctx, `DELETE FROM provider_logouts WHERE issued_at < $1`, t); err != nil {
 		return fmt.Errorf("deleting expired provider logouts: %w", err)
 	}
+
 	return nil
 }

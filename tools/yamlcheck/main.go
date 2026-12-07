@@ -13,12 +13,15 @@ import (
 
 func main() {
 	failed := false
+
 	for _, path := range os.Args[1:] {
 		if err := check(path); err != nil {
 			fmt.Fprintf(os.Stderr, "%s: %v\n", path, err)
+
 			failed = true
 		}
 	}
+
 	if failed {
 		os.Exit(1)
 	}
@@ -29,15 +32,17 @@ func check(path string) error {
 	if err != nil {
 		return fmt.Errorf("opening: %w", err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }() // read-only: a close error loses nothing
 
 	dec := yaml.NewDecoder(f)
+
 	for {
 		var doc any
 		if err := dec.Decode(&doc); err != nil {
 			if errors.Is(err, io.EOF) {
 				return nil
 			}
+
 			return fmt.Errorf("invalid YAML: %w", err)
 		}
 	}

@@ -37,15 +37,18 @@ func (h *CatalogHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	entries, next, err := h.catalog.List(c.Request.Context(), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	resp := make([]CatalogEntryResponse, 0, len(entries))
 	for _, e := range entries {
 		resp = append(resp, h.response(e))
 	}
+
 	writeList(c, string(h.catalog.Kind()), resp, next)
 }
 
@@ -56,6 +59,7 @@ func (h *CatalogHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, h.response(e))
 }
 
@@ -68,6 +72,7 @@ func (h *CatalogHandler) response(e domain.CatalogEntry) CatalogEntryResponse {
 	if h.scopes() {
 		r.ChatEnabled = &e.ChatEnabled
 	}
+
 	return r
 }
 
@@ -77,6 +82,7 @@ func (h *CatalogHandler) chatField(d *bodyDecoder) usecase.Field[bool] {
 	if !h.scopes() {
 		return usecase.Field[bool]{}
 	}
+
 	return decodeField[bool](d, "chat_enabled", false)
 }
 
@@ -86,16 +92,20 @@ func (h *CatalogHandler) Create(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	name := requiredField[string](d, "name")
+
 	chat := h.chatField(d)
 	if !d.finish(c) {
 		return
 	}
+
 	e, err := h.catalog.CreateEntry(c.Request.Context(), domain.CatalogEntry{Name: name.Value, ChatEnabled: chat.Value})
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeCreated(c, h.basePath+"/"+e.ID, h.response(e))
 }
 
@@ -110,15 +120,18 @@ func (h *CatalogHandler) update(c *gin.Context, mode decodeMode) {
 	if d == nil {
 		return
 	}
+
 	p := usecase.CatalogPatch{Name: field[string](d, "name"), ChatEnabled: h.chatField(d)}
 	if !d.finish(c) {
 		return
 	}
+
 	e, err := h.catalog.UpdateEntry(c.Request.Context(), c.Param("id"), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, h.response(e))
 }
 
@@ -128,6 +141,7 @@ func (h *CatalogHandler) Delete(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	c.Status(http.StatusNoContent)
 }
 
@@ -163,15 +177,18 @@ func (h *MissionTypesHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	types, next, err := h.types.List(c.Request.Context(), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	resp := make([]MissionTypeResponse, 0, len(types))
 	for _, t := range types {
 		resp = append(resp, toMissionTypeResponse(t))
 	}
+
 	writeList(c, "mission_types", resp, next)
 }
 
@@ -182,6 +199,7 @@ func (h *MissionTypesHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toMissionTypeResponse(t))
 }
 
@@ -191,13 +209,16 @@ func (h *MissionTypesHandler) Create(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	name := requiredField[string](d, "name")
 	group := requiredField[string](d, "group_id")
 	description := field[string](d, "description")
+
 	transport := field[bool](d, "transport_request")
 	if !d.finish(c) {
 		return
 	}
+
 	t, err := h.types.Create(c.Request.Context(), domain.MissionType{
 		Name: name.Value, GroupID: group.Value, Description: description.Value, TransportRequest: transport.Value,
 	})
@@ -205,6 +226,7 @@ func (h *MissionTypesHandler) Create(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeCreated(c, "/api/v1/mission-types/"+t.ID, toMissionTypeResponse(t))
 }
 
@@ -219,6 +241,7 @@ func (h *MissionTypesHandler) update(c *gin.Context, mode decodeMode) {
 	if d == nil {
 		return
 	}
+
 	p := usecase.MissionTypePatch{
 		Name:             field[string](d, "name"),
 		GroupID:          field[string](d, "group_id"),
@@ -228,11 +251,13 @@ func (h *MissionTypesHandler) update(c *gin.Context, mode decodeMode) {
 	if !d.finish(c) {
 		return
 	}
+
 	t, err := h.types.Update(c.Request.Context(), c.Param("id"), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toMissionTypeResponse(t))
 }
 
@@ -242,6 +267,7 @@ func (h *MissionTypesHandler) Delete(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	c.Status(http.StatusNoContent)
 }
 

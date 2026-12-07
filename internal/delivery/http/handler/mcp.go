@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -37,6 +36,7 @@ func NewMCPHandler(d MCPDeps) http.Handler {
 	if version == "" {
 		version = "dev"
 	}
+
 	s := mcp.NewServer(&mcp.Implementation{Name: "universal-go-api", Version: version}, &mcp.ServerOptions{
 		Instructions: "Read-only access to missions, their logbook, tasks, assigned units and patients. " +
 			"Timestamps are RFC 3339 in UTC. Lists are paged: pass next_before as before to get the next page.",
@@ -47,14 +47,17 @@ func NewMCPHandler(d MCPDeps) http.Handler {
 	addReadTool(s, "list_log_entries", "List the logbook entries of a mission, newest first.", t.listLogEntries)
 	addReadTool(s, "list_tasks", "List the tasks of a mission.", t.listTasks)
 	addReadTool(s, "list_mission_units", "List unit assignments, either of one mission or every active one.", t.listMissionUnits)
+
 	if d.Patients != nil {
 		addReadTool(s, "list_patients", "List patients, newest first. Needs the permission patients.view; "+
 			"patients whose missions all closed more than 24 hours ago also need patients.archive.view.", t.listPatients)
 		addReadTool(s, "get_patient", "Get one patient by its ID.", t.getPatient)
 	}
+
 	if d.Units != nil {
 		addReadTool(s, "list_units", "List every unit with its FMS status, pending status requests and position.", t.listUnits)
 	}
+
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s },
 		&mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 }
@@ -70,6 +73,7 @@ func addReadTool[In, Out any](s *mcp.Server, name, desc string, h func(context.C
 		if err != nil {
 			return nil, nil, mcpError(ctx, name, err)
 		}
+
 		return nil, out, nil
 	})
 }
@@ -80,11 +84,13 @@ func mcpError(ctx context.Context, tool string, err error) error {
 	if _, detail, ok := classifyError(err); ok {
 		return errors.New(detail)
 	}
-	var inv invalidInputError
-	if errors.As(err, &inv) {
+
+	if inv, ok := errors.AsType[invalidInputError](err); ok {
 		return inv
 	}
+
 	slog.ErrorContext(ctx, "MCP tool failed", "tool", tool, "error", err)
+
 	return errors.New("internal error")
 }
 
@@ -120,14 +126,18 @@ func (t mcpToolSet) searchMissions(ctx context.Context, in MCPMissionSearchInput
 	if err != nil {
 		return MissionSearchResponse{}, err
 	}
+
 	to, err := parseMCPTime("created_to", in.CreatedTo)
 	if err != nil {
 		return MissionSearchResponse{}, err
 	}
+
 	if in.Page < 0 || in.PageSize < 0 {
 		return MissionSearchResponse{}, invalidInputError("page and page_size must be positive")
 	}
+
 	q := strings.TrimSpace
+
 	res, err := t.d.Missions.Search(ctx, domain.MissionSearch{
 		Text: q(in.Query), OccurredEvent: q(in.Event), Status: domain.MissionStatus(q(in.Status)),
 		Street: q(in.Street), City: q(in.City), District: q(in.District), ObjectName: q(in.Object),
@@ -137,6 +147,7 @@ func (t mcpToolSet) searchMissions(ctx context.Context, in MCPMissionSearchInput
 	if err != nil {
 		return MissionSearchResponse{}, err
 	}
+
 	resp := MissionSearchResponse{
 		Missions: make([]MissionResponse, 0, len(res.Missions)),
 		Total:    res.Total, Page: res.Page, PageSize: res.PageSize,
@@ -144,6 +155,7 @@ func (t mcpToolSet) searchMissions(ctx context.Context, in MCPMissionSearchInput
 	for _, m := range res.Missions {
 		resp.Missions = append(resp.Missions, toMissionResponse(m))
 	}
+
 	return resp, nil
 }
 
@@ -157,6 +169,7 @@ func (t mcpToolSet) getMission(ctx context.Context, in MCPIDInput) (MissionRespo
 	if err != nil {
 		return MissionResponse{}, err
 	}
+
 	return toMissionResponse(m), nil
 }
 
@@ -182,10 +195,12 @@ func (t mcpToolSet) listLogEntries(ctx context.Context, in MCPMissionPageInput) 
 	if err != nil {
 		return MCPLogEntriesOutput{}, err
 	}
+
 	out := MCPLogEntriesOutput{LogEntries: make([]LogEntryResponse, 0, len(entries)), NextBefore: next}
 	for _, e := range entries {
 		out.LogEntries = append(out.LogEntries, toLogEntryResponse(e))
 	}
+
 	return out, nil
 }
 
@@ -200,6 +215,7 @@ func (t mcpToolSet) listTasks(ctx context.Context, in MCPMissionPageInput) (MCPT
 	if err != nil {
 		return MCPTasksOutput{}, err
 	}
+
 	out := MCPTasksOutput{Tasks: make([]TaskResponse, 0, len(tasks)), NextBefore: next}
 	for _, task := range tasks {
 		r := toTaskResponse(task)
@@ -207,8 +223,10 @@ func (t mcpToolSet) listTasks(ctx context.Context, in MCPMissionPageInput) (MCPT
 			// Only the kind: where a webhook goes is not for AI clients.
 			r.Action = &TaskActionResponse{Kind: r.Action.Kind}
 		}
+
 		out.Tasks = append(out.Tasks, r)
 	}
+
 	return out, nil
 }
 
@@ -228,15 +246,17 @@ type MCPMissionUnitsOutput struct {
 
 func (t mcpToolSet) listMissionUnits(ctx context.Context, in MCPMissionUnitsInput) (MCPMissionUnitsOutput, error) {
 	list, next, err := t.d.MissionUnits.List(ctx, domain.MissionUnitFilter{
-		MissionID: in.Mission, Active: in.Active, Page: domain.Page{Before: in.Before, Limit: in.Limit},
+		MissionID: in.Mission, Active: in.Active, Before: in.Before, Limit: in.Limit,
 	})
 	if err != nil {
 		return MCPMissionUnitsOutput{}, err
 	}
+
 	out := MCPMissionUnitsOutput{MissionUnits: make([]MissionUnitResponse, 0, len(list)), NextBefore: next}
 	for _, u := range list {
 		out.MissionUnits = append(out.MissionUnits, toMissionUnitResponse(u))
 	}
+
 	return out, nil
 }
 
@@ -260,15 +280,17 @@ type MCPPatientsOutput struct {
 func (t mcpToolSet) listPatients(ctx context.Context, in MCPPatientsInput) (MCPPatientsOutput, error) {
 	list, next, err := t.d.Patients.List(ctx, domain.PatientFilter{
 		MissionID: strings.TrimSpace(in.Mission), Scope: in.Scope, Words: usecase.SearchWords(in.Query),
-		Event: in.Event, IncludeClosed: in.Closed, Page: domain.Page{Before: in.Before, Limit: in.Limit},
+		Event: in.Event, IncludeClosed: in.Closed, Before: in.Before, Limit: in.Limit,
 	})
 	if err != nil {
 		return MCPPatientsOutput{}, err
 	}
+
 	out := MCPPatientsOutput{Patients: make([]PatientResponse, 0, len(list)), NextBefore: next}
 	for _, p := range list {
 		out.Patients = append(out.Patients, toPatientResponse(p))
 	}
+
 	return out, nil
 }
 
@@ -277,6 +299,7 @@ func (t mcpToolSet) getPatient(ctx context.Context, in MCPIDInput) (PatientRespo
 	if err != nil {
 		return PatientResponse{}, err
 	}
+
 	return toPatientResponse(p), nil
 }
 
@@ -285,10 +308,12 @@ type MCPNoInput struct{}
 
 func (t mcpToolSet) listUnits(_ context.Context, _ MCPNoInput) (UnitsResponse, error) {
 	units := t.d.Units.Units()
+
 	out := UnitsResponse{Enabled: true, Connected: t.d.Units.Connected(), Units: make([]UnitResponse, len(units))}
 	for i, u := range units {
 		out.Units[i] = toUnitResponse(u)
 	}
+
 	return out, nil
 }
 
@@ -296,9 +321,11 @@ func parseMCPTime(name, v string) (time.Time, error) {
 	if v == "" {
 		return time.Time{}, nil
 	}
+
 	t, err := time.Parse(time.RFC3339, v)
 	if err != nil {
-		return time.Time{}, invalidInputError(fmt.Sprintf("%s must be an RFC 3339 time", name))
+		return time.Time{}, invalidInputError(name + " must be an RFC 3339 time")
 	}
+
 	return t, nil
 }

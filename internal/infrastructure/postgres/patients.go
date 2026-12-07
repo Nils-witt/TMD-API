@@ -67,14 +67,17 @@ LEFT JOIN LATERAL (
 WHERE p.deleted_at IS NULL`
 
 func scanPatient(row pgx.Row) (domain.Patient, error) {
-	var p domain.Patient
-	var linkIDs, missionIDs, scopes, names []string
-	var linkedAt []time.Time
-	var stayID, uhsID, uhsName, uhsScope, stayBy *string
-	var uhsActive *bool
-	var assignedAt *time.Time
-	var releasedAt, arrivedAt *time.Time
-	var arrivedBy string
+	var (
+		p                                        domain.Patient
+		linkIDs, missionIDs, scopes, names       []string
+		linkedAt                                 []time.Time
+		stayID, uhsID, uhsName, uhsScope, stayBy *string
+		uhsActive                                *bool
+		assignedAt                               *time.Time
+		releasedAt, arrivedAt                    *time.Time
+		arrivedBy                                string
+	)
+
 	dest := []any{
 		&p.ID, &p.FirstName, &p.LastName, &p.BirthDate, &p.Event, &p.CriticalCategory, &p.MedicalCategoryID, &linkIDs, &missionIDs, &linkedAt,
 		&scopes, &names, &p.ClosedAt,
@@ -84,9 +87,11 @@ func scanPatient(row pgx.Row) (domain.Patient, error) {
 	if err := row.Scan(append(dest, metaDest(&p.Meta)...)...); err != nil {
 		return domain.Patient{}, fmt.Errorf("scanning patient: %w", err)
 	}
+
 	if len(linkIDs) != len(missionIDs) || len(linkIDs) != len(linkedAt) || len(linkIDs) != len(scopes) || len(linkIDs) != len(names) {
 		return domain.Patient{}, fmt.Errorf("scanning patient %q: mismatched links", p.ID)
 	}
+
 	p.Missions = make([]domain.PatientMission, len(linkIDs))
 	for i := range linkIDs {
 		p.Missions[i] = domain.PatientMission{
@@ -94,6 +99,7 @@ func scanPatient(row pgx.Row) (domain.Patient, error) {
 			MissionScopeID: scopes[i], MissionName: names[i],
 		}
 	}
+
 	if stayID != nil {
 		p.Stay = &domain.PatientStay{
 			ID: *stayID, PatientID: p.ID, UHSID: *uhsID, UHSName: *uhsName, UHSActive: *uhsActive,
@@ -101,6 +107,7 @@ func scanPatient(row pgx.Row) (domain.Patient, error) {
 			CreatedBy: *stayBy,
 		}
 	}
+
 	return p, nil
 }
 
@@ -110,6 +117,7 @@ func (r *PatientRepository) List(ctx context.Context, f domain.PatientFilter) ([
 	for _, w := range f.Words {
 		words = append(words, *containsPattern(w))
 	}
+
 	rows, err := r.pool.Query(ctx, selectPatients+`
   AND ($1::uuid IS NULL OR EXISTS (SELECT 1 FROM patient_missions pm
         WHERE pm.patient = p.id AND pm.mission = $1 AND pm.deleted_at IS NULL))
@@ -128,6 +136,7 @@ func (r *PatientRepository) List(ctx context.Context, f domain.PatientFilter) ([
 ORDER BY p.id DESC LIMIT $8`,
 		nullIfEmpty(f.MissionID), nullIfEmpty(f.Scope), words, containsPattern(f.Event), f.IncludeClosed,
 		nullIfZero(f.VisibleSince), nullIfEmpty(f.Before), f.Limit, nullIfEmpty(f.UHSID))
+
 	return collect(rows, err, scanPatient, "patients")
 }
 
@@ -145,6 +154,7 @@ SELECT id::text, patient::text, mission::text, created_at, deleted_at FROM patie
 			if err := row.Scan(&l.ID, &l.PatientID, &l.MissionID, &l.CreatedAt, &l.DeletedAt); err != nil {
 				return domain.PatientMission{}, fmt.Errorf("scanning patient link: %w", err)
 			}
+
 			return l, nil
 		}, "patient link", id)
 }
@@ -156,23 +166,28 @@ func (r *PatientRepository) Create(ctx context.Context, np usecase.NewPatient,
 	guard usecase.MissionGuard, uhsGuard usecase.UHSGuard,
 ) (domain.Patient, error) {
 	p, missionIDs, uhsID := np.Patient, np.MissionIDs, np.UHSID
+
 	var out domain.Patient
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		for _, m := range missionIDs {
 			if err := lockMission(ctx, tx, m, guard); err != nil {
 				return err
 			}
 		}
+
 		if uhsID != "" {
 			if err := lockUHS(ctx, tx, uhsID, uhsGuard); err != nil {
 				return err
 			}
 		}
+
 		if p.MedicalCategoryID != "" {
 			if err := requireActive(ctx, tx, "medical_categories", "medical_category", p.MedicalCategoryID); err != nil {
 				return err
 			}
 		}
+
 		var id string
 		if err := tx.QueryRow(ctx, `
 INSERT INTO patients (first_name, last_name, birth_date, event, critical_category, medical_category)
@@ -181,11 +196,13 @@ VALUES ($1, $2, $3, $4, $5, $6::uuid) RETURNING id::text`,
 			nullIfEmpty(p.MedicalCategoryID)).Scan(&id); err != nil {
 			return mapWriteErr(err)
 		}
+
 		for _, m := range missionIDs {
 			if _, err := tx.Exec(ctx, `INSERT INTO patient_missions (patient, mission) VALUES ($1::uuid, $2::uuid)`, id, m); err != nil {
 				return mapWriteErr(err)
 			}
 		}
+
 		if uhsID != "" {
 			// A walk-in is already there.
 			if _, err := tx.Exec(ctx, `INSERT INTO patient_uhs (patient, uhs, arrived_at, arrived_by)
@@ -193,10 +210,14 @@ VALUES ($1::uuid, $2::uuid, now(), audit_actor())`, id, uhsID); err != nil {
 				return mapWriteErr(err)
 			}
 		}
+
 		var err error
+
 		out, err = r.get(ctx, tx, id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -204,11 +225,13 @@ VALUES ($1::uuid, $2::uuid, now(), audit_actor())`, id, uhsID); err != nil {
 // approved it.
 func (r *PatientRepository) Update(ctx context.Context, id string, fn func(*domain.Patient) error, check usecase.PatientCheck) (domain.Patient, error) {
 	var out domain.Patient
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		p, err := r.lock(ctx, tx, id, check)
 		if err != nil {
 			return err
 		}
+
 		oldCategory := p.MedicalCategoryID
 		if err := fn(&p); err != nil {
 			return err
@@ -219,6 +242,7 @@ func (r *PatientRepository) Update(ctx context.Context, id string, fn func(*doma
 				return err
 			}
 		}
+
 		if _, err := tx.Exec(ctx, `
 UPDATE patients SET first_name = $2, last_name = $3, birth_date = $4, event = $5, critical_category = $6,
     medical_category = $7::uuid
@@ -227,9 +251,12 @@ WHERE id = $1::uuid`,
 			nullIfEmpty(p.MedicalCategoryID)); err != nil {
 			return mapWriteErr(err)
 		}
+
 		out, err = r.get(ctx, tx, id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -244,14 +271,17 @@ func (r *PatientRepository) Delete(ctx context.Context, id, reason string, check
 		if err := softDeleteWithReason(ctx, tx, "patients", id, reason); err != nil {
 			return err
 		}
+
 		if _, err := tx.Exec(ctx, `UPDATE patient_missions SET deleted_at = now(), deleted_reason = $2
 WHERE patient = $1::uuid AND deleted_at IS NULL`, id, reason); err != nil {
 			return fmt.Errorf("deleting the links of patient %q: %w", id, err)
 		}
+
 		if _, err := tx.Exec(ctx, `UPDATE patient_uhs SET released_at = now(), release_reason = $2
 WHERE patient = $1::uuid AND released_at IS NULL AND deleted_at IS NULL`, id, reason); err != nil {
 			return fmt.Errorf("ending the stay of patient %q: %w", id, mapWriteErr(err))
 		}
+
 		return nil
 	})
 }
@@ -260,20 +290,27 @@ WHERE patient = $1::uuid AND released_at IS NULL AND deleted_at IS NULL`, id, re
 // after check approved the patient and guard the mission.
 func (r *PatientRepository) AddMission(ctx context.Context, id, missionID string, check usecase.PatientCheck, guard usecase.MissionGuard) (domain.Patient, error) {
 	var out domain.Patient
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		if _, err := r.lock(ctx, tx, id, check); err != nil {
 			return err
 		}
+
 		if err := lockMission(ctx, tx, missionID, guard); err != nil {
 			return err
 		}
+
 		if _, err := tx.Exec(ctx, `INSERT INTO patient_missions (patient, mission) VALUES ($1::uuid, $2::uuid)`, id, missionID); err != nil {
 			return mapWriteErr(err)
 		}
+
 		var err error
+
 		out, err = r.get(ctx, tx, id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -282,24 +319,31 @@ func (r *PatientRepository) AddMission(ctx context.Context, id, missionID string
 // the mission.
 func (r *PatientRepository) RemoveMission(ctx context.Context, id, missionID, reason string, check usecase.PatientCheck, guard usecase.MissionGuard) (domain.Patient, error) {
 	var out domain.Patient
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		p, err := r.lock(ctx, tx, id, check)
 		if err != nil {
 			return err
 		}
+
 		link, ok := p.Link(missionID)
 		if !ok {
 			return fmt.Errorf("%w: patient %q is not linked to mission %q", domain.ErrNotFound, id, missionID)
 		}
+
 		if err := lockMission(ctx, tx, missionID, guard); err != nil {
 			return err
 		}
+
 		if err := softDeleteWithReason(ctx, tx, "patient_missions", link.ID, reason); err != nil {
 			return err
 		}
+
 		out, err = r.get(ctx, tx, id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -308,28 +352,36 @@ func (r *PatientRepository) RemoveMission(ctx context.Context, id, missionID, re
 // the UHS. A patient already in that UHS stays as it is.
 func (r *PatientRepository) AssignUHS(ctx context.Context, id, uhsID string, check usecase.PatientCheck, guard usecase.UHSGuard) (domain.Patient, error) {
 	var out domain.Patient
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		p, err := r.lock(ctx, tx, id, check)
 		if err != nil {
 			return err
 		}
+
 		if cur := p.CurrentStay(); cur != nil && cur.UHSID == uhsID {
 			out = p
 			return nil
 		}
+
 		if err := lockUHS(ctx, tx, uhsID, guard); err != nil {
 			return err
 		}
+
 		if _, err := tx.Exec(ctx, `UPDATE patient_uhs SET released_at = now()
 WHERE patient = $1::uuid AND released_at IS NULL AND deleted_at IS NULL`, id); err != nil {
 			return mapWriteErr(err)
 		}
+
 		if _, err := tx.Exec(ctx, `INSERT INTO patient_uhs (patient, uhs) VALUES ($1::uuid, $2::uuid)`, id, uhsID); err != nil {
 			return mapWriteErr(err)
 		}
+
 		out, err = r.get(ctx, tx, id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -337,26 +389,33 @@ WHERE patient = $1::uuid AND released_at IS NULL AND deleted_at IS NULL`, id); e
 // UHS, after check approved it. An arrived patient stays as it is.
 func (r *PatientRepository) ArriveUHS(ctx context.Context, id string, check usecase.PatientCheck) (domain.Patient, error) {
 	var out domain.Patient
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		p, err := r.lock(ctx, tx, id, check)
 		if err != nil {
 			return err
 		}
+
 		cur := p.CurrentStay()
 		if cur == nil {
 			return fmt.Errorf("%w: patient %q is in no UHS", domain.ErrNotFound, id)
 		}
+
 		if !cur.Inbound() {
 			out = p
 			return nil
 		}
+
 		if _, err := tx.Exec(ctx, `UPDATE patient_uhs SET arrived_at = now(), arrived_by = audit_actor() WHERE id = $1::uuid`,
 			cur.ID); err != nil {
 			return mapWriteErr(err)
 		}
+
 		out, err = r.get(ctx, tx, id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -364,22 +423,28 @@ func (r *PatientRepository) ArriveUHS(ctx context.Context, id string, check usec
 // reason, after check approved it.
 func (r *PatientRepository) ReleaseUHS(ctx context.Context, id, reason string, check usecase.PatientCheck) (domain.Patient, error) {
 	var out domain.Patient
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		p, err := r.lock(ctx, tx, id, check)
 		if err != nil {
 			return err
 		}
+
 		cur := p.CurrentStay()
 		if cur == nil {
 			return fmt.Errorf("%w: patient %q is in no UHS", domain.ErrNotFound, id)
 		}
+
 		if _, err := tx.Exec(ctx, `UPDATE patient_uhs SET released_at = now(), release_reason = $2 WHERE id = $1::uuid`,
 			cur.ID, reason); err != nil {
 			return mapWriteErr(err)
 		}
+
 		out, err = r.get(ctx, tx, id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -388,25 +453,32 @@ func (r *PatientRepository) ReleaseUHS(ctx context.Context, id, reason string, c
 // is removed instead.
 func (r *PatientRepository) CheckoutUHS(ctx context.Context, id string, check usecase.PatientCheck) (domain.Patient, error) {
 	var out domain.Patient
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		p, err := r.lock(ctx, tx, id, check)
 		if err != nil {
 			return err
 		}
+
 		cur := p.CurrentStay()
 		if cur == nil {
 			return fmt.Errorf("%w: patient %q is in no UHS", domain.ErrNotFound, id)
 		}
+
 		if cur.Inbound() {
 			return fmt.Errorf("%w: patient %q has not arrived in its UHS", domain.ErrConflict, id)
 		}
+
 		if _, err := tx.Exec(ctx, `UPDATE patient_uhs SET released_at = now(), checked_out_by = audit_actor() WHERE id = $1::uuid`,
 			cur.ID); err != nil {
 			return mapWriteErr(err)
 		}
+
 		out, err = r.get(ctx, tx, id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -419,12 +491,14 @@ SELECT s.id::text, s.patient::text, s.uhs::text, u.name, u.active AND u.deleted_
 FROM patient_uhs s JOIN uhs u ON u.id = s.uhs
 WHERE s.patient = $1::uuid AND s.deleted_at IS NULL
 ORDER BY s.assigned_at DESC, s.id DESC`, id)
+
 	return collect(rows, err, func(row pgx.Row) (domain.PatientStay, error) {
 		var s domain.PatientStay
 		if err := row.Scan(&s.ID, &s.PatientID, &s.UHSID, &s.UHSName, &s.UHSActive, &s.UHSScopeID,
 			&s.AssignedAt, &s.ReleasedAt, &s.ReleaseReason, &s.ArrivedAt, &s.ArrivedBy, &s.CheckedOutBy, &s.CreatedBy); err != nil {
 			return domain.PatientStay{}, fmt.Errorf("scanning stay: %w", err)
 		}
+
 		return s, nil
 	}, "stays")
 }
@@ -434,17 +508,21 @@ ORDER BY s.assigned_at DESC, s.id DESC`, id)
 // domain.ErrInvalidReference.
 func lockUHS(ctx context.Context, tx pgx.Tx, id string, guard usecase.UHSGuard) error {
 	var one int
+
 	err := tx.QueryRow(ctx, `SELECT 1 FROM uhs WHERE id = $1::uuid AND deleted_at IS NULL FOR SHARE`, id).Scan(&one)
 	if notFound(err) {
 		return fmt.Errorf("%w: UHS %q does not exist", domain.ErrInvalidReference, id)
 	}
+
 	if err != nil {
 		return fmt.Errorf("locking UHS %q: %w", id, err)
 	}
+
 	u, err := scanOne(tx.QueryRow(ctx, selectUHS+` AND u.id = $1::uuid`, id), scanUHS, "UHS", id)
 	if err != nil {
 		return err
 	}
+
 	return guard(u)
 }
 
@@ -452,20 +530,25 @@ func lockUHS(ctx context.Context, tx pgx.Tx, id string, guard usecase.UHSGuard) 
 // transaction ends and returns it after check approved it.
 func (r *PatientRepository) lock(ctx context.Context, tx pgx.Tx, id string, check usecase.PatientCheck) (domain.Patient, error) {
 	var one int
+
 	err := tx.QueryRow(ctx, `SELECT 1 FROM patients WHERE id = $1::uuid AND deleted_at IS NULL FOR UPDATE`, id).Scan(&one)
 	if notFound(err) {
 		return domain.Patient{}, fmt.Errorf("%w: patient %q", domain.ErrNotFound, id)
 	}
+
 	if err != nil {
 		return domain.Patient{}, fmt.Errorf("locking patient %q: %w", id, err)
 	}
+
 	p, err := r.get(ctx, tx, id)
 	if err != nil {
 		return domain.Patient{}, err
 	}
+
 	if err := check(p); err != nil {
 		return domain.Patient{}, err
 	}
+
 	return p, nil
 }
 
@@ -477,9 +560,11 @@ WHERE id = $1::uuid AND deleted_at IS NULL`, id, reason)
 	if notFound(err) || (err == nil && tag.RowsAffected() == 0) {
 		return fmt.Errorf("%w: %q", domain.ErrNotFound, id)
 	}
+
 	if err != nil {
 		return fmt.Errorf("deleting %q from %s: %w", id, table, mapWriteErr(err))
 	}
+
 	return nil
 }
 

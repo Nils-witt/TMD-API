@@ -29,11 +29,14 @@ func (s *CatalogService) List(ctx context.Context, p domain.Page) ([]domain.Cata
 	if err != nil {
 		return nil, "", err
 	}
+
 	entries, err := s.repo.List(ctx, s.kind, p)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing %s: %w", s.kind, err)
 	}
+
 	entries, next := pageOf(entries, want, func(e domain.CatalogEntry) string { return e.ID })
+
 	return entries, next, nil
 }
 
@@ -42,10 +45,12 @@ func (s *CatalogService) Get(ctx context.Context, id string) (domain.CatalogEntr
 	if err := requireID(id); err != nil {
 		return domain.CatalogEntry{}, err
 	}
+
 	e, err := s.repo.Get(ctx, s.kind, id)
 	if err != nil {
 		return domain.CatalogEntry{}, fmt.Errorf("loading %s %q: %w", s.kind, id, err)
 	}
+
 	return e, nil
 }
 
@@ -66,11 +71,14 @@ func (s *CatalogService) CreateEntry(ctx context.Context, e domain.CatalogEntry)
 	if err := checkNotBlank("name", e.Name); err != nil {
 		return domain.CatalogEntry{}, err
 	}
+
 	e = domain.CatalogEntry{Name: e.Name, ChatEnabled: e.ChatEnabled && s.kind == domain.CatalogScopes}
+
 	e, err := s.repo.Create(ctx, s.kind, e)
 	if err != nil {
 		return domain.CatalogEntry{}, fmt.Errorf("creating %s: %w", s.kind, err)
 	}
+
 	return e, nil
 }
 
@@ -84,22 +92,27 @@ func (s *CatalogService) UpdateEntry(ctx context.Context, id string, p CatalogPa
 	if err := requireID(id); err != nil {
 		return domain.CatalogEntry{}, err
 	}
+
 	if p.Name.Set {
 		if err := checkNotBlank("name", p.Name.Value); err != nil {
 			return domain.CatalogEntry{}, err
 		}
 	}
+
 	if p.ChatEnabled.Set && s.kind != domain.CatalogScopes {
 		return domain.CatalogEntry{}, fmt.Errorf("%w: only scopes have chat_enabled", domain.ErrInvalid)
 	}
+
 	e, err := s.repo.Update(ctx, s.kind, id, func(e *domain.CatalogEntry) error {
 		p.Name.apply(&e.Name)
 		p.ChatEnabled.apply(&e.ChatEnabled)
+
 		return nil
 	})
 	if err != nil {
 		return domain.CatalogEntry{}, fmt.Errorf("updating %s %q: %w", s.kind, id, err)
 	}
+
 	return e, nil
 }
 
@@ -109,9 +122,11 @@ func (s *CatalogService) Delete(ctx context.Context, id string) error {
 	if err := requireID(id); err != nil {
 		return err
 	}
+
 	if err := s.repo.Delete(ctx, s.kind, id); err != nil {
 		return fmt.Errorf("deleting %s %q: %w", s.kind, id, err)
 	}
+
 	return nil
 }
 
@@ -140,11 +155,14 @@ func (s *MissionTypeService) List(ctx context.Context, p domain.Page) ([]domain.
 	if err != nil {
 		return nil, "", err
 	}
+
 	types, err := s.repo.List(ctx, p)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing mission types: %w", err)
 	}
+
 	types, next := pageOf(types, want, func(t domain.MissionType) string { return t.ID })
+
 	return types, next, nil
 }
 
@@ -153,10 +171,12 @@ func (s *MissionTypeService) Get(ctx context.Context, id string) (domain.Mission
 	if err := requireID(id); err != nil {
 		return domain.MissionType{}, err
 	}
+
 	t, err := s.repo.Get(ctx, id)
 	if err != nil {
 		return domain.MissionType{}, fmt.Errorf("loading mission type %q: %w", id, err)
 	}
+
 	return t, nil
 }
 
@@ -165,12 +185,14 @@ func (s *MissionTypeService) Create(ctx context.Context, t domain.MissionType) (
 	if err := validateMissionType(t); err != nil {
 		return domain.MissionType{}, err
 	}
+
 	t, err := s.repo.Create(ctx, domain.MissionType{
 		Name: t.Name, GroupID: t.GroupID, Description: t.Description, TransportRequest: t.TransportRequest,
 	})
 	if err != nil {
 		return domain.MissionType{}, fmt.Errorf("creating mission type: %w", err)
 	}
+
 	return t, nil
 }
 
@@ -179,16 +201,19 @@ func (s *MissionTypeService) Update(ctx context.Context, id string, p MissionTyp
 	if err := requireID(id); err != nil {
 		return domain.MissionType{}, err
 	}
+
 	t, err := s.repo.Update(ctx, id, func(t *domain.MissionType) error {
 		p.Name.apply(&t.Name)
 		p.GroupID.apply(&t.GroupID)
 		p.Description.apply(&t.Description)
 		p.TransportRequest.apply(&t.TransportRequest)
+
 		return validateMissionType(*t)
 	})
 	if err != nil {
 		return domain.MissionType{}, fmt.Errorf("updating mission type %q: %w", id, err)
 	}
+
 	return t, nil
 }
 
@@ -198,9 +223,11 @@ func (s *MissionTypeService) Delete(ctx context.Context, id string) error {
 	if err := requireID(id); err != nil {
 		return err
 	}
+
 	if err := s.repo.Delete(ctx, id); err != nil {
 		return fmt.Errorf("deleting mission type %q: %w", id, err)
 	}
+
 	return nil
 }
 
@@ -208,5 +235,6 @@ func validateMissionType(t domain.MissionType) error {
 	if err := checkNotBlank("name", t.Name); err != nil {
 		return err
 	}
+
 	return checkRequiredRef("group_id", t.GroupID)
 }

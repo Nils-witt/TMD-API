@@ -17,7 +17,9 @@ func Message(body io.Reader, limit int64) string {
 	if body == nil {
 		return ""
 	}
+
 	msg, _ := io.ReadAll(io.LimitReader(body, limit))
+
 	return strings.TrimSpace(string(msg))
 }
 

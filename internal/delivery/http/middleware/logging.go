@@ -15,10 +15,12 @@ import (
 func Logger(log *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		start := time.Now()
+
 		c.Next()
 
 		status := c.Writer.Status()
 		level := slog.LevelInfo
+
 		switch {
 		case status >= 500:
 			level = slog.LevelError
@@ -37,9 +39,11 @@ func Logger(log *slog.Logger) gin.HandlerFunc {
 		if p, ok := PrincipalFrom(c); ok {
 			attrs = append(attrs, slog.String("sub", p.Subject))
 		}
+
 		if len(c.Errors) > 0 {
 			attrs = append(attrs, slog.String("errors", c.Errors.String()))
 		}
+
 		log.LogAttrs(c.Request.Context(), level, "http request", attrs...)
 	}
 }

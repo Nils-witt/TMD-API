@@ -70,6 +70,7 @@ func New(o Options) *Client {
 			if allowPrivate {
 				return nil
 			}
+
 			return checkAddress(address)
 		},
 	}
@@ -83,12 +84,14 @@ func New(o Options) *Client {
 		TLSHandshakeTimeout:   o.Timeout,
 		ResponseHeaderTimeout: o.Timeout,
 	}
+
 	allowed := make([]string, 0, len(o.AllowedHosts))
 	for _, h := range o.AllowedHosts {
 		if h = strings.ToLower(strings.TrimSpace(h)); h != "" {
 			allowed = append(allowed, h)
 		}
 	}
+
 	return &Client{
 		http: &http.Client{
 			Transport: transport,
@@ -107,15 +110,18 @@ func checkAddress(address string) error {
 	if err != nil {
 		return fmt.Errorf("%w: %s", errBlockedAddress, address)
 	}
+
 	ip, err := netip.ParseAddr(host)
 	if err != nil {
 		return fmt.Errorf("%w: %s", errBlockedAddress, address)
 	}
+
 	ip = ip.Unmap()
 	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() ||
 		cgnat.Contains(ip) {
 		return fmt.Errorf("%w: %s is not public", errBlockedAddress, ip)
 	}
+
 	return nil
 }
 
@@ -128,12 +134,14 @@ func (c *Client) hostAllowed(u *url.URL) bool {
 	if len(c.allowed) == 0 {
 		return true
 	}
+
 	host := strings.ToLower(u.Hostname())
 	for _, a := range c.allowed {
 		if host == a || (strings.HasPrefix(a, ".") && strings.HasSuffix(host, a)) {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -144,54 +152,67 @@ func (c *Client) Execute(ctx context.Context, req usecase.TaskActionRequest) (do
 	if !ok {
 		return domain.TaskActionResult{}, fmt.Errorf("not a webhook: %s", req.Action.Kind())
 	}
+
 	wr, err := hook.Request(req.Task, req.Mission, req.Actor, req.At)
 	if err != nil {
 		return domain.TaskActionResult{}, err
 	}
+
 	u, err := url.Parse(wr.URL)
 	if err != nil {
 		return domain.TaskActionResult{}, fmt.Errorf("webhook URL: %w", err)
 	}
+
 	if !c.hostAllowed(u) {
 		return domain.TaskActionResult{}, fmt.Errorf("%w: host %s is not allowed", errBlockedAddress, u.Hostname())
 	}
+
 	var body io.Reader
 	if wr.Body != nil {
 		body = bytes.NewReader(wr.Body)
 	}
+
 	httpReq, err := http.NewRequestWithContext(ctx, wr.Method, u.String(), body)
 	if err != nil {
 		return domain.TaskActionResult{}, fmt.Errorf("building webhook request: %w", err)
 	}
+
 	if c.userAgent != "" {
 		httpReq.Header.Set("User-Agent", c.userAgent)
 	}
+
 	for _, h := range wr.Headers {
 		httpReq.Header.Set(h.Name, h.Value)
 	}
+
 	resp, err := c.http.Do(httpReq)
 	if err != nil {
 		return domain.TaskActionResult{}, fmt.Errorf("sending webhook: %w", redact(err))
 	}
+
 	defer func() { _ = resp.Body.Close() }()
+
 	if httpx.IsSuccess(resp.StatusCode) {
 		httpx.Drain(resp.Body, maxDrainBytes)
 		return domain.TaskActionResult{HTTPStatus: resp.StatusCode}, nil
 	}
+
 	msg, _ := io.ReadAll(io.LimitReader(resp.Body, maxMessageBytes))
 	text := strings.TrimSpace(strings.ToValidUTF8(string(msg), "�"))
+
 	err = fmt.Errorf("webhook answered %s", resp.Status)
 	if text != "" && utf8.ValidString(text) {
 		err = fmt.Errorf("webhook answered %s: %s", resp.Status, text)
 	}
+
 	return domain.TaskActionResult{HTTPStatus: resp.StatusCode}, &domain.TaskActionError{HTTPStatus: resp.StatusCode, Err: err}
 }
 
 // redact drops the URL from a client error: its query may hold a secret.
 func redact(err error) error {
-	var ue *url.Error
-	if errors.As(err, &ue) {
+	if ue, ok := errors.AsType[*url.Error](err); ok {
 		return ue.Err
 	}
+
 	return err
 }

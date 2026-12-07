@@ -42,6 +42,7 @@ func New(opts Options) (*Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+
 	return &Handler{spec: spec}, nil
 }
 
@@ -71,10 +72,12 @@ func render(name string, funcs template.FuncMap, data any) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("docs: parsing %s: %w", name, err)
 	}
+
 	var buf bytes.Buffer
 	if err := tmpl.Execute(&buf, data); err != nil {
 		return nil, fmt.Errorf("docs: rendering %s: %w", name, err)
 	}
+
 	return buf.Bytes(), nil
 }
 
@@ -84,5 +87,6 @@ func toJSON(v any) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("docs: encoding template value: %w", err)
 	}
+
 	return string(b), nil
 }

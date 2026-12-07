@@ -17,15 +17,15 @@ func TestUHSStatistics(t *testing.T) {
 	patients := usecase.NewPatientService(postgres.NewPatientRepository(s.pool))
 	transports := usecase.NewTransportService(postgres.NewTransportRepository(s.pool), patients)
 
-	admin := withPerms(t.Context(), "admin", domain.PermissionUHSManage, domain.PermissionCatalogsManage, domain.PermissionPatientsManage)
+	admin := withPerms(t.Context(), userAdmin, domain.PermissionUHSManage, domain.PermissionCatalogsManage, domain.PermissionPatientsManage)
 	global := inSession(admin, domain.AllPermissionsFunctionID, "", "")
 	group := must[domain.CatalogEntry](t)(s.groups.Create(admin, "Transport"))
 	ambulance := must[domain.MissionType](t)(s.types.Create(admin,
 		domain.MissionType{Name: "Ambulance", GroupID: group.ID, TransportRequest: true}))
 
-	tent := must[domain.UHS](t)(uhsSvc.Create(global, domain.UHS{Name: "Tent", Active: true}, false))
-	other := must[domain.UHS](t)(uhsSvc.Create(global, domain.UHS{Name: "Other", Active: true}, false))
-	staff := withPerms(t.Context(), "medic", domain.PermissionPatientsEdit)
+	tent := must[domain.UHS](t)(uhsSvc.Create(global, domain.UHS{Name: uhsTent, Active: true}, false))
+	other := must[domain.UHS](t)(uhsSvc.Create(global, domain.UHS{Name: nameOther, Active: true}, false))
+	staff := withPerms(t.Context(), userMedic, domain.PermissionPatientsEdit)
 	inTent := inSession(staff, tent.FunctionID, "", tent.ID)
 
 	// Inbound: assigned from a mission, red.
@@ -55,26 +55,33 @@ func TestUHSStatistics(t *testing.T) {
 	if len(r.UHS) != 2 || r.UHS[0].UHSID != other.ID || r.UHS[1].UHSID != tent.ID {
 		t.Fatalf("report %+v", r.UHS)
 	}
+
 	if got := r.Until.Sub(r.Since); got != usecase.DefaultUHSStatisticsHours*time.Hour {
 		t.Errorf("window %v", got)
 	}
+
 	st := r.UHS[1]
 	if st.Arrived != 1 || st.Inbound != 1 || st.Critical[domain.PatientCriticalRed] != 1 || st.Critical[domain.PatientCriticalNotSet] != 1 {
 		t.Errorf("current %+v", st)
 	}
+
 	if len(st.Medical) != 1 || st.Medical[0].CategoryID != "" || st.Medical[0].Count != 2 {
 		t.Errorf("medical %+v", st.Medical)
 	}
+
 	if st.Admitted != 4 || st.CheckedOut != 1 || st.MovedOut != 1 || st.Transports != 1 || st.AvgStay == nil {
 		t.Errorf("window %+v", st)
 	}
+
 	arrivals := 0
 	for _, h := range st.ArrivalsPerHour {
 		arrivals += h.Count
 	}
+
 	if arrivals != 3 || len(st.ArrivalsPerHour) < 24 {
 		t.Errorf("%d arrivals in %d hours", arrivals, len(st.ArrivalsPerHour))
 	}
+
 	if o := r.UHS[0]; o.Arrived+o.Inbound != 1 || o.Admitted != 1 {
 		t.Errorf("other %+v", o)
 	}
@@ -83,8 +90,9 @@ func TestUHSStatistics(t *testing.T) {
 	if r := must[domain.UHSStatisticsReport](t)(uhsSvc.Statistics(inTent, 6)); len(r.UHS) != 1 || r.UHS[0].UHSID != tent.ID {
 		t.Errorf("UHS session %+v", r.UHS)
 	}
+
 	_, err := uhsSvc.Statistics(global, domain.MaxUHSStatisticsHours+1)
 	wantErr(t, err, domain.ErrInvalid)
-	_, err = uhsSvc.Statistics(inSession(withPerms(t.Context(), "bob"), "f", "", ""), 1)
+	_, err = uhsSvc.Statistics(inSession(withPerms(t.Context(), userBob), "f", "", ""), 1)
 	wantErr(t, err, domain.ErrForbidden)
 }

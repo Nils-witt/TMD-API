@@ -51,6 +51,7 @@ func UnitStatusEvent(c UnitStatusChange, unit *Unit, assignment *MissionUnit, mi
 	if unit != nil {
 		u = *unit
 	}
+
 	return WorkflowEvent{
 		Kind: TriggerUnitStatusChanged, Unit: &u, Assignment: assignment, Mission: mission,
 		FromUnit: c.From, ToUnit: c.To, UnitAt: c.At, UnitRequest: c.Request,
@@ -64,6 +65,7 @@ func unitOrSnapshot(unit *Unit, a MissionUnit) *Unit {
 		u := *unit
 		return &u
 	}
+
 	return &Unit{ID: a.UnitID, Name: a.UnitName, CallSign: a.UnitCallSign, Function: a.UnitFunction}
 }
 
@@ -78,6 +80,7 @@ func UnitContext(u Unit) map[string]any {
 	if u.Status != nil {
 		status = u.Status.Code
 	}
+
 	return map[string]any{
 		ctxKeyID: u.ID, ctxKeyName: u.Name, "call_sign": u.CallSign, "function": u.Function, ctxKeyStatus: status,
 	}
@@ -86,7 +89,7 @@ func UnitContext(u Unit) map[string]any {
 // assignmentContextPaths are the paths of the values in an assignment as put
 // into a workflow context.
 var assignmentContextPaths = []string{
-	ctxKeyID, "mission_id", ctxKeyUnitID, "unit_name", "unit_call_sign", "unit_function",
+	ctxKeyID, ctxKeyMissionID, ctxKeyUnitID, "unit_name", "unit_call_sign", "unit_function",
 	"released", "released_at", "released_by", ctxKeyCreatedBy, ctxKeyCreatedAt,
 }
 
@@ -97,8 +100,9 @@ func AssignmentContext(a MissionUnit) map[string]any {
 	if a.ReleasedAt != nil {
 		releasedAt = formatContextTime(*a.ReleasedAt)
 	}
+
 	return map[string]any{
-		ctxKeyID: a.ID, "mission_id": a.MissionID, ctxKeyUnitID: a.UnitID, "unit_name": a.UnitName,
+		ctxKeyID: a.ID, ctxKeyMissionID: a.MissionID, ctxKeyUnitID: a.UnitID, "unit_name": a.UnitName,
 		"unit_call_sign": a.UnitCallSign, "unit_function": a.UnitFunction,
 		"released": a.ReleasedAt != nil, "released_at": releasedAt, "released_by": a.ReleasedBy,
 		ctxKeyCreatedBy: a.CreatedBy, ctxKeyCreatedAt: formatContextTime(a.CreatedAt),
@@ -146,12 +150,14 @@ func (*UnitStatusChangedTrigger) Kind() string { return TriggerUnitStatusChanged
 // Validate implements WorkflowNode.
 func (t *UnitStatusChangedTrigger) Validate() error {
 	t.FromStatuses = normalizeCodes(t.FromStatuses)
+
 	t.ToStatuses = normalizeCodes(t.ToStatuses)
 	for _, c := range slices.Concat(t.FromStatuses, t.ToStatuses) {
 		if c < MinUnitStatus || c > MaxUnitStatus {
 			return fmt.Errorf("unknown FMS status %d", c)
 		}
 	}
+
 	return nil
 }
 
@@ -160,6 +166,7 @@ func (t *UnitStatusChangedTrigger) Matches(ev WorkflowEvent) bool {
 	in := func(codes []int, code *int) bool {
 		return len(codes) == 0 || (code != nil && slices.Contains(codes, *code))
 	}
+
 	return ev.Kind == TriggerUnitStatusChanged && ev.Unit != nil &&
 		(!t.AssignedOnly || ev.Mission != nil) && in(t.FromStatuses, ev.FromUnit) && in(t.ToStatuses, ev.ToUnit)
 }
@@ -171,8 +178,10 @@ func (*UnitStatusChangedTrigger) Seed(ev WorkflowEvent) map[string]any {
 		if c == nil {
 			return nil
 		}
+
 		return *c
 	}
+
 	seed := map[string]any{
 		ctxKeyUnit: UnitContext(*ev.Unit), "from": code(ev.FromUnit), "to": code(ev.ToUnit),
 		"at": formatContextTime(ev.UnitAt), "request": ev.UnitRequest,
@@ -180,9 +189,11 @@ func (*UnitStatusChangedTrigger) Seed(ev WorkflowEvent) map[string]any {
 	if ev.Mission != nil {
 		seed[ctxKeyMission] = MissionContext(*ev.Mission)
 	}
+
 	if ev.Assignment != nil {
 		seed[ctxKeyAssignment] = AssignmentContext(*ev.Assignment)
 	}
+
 	return seed
 }
 
@@ -190,6 +201,7 @@ func (*UnitStatusChangedTrigger) Seed(ev WorkflowEvent) map[string]any {
 func normalizeCodes(codes []int) []int {
 	codes = slices.Clone(codes)
 	slices.Sort(codes)
+
 	return slices.Compact(codes)
 }
 
@@ -209,6 +221,7 @@ func (a *ReleaseUnitAction) Validate() error {
 	if err := validateEntityValue(ctxKeyUnit, a.Unit); err != nil {
 		return err
 	}
+
 	return a.validateOutput()
 }
 
@@ -218,10 +231,12 @@ func (a *ReleaseUnitAction) Run(ctx context.Context, fx WorkflowEffects, wc *Wor
 	if err != nil {
 		return nil, err
 	}
+
 	mu, err := fx.ReleaseUnit(ctx, unitID)
 	if err != nil {
 		return nil, err
 	}
+
 	return AssignmentContext(mu), nil
 }
 
@@ -249,20 +264,25 @@ func (a *SendUnitAlarmAction) Validate() error {
 	if err := validateEntityValue(ctxKeyUnit, a.Unit); err != nil {
 		return err
 	}
+
 	if err := validateEntityValue(ctxKeyMission, a.Mission); err != nil {
 		return err
 	}
+
 	if err := validateRequiredTemplate("title", a.Title); err != nil {
 		return err
 	}
-	for name, s := range map[string]string{"address": a.Address, "details": a.Details} {
+
+	for name, s := range map[string]string{ctxKeyAddress: a.Address, ctxKeyDetails: a.Details} {
 		if s == "" {
 			continue
 		}
+
 		if err := ValidateWorkflowTemplate(s); err != nil {
 			return errWorkflowParam(name, err)
 		}
 	}
+
 	return a.validateOutput()
 }
 
@@ -272,26 +292,32 @@ func (a *SendUnitAlarmAction) Run(ctx context.Context, fx WorkflowEffects, wc *W
 	if err != nil {
 		return nil, err
 	}
+
 	missionID, err := a.Mission.ResolveID(wc)
 	if err != nil {
 		return nil, err
 	}
+
 	m, err := fx.Mission(ctx, missionID)
 	if err != nil {
 		return nil, err
 	}
+
 	c := m.Address.Coordinates
 	if c == nil {
 		return nil, fmt.Errorf("%w: mission %s has no coordinates to alarm the unit to", ErrWorkflowValue, m.ID)
 	}
+
 	title := strings.TrimSpace(RenderWorkflowTemplate(a.Title, wc))
 	if title == "" {
 		return nil, fmt.Errorf("%w: title %q is empty", ErrWorkflowValue, a.Title)
 	}
+
 	addr := m.Address.Text()
 	if a.Address != "" {
 		addr = RenderWorkflowTemplate(a.Address, wc)
 	}
+
 	sent, err := fx.SendUnitAlarm(ctx, UnitAlarm{
 		UnitID: unitID, Lat: c.Lat, Lon: c.Lon, Title: title, Address: strings.TrimSpace(addr),
 		Details: strings.TrimSpace(RenderWorkflowTemplate(a.Details, wc)), ReferenceID: m.ID, At: now.UTC(),
@@ -299,20 +325,21 @@ func (a *SendUnitAlarmAction) Run(ctx context.Context, fx WorkflowEffects, wc *W
 	if err != nil {
 		return nil, err
 	}
+
 	return UnitAlarmContext(sent), nil
 }
 
 // unitAlarmContextPaths are the paths of the values in an alarm as put into
 // a workflow context.
 var unitAlarmContextPaths = []string{
-	ctxKeyID, ctxKeyUnitID, "lat", "lon", "title", "address", "details", "reference_id", "at",
+	ctxKeyID, ctxKeyUnitID, "lat", "lon", "title", ctxKeyAddress, ctxKeyDetails, "reference_id", "at",
 }
 
 // UnitAlarmContext returns a as a value of a workflow context.
 func UnitAlarmContext(a UnitAlarm) map[string]any {
 	return map[string]any{
 		ctxKeyID: a.ID, ctxKeyUnitID: a.UnitID, "lat": a.Lat, "lon": a.Lon, "title": a.Title,
-		"address": a.Address, "details": a.Details, "reference_id": a.ReferenceID, "at": formatContextTime(a.At),
+		ctxKeyAddress: a.Address, ctxKeyDetails: a.Details, "reference_id": a.ReferenceID, "at": formatContextTime(a.At),
 	}
 }
 
@@ -324,6 +351,7 @@ func resolveUnitID(v WorkflowValue, wc *WorkflowContext) (string, error) {
 	if err != nil {
 		return "", err
 	}
+
 	if m, ok := got.(map[string]any); ok {
 		if id, ok := m[ctxKeyUnitID]; ok {
 			got = id
@@ -331,10 +359,12 @@ func resolveUnitID(v WorkflowValue, wc *WorkflowContext) (string, error) {
 			got = m[ctxKeyID]
 		}
 	}
+
 	s, ok := got.(string)
 	if !ok || strings.TrimSpace(s) == "" {
 		return "", fmt.Errorf("%w: %s is not a unit", ErrWorkflowValue, v.describe())
 	}
+
 	return strings.TrimSpace(s), nil
 }
 
@@ -409,8 +439,8 @@ var workflowUnitActionTypes = withPorts(WorkflowCategoryAction,
 			},
 			missionParam,
 			{Name: "title", Label: "Title", Type: ParamTemplate, Required: true, Default: defaultAlarmTitle},
-			{Name: "address", Label: "Address", Type: ParamTemplate, Help: "None: the mission's address."},
-			{Name: "details", Label: "Details", Type: ParamMultiline, Help: "A template, like the title; line breaks are kept."},
+			{Name: ctxKeyAddress, Label: "Address", Type: ParamTemplate, Help: "None: the mission's address."},
+			{Name: ctxKeyDetails, Label: "Details", Type: ParamMultiline, Help: "A template, like the title; line breaks are kept."},
 			outputVarParam,
 		},
 		Output: unitAlarmContextPaths,

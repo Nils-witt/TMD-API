@@ -72,10 +72,12 @@ type ReportShares struct {
 func (s *ReportService) Viewer(ctx context.Context) (domain.ReportViewer, error) {
 	username, _ := domain.ActorFrom(ctx)
 	caller := domain.CallerFrom(ctx)
+
 	v := domain.ReportViewer{Username: username, Groups: caller.Groups, IsAdmin: caller.Admin}
 	if username == "" {
 		return v, nil
 	}
+
 	u, err := s.users.GetByUsername(ctx, username)
 	switch {
 	case errors.Is(err, domain.ErrUserNotFound):
@@ -84,6 +86,7 @@ func (s *ReportService) Viewer(ctx context.Context) (domain.ReportViewer, error)
 	default:
 		v.UserID = u.ID
 	}
+
 	return v, nil
 }
 
@@ -94,23 +97,40 @@ func (s *ReportService) List(ctx context.Context, f domain.ReportFilter) ([]doma
 	if err != nil {
 		return nil, "", err
 	}
+
 	f.Page = page
 	if f.MissionID != "" && !validID(f.MissionID) {
 		return nil, "", fmt.Errorf("%w: mission is not a UUID", ErrInvalidFilter)
 	}
+
 	if err := requirePermission(ctx, domain.PermissionMissionsView); err != nil {
 		return nil, "", err
 	}
+
 	if !f.Viewer.IsAdmin && f.Viewer.Username == "" && len(f.Viewer.Groups) == 0 {
 		return []domain.Report{}, "", nil
 	}
+
 	list, err := s.repo.List(ctx, f)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing reports: %w", err)
 	}
+
 	list, next := pageOf(list, want, func(r domain.Report) string { return r.ID })
 	// Filtered after paging, so the cursor stays valid; a page may be short.
+	out, err := s.withReadableMission(ctx, list)
+	if err != nil {
+		return nil, "", err
+	}
+
+	return out, next, nil
+}
+
+// withReadableMission keeps the reports of list whose mission the caller may
+// read, in place.
+func (s *ReportService) withReadableMission(ctx context.Context, list []domain.Report) ([]domain.Report, error) {
 	readable := map[string]bool{}
+
 	out := list[:0]
 	for _, r := range list {
 		ok, seen := readable[r.MissionID]
@@ -121,15 +141,18 @@ func (s *ReportService) List(ctx context.Context, f domain.ReportFilter) ([]doma
 				ok = true
 			case errors.Is(err, domain.ErrNotFound), errors.Is(err, domain.ErrForbidden):
 			default:
-				return nil, "", err
+				return nil, err
 			}
+
 			readable[r.MissionID] = ok
 		}
+
 		if ok {
 			out = append(out, r)
 		}
 	}
-	return out, next, nil
+
+	return out, nil
 }
 
 // Get returns the report with the UUID id; domain.ErrNotFound unless v may see
@@ -138,16 +161,20 @@ func (s *ReportService) Get(ctx context.Context, id string, v domain.ReportViewe
 	if err := requireID(id); err != nil {
 		return domain.Report{}, err
 	}
+
 	r, err := s.repo.Get(ctx, id)
 	if err != nil {
 		return domain.Report{}, fmt.Errorf("loading report %q: %w", id, err)
 	}
+
 	if !v.CanSee(r) {
 		return domain.Report{}, fmt.Errorf("%w: report %q", domain.ErrNotFound, id)
 	}
+
 	if _, err := loadReadableMission(ctx, s.missions, r.MissionID); err != nil {
 		return domain.Report{}, err
 	}
+
 	return r, nil
 }
 
@@ -159,22 +186,28 @@ func (s *ReportService) Create(ctx context.Context, missionID, templateID string
 	if _, err := actorOf(ctx); err != nil {
 		return domain.Report{}, err
 	}
+
 	if err := requireID(missionID); err != nil {
 		return domain.Report{}, fmt.Errorf("%w: mission %q does not exist", domain.ErrInvalidReference, missionID)
 	}
+
 	m, err := s.missions.Get(ctx, missionID)
 	if errors.Is(err, domain.ErrNotFound) {
 		return domain.Report{}, fmt.Errorf("%w: mission %q does not exist", domain.ErrInvalidReference, missionID)
 	}
+
 	if err != nil {
 		return domain.Report{}, fmt.Errorf("loading mission %q: %w", missionID, err)
 	}
+
 	if err := requireMissionAccess(ctx, m); err != nil {
 		return domain.Report{}, err
 	}
+
 	if err := requirePermission(ctx, domain.PermissionMissionsEdit); err != nil {
 		return domain.Report{}, err
 	}
+
 	if !domain.MissionFinished(m) {
 		return domain.Report{}, fmt.Errorf("%w: reports are made only of done or closed missions", domain.ErrConflict)
 	}
@@ -183,20 +216,24 @@ func (s *ReportService) Create(ctx context.Context, missionID, templateID string
 	if err != nil {
 		return domain.Report{}, err
 	}
+
 	data, err := json.Marshal(report.DataContext())
 	if err != nil {
 		return domain.Report{}, fmt.Errorf("encoding report data: %w", err)
 	}
+
 	digest, size, err := s.blobs.Put(ctx, bytes.NewReader(pdf.Content))
 	if err != nil {
 		return domain.Report{}, fmt.Errorf("storing report PDF: %w", err)
 	}
+
 	r, err := s.repo.Create(ctx, domain.Report{
 		MissionID: missionID, TemplateID: templateID, PDFDigest: digest, PDFSize: size, Data: data,
 	})
 	if err != nil {
 		return domain.Report{}, fmt.Errorf("creating report: %w", err)
 	}
+
 	return r, nil
 }
 
@@ -210,15 +247,19 @@ func (s *ReportService) Sign(ctx context.Context, id string, up SignedReport, v 
 	if err != nil {
 		return domain.Report{}, err
 	}
+
 	if err := requirePermission(ctx, domain.PermissionMissionsEdit); err != nil {
 		return domain.Report{}, err
 	}
+
 	if !v.IsAdmin && r.CreatedBy != v.Username {
 		return domain.Report{}, fmt.Errorf("%w: only the report's creator or an admin may upload the signed report", domain.ErrForbidden)
 	}
+
 	if r.Signed != nil {
 		return domain.Report{}, fmt.Errorf("%w: report is already signed", domain.ErrConflict)
 	}
+
 	sigs, note, err := s.validateSigning(ctx, r, up)
 	if err != nil {
 		return domain.Report{}, err
@@ -230,16 +271,20 @@ func (s *ReportService) Sign(ctx context.Context, id string, up SignedReport, v 
 	if err != nil {
 		return domain.Report{}, err
 	}
+
 	signing := domain.ReportSigning{Digest: digest, Size: size, Signatures: sigs, Note: note, UploadedBy: v.Username}
+
 	r, err = s.repo.Sign(ctx, id, signing, func(r domain.Report) error {
 		if r.Signed != nil {
 			return fmt.Errorf("%w: report is already signed", domain.ErrConflict)
 		}
+
 		return nil
 	})
 	if err != nil {
 		return domain.Report{}, fmt.Errorf("signing report %q: %w", id, err)
 	}
+
 	return r, nil
 }
 
@@ -253,24 +298,30 @@ func (s *ReportService) Share(ctx context.Context, id string, sh ReportShares, v
 	if err != nil {
 		return domain.Report{}, err
 	}
+
 	if err := requirePermission(ctx, domain.PermissionMissionsEdit); err != nil {
 		return domain.Report{}, err
 	}
+
 	if !v.CanShare(r) {
 		return domain.Report{}, fmt.Errorf("%w: only the report's creator or an admin may share it", domain.ErrForbidden)
 	}
+
 	users, err := s.validateShareUsers(ctx, r, sh.Users)
 	if err != nil {
 		return domain.Report{}, err
 	}
+
 	groups, err := validateShareGroups(sh.Groups)
 	if err != nil {
 		return domain.Report{}, err
 	}
+
 	r, err = s.repo.Share(ctx, id, users, groups)
 	if err != nil {
 		return domain.Report{}, fmt.Errorf("sharing report %q: %w", id, err)
 	}
+
 	return r, nil
 }
 
@@ -281,19 +332,24 @@ func (s *ReportService) validateShareUsers(ctx context.Context, r domain.Report,
 	for _, id := range ids {
 		users = append(users, strings.ToLower(strings.TrimSpace(id)))
 	}
+
 	slices.Sort(users)
+
 	users = slices.Compact(users)
 	if len(users) > maxShareUsers {
 		return nil, fmt.Errorf("%w: users has more than %d entries", domain.ErrInvalid, maxShareUsers)
 	}
+
 	for _, id := range users {
 		if slices.Contains(r.SharedUsers, id) {
 			continue
 		}
+
 		if err := s.checkSigner(ctx, id); err != nil {
 			return nil, err
 		}
 	}
+
 	return users, nil
 }
 
@@ -304,14 +360,17 @@ func validateShareGroups(groups []string) ([]string, error) {
 	if len(groups) > maxShareGroups {
 		return nil, fmt.Errorf("%w: groups has more than %d entries", domain.ErrInvalid, maxShareGroups)
 	}
+
 	for _, g := range groups {
 		if err := checkNotBlank("group name", g); err != nil {
 			return nil, err
 		}
+
 		if err := checkMaxLen("group name", g, maxGroupName); err != nil {
 			return nil, err
 		}
 	}
+
 	return groups, nil
 }
 
@@ -324,11 +383,14 @@ func (s *ReportService) validateSigning(ctx context.Context, r domain.Report, up
 	case len(up.Signatures) > maxSignatures:
 		return nil, "", fmt.Errorf("%w: at most %d signatures", domain.ErrInvalid, maxSignatures)
 	}
+
 	note := strings.TrimSpace(up.Note)
 	if utf8.RuneCountInString(note) > maxReportNote {
 		return nil, "", fmt.Errorf("%w: note is longer than %d characters", domain.ErrInvalid, maxReportNote)
 	}
+
 	now := s.now()
+
 	sigs := make([]domain.Signature, len(up.Signatures))
 	for i, sig := range up.Signatures {
 		sig.Name = strings.TrimSpace(sig.Name)
@@ -339,14 +401,17 @@ func (s *ReportService) validateSigning(ctx context.Context, r domain.Report, up
 		if sig.SignedAt.Before(r.CreatedAt.Truncate(time.Minute)) || sig.SignedAt.After(now.Add(signedAtLeeway)) {
 			return nil, "", fmt.Errorf("%w: signature %d: signing time must be between the report's creation and now", domain.ErrInvalid, i+1)
 		}
+
 		if sig.UserID != "" {
 			if err := s.checkSigner(ctx, sig.UserID); err != nil {
 				return nil, "", fmt.Errorf("signature %d: %w", i+1, err)
 			}
 		}
+
 		sig.SignedAt = sig.SignedAt.UTC().Truncate(time.Millisecond)
 		sigs[i] = sig
 	}
+
 	return sigs, note, nil
 }
 
@@ -356,13 +421,16 @@ func (s *ReportService) checkSigner(ctx context.Context, id string) error {
 	if !validID(id) {
 		return fmt.Errorf("%w: user %q does not exist", domain.ErrInvalidReference, id)
 	}
+
 	u, err := s.users.GetByID(ctx, id)
 	if errors.Is(err, domain.ErrUserNotFound) || (err == nil && u.Disabled) {
 		return fmt.Errorf("%w: user %q does not exist", domain.ErrInvalidReference, id)
 	}
+
 	if err != nil {
 		return fmt.Errorf("loading user %q: %w", id, err)
 	}
+
 	return nil
 }
 
@@ -373,10 +441,12 @@ func (s *ReportService) storePDF(ctx context.Context, r io.Reader) (string, int6
 	if magic, err := content.Peek(len(pdfMagic)); err != nil || !bytes.Equal(magic, pdfMagic) {
 		return "", 0, ErrNotPDF
 	}
+
 	digest, size, err := s.blobs.Put(ctx, content)
 	if err != nil {
 		return "", 0, fmt.Errorf("storing signed report: %w", err)
 	}
+
 	return digest, size, nil
 }
 
@@ -387,6 +457,7 @@ func (s *ReportService) OpenPDF(ctx context.Context, id string, v domain.ReportV
 	if err != nil {
 		return domain.Report{}, nil, err
 	}
+
 	return s.openBlob(ctx, r, r.PDFDigest)
 }
 
@@ -398,9 +469,11 @@ func (s *ReportService) OpenSignedPDF(ctx context.Context, id string, v domain.R
 	if err != nil {
 		return domain.Report{}, nil, err
 	}
+
 	if r.Signed == nil {
 		return domain.Report{}, nil, fmt.Errorf("%w: report %q is not signed", domain.ErrNotFound, id)
 	}
+
 	return s.openBlob(ctx, r, r.Signed.Digest)
 }
 
@@ -409,5 +482,6 @@ func (s *ReportService) openBlob(ctx context.Context, r domain.Report, digest st
 	if err != nil {
 		return domain.Report{}, nil, fmt.Errorf("opening PDF of report %q: %w", r.ID, err)
 	}
+
 	return r, content, nil
 }

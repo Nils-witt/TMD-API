@@ -32,6 +32,7 @@ func startDiscovery(in infra, units *unitserver.Client) error {
 	if !cfg.Discovery.Enabled() {
 		return nil
 	}
+
 	if cfg.Logout.AMQPURL == "" {
 		log.Warn("SERVICE_DISCOVERY_SECRET is set but AMQP_URL is not: service discovery is off")
 		return nil
@@ -42,6 +43,7 @@ func startDiscovery(in infra, units *unitserver.Client) error {
 	if err != nil || host == "" {
 		host = cfg.Cluster.InstanceID
 	}
+
 	bus, err := servicebus.New(servicebus.Options{
 		URL:    cfg.Logout.AMQPURL,
 		Secret: []byte(cfg.Discovery.Secret),
@@ -55,14 +57,17 @@ func startDiscovery(in infra, units *unitserver.Client) error {
 	if err != nil {
 		return fmt.Errorf("service discovery: %w", err)
 	}
+
 	if cfg.Units.Discover && units != nil {
 		w := newUnitsWatcher(bus, units, cfg.Units.AllowHTTP, log)
 		bus.Watch(unitsServiceName, w.observe)
 		units.OnUnauthorized(w.rejected)
 		start(w.run)
 	}
+
 	start(bus.Run)
 	log.Info("service discovery on", "service_url", cfg.Discovery.URL, "find_units_server", cfg.Units.Discover)
+
 	return nil
 }
 
@@ -114,14 +119,17 @@ func (w *unitsWatcher) observe(a servicebus.Announcement) {
 	if !a.IssuesTokens {
 		return
 	}
+
 	u, err := unitserver.ParseURL(a.URL)
 	if err == nil && u.Scheme == "http" && !w.allowHTTP {
 		err = fmt.Errorf("units URL %q is plain http", a.URL)
 	}
+
 	if err != nil {
 		w.log.Warn("ignored a units server announcement", "url", a.URL, "error", err, "hint", "set UNITS_ALLOW_HTTP=true for an http:// URL")
 		return
 	}
+
 	w.mu.Lock()
 	w.announced = u.String()
 	w.mu.Unlock()
@@ -132,11 +140,13 @@ func (w *unitsWatcher) observe(a servicebus.Announcement) {
 // is ignored, so requests in flight during a renewal don't start another.
 func (w *unitsWatcher) rejected(token string) {
 	w.mu.Lock()
+
 	current := token == w.token
 	if current {
 		w.renew = true
 	}
 	w.mu.Unlock()
+
 	if current {
 		w.poke()
 	}
@@ -153,7 +163,9 @@ func (w *unitsWatcher) poke() {
 func (w *unitsWatcher) run(ctx context.Context) {
 	renewTimer := time.NewTimer(time.Hour)
 	defer renewTimer.Stop()
+
 	var lastRequest time.Time
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -161,11 +173,13 @@ func (w *unitsWatcher) run(ctx context.Context) {
 		case <-w.wake:
 		case <-renewTimer.C:
 		}
+
 		url, due := w.due()
 		if !due {
 			renewTimer.Reset(w.untilRenewal())
 			continue
 		}
+
 		if wait := minTokenRequestGap - w.now().Sub(lastRequest); wait > 0 {
 			select {
 			case <-ctx.Done():
@@ -173,6 +187,7 @@ func (w *unitsWatcher) run(ctx context.Context) {
 			case <-time.After(wait):
 			}
 		}
+
 		lastRequest = w.now()
 		w.refresh(ctx, url)
 		renewTimer.Reset(w.untilRenewal())
@@ -183,19 +198,24 @@ func (w *unitsWatcher) run(ctx context.Context) {
 func (w *unitsWatcher) due() (string, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+
 	if w.announced == "" {
 		return "", false
 	}
+
 	renewalDue := !w.renewAt.IsZero() && !w.now().Before(w.renewAt)
+
 	return w.announced, w.renew || renewalDue || w.token == "" || w.announced != w.client.Endpoint()
 }
 
 func (w *unitsWatcher) untilRenewal() time.Duration {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+
 	if w.renewAt.IsZero() {
 		return time.Hour
 	}
+
 	return max(w.renewAt.Sub(w.now()), time.Second)
 }
 
@@ -206,14 +226,17 @@ func (w *unitsWatcher) refresh(ctx context.Context, url string) {
 	if err == nil {
 		err = w.client.SetEndpoint(url, token)
 	}
+
 	if err != nil {
 		w.log.Warn("failed to get a units server token", "url", url, "error", err)
 		return
 	}
+
 	now := w.now()
 	w.mu.Lock()
 	w.token = token
 	w.renew = false
+
 	w.renewAt = time.Time{}
 	if !expiresAt.IsZero() {
 		w.renewAt = now.Add(expiresAt.Sub(now) / 2)

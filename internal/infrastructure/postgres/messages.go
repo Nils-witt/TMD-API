@@ -61,26 +61,32 @@ type fileRow struct {
 }
 
 func scanMessage(row pgx.Row) (domain.Message, error) {
-	var m domain.Message
-	var receivers, files []byte
+	var (
+		m                domain.Message
+		receivers, files []byte
+	)
 	if err := row.Scan(append([]any{
 		&m.ID, &m.ScopeID, &m.SenderFunctionID, &m.SenderFunctionName, &m.Priority, &m.Text, &m.TagIDs,
 		&m.TransmissionWayID, &m.TransmissionWayName, &m.Origin, &receivers, &files,
 	}, metaDest(&m.Meta)...)...); err != nil {
 		return domain.Message{}, fmt.Errorf("scanning message: %w", err)
 	}
+
 	var fileRows []fileRow
 	if err := json.Unmarshal(files, &fileRows); err != nil {
 		return domain.Message{}, fmt.Errorf("decoding the files of message %q: %w", m.ID, err)
 	}
+
 	m.Files = make([]domain.MessageFile, len(fileRows))
 	for i, f := range fileRows {
 		m.Files[i] = domain.MessageFile(f)
 	}
+
 	var rows []receiverRow
 	if err := json.Unmarshal(receivers, &rows); err != nil {
 		return domain.Message{}, fmt.Errorf("decoding the receivers of message %q: %w", m.ID, err)
 	}
+
 	m.Receivers = make([]domain.MessageReceiver, len(rows))
 	for i, r := range rows {
 		m.Receivers[i] = domain.MessageReceiver{
@@ -91,7 +97,9 @@ func scanMessage(row pgx.Row) (domain.Message, error) {
 			m.Receivers[i].AcknowledgedBy = *r.AcknowledgedBy
 		}
 	}
+
 	m.TagIDs = slicesx.NonNil(m.TagIDs)
+
 	return m, nil
 }
 
@@ -109,6 +117,7 @@ func (r *MessageRepository) List(ctx context.Context, f domain.MessageFilter) ([
   AND ($6::uuid IS NULL OR m.id < $6)
 ORDER BY m.id DESC LIMIT $7`,
 		f.Scope, string(f.Box), f.FunctionID, nullIfEmpty(f.TagID), f.Unacknowledged, nullIfEmpty(f.Before), f.Limit)
+
 	return collect(rows, err, scanMessage, "messages")
 }
 
@@ -125,17 +134,20 @@ func (r *MessageRepository) get(ctx context.Context, tx pgx.Tx, id, suffix strin
 // active.
 func (r *MessageRepository) Create(ctx context.Context, m domain.Message) (domain.Message, error) {
 	var out domain.Message
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		if m.ScopeID != "" {
 			if err := requireActive(ctx, tx, "scopes", "scope", m.ScopeID); err != nil {
 				return err
 			}
 		}
+
 		if m.TransmissionWayID != "" {
 			if err := requireActive(ctx, tx, "transmission_ways", "transmission way", m.TransmissionWayID); err != nil {
 				return err
 			}
 		}
+
 		var id string
 		if err := tx.QueryRow(ctx, `
 INSERT INTO messages (scope, sender_function_id, sender_function_name, priority, text, tags, transmission_way, origin)
@@ -144,6 +156,7 @@ VALUES ($1::uuid, $2, $3, $4, $5, $6::uuid[], $7::uuid, $8) RETURNING id::text`,
 			nullIfEmpty(m.TransmissionWayID), m.Origin).Scan(&id); err != nil {
 			return mapWriteErr(err)
 		}
+
 		for i, f := range m.Files {
 			if _, err := tx.Exec(ctx, `
 INSERT INTO message_files (message, position, filename, content_type, digest, size) VALUES ($1::uuid, $2, $3, $4, $5, $6)`,
@@ -151,6 +164,7 @@ INSERT INTO message_files (message, position, filename, content_type, digest, si
 				return mapWriteErr(err)
 			}
 		}
+
 		for _, rc := range m.Receivers {
 			if _, err := tx.Exec(ctx, `
 INSERT INTO message_receivers (message, function, function_name, kind) VALUES ($1::uuid, $2::uuid, $3, $4)`,
@@ -158,30 +172,40 @@ INSERT INTO message_receivers (message, function, function_name, kind) VALUES ($
 				return mapWriteErr(err)
 			}
 		}
+
 		var err error
+
 		out, err = r.get(ctx, tx, id, "")
+
 		return err
 	})
+
 	return out, err
 }
 
 // UpdateTags changes the tags of the active message id as fn decides.
 func (r *MessageRepository) UpdateTags(ctx context.Context, id string, fn func(*domain.Message) error) (domain.Message, error) {
 	var out domain.Message
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		m, err := r.get(ctx, tx, id, " FOR UPDATE OF m")
 		if err != nil {
 			return err
 		}
+
 		if err := fn(&m); err != nil {
 			return err
 		}
+
 		if _, err := tx.Exec(ctx, `UPDATE messages SET tags = $2::uuid[] WHERE id = $1::uuid`, id, m.TagIDs); err != nil {
 			return mapWriteErr(err)
 		}
+
 		out, err = r.get(ctx, tx, id, "")
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -190,11 +214,13 @@ func (r *MessageRepository) UpdateTags(ctx context.Context, id string, fn func(*
 // receiver acknowledged it already, and domain.ErrNotFound if it is none.
 func (r *MessageRepository) Acknowledge(ctx context.Context, id, functionID, username string) (domain.Message, error) {
 	var out domain.Message
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		m, err := r.get(ctx, tx, id, "")
 		if err != nil {
 			return err
 		}
+
 		rc, ok := m.Receiver(functionID)
 		switch {
 		case !ok || rc.Kind != domain.MessageTo:
@@ -202,17 +228,22 @@ func (r *MessageRepository) Acknowledge(ctx context.Context, id, functionID, use
 		case rc.AcknowledgedAt != nil:
 			return fmt.Errorf("%w: the function acknowledged the message already", domain.ErrConflict)
 		}
+
 		tag, err := tx.Exec(ctx, `
 UPDATE message_receivers SET acknowledged_at = now(), acknowledged_by = $3
 WHERE message = $1::uuid AND function::text = $2 AND kind = 'to' AND acknowledged_at IS NULL`, id, functionID, username)
 		if err != nil {
 			return mapWriteErr(err)
 		}
+
 		if tag.RowsAffected() == 0 {
 			return fmt.Errorf("%w: the function acknowledged the message already", domain.ErrConflict)
 		}
+
 		out, err = r.get(ctx, tx, id, "")
+
 		return err
 	})
+
 	return out, err
 }

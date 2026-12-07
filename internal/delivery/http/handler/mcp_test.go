@@ -40,40 +40,50 @@ func (fakeUnitsList) Acknowledge(context.Context, string, int) error { return ni
 // session.
 func connectMCP(t *testing.T, h http.Handler) *mcp.ClientSession {
 	t.Helper()
+
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.ServeHTTP(w, r.WithContext(domain.WithActor(r.Context(), "jdoe")))
 	}))
 	t.Cleanup(srv.Close)
+
 	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "v0"}, nil)
+
 	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: srv.URL}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	t.Cleanup(func() { _ = session.Close() })
+
 	return session
 }
 
 func callTool(t *testing.T, s *mcp.ClientSession, name string, args any) *mcp.CallToolResult {
 	t.Helper()
+
 	res, err := s.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
 	if err != nil {
 		t.Fatalf("calling %s: %v", name, err)
 	}
+
 	return res
 }
 
 func toolText(res *mcp.CallToolResult) string {
 	var b strings.Builder
+
 	for _, c := range res.Content {
 		if tc, ok := c.(*mcp.TextContent); ok {
 			b.WriteString(tc.Text)
 		}
 	}
+
 	return b.String()
 }
 
 func TestMCPTools_ReadOnly(t *testing.T) {
 	t.Parallel()
+
 	for _, tc := range []struct {
 		name  string
 		units handler.Units
@@ -85,10 +95,12 @@ func TestMCPTools_ReadOnly(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := connectMCP(t, handler.NewMCPHandler(handler.MCPDeps{Units: tc.units}))
+
 			res, err := s.ListTools(t.Context(), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
+
 			var names []string
 			for _, tool := range res.Tools {
 				names = append(names, tool.Name)
@@ -96,7 +108,9 @@ func TestMCPTools_ReadOnly(t *testing.T) {
 					t.Errorf("%s is not marked read-only", tool.Name)
 				}
 			}
+
 			slices.Sort(names)
+
 			if !slices.Equal(names, tc.want) {
 				t.Errorf("tools = %v, want %v", names, tc.want)
 			}
@@ -106,28 +120,34 @@ func TestMCPTools_ReadOnly(t *testing.T) {
 
 func TestMCPGetMission_ActsAsCaller(t *testing.T) {
 	t.Parallel()
-	f := &actorMissions{fakeMissions: &fakeMissions{mission: domain.Mission{ID: "m1", OccurredEvent: "Fire", Status: domain.MissionStatus("open")}}}
+
+	f := &actorMissions{fakeMissions: &fakeMissions{mission: domain.Mission{ID: "m1", OccurredEvent: eventFire, Status: domain.MissionStatus("open")}}}
 	s := connectMCP(t, handler.NewMCPHandler(handler.MCPDeps{Missions: f}))
 
 	res := callTool(t, s, "get_mission", map[string]any{"id": "m1"})
 	if res.IsError {
 		t.Fatalf("tool error: %s", toolText(res))
 	}
+
 	if f.gotID != "m1" || f.actor != "jdoe" {
 		t.Errorf("got id %q as %q, want m1 as jdoe", f.gotID, f.actor)
 	}
+
 	var m handler.MissionResponse
+
 	raw, _ := json.Marshal(res.StructuredContent)
 	if err := json.Unmarshal(raw, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.ID != "m1" || m.OccurredEvent != "Fire" || !timestampRE.MatchString(m.CreatedAt) {
+
+	if m.ID != "m1" || m.OccurredEvent != eventFire || !timestampRE.MatchString(m.CreatedAt) {
 		t.Errorf("mission = %+v", m)
 	}
 }
 
 func TestMCPSearchMissions_MapsArguments(t *testing.T) {
 	t.Parallel()
+
 	f := &fakeMissions{mission: domain.Mission{ID: "m1"}}
 	s := connectMCP(t, handler.NewMCPHandler(handler.MCPDeps{Missions: f}))
 
@@ -137,6 +157,7 @@ func TestMCPSearchMissions_MapsArguments(t *testing.T) {
 	if res.IsError {
 		t.Fatalf("tool error: %s", toolText(res))
 	}
+
 	q := f.gotSearch
 	if q.Text != "fire" || q.City != "Bonn" || q.Unit != "RTW" || q.Page != 2 || q.PageSize != 5 || q.CreatedFrom.Year() != 2026 {
 		t.Errorf("search = %+v", q)
@@ -150,6 +171,7 @@ func TestMCPSearchMissions_MapsArguments(t *testing.T) {
 
 func TestMCPErrors(t *testing.T) {
 	t.Parallel()
+
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -162,12 +184,15 @@ func TestMCPErrors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+
 			f := &fakeMissions{err: tc.err}
 			s := connectMCP(t, handler.NewMCPHandler(handler.MCPDeps{Missions: f}))
+
 			res := callTool(t, s, "get_mission", map[string]any{"id": "m1"})
 			if !res.IsError {
 				t.Fatal("want a tool error")
 			}
+
 			if got := toolText(res); !strings.Contains(got, tc.want) || strings.Contains(got, "10.0.0.5") {
 				t.Errorf("message = %q, want %q", got, tc.want)
 			}
@@ -178,15 +203,19 @@ func TestMCPErrors(t *testing.T) {
 func TestMCPListUnits(t *testing.T) {
 	t.Parallel()
 	s := connectMCP(t, handler.NewMCPHandler(handler.MCPDeps{Units: fakeUnitsList{}}))
+
 	res := callTool(t, s, "list_units", map[string]any{})
 	if res.IsError {
 		t.Fatalf("tool error: %s", toolText(res))
 	}
+
 	var out handler.UnitsResponse
+
 	raw, _ := json.Marshal(res.StructuredContent)
 	if err := json.Unmarshal(raw, &out); err != nil {
 		t.Fatal(err)
 	}
+
 	if !out.Enabled || !out.Connected || len(out.Units) != 1 || out.Units[0].Name != "RTW 1" {
 		t.Errorf("units = %+v", out)
 	}

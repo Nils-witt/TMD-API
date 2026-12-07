@@ -56,11 +56,14 @@ func (s *WorkflowService) List(ctx context.Context, p domain.Page) ([]domain.Wor
 	if err != nil {
 		return nil, "", err
 	}
+
 	ws, err := s.repo.List(ctx, p)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing workflows: %w", err)
 	}
+
 	ws, next := pageOf(ws, want, func(w domain.Workflow) string { return w.ID })
+
 	return ws, next, nil
 }
 
@@ -69,10 +72,12 @@ func (s *WorkflowService) Get(ctx context.Context, id string) (domain.Workflow, 
 	if err := requireID(id); err != nil {
 		return domain.Workflow{}, err
 	}
+
 	w, err := s.repo.Get(ctx, id)
 	if err != nil {
 		return domain.Workflow{}, fmt.Errorf("loading workflow %q: %w", id, err)
 	}
+
 	return w, nil
 }
 
@@ -83,10 +88,12 @@ func (s *WorkflowService) Create(ctx context.Context, w domain.Workflow) (domain
 	if err := validateWorkflow(&w); err != nil {
 		return domain.Workflow{}, err
 	}
+
 	w, err := s.repo.Create(ctx, w)
 	if err != nil {
 		return domain.Workflow{}, fmt.Errorf("creating workflow: %w", err)
 	}
+
 	return w, nil
 }
 
@@ -95,16 +102,19 @@ func (s *WorkflowService) Update(ctx context.Context, id string, p WorkflowPatch
 	if err := requireID(id); err != nil {
 		return domain.Workflow{}, err
 	}
+
 	w, err := s.repo.Update(ctx, id, func(w *domain.Workflow) error {
 		p.Name.apply(&w.Name)
 		p.Enabled.apply(&w.Enabled)
 		p.Graph.apply(&w.Graph)
 		w.Name = strings.TrimSpace(w.Name)
+
 		return validateWorkflow(w)
 	})
 	if err != nil {
 		return domain.Workflow{}, fmt.Errorf("updating workflow %q: %w", id, err)
 	}
+
 	return w, nil
 }
 
@@ -113,9 +123,11 @@ func (s *WorkflowService) Delete(ctx context.Context, id string) error {
 	if err := requireID(id); err != nil {
 		return err
 	}
+
 	if err := s.repo.Delete(ctx, id); err != nil {
 		return fmt.Errorf("deleting workflow %q: %w", id, err)
 	}
+
 	return nil
 }
 
@@ -123,8 +135,10 @@ func validateWorkflow(w *domain.Workflow) error {
 	if err := checkNotBlank("name", w.Name); err != nil {
 		return err
 	}
+
 	if err := checkMaxLen("name", w.Name, maxWorkflowName); err != nil {
 		return err
 	}
+
 	return domain.CompileWorkflow(w)
 }

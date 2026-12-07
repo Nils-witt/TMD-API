@@ -7,6 +7,7 @@ import (
 
 func TestResolve(t *testing.T) {
 	t.Parallel()
+
 	vcs := &debug.BuildInfo{
 		GoVersion: "go1.27.3",
 		Main:      debug.Module{Version: "(devel)"},
@@ -16,6 +17,7 @@ func TestResolve(t *testing.T) {
 			{Key: "vcs.modified", Value: "true"},
 		},
 	}
+
 	tests := []struct {
 		name                     string
 		bi                       *debug.BuildInfo
@@ -42,6 +44,7 @@ func TestResolve(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+
 			if got := resolve(tt.bi, tt.ldVersion, tt.ldCommit, tt.ldT); got != tt.want {
 				t.Errorf("resolve() = %+v, want %+v", got, tt.want)
 			}

@@ -12,6 +12,7 @@ import (
 func TestVerifyLogoutToken(t *testing.T) {
 	t.Parallel()
 	p := oidctest.New(t, clientID)
+
 	v, err := oidc.NewVerifier(t.Context(), oidc.Options{Issuer: p.Issuer(), Audience: "api-audience", ClientID: clientID})
 	if err != nil {
 		t.Fatal(err)
@@ -21,6 +22,7 @@ func TestVerifyLogoutToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("VerifyLogoutToken: %v", err)
 	}
+
 	if got.Subject != "user-123" || got.SID != "sid-1" || got.Issuer != p.Issuer() || got.IssuedAt.IsZero() ||
 		got.ID != oidc.LogoutID(p.Issuer(), "jti-1") {
 		t.Errorf("logout = %+v", got)
@@ -46,8 +48,10 @@ func TestVerifyLogoutToken(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
+
 			claims := p.LogoutClaims()
 			tt.mutate(claims)
+
 			if _, err := v.VerifyLogoutToken(t.Context(), p.Token(t, claims)); !errors.Is(err, domain.ErrInvalid) {
 				t.Errorf("err = %v, want domain.ErrInvalid", err)
 			}
@@ -56,8 +60,10 @@ func TestVerifyLogoutToken(t *testing.T) {
 
 	t.Run("sid only", func(t *testing.T) {
 		t.Parallel()
+
 		claims := p.LogoutClaims()
 		delete(claims, "sub")
+
 		got, err := v.VerifyLogoutToken(t.Context(), p.Token(t, claims))
 		if err != nil || got.Subject != "" || got.SID != "sid-1" {
 			t.Errorf("logout = %+v, %v", got, err)
@@ -70,10 +76,12 @@ func TestVerifySetsIssuedAtAndSID(t *testing.T) {
 	p := oidctest.New(t, clientID)
 	claims := p.Claims()
 	claims["sid"] = "sid-7"
+
 	got, err := newVerifier(t, p).Verify(t.Context(), p.Token(t, claims))
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if got.ProviderSID != "sid-7" || got.IssuedAt.IsZero() {
 		t.Errorf("principal sid %q, iat %v", got.ProviderSID, got.IssuedAt)
 	}

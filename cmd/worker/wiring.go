@@ -50,10 +50,13 @@ func buildWorker(in infra) (observability.InboxSources, error) {
 	if err != nil {
 		return observability.InboxSources{}, err
 	}
+
 	logbookSvc := usecase.NewLogbookService(postgres.NewLogbookRepository(pool), missions, noBlobs{})
 	tasksSvc := usecase.NewTaskService(tasks, missions)
 	tasksSvc.SetActions(taskActions(in.cfg.TaskActions, logbookSvc, in.log))
+
 	var lookup usecase.UnitLookup
+
 	services := usecase.WorkflowServices{
 		Missions: usecase.NewMissionService(missions), Logbook: logbookSvc, Tasks: tasksSvc,
 		Patients: usecase.NewPatientService(patients),
@@ -63,6 +66,7 @@ func buildWorker(in infra) (observability.InboxSources, error) {
 		// not be nil.
 		lookup, services.UnitAlarms = units, units
 	}
+
 	missionUnitsSvc := usecase.NewMissionUnitService(missionUnits, missions, lookup)
 	missionUnitsSvc.SetUnitScopes(postgres.NewUnitScopeRepository(pool))
 	services.MissionUnits = missionUnitsSvc
@@ -79,6 +83,7 @@ func buildWorker(in infra) (observability.InboxSources, error) {
 	worker.Handle(domain.InboxKindWorkflowPrefix, handler)
 	in.start(worker.Run)
 	startDueScanner(in, workflows, inbox)
+
 	return observability.InboxSources{
 		Stats: inbox.Stats,
 		Rows: func() (int64, int64, int64) {
@@ -116,13 +121,16 @@ func startUnitFeed(in infra) (*usecase.UnitFeed, error) {
 		in.log.Info("UNITS_URL is not set: workflows cannot alarm units, and see no unit details")
 		return nil, nil
 	}
+
 	src, err := unitserver.New(in.cfg.Units.URL, in.cfg.Units.Token)
 	if err != nil {
 		return nil, err
 	}
+
 	feed := usecase.NewUnitFeed(src, usecase.NewChangeFeed(), in.log)
 	in.start(feed.Run)
 	in.log.Info("units enabled", "units_url", in.cfg.Units.URL)
+
 	return feed, nil
 }
 

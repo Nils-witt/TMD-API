@@ -51,6 +51,7 @@ func run() error {
 	}
 
 	log, build := startLogging(cfg)
+
 	if os.Getenv(gin.EnvGinMode) == "" {
 		gin.SetMode(gin.ReleaseMode)
 	}
@@ -85,11 +86,14 @@ func run() error {
 	// has shut down, then are stopped and awaited before Redis and the pool
 	// close (deferred above, so they run after this).
 	bgCtx, stopBackground := context.WithCancel(context.WithoutCancel(ctx))
+
 	var background sync.WaitGroup
+
 	defer func() {
 		stopBackground()
 		background.Wait()
 	}()
+
 	start := func(job func(context.Context)) { background.Go(func() { job(bgCtx) }) }
 
 	app, err := buildApp(infra{
@@ -99,6 +103,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
+
 	return serve(ctx, cfg, log, app)
 }
 
@@ -107,9 +112,11 @@ func run() error {
 func startLogging(cfg config.Config) (*slog.Logger, buildinfo.Info) {
 	log := slog.New(logctx.NewHandler(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel})))
 	slog.SetDefault(log)
+
 	build := buildinfo.Get()
 	log.Info("starting", "version", build.Version, "commit", build.Commit, "build_time", build.BuildTime,
 		"instance", cfg.Cluster.InstanceID)
+
 	return log, build
 }
 
@@ -118,6 +125,7 @@ func startLogging(cfg config.Config) (*slog.Logger, buildinfo.Info) {
 func discoverOIDC(ctx context.Context, cfg config.Config) (*oidc.Verifier, error) {
 	ctx, cancel := context.WithTimeout(ctx, cfg.OIDC.DiscoveryTimeout)
 	defer cancel()
+
 	return oidc.NewVerifier(ctx, oidc.Options{
 		Issuer:      cfg.OIDC.Issuer,
 		Audience:    cfg.OIDC.Audience,
@@ -142,14 +150,17 @@ func openDatabase(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	if err != nil {
 		return nil, err
 	}
+
 	if err := postgres.Migrate(ctx, pool); err != nil {
 		pool.Close()
 		return nil, err
 	}
+
 	if err := postgres.Verify(ctx, pool); err != nil {
 		pool.Close()
 		return nil, err
 	}
+
 	return pool, nil
 }
 
@@ -227,6 +238,7 @@ func newDirectory(cfg config.Config, log *slog.Logger) (*ldap.Directory, error) 
 	if cfg.LDAP.TLSInsecureSkipVerify {
 		log.Warn("LDAP TLS certificate verification is disabled (LDAP_TLS_INSECURE_SKIP_VERIFY=true)")
 	}
+
 	return ldap.New(ldap.Options{
 		URL:                cfg.LDAP.URL,
 		StartTLS:           cfg.LDAP.StartTLS,
@@ -248,6 +260,7 @@ func logStartupNotes(cfg config.Config, log *slog.Logger) {
 	} else {
 		log.Info("access management (user functions, granting permissions) requires admin group", "admin_group", cfg.Authz.AdminGroup)
 	}
+
 	if len(cfg.CORS.AllowedOrigins) > 0 {
 		log.Info("CORS enabled", "allowed_origins", cfg.CORS.AllowedOrigins)
 	} else {
@@ -270,8 +283,10 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, a app) erro
 	}
 
 	errCh := make(chan error, 1)
+
 	go func() {
 		log.Info("listening", "addr", cfg.HTTPAddr, "issuer", cfg.OIDC.Issuer)
+
 		errCh <- srv.ListenAndServe()
 	}()
 
@@ -280,6 +295,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, a app) erro
 		if !errors.Is(err, http.ErrServerClosed) {
 			return err
 		}
+
 		return nil
 	case <-ctx.Done():
 	}
@@ -292,11 +308,14 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, a app) erro
 
 	log.Info("shutting down")
 	a.endStreams()
+
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.HTTP.ShutdownTimeout)
 	defer cancel()
+
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("graceful shutdown: %w", err)
 	}
+
 	return nil
 }
 

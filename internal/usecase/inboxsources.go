@@ -37,6 +37,7 @@ func NewUnitStatusInbox(feed UnitStatusFeed, inbox InboxStore, log *slog.Logger)
 func (u *UnitStatusInbox) Run(ctx context.Context) {
 	sub := u.feed.SubscribeStatusChanges()
 	defer sub.Close()
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -55,6 +56,7 @@ func (u *UnitStatusInbox) Record(ctx context.Context, c domain.UnitStatusChange)
 	if _, _, err := u.inbox.Insert(domain.WithActor(ctx, domain.SystemActor), domain.UnitStatusInboxEvent(c)); err != nil {
 		return fmt.Errorf("recording the status change of unit %q: %w", c.UnitID, err)
 	}
+
 	return nil
 }
 
@@ -64,7 +66,7 @@ type DueTaskStore interface {
 	// including to: neither done nor archived, of a mission that is not
 	// closed, scheduled after they were last changed.
 	DueTasks(ctx context.Context, from, to time.Time) ([]domain.Task, error)
-	// NextDue returns the earliest time after after at which a task becomes
+	// NextDue returns the earliest time after at which a task becomes
 	// due, nil if none will.
 	NextDue(ctx context.Context, after time.Time) (*time.Time, error)
 }
@@ -118,8 +120,10 @@ func (s *DueScanner) Run(ctx context.Context) {
 	defer sub.Close()
 	// Another worker may have run the scanner since: read its place anew.
 	s.checked = time.Time{}
+
 	due := time.NewTimer(0)
 	defer due.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -136,6 +140,7 @@ func (s *DueScanner) Run(ctx context.Context) {
 				if ctx.Err() == nil {
 					s.log.Error("workflows: reading due tasks", "error", err)
 				}
+
 				due.Reset(dueScanRetry)
 			case next != nil:
 				due.Reset(max(0, next.Sub(s.now())))
@@ -155,28 +160,35 @@ func (s *DueScanner) Scan(ctx context.Context) (*time.Time, error) {
 		if err != nil {
 			return nil, fmt.Errorf("reading the due time handled: %w", err)
 		}
+
 		if from := now.Add(-dueScanCatchUp); !ok || checked.Before(from) {
 			checked = from
 		}
+
 		s.checked = checked
 	}
+
 	tasks, err := s.tasks.DueTasks(ctx, s.checked, now)
 	if err != nil {
 		return nil, err
 	}
+
 	system := domain.WithActor(ctx, domain.SystemActor)
 	for _, t := range tasks {
 		if _, _, err := s.inbox.Insert(system, domain.TaskDueInboxEvent(t)); err != nil {
 			return nil, fmt.Errorf("recording due task %q: %w", t.ID, err)
 		}
 	}
+
 	s.checked = now
 	if err := s.state.SetDueChecked(ctx, now); err != nil {
 		return nil, fmt.Errorf("recording the due time handled: %w", err)
 	}
+
 	next, err := s.tasks.NextDue(ctx, now)
 	if err != nil {
 		return nil, fmt.Errorf("reading the next due task: %w", err)
 	}
+
 	return next, nil
 }

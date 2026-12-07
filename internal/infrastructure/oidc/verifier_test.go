@@ -21,10 +21,12 @@ const clientID = "spa-client"
 
 func newVerifier(t *testing.T, p *oidctest.Provider) *oidc.Verifier {
 	t.Helper()
+
 	v, err := oidc.NewVerifier(t.Context(), oidc.Options{Issuer: p.Issuer(), Audience: clientID})
 	if err != nil {
 		t.Fatalf("NewVerifier: %v", err)
 	}
+
 	return v
 }
 
@@ -37,15 +39,19 @@ func TestVerify_ValidToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Verify: %v", err)
 	}
+
 	if got.Subject != "user-123" || got.Username != "jdoe" || got.Email != "jdoe@example.com" || got.Name != "Jane Doe" {
 		t.Errorf("unexpected principal: %+v", got)
 	}
+
 	if !slices.Equal(got.Groups, []string{"users", "admins"}) {
 		t.Errorf("groups = %v", got.Groups)
 	}
+
 	if got.ExpiresAt.IsZero() {
 		t.Error("ExpiresAt not set")
 	}
+
 	if got.Claims["iss"] != p.Issuer() {
 		t.Errorf("raw claims missing iss: %v", got.Claims)
 	}
@@ -54,6 +60,7 @@ func TestVerify_ValidToken(t *testing.T) {
 func TestVerify_Endpoints(t *testing.T) {
 	t.Parallel()
 	p := oidctest.New(t, clientID)
+
 	ep := newVerifier(t, p).Endpoints()
 	if ep.AuthorizationEndpoint != p.Issuer()+"authorize/" || ep.TokenEndpoint != p.Issuer()+"token/" ||
 		ep.EndSessionEndpoint != p.Issuer()+"end-session/" {
@@ -64,10 +71,12 @@ func TestVerify_Endpoints(t *testing.T) {
 func TestVerify_CustomGroupsClaim(t *testing.T) {
 	t.Parallel()
 	p := oidctest.New(t, clientID)
+
 	v, err := oidc.NewVerifier(t.Context(), oidc.Options{Issuer: p.Issuer(), Audience: clientID, GroupsClaim: "roles"})
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	claims := p.Claims()
 	claims["roles"] = "editor viewer"
 
@@ -75,6 +84,7 @@ func TestVerify_CustomGroupsClaim(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if !slices.Equal(got.Groups, []string{"editor", "viewer"}) {
 		t.Errorf("groups = %v", got.Groups)
 	}
@@ -94,22 +104,26 @@ func TestVerify_Rejects(t *testing.T) {
 		"wrong audience": func() string {
 			c := p.Claims()
 			c["aud"] = "other-client"
+
 			return p.Token(t, c)
 		},
 		"wrong issuer": func() string {
 			c := p.Claims()
 			c["iss"] = "https://evil.example.com/"
+
 			return p.Token(t, c)
 		},
 		"expired": func() string {
 			c := p.Claims()
 			c["exp"] = time.Now().Add(-time.Minute).Unix()
+
 			return p.Token(t, c)
 		},
 		"not yet valid": func() string {
 			c := p.Claims()
 			c["nbf"] = time.Now().Add(10 * time.Minute).Unix()
 			c["exp"] = time.Now().Add(20 * time.Minute).Unix()
+
 			return p.Token(t, c)
 		},
 		"unknown signing key": func() string {
@@ -121,6 +135,7 @@ func TestVerify_Rejects(t *testing.T) {
 		"alg none": func() string {
 			parts := strings.Split(p.Token(t, p.Claims()), ".")
 			header := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none","typ":"JWT"}`))
+
 			return header + "." + parts[1] + "."
 		},
 		"garbage": func() string { return "not-a-jwt" },
@@ -129,6 +144,7 @@ func TestVerify_Rejects(t *testing.T) {
 	for name, mk := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+
 			_, err := v.Verify(t.Context(), mk())
 			if !errors.Is(err, domain.ErrUnauthenticated) {
 				t.Fatalf("expected ErrUnauthenticated, got %v", err)
@@ -139,9 +155,11 @@ func TestVerify_Rejects(t *testing.T) {
 
 func TestNewVerifier_Errors(t *testing.T) {
 	t.Parallel()
+
 	if _, err := oidc.NewVerifier(t.Context(), oidc.Options{Issuer: "http://127.0.0.1:1/", Audience: clientID}); err == nil {
 		t.Error("expected discovery error")
 	}
+
 	p := oidctest.New(t, clientID)
 	if _, err := oidc.NewVerifier(t.Context(), oidc.Options{Issuer: p.Issuer()}); err == nil {
 		t.Error("expected error for empty audience")

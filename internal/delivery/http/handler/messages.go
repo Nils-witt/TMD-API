@@ -100,10 +100,12 @@ func (h *MessagesHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	unack, ok := parseBool(c, "unacknowledged")
 	if !ok {
 		return
 	}
+
 	list, next, err := h.messages.List(c.Request.Context(), usecase.MessageQuery{
 		Box: domain.MessageBox(c.Query("box")), TagID: c.Query("tag"), Unacknowledged: unack, Page: p,
 	})
@@ -111,10 +113,12 @@ func (h *MessagesHandler) List(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	resp := make([]MessageResponse, 0, len(list))
 	for _, m := range list {
 		resp = append(resp, toMessageResponse(m))
 	}
+
 	writeList(c, "messages", resp, next)
 }
 
@@ -130,35 +134,43 @@ func (h *MessagesHandler) Get(c *gin.Context) {
 func (h *MessagesHandler) Create(c *gin.Context) {
 	d, uploads, cleanup := readBodyWithFiles(c, h.maxUpload, "message")
 	defer cleanup()
+
 	if d == nil {
 		return
 	}
+
 	to := requiredField[[]string](d, "to")
 	cc := field[[]string](d, "cc")
 	priority := requiredField[int](d, "priority")
 	text := requiredField[string](d, "text")
 	tags := field[[]string](d, "tags")
 	way := nullableID(field[*string](d, "transmission_way"))
+
 	origin := field[*string](d, "origin")
 	if !d.finish(c) {
 		return
 	}
+
 	files := make([]usecase.MessageUpload, 0, len(uploads))
+
 	var opened []io.Closer
 	defer func() {
 		for _, f := range opened {
 			_ = f.Close()
 		}
 	}()
+
 	for i, fh := range uploads {
 		f, err := fh.Open()
 		if err != nil {
 			internalError(c, fmt.Errorf("opening upload %d: %w", i, err))
 			return
 		}
+
 		opened = append(opened, f)
 		files = append(files, usecase.MessageUpload{Name: fh.Filename, Content: f})
 	}
+
 	m, err := h.messages.Create(c.Request.Context(), usecase.MessageDraft{
 		To: to.Value, CC: cc.Value, Priority: priority.Value, Text: text.Value, TagIDs: tags.Value,
 		TransmissionWayID: way.Value,
@@ -169,6 +181,7 @@ func (h *MessagesHandler) Create(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeCreated(c, "/api/v1/messages/"+m.ID, toMessageResponse(m))
 }
 
@@ -178,14 +191,17 @@ func (h *MessagesHandler) Patch(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	tags := field[[]string](d, "tags")
 	if !d.finish(c) {
 		return
 	}
+
 	if !tags.Set {
 		h.Get(c)
 		return
 	}
+
 	m, err := h.messages.UpdateTags(c.Request.Context(), c.Param("id"), tags.Value)
 	h.write(c, m, err)
 }
@@ -204,10 +220,12 @@ func (h *MessagesHandler) File(c *gin.Context) {
 		return
 	}
 	defer func() { _ = content.Close() }()
+
 	ct := f.ContentType
 	if ct == "" {
 		ct = "application/octet-stream"
 	}
+
 	serveDownload(c, ct, f.Filename, f.Digest, time.Time{}, content)
 }
 
@@ -216,12 +234,14 @@ func (h *MessagesHandler) File(c *gin.Context) {
 func serveDownload(c *gin.Context, contentType, filename, digest string, modified time.Time, content io.ReadSeeker) {
 	hdr := c.Writer.Header()
 	hdr.Set("Content-Type", contentType)
-	hdr.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
+	hdr.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{dispositionFilename: filename}))
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	hdr.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+
 	if digest != "" {
 		hdr.Set("ETag", `"`+digest+`"`)
 	}
+
 	http.ServeContent(c.Writer, c.Request, "", modified, content)
 }
 
@@ -232,10 +252,12 @@ func (h *MessagesHandler) Receivers(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	resp := make([]MessageReceiverOptionResponse, 0, len(list))
 	for _, r := range list {
 		resp = append(resp, MessageReceiverOptionResponse{ID: r.ID, Name: r.Name, AlwaysCC: r.AlwaysCC})
 	}
+
 	c.JSON(http.StatusOK, gin.H{"receivers": resp})
 }
 
@@ -244,12 +266,14 @@ func (h *MessagesHandler) write(c *gin.Context, m domain.Message, err error) {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toMessageResponse(m))
 }
 
 func toMessageResponse(m domain.Message) MessageResponse {
 	tags := m.TagIDs
 	tags = slicesx.NonNil(tags)
+
 	receivers := make([]MessageReceiverResponse, len(m.Receivers))
 	for i, r := range m.Receivers {
 		receivers[i] = MessageReceiverResponse{
@@ -261,15 +285,19 @@ func toMessageResponse(m domain.Message) MessageResponse {
 			receivers[i].AcknowledgedAt, receivers[i].AcknowledgedBy = &at, &by
 		}
 	}
+
 	var way *MessageTransmissionWayResponse
 	if m.TransmissionWayID != "" {
 		way = &MessageTransmissionWayResponse{ID: m.TransmissionWayID, Name: m.TransmissionWayName}
 	}
+
 	files := make([]MessageFileResponse, len(m.Files))
 	for i, f := range m.Files {
 		files[i] = MessageFileResponse{ID: f.ID, Filename: f.Filename, ContentType: f.ContentType, Size: f.Size}
 	}
+
 	acked, total := m.Acknowledgements()
+
 	return MessageResponse{
 		ID: m.ID, Scope: optionalID(m.ScopeID),
 		Sender:   MessageFunctionResponse{ID: m.SenderFunctionID, Name: m.SenderFunctionName},
@@ -310,40 +338,45 @@ func (h *MessageTagsHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	listTags := h.tags.List
 	if deleted {
 		listTags = h.tags.ListIncludingDeleted
 	}
+
 	list, err := listTags(c.Request.Context())
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	resp := make([]MessageTagResponse, 0, len(list))
 	for _, t := range list {
 		resp = append(resp, toMessageTagResponse(t))
 	}
+
 	c.JSON(http.StatusOK, gin.H{"message_tags": resp})
 }
 
 // Create adds a tag ({name, color, global}).
+//
+//nolint:dupl // the same request shape as MapStylesHandler.Create, for another entity
 func (h *MessageTagsHandler) Create(c *gin.Context) {
 	d := readBody(c, modeCreate)
 	if d == nil {
 		return
 	}
+
 	name := requiredField[string](d, "name")
 	color := requiredField[string](d, "color")
+
 	global := field[bool](d, "global")
 	if !d.finish(c) {
 		return
 	}
+
 	t, err := h.tags.Create(c.Request.Context(), domain.MessageTag{Name: name.Value, Color: color.Value, Global: global.Value})
-	if err != nil {
-		writeError(c, err)
-		return
-	}
-	writeCreated(c, "/api/v1/message-tags/"+t.ID, toMessageTagResponse(t))
+	writeCreatedOrError(c, err, "/api/v1/message-tags/"+t.ID, func() any { return toMessageTagResponse(t) })
 }
 
 // Patch renames or recolors a tag.
@@ -352,15 +385,18 @@ func (h *MessageTagsHandler) Patch(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	p := usecase.MessageTagPatch{Name: field[string](d, "name"), Color: field[string](d, "color")}
 	if !d.finish(c, "global", "scope", "deleted") {
 		return
 	}
+
 	t, err := h.tags.Update(c.Request.Context(), c.Param("id"), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toMessageTagResponse(t))
 }
 
@@ -370,6 +406,7 @@ func (h *MessageTagsHandler) Delete(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	c.Status(http.StatusNoContent)
 }
 
@@ -392,6 +429,7 @@ func (r MessageSettingsResponse) etag() string {
 	if r.MetaResponse == nil {
 		return ""
 	}
+
 	return r.MetaResponse.etag()
 }
 
@@ -412,6 +450,7 @@ func (h *MessageSettingsHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toMessageSettingsResponse(m))
 }
 
@@ -421,6 +460,7 @@ func (h *MessageSettingsHandler) Replace(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	p := usecase.MessageSettingsPatch{
 		PriorityLabels:    field[[]string](d, "priority_labels"),
 		GlobalChatEnabled: field[bool](d, "global_chat_enabled"),
@@ -428,20 +468,24 @@ func (h *MessageSettingsHandler) Replace(c *gin.Context) {
 	if !d.finish(c) {
 		return
 	}
+
 	m, err := h.settings.Update(c.Request.Context(), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toMessageSettingsResponse(m))
 }
 
 func toMessageSettingsResponse(m domain.MessageSettings) MessageSettingsResponse {
 	out := MessageSettingsResponse{PriorityLabels: m.PriorityLabels, GlobalChatEnabled: m.GlobalChatEnabled}
 	out.PriorityLabels = slicesx.NonNil(out.PriorityLabels)
+
 	if !m.CreatedAt.IsZero() {
 		meta := toMetaResponse(m.Meta)
 		out.MetaResponse = &meta
 	}
+
 	return out
 }

@@ -37,6 +37,7 @@ func (s *MapSettingsService) Get(ctx context.Context) (domain.MapSettings, error
 	if err != nil {
 		return domain.MapSettings{}, fmt.Errorf("loading map settings: %w", err)
 	}
+
 	return m, nil
 }
 
@@ -50,13 +51,16 @@ func (s *MapSettingsService) Update(ctx context.Context, p MapSettingsPatch) (do
 			if err != nil {
 				return err
 			}
+
 			m.DefaultOverlays = ids
 		}
+
 		return nil
 	})
 	if err != nil {
 		return domain.MapSettings{}, fmt.Errorf("updating map settings: %w", err)
 	}
+
 	return m, nil
 }
 
@@ -67,15 +71,19 @@ func normalizeOverlayIDs(ids []string) ([]string, error) {
 		if id == "" {
 			return nil, fmt.Errorf("%w: default_overlays must not contain blank IDs", domain.ErrInvalid)
 		}
+
 		if err := checkMaxLen("default_overlays", id, maxOverlayID); err != nil {
 			return nil, err
 		}
+
 		if !slices.Contains(out, id) {
 			out = append(out, id)
 		}
 	}
+
 	if len(out) > maxDefaultOverlays {
 		return nil, fmt.Errorf("%w: default_overlays may list at most %d overlays", domain.ErrInvalid, maxDefaultOverlays)
 	}
+
 	return out, nil
 }

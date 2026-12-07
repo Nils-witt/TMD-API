@@ -114,6 +114,7 @@ func InboxRunSteps(steps []WorkflowStep) []InboxRunStep {
 			out[i].Error = s.Err.Error()
 		}
 	}
+
 	return out
 }
 
@@ -203,6 +204,7 @@ func workflowInboxEvent(trigger string, p WorkflowPayload, missionID string) Inb
 	if missionID != "" {
 		ev.OrderKey = MissionOrderKey(missionID)
 	}
+
 	return ev
 }
 
@@ -212,14 +214,17 @@ func workflowInboxEvent(trigger string, p WorkflowPayload, missionID string) Inb
 func UnitStatusInboxEvent(c UnitStatusChange) InboxEvent {
 	s := WorkflowUnitStatus(c)
 	s.At, s.ReceivedAt = c.At.UTC(), c.ReceivedAt.UTC()
+
 	to := "-"
 	if c.To != nil {
 		to = strconv.Itoa(*c.To)
 	}
+
 	kind := "status"
 	if c.Request {
 		kind = "request"
 	}
+
 	return InboxEvent{
 		Kind:     WorkflowInboxKind(TriggerUnitStatusChanged),
 		Payload:  WorkflowPayload{UnitStatus: &s},
@@ -231,14 +236,17 @@ func UnitStatusInboxEvent(c UnitStatusChange) InboxEvent {
 // TaskDueInboxEvent returns the event of t becoming due at its scheduled
 // time. A task is due once per scheduled time: its dedup key holds the time.
 func TaskDueInboxEvent(t Task) InboxEvent {
-	ev := workflowInboxEvent(TriggerTaskDue, WorkflowPayload{TaskID: t.ID, MissionID: t.MissionID}, t.MissionID)
+	p := WorkflowPayload{TaskID: t.ID, MissionID: t.MissionID}
 	if t.ScheduledAt != nil {
 		at := t.ScheduledAt.UTC()
-		p := ev.Payload.(WorkflowPayload)
 		p.ScheduledAt = &at
-		ev.Payload = p
-		ev.DedupKey = "due:" + t.ID + ":" + strconv.FormatInt(at.UnixMilli(), 10)
 	}
+
+	ev := workflowInboxEvent(TriggerTaskDue, p, t.MissionID)
+	if p.ScheduledAt != nil {
+		ev.DedupKey = "due:" + t.ID + ":" + strconv.FormatInt(p.ScheduledAt.UnixMilli(), 10)
+	}
+
 	return ev
 }
 
@@ -265,11 +273,11 @@ type WorkflowChangeFacts struct {
 // released together (as closing it does) only the last one released is an
 // event, and only if no unit is left on the mission.
 func WorkflowInboxEvents(entries []AuditEntry, facts WorkflowChangeFacts) []InboxEvent {
-	var out []InboxEvent
-	// The assignment released last of each mission, in the order the
-	// missions first had one released.
-	released := map[string]string{}
-	var releasedMissions []string
+	var (
+		out      []InboxEvent
+		released unitReleases
+	)
+
 	for _, e := range entries {
 		switch e.EntityType {
 		case EntityMissions:
@@ -288,14 +296,7 @@ func WorkflowInboxEvents(entries []AuditEntry, facts WorkflowChangeFacts) []Inbo
 				out = append(out, workflowInboxEvent(TriggerUnitAssigned,
 					WorkflowPayload{AssignmentID: e.EntityID, MissionID: mission}, mission))
 			case TriggerLastUnitReleased:
-				last, seen := released[mission]
-				if !seen {
-					releasedMissions = append(releasedMissions, mission)
-				}
-				// UUIDv7 ids sort in the order they were made.
-				if e.EntityID > last {
-					released[mission] = e.EntityID
-				}
+				released.add(mission, e.EntityID)
 			}
 		case EntityPatientMissions:
 			if kind := PatientLinkTriggerOf(e); kind != "" {
@@ -306,13 +307,38 @@ func WorkflowInboxEvents(entries []AuditEntry, facts WorkflowChangeFacts) []Inbo
 			}
 		}
 	}
-	for _, mission := range releasedMissions {
+
+	for _, mission := range released.missions {
 		if !facts.Staffed[mission] {
 			out = append(out, workflowInboxEvent(TriggerLastUnitReleased,
-				WorkflowPayload{AssignmentID: released[mission], MissionID: mission}, mission))
+				WorkflowPayload{AssignmentID: released.last[mission], MissionID: mission}, mission))
 		}
 	}
+
 	return out
+}
+
+// unitReleases collects the assignments released in one transaction: the
+// one released last of each mission, in the order the missions first had
+// one released.
+type unitReleases struct {
+	last     map[string]string
+	missions []string
+}
+
+func (r *unitReleases) add(mission, assignmentID string) {
+	if r.last == nil {
+		r.last = map[string]string{}
+	}
+
+	last, seen := r.last[mission]
+	if !seen {
+		r.missions = append(r.missions, mission)
+	}
+	// UUIDv7 ids sort in the order they were made.
+	if assignmentID > last {
+		r.last[mission] = assignmentID
+	}
 }
 
 // missionInboxEvent returns the event of a mission's audit entry; ok is
@@ -322,6 +348,7 @@ func missionInboxEvent(e AuditEntry) (InboxEvent, bool) {
 	if kind == "" {
 		return InboxEvent{}, false
 	}
+
 	p := WorkflowPayload{MissionID: e.EntityID}
 	if kind == TriggerMissionStatusChanged {
 		p.From, p.To = MissionStatusChangeOf(e)
@@ -329,6 +356,7 @@ func missionInboxEvent(e AuditEntry) (InboxEvent, bool) {
 			return InboxEvent{}, false
 		}
 	}
+
 	return workflowInboxEvent(kind, p, e.EntityID), true
 }
 

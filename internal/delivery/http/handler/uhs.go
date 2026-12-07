@@ -51,23 +51,28 @@ func (h *UHSHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	active, ok := parseBool(c, "active")
 	if !ok {
 		return
 	}
+
 	list := h.uhs.ListInScope
 	if all {
 		list = h.uhs.ListAll
 	}
+
 	found, err := list(c.Request.Context(), usecase.UHSQuery{ActiveOnly: active})
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	resp := make([]UHSResponse, 0, len(found))
 	for _, u := range found {
 		resp = append(resp, toUHSResponse(u))
 	}
+
 	writeList(c, "uhs", resp, "")
 }
 
@@ -83,22 +88,27 @@ func (h *UHSHandler) Create(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	name := requiredField[string](d, "name")
 	scope := field[*string](d, "scope")
 	active := field[bool](d, "active")
+
 	address := addressFields(d, "address_")
 	if !d.finish(c, "function", "patient_count") {
 		return
 	}
+
 	u := domain.UHS{Name: name.Value, Active: !active.Set || active.Value, Address: address.Values()}
 	if scope.Value != nil {
 		u.ScopeID = *scope.Value
 	}
+
 	created, err := h.uhs.Create(c.Request.Context(), u, scope.Set)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeCreated(c, "/api/v1/uhs/"+created.ID, toUHSResponse(created))
 }
 
@@ -109,12 +119,14 @@ func (h *UHSHandler) Patch(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	p := usecase.UHSPatch{
 		Name: field[string](d, "name"), Active: field[bool](d, "active"), Address: addressFields(d, "address_"),
 	}
 	if !d.finish(c, uhsReadOnly...) {
 		return
 	}
+
 	u, err := h.uhs.Update(c.Request.Context(), c.Param("id"), p)
 	h.write(c, http.StatusOK, u, err)
 }
@@ -125,6 +137,7 @@ func (h *UHSHandler) Delete(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	c.Status(http.StatusNoContent)
 }
 
@@ -133,6 +146,7 @@ func (h *UHSHandler) write(c *gin.Context, status int, u domain.UHS, err error) 
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, status, toUHSResponse(u))
 }
 
@@ -202,11 +216,13 @@ func (h *UHSHandler) Statistics(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	r, err := h.uhs.Statistics(c.Request.Context(), hours)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	c.JSON(http.StatusOK, toUHSStatisticsResponse(r))
 }
 
@@ -219,19 +235,24 @@ func toUHSStatisticsResponse(r domain.UHSStatisticsReport) UHSStatisticsResponse
 		} {
 			critical[string(c)] = s.Critical[c]
 		}
+
 		medical := make([]UHSCategoryCountJSON, 0, len(s.Medical))
 		for _, m := range s.Medical {
 			medical = append(medical, UHSCategoryCountJSON{Category: optionalID(m.CategoryID), Count: m.Count})
 		}
+
 		hours := make([]UHSHourCountJSON, 0, len(s.ArrivalsPerHour))
 		for _, hc := range s.ArrivalsPerHour {
 			hours = append(hours, UHSHourCountJSON{Hour: formatTime(hc.Hour), Count: hc.Count})
 		}
+
 		var avg *float64
+
 		if s.AvgStay != nil {
 			m := s.AvgStay.Minutes()
 			avg = &m
 		}
+
 		out.UHS = append(out.UHS, UHSStatisticsEntryJSON{
 			UHS: s.UHSID, Name: s.Name, Active: s.Active,
 			Current: UHSCurrentStatisticsJSON{
@@ -243,5 +264,6 @@ func toUHSStatisticsResponse(r domain.UHSStatisticsReport) UHSStatisticsResponse
 			},
 		})
 	}
+
 	return out
 }
