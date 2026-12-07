@@ -2,7 +2,7 @@
 # balancer, sharing PostgreSQL, Redis, Gotenberg and the blob volume.
 #   cp .env.example .env   # fill in OIDC_* and LDAP_*
 #   docker compose up --build
-#   curl localhost:8080/api/ready      # answered by api-1 or api-2
+#   curl localhost:8080/ready          # answered by api-1 or api-2
 # DATABASE_URL and REDIS_URL from .env are overridden to point at the bundled
 # services. Log file contents (BLOB_DIR) live in the "blobs" volume, which
 # both instances mount: in production that must be shared storage too.

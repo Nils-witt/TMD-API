@@ -178,3 +178,46 @@ func TestAuthenticateBearer(t *testing.T) {
 		}
 	})
 }
+
+// subA is the subject whose tokens fakeLogouts revokes.
+const subA = "sub-a"
+
+// fakeLogouts revokes the tokens of one subject issued before a time.
+type fakeLogouts struct {
+	subject, sid string
+	before       time.Time
+}
+
+func (f fakeLogouts) Revoked(subject, sid string, issuedAt time.Time) bool {
+	return subject == f.subject && sid == f.sid && issuedAt.Before(f.before)
+}
+
+func TestNewTokenRevocations(t *testing.T) {
+	t.Parallel()
+
+	now := time.Now()
+	revocations := usecase.NewTokenRevocations(fakeLogouts{subject: subA, sid: "s1", before: now})
+	token := map[string]any{"sub": subA}
+
+	tests := []struct {
+		name     string
+		p        domain.Principal
+		expected bool
+	}{
+		{"revoked token", domain.Principal{Subject: subA, ProviderSID: "s1", IssuedAt: now.Add(-time.Minute), Claims: token}, true},
+		{"token issued after", domain.Principal{Subject: subA, ProviderSID: "s1", IssuedAt: now.Add(time.Minute), Claims: token}, false},
+		{"other subject", domain.Principal{Subject: "sub-b", ProviderSID: "s1", Claims: token}, false},
+		// Proxy auth and MCP tokens carry no access token to revoke.
+		{"no access token", domain.Principal{Subject: subA, ProviderSID: "s1"}, false},
+		{"no subject", domain.Principal{Claims: token}, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := revocations.Revoked(tc.p); got != tc.expected {
+				t.Errorf("Revoked = %v, want %v", got, tc.expected)
+			}
+		})
+	}
+}

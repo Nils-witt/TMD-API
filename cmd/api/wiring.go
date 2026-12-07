@@ -12,7 +12,12 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/redis/go-redis/v9"
 
-	"nilswitt.dev/tmd-api/internal/buildinfo"
+	"nilswitt.dev/tmd-kit/buildinfo"
+	"nilswitt.dev/tmd-kit/health"
+	"nilswitt.dev/tmd-kit/logout"
+	"nilswitt.dev/tmd-kit/logoutbus"
+	"nilswitt.dev/tmd-kit/oidcauth"
+
 	"nilswitt.dev/tmd-api/internal/config"
 	httpdelivery "nilswitt.dev/tmd-api/internal/delivery/http"
 	"nilswitt.dev/tmd-api/internal/delivery/http/docs"
@@ -23,7 +28,6 @@ import (
 	"nilswitt.dev/tmd-api/internal/infrastructure/blobfs"
 	"nilswitt.dev/tmd-api/internal/infrastructure/gotenberg"
 	"nilswitt.dev/tmd-api/internal/infrastructure/ldap"
-	"nilswitt.dev/tmd-api/internal/infrastructure/logoutbus"
 	"nilswitt.dev/tmd-api/internal/infrastructure/oidc"
 	"nilswitt.dev/tmd-api/internal/infrastructure/pongo2tpl"
 	"nilswitt.dev/tmd-api/internal/infrastructure/postgres"
@@ -50,7 +54,7 @@ type infra struct {
 	cfg      config.Config
 	log      *slog.Logger
 	build    buildinfo.Info
-	verifier *oidc.Verifier
+	verifier *oidcauth.Verifier
 	pool     *pgxpool.Pool
 	redis    *redis.Client
 	blobs    *blobfs.Store
@@ -220,21 +224,23 @@ func (w *wiring) startUnitStatusInbox() {
 // access is who may call the API: authentication, sessions and permissions,
 // and the provider logouts.
 type access struct {
-	auth      *usecase.AuthService
-	identity  *usecase.IdentityService
-	logouts   *usecase.LogoutService
-	mcpTokens httpdelivery.MCPTokens
+	auth        *usecase.AuthService
+	identity    *usecase.IdentityService
+	logouts     *logout.Service
+	revocations usecase.TokenRevocations
+	mcpTokens   httpdelivery.MCPTokens
 }
 
 func (w *wiring) newAccess() (access, error) {
-	auth := usecase.NewAuthService(w.verifier, w.repos.users, w.directory)
+	auth := usecase.NewAuthService(oidc.NewAccessTokens(w.verifier), w.repos.users, w.directory)
 
 	logouts, err := newLogouts(w.infra, w.repos.sessions)
 	if err != nil {
 		return access{}, err
 	}
 
-	auth.SetRevocations(logouts)
+	revocations := usecase.NewTokenRevocations(logouts)
+	auth.SetRevocations(revocations)
 
 	r := w.repos
 	identity := usecase.NewIdentityService(usecase.IdentityDeps{
@@ -242,7 +248,7 @@ func (w *wiring) newAccess() (access, error) {
 		Functions: r.userFunctions, Sessions: r.sessions, Scopes: r.catalogs,
 		IdleTimeout: w.cfg.Authz.SessionIdleTimeout,
 	})
-	a := access{auth: auth, identity: identity, logouts: logouts}
+	a := access{auth: auth, identity: identity, logouts: logouts, revocations: revocations}
 
 	if w.cfg.MCP.Enabled {
 		w.log.Info("MCP enabled", "path", "/api/v1/mcp")
@@ -279,6 +285,7 @@ func (w *wiring) newApp() (app, error) {
 	streamsCtx, endStreams := context.WithCancel(context.Background())
 	deps := w.routerDeps()
 	deps.Docs, deps.Ready, deps.Metrics, deps.Shutdown = docsHandler, ready, metrics, streamsCtx
+	deps.Status = health.NewStatus(w.build, w.cfg.Cluster.InstanceID)
 
 	router, err := httpdelivery.NewRouter(deps)
 	if err != nil {
@@ -293,10 +300,10 @@ func (w *wiring) newApp() (app, error) {
 // readiness check: requests do not need it, and every instance failing it
 // at once would take the whole cluster out of the load balancer. Without
 // Redis the cluster jobs pause (their leases are lost) until it is back.
-func (w *wiring) newReadiness() *handler.Readiness {
-	return handler.NewReadiness(w.cfg.Cluster.InstanceID,
-		handler.ReadinessCheck{Name: "database", Check: w.pool.Ping},
-		handler.ReadinessCheck{Name: "change listener", Check: func(context.Context) error {
+func (w *wiring) newReadiness() *health.Readiness {
+	return health.NewReadiness(w.cfg.Cluster.InstanceID,
+		health.Check{Name: "database", Check: w.pool.Ping},
+		health.Check{Name: "change listener", Check: func(context.Context) error {
 			if !w.listener.Connected() {
 				return errors.New("not listening")
 			}
@@ -330,7 +337,7 @@ func (w *wiring) routerDeps() httpdelivery.Deps {
 	d.AllowedOrigins = cfg.CORS.AllowedOrigins
 	d.Build = w.build
 	d.MCPEnabled, d.MCPTokens = cfg.MCP.Enabled, a.mcpTokens
-	d.Logouts, d.Revocations = a.logouts, a.logouts
+	d.Logouts, d.Revocations = a.logouts, a.revocations
 	d.Changes = w.changes
 	d.Cluster = usecase.NewClusterService(cfg.Cluster.InstanceID, w.cluster.registry, w.cluster.leases)
 	d.RateLimits = httpdelivery.RateLimits{
@@ -537,11 +544,11 @@ func newPDFConverter(cfg config.Config, log *slog.Logger) (*gotenberg.Client, er
 
 // newLogouts loads the provider logouts still in effect and starts keeping
 // them in sync; with AMQP_URL also sharing them with the other services.
-func newLogouts(in infra, sessions *postgres.SessionRepository) (*usecase.LogoutService, error) {
+func newLogouts(in infra, sessions *postgres.SessionRepository) (*logout.Service, error) {
 	cfg := in.cfg
-	deps := usecase.LogoutDeps{
-		Verifier: in.verifier, Repo: postgres.NewLogoutRepository(in.pool), Sessions: sessions,
-		Retention: cfg.Logout.Retention, Log: in.log,
+	deps := logout.Deps{
+		Origin: discoveryServiceName, Verifier: in.verifier, Store: postgres.NewLogoutRepository(in.pool),
+		Sessions: sessions, Retention: cfg.Logout.Retention, Log: in.log,
 	}
 
 	var bus *logoutbus.Bus
@@ -555,13 +562,13 @@ func newLogouts(in infra, sessions *postgres.SessionRepository) (*usecase.Logout
 		in.log.Warn("AMQP_URL is not set: back-channel logouts are not shared with the tile server and address-serv")
 	}
 
-	logouts := usecase.NewLogoutService(deps)
+	logouts := logout.New(deps)
 
 	ctx, cancel := context.WithTimeout(context.Background(), logoutLoadTimeout)
 	defer cancel()
 
 	if err := logouts.Load(ctx); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("provider logouts: %w", err)
 	}
 
 	in.start(logouts.Run)

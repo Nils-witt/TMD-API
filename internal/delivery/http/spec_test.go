@@ -9,6 +9,8 @@ import (
 
 	"github.com/goccy/go-yaml"
 
+	"nilswitt.dev/tmd-kit/logout"
+
 	httpdelivery "nilswitt.dev/tmd-api/internal/delivery/http"
 	"nilswitt.dev/tmd-api/internal/usecase"
 )
@@ -28,7 +30,7 @@ func TestSpecMatchesRouter(t *testing.T) {
 		d.Cluster = usecase.NewClusterService("test", nil, nil)
 		d.BackupInstances = usecase.NewBackupInstanceService(nil)
 		d.MCPEnabled = true
-		d.Logouts = usecase.NewLogoutService(usecase.LogoutDeps{})
+		d.Logouts = logout.New(logout.Deps{})
 		spec = d.Docs.Spec()
 	})
 

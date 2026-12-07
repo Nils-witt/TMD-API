@@ -38,10 +38,12 @@ instances.
 - Send `Strict-Transport-Security`; the API does not.
 - Pass a client's `X-Request-ID` or set one (`$request_id` in nginx). The API
   logs it on every line of the request and returns it.
-- Use `GET /api/ready` as the active health check of a load balancer: it
+- Use `GET /ready` as the active health check of a load balancer: it
   answers 503 for `SHUTDOWN_DRAIN_DELAY` after SIGTERM, while the instance
   still serves, so it can be taken out of rotation before it stops.
-  `GET /api/health` is liveness only.
+  `GET /health` is liveness only. Both are public, like `GET /api/status`
+  (build and instance). `GET /api/ready` and `GET /api/health` still answer
+  the same, but are deprecated.
 - Retry idempotent requests on another instance on connection errors, 502
   and 503 (`proxy_next_upstream error timeout http_502 http_503`). No sticky
   sessions are needed.

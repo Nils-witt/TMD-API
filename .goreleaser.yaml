@@ -13,9 +13,9 @@ builds:
     flags: [-trimpath]
     ldflags:
       - -s -w
-      - -X nilswitt.dev/tmd-api/internal/buildinfo.version={{.Version}}
-      - -X nilswitt.dev/tmd-api/internal/buildinfo.commit={{.FullCommit}}
-      - -X nilswitt.dev/tmd-api/internal/buildinfo.buildTime={{.Date}}
+      - -X nilswitt.dev/tmd-kit/buildinfo.Version={{.Version}}
+      - -X nilswitt.dev/tmd-kit/buildinfo.Commit={{.FullCommit}}
+      - -X nilswitt.dev/tmd-kit/buildinfo.BuildTime={{.Date}}
   - id: api-worker
     main: ./cmd/api-worker
     binary: api-worker
@@ -26,9 +26,9 @@ builds:
     flags: [-trimpath]
     ldflags:
       - -s -w
-      - -X nilswitt.dev/tmd-api/internal/buildinfo.version={{.Version}}
-      - -X nilswitt.dev/tmd-api/internal/buildinfo.commit={{.FullCommit}}
-      - -X nilswitt.dev/tmd-api/internal/buildinfo.buildTime={{.Date}}
+      - -X nilswitt.dev/tmd-kit/buildinfo.Version={{.Version}}
+      - -X nilswitt.dev/tmd-kit/buildinfo.Commit={{.FullCommit}}
+      - -X nilswitt.dev/tmd-kit/buildinfo.BuildTime={{.Date}}
 
 archives:
   - formats: [tar.gz]

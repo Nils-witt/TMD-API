@@ -8,8 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"nilswitt.dev/tmd-kit/health"
+
 	httpdelivery "nilswitt.dev/tmd-api/internal/delivery/http"
-	"nilswitt.dev/tmd-api/internal/delivery/http/handler"
 	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
@@ -30,14 +31,16 @@ func TestReady(t *testing.T) {
 
 	var redisErr error
 
-	ready := handler.NewReadiness("api-1",
-		handler.ReadinessCheck{Name: "database", Check: func(context.Context) error { return nil }},
-		handler.ReadinessCheck{Name: "redis", Check: func(context.Context) error { return redisErr }},
+	ready := health.NewReadiness("api-1",
+		health.Check{Name: "database", Check: func(context.Context) error { return nil }},
+		health.Check{Name: "redis", Check: func(context.Context) error { return redisErr }},
 	)
 	env := newEnvWithAdminGroup(t, adminGroup, func(d *httpdelivery.Deps) { d.Ready = ready })
 
-	if rec := env.get("/api/ready", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"instance":"api-1"`) {
-		t.Fatalf("ready: %d %s", rec.Code, rec.Body)
+	for _, path := range []string{"/ready", "/api/ready"} {
+		if rec := env.get(path, ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"instance":"api-1"`) {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
+		}
 	}
 
 	redisErr = errors.New("down")
@@ -54,8 +57,10 @@ func TestReady(t *testing.T) {
 		t.Fatalf("draining: %d %s", rec.Code, rec.Body)
 	}
 	// Liveness stays up while draining.
-	if rec := env.get("/api/health", ""); rec.Code != http.StatusOK {
-		t.Fatalf("health while draining: %d", rec.Code)
+	for _, path := range []string{"/health", "/api/health"} {
+		if rec := env.get(path, ""); rec.Code != http.StatusOK {
+			t.Fatalf("%s while draining: %d", path, rec.Code)
+		}
 	}
 }
 

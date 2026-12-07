@@ -8,7 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"nilswitt.dev/tmd-api/internal/infrastructure/servicebus"
+	"nilswitt.dev/tmd-kit/servicebus"
+
 	"nilswitt.dev/tmd-api/internal/testutil"
 )
 

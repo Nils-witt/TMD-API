@@ -12,8 +12,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"nilswitt.dev/tmd-kit/logout"
+
 	"nilswitt.dev/tmd-api/internal/delivery/http/handler"
-	"nilswitt.dev/tmd-api/internal/domain"
 )
 
 type fakeLogouts struct {
@@ -38,7 +39,7 @@ func TestBackchannelLogout(t *testing.T) {
 	}{
 		{"applied", url.Values{"logout_token": {logoutToken}}, nil, http.StatusOK, ""},
 		{"missing token", url.Values{}, nil, http.StatusBadRequest, "invalid_request"},
-		{"invalid token", url.Values{"logout_token": {logoutToken}}, domain.ErrInvalid, http.StatusBadRequest, "invalid_request"},
+		{"invalid token", url.Values{"logout_token": {logoutToken}}, logout.ErrInvalid, http.StatusBadRequest, "invalid_request"},
 		{"failure", url.Values{"logout_token": {logoutToken}}, errors.New("db down"), http.StatusBadRequest, "server_error"},
 	}
 	for _, tt := range tests {

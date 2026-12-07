@@ -9,6 +9,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"nilswitt.dev/tmd-kit/logout"
+
 	"nilswitt.dev/tmd-api/internal/domain"
 	"nilswitt.dev/tmd-api/internal/slicesx"
 	"nilswitt.dev/tmd-api/internal/usecase"
@@ -385,8 +387,8 @@ WHERE function = $1::uuid AND ended_at IS NULL`, functionID, now, string(reason)
 
 // EndForLogout ends the active sessions l revokes, with the reason
 // domain.SessionLogout, and returns how many. The condition mirrors
-// domain.ProviderLogout.RevokesSession.
-func (r *SessionRepository) EndForLogout(ctx context.Context, l domain.ProviderLogout, now time.Time) (int, error) {
+// logout.Logout.RevokesSession.
+func (r *SessionRepository) EndForLogout(ctx context.Context, l logout.Logout, now time.Time) (int, error) {
 	tag, err := r.pool.Exec(ctx, `UPDATE sessions SET ended_at = $1, end_reason = $2
 WHERE ended_at IS NULL AND created_at <= $3 AND CASE
     WHEN $5 <> '' AND oidc_sid <> '' THEN oidc_sid = $5 AND ($4 = '' OR subject = $4)

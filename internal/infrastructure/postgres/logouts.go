@@ -8,16 +8,15 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"nilswitt.dev/tmd-api/internal/domain"
-	"nilswitt.dev/tmd-api/internal/usecase"
+	"nilswitt.dev/tmd-kit/logout"
 )
 
-// LogoutRepository implements usecase.LogoutRepository.
+// LogoutRepository implements logout.Store.
 type LogoutRepository struct {
 	pool *pgxpool.Pool
 }
 
-var _ usecase.LogoutRepository = (*LogoutRepository)(nil)
+var _ logout.Store = (*LogoutRepository)(nil)
 
 // NewLogoutRepository creates a LogoutRepository.
 func NewLogoutRepository(pool *pgxpool.Pool) *LogoutRepository {
@@ -26,17 +25,17 @@ func NewLogoutRepository(pool *pgxpool.Pool) *LogoutRepository {
 
 const selectLogouts = `SELECT id, issuer, subject, sid, issued_at, origin FROM provider_logouts`
 
-func scanLogout(row pgx.Row) (domain.ProviderLogout, error) {
-	var l domain.ProviderLogout
+func scanLogout(row pgx.Row) (logout.Logout, error) {
+	var l logout.Logout
 	if err := row.Scan(&l.ID, &l.Issuer, &l.Subject, &l.SID, &l.IssuedAt, &l.Origin); err != nil {
-		return domain.ProviderLogout{}, fmt.Errorf("scanning provider logout: %w", err)
+		return logout.Logout{}, fmt.Errorf("scanning provider logout: %w", err)
 	}
 
 	return l, nil
 }
 
 // Add stores l unless its ID is known and reports whether it was new.
-func (r *LogoutRepository) Add(ctx context.Context, l domain.ProviderLogout, announce bool) (bool, error) {
+func (r *LogoutRepository) Add(ctx context.Context, l logout.Logout, announce bool) (bool, error) {
 	tag, err := r.pool.Exec(ctx, `
 INSERT INTO provider_logouts (id, issuer, subject, sid, issued_at, origin, announced_at)
 VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $7 THEN NULL ELSE now() END)
@@ -49,13 +48,13 @@ ON CONFLICT (id) DO NOTHING`, l.ID, l.Issuer, l.Subject, l.SID, l.IssuedAt, l.Or
 }
 
 // Since returns the logouts issued after t.
-func (r *LogoutRepository) Since(ctx context.Context, t time.Time) ([]domain.ProviderLogout, error) {
+func (r *LogoutRepository) Since(ctx context.Context, t time.Time) ([]logout.Logout, error) {
 	rows, err := r.pool.Query(ctx, selectLogouts+` WHERE issued_at > $1`, t)
 	return collect(rows, err, scanLogout, "provider logouts")
 }
 
 // Unannounced returns the logouts still to announce, oldest first.
-func (r *LogoutRepository) Unannounced(ctx context.Context) ([]domain.ProviderLogout, error) {
+func (r *LogoutRepository) Unannounced(ctx context.Context) ([]logout.Logout, error) {
 	rows, err := r.pool.Query(ctx, selectLogouts+` WHERE announced_at IS NULL ORDER BY received_at`)
 	return collect(rows, err, scanLogout, "unannounced provider logouts")
 }

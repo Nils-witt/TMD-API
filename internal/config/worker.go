@@ -3,13 +3,14 @@ package config
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"strings"
 	"time"
 
 	"github.com/caarlos0/env/v11"
 	"github.com/joho/godotenv"
+
+	"nilswitt.dev/tmd-kit/logging"
 )
 
 // WorkerConfig is the configuration of the worker (cmd/api-worker), which runs
@@ -18,9 +19,10 @@ import (
 type WorkerConfig struct {
 	// HTTPAddr serves the worker's health (GET /health) and, if metrics
 	// are on, nothing else: metrics go to MetricsAddr.
-	HTTPAddr    string     `env:"WORKER_HTTP_ADDR" envDefault:":8081"`
-	MetricsAddr string     `env:"METRICS_ADDR"`
-	LogLevel    slog.Level `env:"LOG_LEVEL" envDefault:"info"`
+	HTTPAddr    string `env:"WORKER_HTTP_ADDR" envDefault:":8081"`
+	MetricsAddr string `env:"METRICS_ADDR"`
+	// Log is LOG_LEVEL and LOG_FORMAT.
+	Log logging.Config
 
 	Database    Database
 	Cluster     Cluster
