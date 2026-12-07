@@ -17,21 +17,21 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"nilswitt.dev/tmd-api/internal/buildinfo"
+	"nilswitt.dev/tmd-kit/buildinfo"
+	"nilswitt.dev/tmd-kit/health"
+	"nilswitt.dev/tmd-kit/logging"
+	"nilswitt.dev/tmd-kit/oidcauth"
+
 	"nilswitt.dev/tmd-api/internal/config"
-	"nilswitt.dev/tmd-api/internal/delivery/http/handler"
 	"nilswitt.dev/tmd-api/internal/infrastructure/blobfs"
 	"nilswitt.dev/tmd-api/internal/infrastructure/ldap"
-	"nilswitt.dev/tmd-api/internal/infrastructure/oidc"
 	"nilswitt.dev/tmd-api/internal/infrastructure/postgres"
 	"nilswitt.dev/tmd-api/internal/infrastructure/rediscluster"
-	"nilswitt.dev/tmd-api/internal/logctx"
 )
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
-		runHealthcheck()
-		return
+	if len(os.Args) > 1 && os.Args[1] == health.CommandName {
+		os.Exit(health.Command(os.Stderr, "HTTP_ADDR", ":8080"))
 	}
 
 	if err := run(); err != nil {
@@ -110,7 +110,7 @@ func run() error {
 // startLogging sets up the JSON logger as the default one and logs the start
 // of this build.
 func startLogging(cfg config.Config) (*slog.Logger, buildinfo.Info) {
-	log := slog.New(logctx.NewHandler(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel})))
+	log := logging.New(os.Stdout, cfg.Log)
 	slog.SetDefault(log)
 
 	build := buildinfo.Get()
@@ -120,24 +120,29 @@ func startLogging(cfg config.Config) (*slog.Logger, buildinfo.Info) {
 	return log, build
 }
 
-// discoverOIDC reads the provider's discovery document and keys, within
+// discoverOIDC reads the provider's discovery document, within
 // OIDC_DISCOVERY_TIMEOUT.
-func discoverOIDC(ctx context.Context, cfg config.Config) (*oidc.Verifier, error) {
+func discoverOIDC(ctx context.Context, cfg config.Config) (*oidcauth.Verifier, error) {
 	ctx, cancel := context.WithTimeout(ctx, cfg.OIDC.DiscoveryTimeout)
 	defer cancel()
 
-	return oidc.NewVerifier(ctx, oidc.Options{
+	v, err := oidcauth.New(ctx, oidcauth.Options{
 		Issuer:      cfg.OIDC.Issuer,
 		Audience:    cfg.OIDC.Audience,
 		ClientID:    cfg.OIDC.ClientID,
 		GroupsClaim: cfg.OIDC.GroupsClaim,
 	})
+	if err != nil {
+		return nil, fmt.Errorf("oidc: %w", err)
+	}
+
+	return v, nil
 }
 
 // app is what serve needs from the wired application.
 type app struct {
 	router *gin.Engine
-	ready  *handler.Readiness
+	ready  *health.Readiness
 	// endStreams ends the event streams, after draining, so their clients
 	// reconnect to another instance.
 	endStreams context.CancelFunc

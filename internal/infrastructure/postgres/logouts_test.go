@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"nilswitt.dev/tmd-kit/logout"
+
 	"nilswitt.dev/tmd-api/internal/domain"
 	"nilswitt.dev/tmd-api/internal/infrastructure/postgres"
 )
@@ -15,7 +17,7 @@ func TestLogoutRepository(t *testing.T) {
 	repo := postgres.NewLogoutRepository(pool)
 	now := time.Now().UTC().Truncate(time.Microsecond)
 
-	l := domain.ProviderLogout{ID: "l1", Issuer: "https://idp/", Subject: userAlice, SID: "s1", IssuedAt: now, Origin: "api"}
+	l := logout.Logout{ID: "l1", Issuer: "https://idp/", Subject: userAlice, SID: "s1", IssuedAt: now, Origin: "api"}
 	if added, err := repo.Add(ctx, l, true); err != nil || !added {
 		t.Fatalf("Add = %t, %v", added, err)
 	}
@@ -24,7 +26,7 @@ func TestLogoutRepository(t *testing.T) {
 		t.Fatalf("Add again = %t, %v; want not added", added, err)
 	}
 
-	old := domain.ProviderLogout{ID: "l0", Issuer: "https://idp/", SID: "s0", IssuedAt: now.Add(-48 * time.Hour), Origin: "tiles"}
+	old := logout.Logout{ID: "l0", Issuer: "https://idp/", SID: "s0", IssuedAt: now.Add(-48 * time.Hour), Origin: "tiles"}
 	if _, err := repo.Add(ctx, old, false); err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +89,7 @@ func TestSessionRepositoryEndForLogout(t *testing.T) {
 
 	now := time.Now()
 
-	ended, err := repo.EndForLogout(ctx, domain.ProviderLogout{Subject: "sub-a", SID: "s1", IssuedAt: now}, now)
+	ended, err := repo.EndForLogout(ctx, logout.Logout{Subject: "sub-a", SID: "s1", IssuedAt: now}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,12 +110,12 @@ func TestSessionRepositoryEndForLogout(t *testing.T) {
 	}
 
 	// A logout issued before a session started leaves it alone.
-	ended, err = repo.EndForLogout(ctx, domain.ProviderLogout{Subject: "sub-b", IssuedAt: now.Add(-time.Hour)}, now)
+	ended, err = repo.EndForLogout(ctx, logout.Logout{Subject: "sub-b", IssuedAt: now.Add(-time.Hour)}, now)
 	if err != nil || ended != 0 {
 		t.Errorf("earlier logout ended %d, %v", ended, err)
 	}
 
-	ended, err = repo.EndForLogout(ctx, domain.ProviderLogout{Subject: "sub-b", IssuedAt: now}, now)
+	ended, err = repo.EndForLogout(ctx, logout.Logout{Subject: "sub-b", IssuedAt: now}, now)
 	if err != nil || ended != 1 {
 		t.Errorf("logout of bob ended %d, %v", ended, err)
 	}

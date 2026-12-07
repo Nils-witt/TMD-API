@@ -12,7 +12,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus"
 
-	"nilswitt.dev/tmd-api/internal/buildinfo"
+	"nilswitt.dev/tmd-kit/buildinfo"
+	"nilswitt.dev/tmd-kit/health"
+
 	"nilswitt.dev/tmd-api/internal/delivery/http/docs"
 	"nilswitt.dev/tmd-api/internal/delivery/http/handler"
 	"nilswitt.dev/tmd-api/internal/delivery/http/middleware"
@@ -125,14 +127,16 @@ type Deps struct {
 	Revocations handler.TokenRevocations
 	// Build is reported by GET /api/version.
 	Build buildinfo.Info
+	// Status answers GET /api/status; required.
+	Status *health.Status
 	// Changes announces the entity types changed on GET /api/v1/events;
 	// required.
 	Changes *usecase.ChangeFeed
 	// Shutdown is done when the server shuts down, ending the event streams,
 	// which http.Server.Shutdown does not wait for; required.
 	Shutdown context.Context //nolint:containedctx // lifetime of the event streams
-	// Ready answers GET /api/ready; required.
-	Ready *handler.Readiness
+	// Ready answers GET /ready and GET /api/ready; required.
+	Ready *health.Readiness
 	// Cluster reports the instances of the cluster on GET /api/v1/cluster
 	// (admin only). Nil leaves the route out.
 	Cluster handler.ClusterStatus
@@ -201,6 +205,8 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	authn := middleware.Authenticate(d.Auth, proxyAuth)
 	mw := newRouteMiddleware(d)
 
+	health.Register(r, d.Ready, d.Status)
+
 	api := r.Group("/api")
 	registerPublic(api, d)
 	registerEvents(api, d, proxyAuth)
@@ -233,6 +239,7 @@ func (d Deps) validate() error {
 		"user function service": d.UserFunctions != nil,
 		"docs handler":          d.Docs != nil,
 		"readiness":             d.Ready != nil,
+		"status":                d.Status != nil,
 		"change feed":           d.Changes != nil,
 		"shutdown context":      d.Shutdown != nil,
 	} {
@@ -305,9 +312,10 @@ func newRouteMiddleware(d Deps) routeMiddleware {
 	}
 }
 
-// registerPublic adds the unauthenticated /api routes.
+// registerPublic adds the unauthenticated /api routes. /api/health and
+// /api/ready predate tmd-kit's /health and /ready, which they answer like.
 func registerPublic(api *gin.RouterGroup, d Deps) {
-	api.GET("/health", handler.Health)
+	api.GET("/health", health.Live)
 	api.GET("/version", handler.NewVersion(d.Build))
 	api.GET("/ready", d.Ready.Serve)
 }

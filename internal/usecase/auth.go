@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"nilswitt.dev/tmd-api/internal/domain"
 )
@@ -20,9 +21,35 @@ type AuthService struct {
 }
 
 // TokenRevocations tells which access tokens a sign-out at the provider
-// revoked (LogoutService).
+// revoked (NewTokenRevocations).
 type TokenRevocations interface {
 	Revoked(p domain.Principal) bool
+}
+
+// ProviderLogouts tells whether a sign-out at the provider revoked an access
+// token of subject in the provider session sid, issued at issuedAt
+// (*logout.Service of tmd-kit).
+type ProviderLogouts interface {
+	Revoked(subject, sid string, issuedAt time.Time) bool
+}
+
+// NewTokenRevocations returns the TokenRevocations of the provider logouts l.
+func NewTokenRevocations(l ProviderLogouts) TokenRevocations {
+	return logoutRevocations{logouts: l}
+}
+
+type logoutRevocations struct {
+	logouts ProviderLogouts
+}
+
+// Revoked reports whether a logout revoked p's access token. Callers without
+// one (proxy auth, MCP tokens) are never revoked by a logout.
+func (r logoutRevocations) Revoked(p domain.Principal) bool {
+	if p.Subject == "" || p.Claims == nil {
+		return false
+	}
+
+	return r.logouts.Revoked(p.Subject, p.ProviderSID, p.IssuedAt)
 }
 
 // SetRevocations makes AuthenticateBearer refuse the access tokens r

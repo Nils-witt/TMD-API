@@ -16,13 +16,16 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"nilswitt.dev/tmd-api/internal/buildinfo"
+	"nilswitt.dev/tmd-kit/buildinfo"
+	"nilswitt.dev/tmd-kit/health"
+	"nilswitt.dev/tmd-kit/oidcauth"
+	"nilswitt.dev/tmd-kit/oidcauth/oidctest"
+
 	httpdelivery "nilswitt.dev/tmd-api/internal/delivery/http"
 	"nilswitt.dev/tmd-api/internal/delivery/http/docs"
 	"nilswitt.dev/tmd-api/internal/delivery/http/handler"
 	"nilswitt.dev/tmd-api/internal/domain"
 	"nilswitt.dev/tmd-api/internal/infrastructure/oidc"
-	"nilswitt.dev/tmd-api/internal/infrastructure/oidc/oidctest"
 	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
@@ -292,7 +295,7 @@ func newEnvWithUsers(t *testing.T, admin string, users *memRepo, opts ...func(*h
 
 	p := oidctest.New(t, clientID)
 
-	v, err := oidc.NewVerifier(t.Context(), oidc.Options{Issuer: p.Issuer(), Audience: clientID})
+	v, err := oidcauth.New(t.Context(), oidcauth.Options{Issuer: p.Issuer(), Audience: clientID})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +312,7 @@ func newEnvWithUsers(t *testing.T, admin string, users *memRepo, opts ...func(*h
 	}
 
 	audit := &memAudit{}
-	authSvc := usecase.NewAuthService(v, users, memDir{})
+	authSvc := usecase.NewAuthService(oidc.NewAccessTokens(v), users, memDir{})
 	deps := httpdelivery.Deps{
 		Logger: slog.New(slog.DiscardHandler),
 		Auth:   authSvc,
@@ -331,7 +334,8 @@ func newEnvWithUsers(t *testing.T, admin string, users *memRepo, opts ...func(*h
 		Docs:           d,
 		AllowedOrigins: []string{"https://spa.example.com"},
 		Build:          buildinfo.Info{Version: "v9.9.9", Commit: "abc123"},
-		Ready:          handler.NewReadiness(""),
+		Status:         health.NewStatus(buildinfo.Info{Version: "v9.9.9", Commit: "abc123"}, "api-1"),
+		Ready:          health.NewReadiness(""),
 		Changes:        usecase.NewChangeFeed(), // announces nothing
 		Shutdown:       context.Background(),
 	}
@@ -378,7 +382,10 @@ func TestRoutes(t *testing.T) {
 		status   int
 		contains string
 	}{
-		{"health", "/api/health", "", 200, `"status":"ok"`},
+		{"health", "/health", "", 200, `"status":"ok"`},
+		{"legacy health", "/api/health", "", 200, `"status":"ok"`},
+		{"status", "/api/status", "", 200, `"instance":"api-1"`},
+		{"status version", "/api/status", "", 200, `"version":"v9.9.9"`},
 		{"version", "/api/version", "", 200, `"version":"v9.9.9"`},
 		{"whoami unauthenticated", pathWhoami, "", 401, `"status":401`},
 		{"whoami invalid token", pathWhoami, "garbage", 401, `invalid or expired`},

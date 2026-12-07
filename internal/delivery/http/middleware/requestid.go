@@ -7,7 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"nilswitt.dev/tmd-api/internal/logctx"
+	"nilswitt.dev/tmd-kit/logging"
 )
 
 // RequestIDHeader is the header carrying the request ID.
@@ -27,8 +27,8 @@ func RequestID() gin.HandlerFunc {
 
 		c.Set(requestIDKey, id)
 		// Also in the request context, so every log line written while
-		// handling the request carries it (logctx.Handler).
-		c.Request = c.Request.WithContext(logctx.WithRequestID(c.Request.Context(), id))
+		// handling the request carries it (logging.Handler).
+		c.Request = c.Request.WithContext(logging.WithRequestID(c.Request.Context(), id))
 		c.Header(RequestIDHeader, id)
 		c.Next()
 	}

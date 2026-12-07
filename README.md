@@ -4,7 +4,7 @@ A small Go API built with gin and organized as clean architecture. It accepts OA
 
 | Path | Purpose |
 |---|---|
-| `/api/...` | API endpoints (`GET /api/health` is public; `GET /api/v1/whoami` needs a token; `GET /api/v1/users` and `/api/v1/users/{id}` need only a token; `/api/v1/groups` and `/api/v1/groups/{id}/members` show callers only the groups they are a member of (others answer 404), the admin group every group; the audit log needs `audit.view`; managing user functions and granting permissions need membership in `ADMIN_GROUP`. See [Permissions and sessions](#permissions-and-sessions). The mission endpoints are described under [Missions](#missions), intermediate and final reports under [Reports](#reports). Every `{id}` is the entity's UUID) |
+| `/api/...` | API endpoints (`GET /health`, `GET /ready` and `GET /api/status` are public; `GET /api/v1/whoami` needs a token; `GET /api/v1/users` and `/api/v1/users/{id}` need only a token; `/api/v1/groups` and `/api/v1/groups/{id}/members` show callers only the groups they are a member of (others answer 404), the admin group every group; the audit log needs `audit.view`; managing user functions and granting permissions need membership in `ADMIN_GROUP`. See [Permissions and sessions](#permissions-and-sessions). The mission endpoints are described under [Missions](#missions), intermediate and final reports under [Reports](#reports). Every `{id}` is the entity's UUID) |
 | `/auth/...` | Auth helpers for the SPA: `GET /auth/config` (public OIDC client settings) and `GET /auth/me` (claims of the validated token) |
 | `/docs/openapi.yaml` | The OpenAPI spec (`/docs` and `/docs/` redirect to it). Open it in any OpenAPI viewer |
 
@@ -38,6 +38,8 @@ It is the backend of Universam ([TMD-SPA](https://github.com/Nils-witt/TMD-SPA))
 | RabbitMQ | no | Shared back-channel logouts and service discovery |
 | [TMD-Units](https://github.com/Nils-witt/TMD-Units) | no | Unit FMS statuses and positions; found by service discovery or `UNITS_URL` |
 | Shared storage for `BLOB_DIR` | with more than one instance | Log files and report PDFs |
+
+The packages every TMD service shares come from [tmd-kit](https://github.com/Nils-witt/TMD-Kit) (`nilswitt.dev/tmd-kit`): build info, logging, the health endpoints, OIDC token verification, back-channel logouts and service discovery.
 
 The SPA ([TMD-SPA](https://github.com/Nils-witt/TMD-SPA)) calls this API. It also calls [TMD-Address](https://github.com/Nils-witt/TMD-Address) and [TMD-Tiles](https://github.com/Nils-witt/TMD-Tiles) directly, not through the API (see [Address suggestions](#address-suggestions)).
 
@@ -208,6 +210,7 @@ Values come from environment variables. A `.env` file in the working directory i
 |---|---|---|
 | `HTTP_ADDR` | `:8080` | Listen address |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `LOG_FORMAT` | `json` | `json` (one object per line, for log collectors) or `text` |
 | `OIDC_ISSUER` | — (required) | Authentik provider issuer URL |
 | `OIDC_CLIENT_ID` | — (required) | SPA client ID |
 | `OIDC_AUDIENCE` | `OIDC_CLIENT_ID` | Required `aud` value |
@@ -252,7 +255,7 @@ Values come from environment variables. A `.env` file in the working directory i
 | `REDIS_KEY_PREFIX` | `universalgoapi:` | Prefix of every Redis key, so clusters can share one Redis |
 | `INSTANCE_ID` | host name + random suffix | Name of this instance in the cluster (logs, `GET /api/v1/cluster`) |
 | `LEASE_TTL` | `15s` | Time until another instance takes over a cluster job (LDAP sync; the due task scanner on the workers) from an instance that died. At least `3s` |
-| `SHUTDOWN_DRAIN_DELAY` | `5s` | How long a stopping instance answers `GET /api/ready` with 503 while still serving, before it closes its listener |
+| `SHUTDOWN_DRAIN_DELAY` | `5s` | How long a stopping instance answers `GET /ready` with 503 while still serving, before it closes its listener |
 | `TRUSTED_PROXIES` | empty (none) | Comma-separated IPs/CIDRs of load balancers whose `X-Forwarded-For` sets the client address and whose `PROXY_AUTH_HEADER` is accepted |
 | `METRICS_ADDR` | empty (off) | Internal address (e.g. `:9090`) serving Prometheus `/metrics` and `/debug/pprof/`. Never expose it publicly |
 | `RATE_LIMIT_WRITES_PER_MINUTE` | `300` | Requests changing state per caller (principal, or client address) and instance, bursts of a fifth. `0` disables |
@@ -265,11 +268,11 @@ Values come from environment variables. A `.env` file in the working directory i
 
 ### Worker
 
-The workflow worker (`/api-worker` in the image, `cmd/api-worker`) reads `DATABASE_URL`, `REDIS_URL`, `REDIS_KEY_PREFIX`, `INSTANCE_ID`, `LEASE_TTL`, `METRICS_ADDR`, `LOG_LEVEL`, `UNITS_URL`/`UNITS_TOKEN` and the `TASK_WEBHOOK_*` settings like the API, and:
+The workflow worker (`/api-worker` in the image, `cmd/api-worker`) reads `DATABASE_URL`, `REDIS_URL`, `REDIS_KEY_PREFIX`, `INSTANCE_ID`, `LEASE_TTL`, `METRICS_ADDR`, `LOG_LEVEL`, `LOG_FORMAT`, `UNITS_URL`/`UNITS_TOKEN` and the `TASK_WEBHOOK_*` settings like the API, and:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `WORKER_HTTP_ADDR` | `:8081` | Address serving `GET /health` (200 while the database answers); `worker healthcheck` probes it |
+| `WORKER_HTTP_ADDR` | `:8081` | Address serving `GET /health` (200 while the database answers); `api-worker healthcheck` probes it |
 | `WORKER_CONCURRENCY` | `4` | Inbox rows one worker handles at the same time |
 | `WORKER_CLAIM_TTL` | `60s` | How long a claim of a row outlives a worker that stopped renewing it: the time until another worker takes the row over |
 | `WORKER_STALE_INTERVAL` | `30s` | How often a worker scans for rows not handed to it |
@@ -314,7 +317,7 @@ The workers serve, with their own `METRICS_ADDR`, the pool and runtime metrics a
 
 ## Service discovery
 
-With `SERVICE_DISCOVERY_SECRET` and `AMQP_URL` set, the API announces itself on the RabbitMQ topic exchange `tmd.services`, like the other TMD services. Without `UNITS_URL` and `UNITS_TOKEN`, it also finds the units server there: the units server announces its URL, and the API asks it for an API token for this instance (the request and the encrypted reply are signed with the secret). The token acts as the units server's account `service:api`, is renewed at half its lifetime, and again after a 401 (e.g. when an administrator deleted the account). Until the units server is found, the units lists are empty and the units connection shows as disconnected. `internal/infrastructure/servicebus` is a verbatim copy of the tile server's package (also in address-serv and the units server); keep all copies identical.
+With `SERVICE_DISCOVERY_SECRET` and `AMQP_URL` set, the API announces itself on the RabbitMQ topic exchange `tmd.services`, like the other TMD services. Without `UNITS_URL` and `UNITS_TOKEN`, it also finds the units server there: the units server announces its URL, and the API asks it for an API token for this instance (the request and the encrypted reply are signed with the secret). The token acts as the units server's account `service:api`, is renewed at half its lifetime, and again after a 401 (e.g. when an administrator deleted the account). Until the units server is found, the units lists are empty and the units connection shows as disconnected. The protocol comes from tmd-kit's `servicebus` package, which pins its wire format.
 
 ## High availability
 
@@ -325,7 +328,7 @@ Two or more instances can run side by side on the same PostgreSQL cluster. All o
 - **Cluster jobs** (the LDAP sync, and on the workers the due task scanner) must run once per cluster, not once per instance. Each one is guarded by a lease in Redis. The instance holding the lease runs the job and renews the lease. When that instance stops, it releases the lease and another instance takes the job over at once. When it dies, the takeover happens within `LEASE_TTL`. The due time handled is kept in Redis, so the next worker carries on where the last one stopped.
 - **Workflows** run on the workers (`cmd/api-worker`, the same image with `--entrypoint /api-worker`), any number side by side. Each change that may start workflows writes a row to the worker inbox table in its own transaction, and the row's id is handed to the workers over a Redis stream after the commit. A worker claims the row, runs the workflows and deletes it; a failed row stays for `WORKER_FAILED_RETENTION`. Rows whose id was lost, or whose worker died, are picked up by the workers' scan. If Redis is down, the rows wait for the scan. The workers verify the schema the API migrates, so start them after the API.
 - **Migrations** run under a PostgreSQL advisory lock, so instances can start at the same time.
-- **Readiness:** `GET /api/ready` answers 200 while the database answers and the instance listens for changes. On SIGTERM it answers 503 for `SHUTDOWN_DRAIN_DELAY` while still serving. Point the load balancer's active health check at it. `GET /api/health` is liveness only. Redis is not checked: if it is down, requests are still served and the cluster jobs pause until it is back.
+- **Readiness:** `GET /ready` answers 200 while the database answers and the instance listens for changes. On SIGTERM it answers 503 for `SHUTDOWN_DRAIN_DELAY` while still serving. Point the load balancer's active health check at it. `GET /health` is liveness only, and `GET /api/status` reports the build and the instance. `GET /api/ready` and `GET /api/health` answer the same until they are removed. Redis is not checked: if it is down, requests are still served and the cluster jobs pause until it is back.
 - **Status:** `GET /api/v1/cluster` (admin group) lists the instances alive and the lease holders.
 
 Requirements:
@@ -379,7 +382,7 @@ internal/config/                env + .env loading
 internal/domain/                Principal, User, Mission, LogEntry, Task, catalogs, domain errors (no dependencies)
 internal/dn/                    RFC 4514 DN parsing (first CN)
 internal/usecase/               use cases (AuthService, UserSync, AuditService, MissionService, LogbookService, TaskService, CatalogService) + ports
-internal/infrastructure/oidc/   TokenVerifier implementation (go-oidc, JWKS)
+internal/infrastructure/oidc/   TokenVerifier implementation (maps tmd-kit oidcauth principals)
 internal/infrastructure/ldap/   UserDirectory implementation (go-ldap)
 internal/infrastructure/postgres/ repositories (pgx) + goose migrations; pgtest/ starts test containers
 internal/infrastructure/blobfs/ BlobStore implementation (content-addressed files)
@@ -387,6 +390,8 @@ internal/infrastructure/rediscluster/ cluster coordination in Redis (leases, ins
 internal/delivery/http/         gin router, middleware, handlers, problem details
 internal/delivery/http/docs/    OpenAPI template, served at /docs/openapi.yaml
 ```
+
+Build info, logging, `/health`, `/ready` and `/api/status`, OIDC verification, back-channel logouts (`logout`, `logoutbus`) and service discovery (`servicebus`) come from tmd-kit; the API only wires them up.
 
 Dependencies point inward: `delivery → usecase → domain`, and `infrastructure` implements the `usecase` ports. Everything is wired in `cmd/api` (the API) and `cmd/api-worker` (the workflow worker).
 

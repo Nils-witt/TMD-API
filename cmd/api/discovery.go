@@ -9,7 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"nilswitt.dev/tmd-api/internal/infrastructure/servicebus"
+	"nilswitt.dev/tmd-kit/servicebus"
+
 	"nilswitt.dev/tmd-api/internal/infrastructure/unitserver"
 )
 
@@ -53,6 +54,7 @@ func startDiscovery(in infra, units *unitserver.Client) error {
 			URL: cfg.Discovery.URL, Version: build.Version,
 		},
 		AnnounceInterval: cfg.Discovery.AnnounceInterval,
+		Log:              log,
 	})
 	if err != nil {
 		return fmt.Errorf("service discovery: %w", err)

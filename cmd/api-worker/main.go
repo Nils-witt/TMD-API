@@ -19,11 +19,13 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"nilswitt.dev/tmd-api/internal/buildinfo"
+	"nilswitt.dev/tmd-kit/buildinfo"
+	"nilswitt.dev/tmd-kit/health"
+	"nilswitt.dev/tmd-kit/logging"
+
 	"nilswitt.dev/tmd-api/internal/config"
 	"nilswitt.dev/tmd-api/internal/infrastructure/postgres"
 	"nilswitt.dev/tmd-api/internal/infrastructure/rediscluster"
-	"nilswitt.dev/tmd-api/internal/logctx"
 	"nilswitt.dev/tmd-api/internal/observability"
 )
 
@@ -31,9 +33,8 @@ import (
 const shutdownTimeout = 5 * time.Second
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
-		runHealthcheck()
-		return
+	if len(os.Args) > 1 && os.Args[1] == health.CommandName {
+		os.Exit(health.Command(os.Stderr, "WORKER_HTTP_ADDR", ":8081"))
 	}
 
 	if err := run(); err != nil {
@@ -50,7 +51,7 @@ func run() error {
 		return err
 	}
 
-	log := slog.New(logctx.NewHandler(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: cfg.LogLevel})))
+	log := logging.New(os.Stdout, cfg.Log)
 	slog.SetDefault(log)
 
 	build := buildinfo.Get()

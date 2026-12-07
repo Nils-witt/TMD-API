@@ -8,15 +8,15 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-kit/logout"
 )
 
 // maxLogoutRequestBytes caps the body of a request that stays
 // unauthenticated until its logout token is verified.
 const maxLogoutRequestBytes = 64 << 10
 
-// BackchannelLogouts applies back-channel logout tokens
-// (usecase.LogoutService).
+// BackchannelLogouts applies back-channel logout tokens (*logout.Service of
+// tmd-kit).
 type BackchannelLogouts interface {
 	BackchannelLogout(ctx context.Context, rawToken string) error
 }
@@ -50,7 +50,7 @@ func (h *BackchannelLogoutHandler) Logout(c *gin.Context) {
 	switch {
 	case err == nil:
 		c.Status(http.StatusOK)
-	case errors.Is(err, domain.ErrInvalid):
+	case errors.Is(err, logout.ErrInvalid):
 		slog.WarnContext(c.Request.Context(), "back-channel logout token rejected", "error", err)
 		logoutError(c, "invalid_request", "invalid logout_token")
 	default:

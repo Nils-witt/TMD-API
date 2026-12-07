@@ -131,11 +131,61 @@ tags:
       while running it.
   - name: auth
 paths:
+  /health:
+    get:
+      tags: [api]
+      operationId: getLive
+      summary: Liveness check
+      description: The process is up and serving HTTP. No dependency is checked.
+      security: []
+      responses:
+        "200":
+          description: Service is up.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+  /ready:
+    get:
+      tags: [api]
+      operationId: getReadiness
+      summary: Readiness check
+      description: |
+        Whether a load balancer should send this instance requests: the
+        database answers and the instance listens for entity changes. A
+        stopping instance answers 503 for SHUTDOWN_DRAIN_DELAY while it still
+        serves. Redis is not checked: requests do not need it.
+      security: []
+      responses:
+        "200":
+          description: The instance is ready.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ready" }
+        "503":
+          description: The instance is shutting down or a dependency is unavailable.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /api/status:
+    get:
+      tags: [api]
+      operationId: getStatus
+      summary: Build and instance
+      description: The build of the running binary and the instance answering, as every TMD service reports it.
+      security: []
+      responses:
+        "200":
+          description: Build information and the instance.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Status" }
   /api/health:
     get:
       tags: [api]
       operationId: getHealth
-      summary: Liveness check
+      summary: Liveness check (deprecated)
+      description: Answers like `/health`, which replaces it.
+      deprecated: true
       security: []
       responses:
         "200":
@@ -160,12 +210,9 @@ paths:
     get:
       tags: [api]
       operationId: getReady
-      summary: Readiness check
-      description: |
-        Whether a load balancer should send this instance requests: the
-        database answers and the instance listens for entity changes. A
-        stopping instance answers 503 for SHUTDOWN_DRAIN_DELAY while it still
-        serves. Redis is not checked: requests do not need it.
+      summary: Readiness check (deprecated)
+      description: Answers like `/ready`, which replaces it.
+      deprecated: true
       security: []
       responses:
         "200":
@@ -5412,6 +5459,13 @@ components:
           type: boolean
           description: Whether the working tree had uncommitted changes at build time.
         go_version: { type: string, example: go1.27.3 }
+    Status:
+      allOf:
+        - $ref: "#/components/schemas/Version"
+        - type: object
+          required: [instance]
+          properties:
+            instance: { type: string, description: INSTANCE_ID of the answering instance., example: api-1 }
     Principal:
       type: object
       required: [sub, groups, permissions]

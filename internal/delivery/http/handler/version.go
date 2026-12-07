@@ -6,18 +6,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"nilswitt.dev/tmd-api/internal/buildinfo"
+	"nilswitt.dev/tmd-kit/buildinfo"
 )
-
-// HealthResponse is returned by GET /api/health.
-type HealthResponse struct {
-	Status string `json:"status"`
-}
-
-// Health reports liveness.
-func Health(c *gin.Context) {
-	c.JSON(http.StatusOK, HealthResponse{Status: "ok"})
-}
 
 // NewVersion returns a handler for GET /api/version that reports the build
 // information of the running binary.

@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"nilswitt.dev/tmd-kit/logging"
+
 	"nilswitt.dev/tmd-api/internal/config"
 )
 
@@ -18,7 +20,7 @@ func clearEnv(t *testing.T) {
 	t.Helper()
 
 	for _, k := range []string{
-		"HTTP_ADDR", "HTTP_REQUEST_TIMEOUT", "HTTP_TRANSFER_TIMEOUT", "HTTP_EXPORT_TIMEOUT", "HTTP_SHUTDOWN_TIMEOUT", "OIDC_DISCOVERY_TIMEOUT", "RATE_LIMIT_WRITES_PER_MINUTE", "RATE_LIMIT_EXPENSIVE_PER_MINUTE", "MAX_EVENT_STREAMS_PER_USER", "LOG_LEVEL", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_AUDIENCE",
+		"HTTP_ADDR", "HTTP_REQUEST_TIMEOUT", "HTTP_TRANSFER_TIMEOUT", "HTTP_EXPORT_TIMEOUT", "HTTP_SHUTDOWN_TIMEOUT", "OIDC_DISCOVERY_TIMEOUT", "RATE_LIMIT_WRITES_PER_MINUTE", "RATE_LIMIT_EXPENSIVE_PER_MINUTE", "MAX_EVENT_STREAMS_PER_USER", "LOG_LEVEL", "LOG_FORMAT", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_AUDIENCE",
 		"OIDC_SCOPES", "OIDC_GROUPS_CLAIM", "CORS_ALLOWED_ORIGINS",
 		"DATABASE_URL", "PROXY_AUTH_HEADER", "LDAP_URL", "LDAP_STARTTLS", "LDAP_TLS_INSECURE_SKIP_VERIFY", "LDAP_CA_CERT_FILE", "LDAP_BIND_DN",
 		"LDAP_BIND_PASSWORD", "LDAP_BASE_DN", "LDAP_USER_FILTER", "LDAP_ID_ATTR",
@@ -57,7 +59,7 @@ func TestLoad_Defaults(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if cfg.HTTPAddr != ":8080" || cfg.LogLevel != slog.LevelInfo {
+	if cfg.HTTPAddr != ":8080" || cfg.Log.Level != slog.LevelInfo || cfg.Log.Format != logging.FormatJSON {
 		t.Errorf("defaults: %+v", cfg)
 	}
 
@@ -161,7 +163,7 @@ func TestLoad_EnvFileAndOverrides(t *testing.T) {
 	file := filepath.Join(t.TempDir(), ".env")
 
 	content := "OIDC_ISSUER=https://file.example.com/\nOIDC_CLIENT_ID=from-file\n" +
-		"CORS_ALLOWED_ORIGINS=http://localhost:5173,https://app.example.com\nLOG_LEVEL=debug\n" +
+		"CORS_ALLOWED_ORIGINS=http://localhost:5173,https://app.example.com\nLOG_LEVEL=debug\nLOG_FORMAT=text\n" +
 		"PROXY_AUTH_HEADER=X-SSL-Client-DN\nTRUSTED_PROXIES=10.0.0.1\nLDAP_SYNC_INTERVAL=2m\n"
 	if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
@@ -182,8 +184,8 @@ func TestLoad_EnvFileAndOverrides(t *testing.T) {
 		t.Errorf("cors: %v", cfg.CORS.AllowedOrigins)
 	}
 
-	if cfg.LogLevel != slog.LevelDebug {
-		t.Errorf("log level: %v", cfg.LogLevel)
+	if cfg.Log.Level != slog.LevelDebug || cfg.Log.Format != logging.FormatText {
+		t.Errorf("log: %+v", cfg.Log)
 	}
 
 	if cfg.ProxyAuth.Header != "X-SSL-Client-DN" || cfg.LDAP.SyncInterval != 2*time.Minute {

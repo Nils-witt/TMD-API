@@ -1,9 +1,9 @@
 IMAGE         ?= tmd-api:dev
-BUILDINFO     := nilswitt.dev/tmd-api/internal/buildinfo
+BUILDINFO     := nilswitt.dev/tmd-kit/buildinfo
 VERSION       ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT        ?= $(shell git rev-parse HEAD 2>/dev/null)
 BUILD_TIME    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
-LDFLAGS       := -s -w -X $(BUILDINFO).version=$(VERSION) -X $(BUILDINFO).commit=$(COMMIT) -X $(BUILDINFO).buildTime=$(BUILD_TIME)
+LDFLAGS       := -s -w -X $(BUILDINFO).Version=$(VERSION) -X $(BUILDINFO).Commit=$(COMMIT) -X $(BUILDINFO).BuildTime=$(BUILD_TIME)
 
 # Tool versions, pinned so local runs and CI agree. GOLANGCI_LINT_VERSION
 # must match .github/workflows/ci.yaml.

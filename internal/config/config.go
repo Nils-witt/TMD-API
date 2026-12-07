@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/url"
 	"os"
 	"strings"
@@ -15,6 +14,8 @@ import (
 
 	"github.com/caarlos0/env/v11"
 	"github.com/joho/godotenv"
+
+	"nilswitt.dev/tmd-kit/logging"
 )
 
 // Config is the application configuration.
@@ -24,8 +25,9 @@ type Config struct {
 	Limits   Limits
 	// MetricsAddr is the internal address serving /metrics (Prometheus) and
 	// /debug/pprof/. Empty disables them. It must not be publicly reachable.
-	MetricsAddr string     `env:"METRICS_ADDR"`
-	LogLevel    slog.Level `env:"LOG_LEVEL" envDefault:"info"`
+	MetricsAddr string `env:"METRICS_ADDR"`
+	// Log is LOG_LEVEL and LOG_FORMAT.
+	Log         logging.Config
 	OIDC        OIDC
 	CORS        CORS
 	Database    Database

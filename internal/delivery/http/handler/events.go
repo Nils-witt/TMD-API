@@ -80,7 +80,7 @@ type EventsHandler struct {
 }
 
 // TokenRevocations tells which access tokens a sign-out at the provider
-// revoked (usecase.LogoutService).
+// revoked (usecase.NewTokenRevocations).
 type TokenRevocations interface {
 	Revoked(p domain.Principal) bool
 }
