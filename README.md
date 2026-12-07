@@ -341,11 +341,14 @@ Upgrades: an instance refuses to start on a database migrated by a newer version
 ```sh
 cp .env.example .env   # then fill in OIDC_*, DATABASE_URL and LDAP_*
 docker run -d --name pg -e POSTGRES_USER=app -e POSTGRES_PASSWORD=app -p 5432:5432 postgres:17-alpine
+make help              # list the targets
 make run               # go run ./cmd/server
-make test              # tests with -race (PostgreSQL/Redis tests need Docker, skipped otherwise)
-make cover cover-check # coverage across packages (-coverpkg) and the CI minimum (COVERAGE_MIN)
-make lint              # golangci-lint v2
+make test              # tests with -race -shuffle=on (PostgreSQL/Redis/RabbitMQ tests need Docker, skipped otherwise)
+make cover             # coverage profile across packages (-coverpkg), report only
+make lint              # golangci-lint v2 (.golangci.yaml, the shared TMD config)
+make fmt               # format; make fmt-check fails on unformatted code
 make vuln              # govulncheck
+make check             # lint, vuln and test: what CI runs
 make docker            # build container image
 docker run -d --name redis -p 6379:6379 redis:7-alpine
 docker compose up --build  # 2 API instances + nginx + PostgreSQL + Redis (reads OIDC_*/LDAP_* from .env)
@@ -362,7 +365,7 @@ make hooks             # enable the git pre-commit hook (once per clone)
 | Secrets | rejects `.env*` (except `.env.example`) and key files. Uses [gitleaks](https://github.com/gitleaks/gitleaks) if installed, otherwise built-in patterns (private keys, AWS/GitHub/Slack tokens, JWTs) |
 | Go (only when Go files changed) | `go mod tidy -diff`, `golangci-lint fmt --diff`, `golangci-lint run`, `go test -short ./...` |
 
-Run the checks without committing via `make precommit`, and skip them once with `git commit --no-verify`. The Go checks run against the working tree, so unstaged edits in partially staged files are included.
+Run the checks without committing via `./.githooks/pre-commit`, and skip them once with `git commit --no-verify`. The Go checks run against the working tree, so unstaged edits in partially staged files are included.
 
 ## Layout
 
@@ -384,6 +387,10 @@ internal/delivery/http/docs/    OpenAPI template, served at /docs/openapi.yaml
 Dependencies point inward: `delivery → usecase → domain`, and `infrastructure` implements the `usecase` ports. Everything is wired in `cmd/server` (the API) and `cmd/worker` (the workflow worker).
 
 To require a group on a route, use `middleware.RequireGroup("name")` after `middleware.Authenticate`.
+
+## Releasing
+
+Push a `v*` tag (for example `v1.4.0`). The Docker workflow builds the image, scans it with Trivy (fixable HIGH and CRITICAL findings stop it) and pushes it to `ghcr.io/nils-witt/tmd-api` with the semver tags. The Release workflow runs GoReleaser, which attaches the `server` and `worker` binaries for Linux, macOS and Windows to a GitHub release.
 
 ## License
 

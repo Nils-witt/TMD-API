@@ -29,7 +29,7 @@ go_changed=0
 yaml_files=()
 for f in "${staged[@]}"; do
 	case "$f" in
-		*.go | go.mod | go.sum | *.tmpl | .golangci.yml) go_changed=1 ;;
+		*.go | go.mod | go.sum | *.tmpl | .golangci.yaml) go_changed=1 ;;
 	esac
 	case "$f" in
 		*.yml | *.yaml) yaml_files+=("$f") ;;

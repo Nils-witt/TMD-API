@@ -1,28 +1,20 @@
-# Binaries
-/bin/
-/dist/
-*.exe
-*.test
-*.out
-coverage.*
-
-# Local config (contains environment-specific values)
+# TMD base: build output, coverage, IDE and OS files, local config
+bin/
+dist/
+coverage.out
+*.iml
+.idea/
 .env
+node_modules/
+__pycache__/
+.DS_Store
+
+# Local config other than the example
 .env.*
 !.env.example
 
+# Test binaries
+*.test
+
 # Local blob storage (BLOB_DIR default)
 /data/
-
-# Local tooling and scratch scripts
-node_modules/
-/testLDAPConnection/
-
-# OS
-.DS_Store
-/universalGoApi.iml
-/.idea/.gitignore
-/.idea/go.imports.xml
-/.idea/misc.xml
-/.idea/modules.xml
-/.idea/vcs.xml
