@@ -248,7 +248,6 @@ func (w *wiring) newApp() (app, error) {
 	docsHandler, err := docs.New(docs.Options{
 		AuthorizationURL: ep.AuthorizationEndpoint,
 		TokenURL:         ep.TokenEndpoint,
-		ClientID:         w.cfg.OIDC.ClientID,
 		Scopes:           w.cfg.OIDC.Scopes,
 		ProxyAuthHeader:  w.cfg.ProxyAuth.Header,
 	})

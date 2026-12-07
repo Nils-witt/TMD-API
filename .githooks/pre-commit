@@ -6,9 +6,8 @@ set -uo pipefail
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT" || exit 1
 
-# Files above this size (bytes) are rejected unless under an allowed path.
+# Files above this size (bytes) are rejected.
 MAX_FILE_SIZE=$((1024 * 1024))
-LARGE_FILE_ALLOW='^internal/delivery/http/docs/swaggerui/'
 
 red()   { printf '\033[31m%s\033[0m\n' "$*"; }
 green() { printf '\033[32m%s\033[0m\n' "$*"; }
@@ -55,7 +54,7 @@ for f in "${staged[@]}"; do
 	fi
 
 	size=$(git cat-file -s ":$f" 2>/dev/null || echo 0)
-	if [ "$size" -gt "$MAX_FILE_SIZE" ] && ! [[ "$f" =~ $LARGE_FILE_ALLOW ]]; then
+	if [ "$size" -gt "$MAX_FILE_SIZE" ]; then
 		fail "$f is larger than $((MAX_FILE_SIZE / 1024)) KiB"
 	fi
 
