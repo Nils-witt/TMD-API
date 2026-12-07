@@ -146,6 +146,12 @@ func TestWorkerRunsWorkflows(t *testing.T) {
 	testutil.Eventually(t, 10*time.Second, "the inbox emptied", func() bool {
 		return count(`SELECT count(*) FROM worker_inbox`) == 0
 	})
+	// The worker counts a row only after deleting it, so the empty inbox
+	// alone does not mean the count is in yet.
+	testutil.Eventually(t, 10*time.Second, "the row counted", func() bool {
+		completed, _, _ := metrics.Rows()
+		return completed == 1
+	})
 
 	// The metrics count the row and the run.
 	reg := prometheus.NewRegistry()
