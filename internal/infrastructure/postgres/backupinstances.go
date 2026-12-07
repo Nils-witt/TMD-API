@@ -33,7 +33,9 @@ func scanBackupInstance(row pgx.Row) (domain.BackupInstance, error) {
 	if err := row.Scan(append([]any{&b.ID, &b.Name, &b.URL, &b.Jobs, &b.HasToken}, metaDest(&b.Meta)...)...); err != nil {
 		return domain.BackupInstance{}, fmt.Errorf("scanning backup instance: %w", err)
 	}
+
 	b.Jobs = slicesx.NonNil(b.Jobs)
+
 	return b, nil
 }
 
@@ -51,19 +53,25 @@ func (r *BackupInstanceRepository) Get(ctx context.Context, id string) (domain.B
 // Create inserts b with its token.
 func (r *BackupInstanceRepository) Create(ctx context.Context, b domain.BackupInstance, token string) (domain.BackupInstance, error) {
 	var out domain.BackupInstance
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		var id string
 		if err := tx.QueryRow(ctx, `INSERT INTO backup_instances (name, url, jobs) VALUES ($1, $2, $3) RETURNING id::text`,
 			b.Name, b.URL, b.Jobs).Scan(&id); err != nil {
 			return mapWriteErr(err)
 		}
+
 		if err := putBackupToken(ctx, tx, id, token); err != nil {
 			return err
 		}
+
 		var err error
+
 		out, err = scanOne(tx.QueryRow(ctx, selectBackupInstances+` AND b.id = $1::uuid`, id), scanBackupInstance, "backup instance", id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -71,26 +79,33 @@ func (r *BackupInstanceRepository) Create(ctx context.Context, b domain.BackupIn
 // replaces its token unless token is nil.
 func (r *BackupInstanceRepository) Update(ctx context.Context, id string, fn func(*domain.BackupInstance) error, token *string) (domain.BackupInstance, error) {
 	var out domain.BackupInstance
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		b, err := scanOne(tx.QueryRow(ctx, selectBackupInstances+` AND b.id = $1::uuid FOR UPDATE OF b`, id), scanBackupInstance, "backup instance", id)
 		if err != nil {
 			return err
 		}
+
 		if err := fn(&b); err != nil {
 			return err
 		}
+
 		if _, err := tx.Exec(ctx, `UPDATE backup_instances SET name = $2, url = $3, jobs = $4 WHERE id = $1::uuid`,
 			id, b.Name, b.URL, b.Jobs); err != nil {
 			return mapWriteErr(err)
 		}
+
 		if token != nil {
 			if err := putBackupToken(ctx, tx, id, *token); err != nil {
 				return err
 			}
 		}
+
 		out, err = scanOne(tx.QueryRow(ctx, selectBackupInstances+` AND b.id = $1::uuid`, id), scanBackupInstance, "backup instance", id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -101,29 +116,19 @@ func (r *BackupInstanceRepository) Delete(ctx context.Context, id string) error 
 		if err := softDelete(ctx, tx, "backup_instances", id); err != nil {
 			return err
 		}
+
 		if _, err := tx.Exec(ctx, `DELETE FROM backup_instance_tokens WHERE instance_id = $1::uuid`, id); err != nil {
 			return fmt.Errorf("deleting backup token: %w", err)
 		}
+
 		return nil
 	})
 }
 
 // Tokens returns the token of each active instance by id.
 func (r *BackupInstanceRepository) Tokens(ctx context.Context) (map[string]string, error) {
-	rows, err := r.pool.Query(ctx, `SELECT t.instance_id::text, t.token FROM backup_instance_tokens t
-JOIN backup_instances b ON b.id = t.instance_id WHERE b.deleted_at IS NULL`)
-	if err != nil {
-		return nil, fmt.Errorf("listing backup tokens: %w", err)
-	}
-	out := map[string]string{}
-	var id, token string
-	if _, err := pgx.ForEachRow(rows, []any{&id, &token}, func() error {
-		out[id] = token
-		return nil
-	}); err != nil {
-		return nil, fmt.Errorf("listing backup tokens: %w", err)
-	}
-	return out, nil
+	return queryStringMap(ctx, r.pool, `SELECT t.instance_id::text, t.token FROM backup_instance_tokens t
+JOIN backup_instances b ON b.id = t.instance_id WHERE b.deleted_at IS NULL`, "backup tokens")
 }
 
 func putBackupToken(ctx context.Context, tx pgx.Tx, id, token string) error {
@@ -131,5 +136,6 @@ func putBackupToken(ctx context.Context, tx pgx.Tx, id, token string) error {
 ON CONFLICT (instance_id) DO UPDATE SET token = EXCLUDED.token`, id, token); err != nil {
 		return fmt.Errorf("storing backup token: %w", mapWriteErr(err))
 	}
+
 	return nil
 }

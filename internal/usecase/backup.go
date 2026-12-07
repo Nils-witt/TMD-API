@@ -71,27 +71,35 @@ func (s *BackupStatusService) Status(ctx context.Context) ([]BackupInstanceStatu
 	if err != nil {
 		return nil, fmt.Errorf("listing backup instances: %w", err)
 	}
+
 	tokens, err := s.repo.Tokens(ctx)
 	if err != nil {
 		return nil, err
 	}
+
 	sources := s.sources(instances, tokens)
 	out := make([]BackupInstanceStatus, len(instances))
+
 	var wg sync.WaitGroup
+
 	for i, inst := range instances {
 		out[i].Instance = inst
+
 		src := sources[i]
 		if src == nil {
 			out[i].Err = fmt.Errorf("%w: instance %q has no usable URL and token", ErrBackupUnavailable, inst.Name)
 			continue
 		}
+
 		wg.Go(func() {
 			jobs, err := src.Status(ctx)
 			if err != nil {
 				out[i].Err = fmt.Errorf("%w: %w", ErrBackupUnavailable, err)
 				return
 			}
+
 			out[i].Jobs = shownJobs(jobs, inst.Jobs)
+
 			if r, ok := src.(VersionReporter); ok {
 				// An unknown version leaves it empty; the status still shows.
 				if v, err := r.Version(ctx); err == nil {
@@ -100,10 +108,13 @@ func (s *BackupStatusService) Status(ctx context.Context) ([]BackupInstanceStatu
 			}
 		})
 	}
+
 	wg.Wait()
+
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("reading backup status: %w", err)
 	}
+
 	return out, nil
 }
 
@@ -112,14 +123,18 @@ func (s *BackupStatusService) Status(ctx context.Context) ([]BackupInstanceStatu
 func (s *BackupStatusService) sources(instances []domain.BackupInstance, tokens map[string]string) []BackupStatusSource {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	kept := make(map[string]BackupStatusSource, len(instances))
+
 	out := make([]BackupStatusSource, len(instances))
 	for i, inst := range instances {
 		token, ok := tokens[inst.ID]
 		if !ok {
 			continue
 		}
+
 		key := inst.URL + "\x00" + token
+
 		src, ok := s.clients[key]
 		if !ok {
 			var err error
@@ -127,10 +142,13 @@ func (s *BackupStatusService) sources(instances []domain.BackupInstance, tokens 
 				continue
 			}
 		}
+
 		kept[key] = src
 		out[i] = src
 	}
+
 	s.clients = kept
+
 	return out
 }
 
@@ -140,16 +158,19 @@ func shownJobs(all []domain.BackupJob, names []string) []domain.BackupJob {
 	if len(names) == 0 {
 		return all
 	}
+
 	byName := make(map[string]domain.BackupJob, len(all))
 	for _, j := range all {
 		byName[j.Name] = j
 	}
+
 	out := make([]domain.BackupJob, 0, len(names))
 	for _, name := range names {
 		if j, ok := byName[name]; ok {
 			out = append(out, j)
 		}
 	}
+
 	return out
 }
 
@@ -178,6 +199,7 @@ func (s *BackupInstanceService) List(ctx context.Context) ([]domain.BackupInstan
 	if err != nil {
 		return nil, fmt.Errorf("listing backup instances: %w", err)
 	}
+
 	return out, nil
 }
 
@@ -186,10 +208,12 @@ func (s *BackupInstanceService) Get(ctx context.Context, id string) (domain.Back
 	if err := requireID(id); err != nil {
 		return domain.BackupInstance{}, err
 	}
+
 	b, err := s.repo.Get(ctx, id)
 	if err != nil {
 		return domain.BackupInstance{}, fmt.Errorf("loading backup instance %q: %w", id, err)
 	}
+
 	return b, nil
 }
 
@@ -197,16 +221,20 @@ func (s *BackupInstanceService) Get(ctx context.Context, id string) (domain.Back
 func (s *BackupInstanceService) Create(ctx context.Context, b domain.BackupInstance, token string) (domain.BackupInstance, error) {
 	b = normalizeBackupInstance(domain.BackupInstance{Name: b.Name, URL: b.URL, Jobs: b.Jobs})
 	token = strings.TrimSpace(token)
+
 	if err := validateBackupInstance(b); err != nil {
 		return domain.BackupInstance{}, err
 	}
+
 	if err := validateBackupToken(token); err != nil {
 		return domain.BackupInstance{}, err
 	}
+
 	b, err := s.repo.Create(ctx, b, token)
 	if err != nil {
 		return domain.BackupInstance{}, fmt.Errorf("creating backup instance: %w", err)
 	}
+
 	return b, nil
 }
 
@@ -215,24 +243,30 @@ func (s *BackupInstanceService) Update(ctx context.Context, id string, p BackupI
 	if err := requireID(id); err != nil {
 		return domain.BackupInstance{}, err
 	}
+
 	var token *string
+
 	if p.Token.Set {
 		t := strings.TrimSpace(p.Token.Value)
 		if err := validateBackupToken(t); err != nil {
 			return domain.BackupInstance{}, err
 		}
+
 		token = &t
 	}
+
 	b, err := s.repo.Update(ctx, id, func(b *domain.BackupInstance) error {
 		p.Name.apply(&b.Name)
 		p.URL.apply(&b.URL)
 		p.Jobs.apply(&b.Jobs)
 		*b = normalizeBackupInstance(*b)
+
 		return validateBackupInstance(*b)
 	}, token)
 	if err != nil {
 		return domain.BackupInstance{}, fmt.Errorf("updating backup instance %q: %w", id, err)
 	}
+
 	return b, nil
 }
 
@@ -241,9 +275,11 @@ func (s *BackupInstanceService) Delete(ctx context.Context, id string) error {
 	if err := requireID(id); err != nil {
 		return err
 	}
+
 	if err := s.repo.Delete(ctx, id); err != nil {
 		return fmt.Errorf("deleting backup instance %q: %w", id, err)
 	}
+
 	return nil
 }
 
@@ -251,13 +287,16 @@ func (s *BackupInstanceService) Delete(ctx context.Context, id string) error {
 // and repeated ones.
 func normalizeBackupInstance(b domain.BackupInstance) domain.BackupInstance {
 	b.URL = strings.TrimSuffix(strings.TrimSpace(b.URL), "/")
+
 	jobs := make([]string, 0, len(b.Jobs))
 	for _, j := range b.Jobs {
 		if j = strings.TrimSpace(j); j != "" && !slices.Contains(jobs, j) {
 			jobs = append(jobs, j)
 		}
 	}
+
 	b.Jobs = jobs
+
 	return b
 }
 
@@ -265,15 +304,19 @@ func validateBackupInstance(b domain.BackupInstance) error {
 	if err := checkNotBlank("name", b.Name); err != nil {
 		return err
 	}
+
 	if err := checkMaxLen("url", b.URL, maxBackupURL); err != nil {
 		return err
 	}
+
 	if !isBackupURL(b.URL) {
 		return fmt.Errorf("%w: url must be an https URL (http only for localhost, 127.0.0.1 or [::1]) without credentials, query or fragment", domain.ErrInvalid)
 	}
+
 	if len(b.Jobs) > maxBackupJobs {
 		return fmt.Errorf("%w: at most %d jobs", domain.ErrInvalid, maxBackupJobs)
 	}
+
 	return nil
 }
 
@@ -281,6 +324,7 @@ func validateBackupToken(token string) error {
 	if token == "" {
 		return fmt.Errorf("%w: token is required", domain.ErrInvalid)
 	}
+
 	return checkMaxLen("token", token, maxBackupToken)
 }
 
@@ -292,6 +336,7 @@ func isBackupURL(raw string) bool {
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
 		return false
 	}
+
 	switch u.Scheme {
 	case "https":
 		return true
@@ -301,5 +346,6 @@ func isBackupURL(raw string) bool {
 			return true
 		}
 	}
+
 	return false
 }

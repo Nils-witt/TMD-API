@@ -47,6 +47,7 @@ const (
 	reportKeyText      = "text"
 	reportKeyName      = "name"
 	reportKeyCreatedBy = "created_by"
+	reportKeyAddress   = "address"
 	reportKeyCreatedAt = "created_at"
 	reportKeyRevoked   = "revoked"
 	reportKeyRevokedAt = "revoked_at"
@@ -86,12 +87,14 @@ var missionStatusLabels = map[MissionStatus]string{
 // shown by their display name.
 func (r MissionReport) Context() map[string]any {
 	files := []map[string]any{}
+
 	entries := make([]map[string]any, 0, len(r.Entries))
 	for i, e := range r.Entries {
 		entryFiles := make([]map[string]any, 0, len(r.Files[e.ID]))
 		for _, f := range r.Files[e.ID] {
 			entryFiles = append(entryFiles, r.file(f))
 		}
+
 		files = append(files, entryFiles...)
 		entries = append(entries, r.entry(e, i+1, entryFiles))
 	}
@@ -117,6 +120,7 @@ func (r MissionReport) DataContext() map[string]any {
 
 func (r MissionReport) mission() map[string]any {
 	m := r.Mission
+
 	return map[string]any{
 		reportKeyID:        m.ID,
 		"event":            m.OccurredEvent,
@@ -126,7 +130,7 @@ func (r MissionReport) mission() map[string]any {
 		reportKeyType:      r.typeRef(m.TypeID),
 		"type_group":       r.typeRef(m.TypeGroupID),
 		"scope":            r.typeRef(m.ScopeID),
-		"address":          address(m.Address),
+		reportKeyAddress:   address(m.Address),
 		"destination":      address(m.Destination),
 		"callee":           m.Callee,
 		"callee_phone":     m.CalleePhone,
@@ -145,6 +149,7 @@ func address(a Address) map[string]any {
 	if a.Coordinates != nil {
 		out["latitude"], out["longitude"] = a.Coordinates.Lat, a.Coordinates.Lon
 	}
+
 	return out
 }
 
@@ -161,6 +166,7 @@ func (r MissionReport) entry(e LogEntry, number int, files []map[string]any) map
 		"files":            files,
 	}
 	r.revocation(out, e.Revoked)
+
 	return out
 }
 
@@ -179,12 +185,14 @@ func (r MissionReport) file(f LogFile) map[string]any {
 		"data_uri":         r.Images[f.ID],
 	}
 	r.revocation(out, f.Revoked)
+
 	return out
 }
 
 // revocation sets the revocation variables of an entry or a file.
 func (r MissionReport) revocation(out map[string]any, rev *Revocation) {
 	out[reportKeyRevoked] = rev != nil
+
 	out[reportKeyRevokedAt], out[reportKeyReason], out[reportKeyRevokedBy] = nil, "", ""
 	if rev != nil {
 		out[reportKeyRevokedAt], out[reportKeyReason], out[reportKeyRevokedBy] = r.time(rev.At), rev.Reason, r.user(rev.By)
@@ -200,6 +208,7 @@ func (r MissionReport) tasks() []map[string]any {
 			"done_by": r.user(t.DoneBy), reportKeyCreatedBy: r.user(t.CreatedBy), reportKeyCreatedAt: r.time(t.CreatedAt),
 		})
 	}
+
 	return out
 }
 
@@ -209,10 +218,12 @@ func (r MissionReport) typeRef(id string) any {
 	if id == "" {
 		return nil
 	}
+
 	name, ok := r.TypeNames[id]
 	if !ok || name == "" {
 		name = id
 	}
+
 	return map[string]any{reportKeyID: id, reportKeyName: name}
 }
 
@@ -220,6 +231,7 @@ func (r MissionReport) user(username string) string {
 	if n := r.UserNames[username]; n != "" {
 		return n
 	}
+
 	return username
 }
 
@@ -227,10 +239,12 @@ func (r MissionReport) time(t time.Time) any {
 	if t.IsZero() {
 		return nil
 	}
+
 	loc := r.Location
 	if loc == nil {
 		loc = time.UTC
 	}
+
 	return t.In(loc)
 }
 
@@ -238,6 +252,7 @@ func (r MissionReport) timePtr(t *time.Time) any {
 	if t == nil {
 		return nil
 	}
+
 	return r.time(*t)
 }
 
@@ -245,5 +260,6 @@ func statusLabel(s MissionStatus) string {
 	if l, ok := missionStatusLabels[s]; ok {
 		return l
 	}
+
 	return string(s)
 }

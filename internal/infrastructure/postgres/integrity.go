@@ -15,6 +15,17 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
+// Names the expected schema below refers to more than once.
+const (
+	typeText             = "text"
+	typeTrigger          = "trigger"
+	fnAuditRowChange     = "audit_row_change"
+	fnPatientHasPlace    = "patient_has_place"
+	fnPatientNoDelete    = "patient_no_delete"
+	tablePatientMissions = "patient_missions"
+	tablePatientUHS      = "patient_uhs"
+)
+
 // Expected schema, kept in sync with the migrations. Every table in the
 // schema must be listed in entityTables or plainTables, so a new table cannot
 // silently skip the entity convention (see CLAUDE.md).
@@ -29,7 +40,7 @@ var (
 		"dashboard_layouts", "user_preferences", "export_templates", "reports",
 		"group_permissions", "map_settings", "service_urls", "workflows", "backup_instances",
 		"mission_units", "unit_scopes", "mcp_tokens",
-		"patients", "patient_missions", "uhs", "patient_uhs", "transport_requests", "medical_categories",
+		"patients", tablePatientMissions, "uhs", tablePatientUHS, "transport_requests", "medical_categories",
 		"user_functions", "user_function_permissions", "user_function_groups", "user_permissions",
 		"message_settings", "message_tags", "messages",
 	}
@@ -46,40 +57,40 @@ var (
 	// prints the new value.
 	functions = map[string]function{
 		"gen_uuid_v7":            {Result: "uuid", Hash: "b36d41d58118a319ad37b0a76f47b4dcb04a1384637b83839e0adf93824c3e00"},
-		"audit_actor":            {Result: "text", Hash: "0f063ac304170c6c1c24462250371d3fc73fe8d5889f96cf16fde1a78696866d"},
-		"entity_meta":            {Result: "trigger", Hash: "b736737e32f3d521fc7afa8327880c8a61eaeca6323fdbd3cd8e2e7699eb7d8e"},
-		"audit_row_change":       {Result: "trigger", Hash: "79ee4863183cf757081f7e8ce2eb75a2c531350c2d538430cfc6914d64b997a2"},
-		"log_immutable":          {Result: "trigger", Hash: "826b4bf8b55a6f84966dbb83515c8d1c0266366d77a27f873a8372d120060f90"},
-		"audit_notify":           {Result: "trigger", Hash: "4dcfd85a6cc4c737fb1be0d182cb1ad9879de18cc2837bd469de77cea605742e"},
-		"release_mission_units":  {Result: "trigger", Hash: "40b1091c976f6fb9e940902b52a544719a6d09e7c94dca8f33bd499644f50f5d"},
-		"patient_has_place":      {Result: "trigger", Hash: "af7cab929af20ffbbfdca29329d432a200e2d038bbbee2210d4bd567d996ac5c"},
-		"uhs_guard":              {Result: "trigger", Hash: "3834b4c842c177257409089cc94a68f193b60c59820bd10fdf89d50fe021ccbc"},
-		"patient_uhs_guard":      {Result: "trigger", Hash: "01a2bdf8f80ca170a0a222fbc92c73000c98cd9a0e9f9acc7fcb2bd9910cb93b"},
-		"patient_mission_frozen": {Result: "trigger", Hash: "53d93e87d52e7796b2376a99f28bd5f81b9ba5f438004e0e03ef6097155d3094"},
-		"patient_no_delete":      {Result: "trigger", Hash: "3dff88882c3dcf91c7273eede1a2bf8cb6d97988893d845f1247f3c5edaf06a8"},
-		"message_immutable":      {Result: "trigger", Hash: "625d8045ef7a8bc32a4387ed9c2571a08d0b73b723a6acf3f120bdada65b9ff8"},
-		"message_receiver_guard": {Result: "trigger", Hash: "b4d5d0a1c1ce0148584a511fa29cff1127227e111ac94b985a5ac3183ad4532c"},
-		"task_action_final":      {Result: "trigger", Hash: "6868208a3549522d23c12dc2586d5660060454457ba0a3f294be840812c16d24"},
+		"audit_actor":            {Result: typeText, Hash: "0f063ac304170c6c1c24462250371d3fc73fe8d5889f96cf16fde1a78696866d"},
+		"entity_meta":            {Result: typeTrigger, Hash: "b736737e32f3d521fc7afa8327880c8a61eaeca6323fdbd3cd8e2e7699eb7d8e"},
+		fnAuditRowChange:         {Result: typeTrigger, Hash: "79ee4863183cf757081f7e8ce2eb75a2c531350c2d538430cfc6914d64b997a2"},
+		"log_immutable":          {Result: typeTrigger, Hash: "826b4bf8b55a6f84966dbb83515c8d1c0266366d77a27f873a8372d120060f90"},
+		"audit_notify":           {Result: typeTrigger, Hash: "4dcfd85a6cc4c737fb1be0d182cb1ad9879de18cc2837bd469de77cea605742e"},
+		"release_mission_units":  {Result: typeTrigger, Hash: "40b1091c976f6fb9e940902b52a544719a6d09e7c94dca8f33bd499644f50f5d"},
+		fnPatientHasPlace:        {Result: typeTrigger, Hash: "af7cab929af20ffbbfdca29329d432a200e2d038bbbee2210d4bd567d996ac5c"},
+		"uhs_guard":              {Result: typeTrigger, Hash: "3834b4c842c177257409089cc94a68f193b60c59820bd10fdf89d50fe021ccbc"},
+		"patient_uhs_guard":      {Result: typeTrigger, Hash: "01a2bdf8f80ca170a0a222fbc92c73000c98cd9a0e9f9acc7fcb2bd9910cb93b"},
+		"patient_mission_frozen": {Result: typeTrigger, Hash: "53d93e87d52e7796b2376a99f28bd5f81b9ba5f438004e0e03ef6097155d3094"},
+		fnPatientNoDelete:        {Result: typeTrigger, Hash: "3dff88882c3dcf91c7273eede1a2bf8cb6d97988893d845f1247f3c5edaf06a8"},
+		"message_immutable":      {Result: typeTrigger, Hash: "625d8045ef7a8bc32a4387ed9c2571a08d0b73b723a6acf3f120bdada65b9ff8"},
+		"message_receiver_guard": {Result: typeTrigger, Hash: "b4d5d0a1c1ce0148584a511fa29cff1127227e111ac94b985a5ac3183ad4532c"},
+		"task_action_final":      {Result: typeTrigger, Hash: "6868208a3549522d23c12dc2586d5660060454457ba0a3f294be840812c16d24"},
 	}
 
 	// extraTriggers are required in addition to the per-entity triggers.
 	extraTriggers = []trigger{
-		{Name: "user_groups_audit", Table: "user_groups", Function: "audit_row_change", Type: afterAllRow, Args: []string{"user_id"}},
+		{Name: "user_groups_audit", Table: "user_groups", Function: fnAuditRowChange, Type: afterAllRow, Args: []string{"user_id"}},
 		{Name: "log_entries_immutable", Table: "log_entries", Function: "log_immutable", Type: beforeUpdateRow},
 		{Name: "log_files_immutable", Table: "log_files", Function: "log_immutable", Type: beforeUpdateRow},
 		{Name: "audit_log_notify", Table: "audit_log", Function: "audit_notify", Type: afterInsertRow},
 		{Name: "missions_release_units", Table: "missions", Function: "release_mission_units", Type: afterUpdateRow},
-		{Name: "patients_has_place", Table: "patients", Function: "patient_has_place", Type: afterAllRow},
-		{Name: "patient_missions_has_place", Table: "patient_missions", Function: "patient_has_place", Type: afterAllRow},
-		{Name: "patient_uhs_has_place", Table: "patient_uhs", Function: "patient_has_place", Type: afterAllRow},
-		{Name: "patient_uhs_guard", Table: "patient_uhs", Function: "patient_uhs_guard", Type: beforeInsertUpdateRow},
+		{Name: "patients_has_place", Table: "patients", Function: fnPatientHasPlace, Type: afterAllRow},
+		{Name: "patient_missions_has_place", Table: tablePatientMissions, Function: fnPatientHasPlace, Type: afterAllRow},
+		{Name: "patient_uhs_has_place", Table: tablePatientUHS, Function: fnPatientHasPlace, Type: afterAllRow},
+		{Name: "patient_uhs_guard", Table: tablePatientUHS, Function: "patient_uhs_guard", Type: beforeInsertUpdateRow},
 		{Name: "uhs_guard", Table: "uhs", Function: "uhs_guard", Type: beforeUpdateRow},
-		{Name: "patient_missions_frozen", Table: "patient_missions", Function: "patient_mission_frozen", Type: beforeInsertUpdateRow},
-		{Name: "patients_no_delete", Table: "patients", Function: "patient_no_delete", Type: beforeDeleteRow},
-		{Name: "patient_missions_no_delete", Table: "patient_missions", Function: "patient_no_delete", Type: beforeDeleteRow},
-		{Name: "patient_uhs_no_delete", Table: "patient_uhs", Function: "patient_no_delete", Type: beforeDeleteRow},
+		{Name: "patient_missions_frozen", Table: tablePatientMissions, Function: "patient_mission_frozen", Type: beforeInsertUpdateRow},
+		{Name: "patients_no_delete", Table: "patients", Function: fnPatientNoDelete, Type: beforeDeleteRow},
+		{Name: "patient_missions_no_delete", Table: tablePatientMissions, Function: fnPatientNoDelete, Type: beforeDeleteRow},
+		{Name: "patient_uhs_no_delete", Table: tablePatientUHS, Function: fnPatientNoDelete, Type: beforeDeleteRow},
 		{Name: "messages_immutable", Table: "messages", Function: "message_immutable", Type: beforeUpdateRow},
-		{Name: "message_receivers_audit", Table: "message_receivers", Function: "audit_row_change", Type: afterAllRow, Args: []string{"message"}},
+		{Name: "message_receivers_audit", Table: "message_receivers", Function: fnAuditRowChange, Type: afterAllRow, Args: []string{"message"}},
 		{Name: "message_receivers_guard", Table: "message_receivers", Function: "message_receiver_guard", Type: beforeUpdateDeleteRow},
 		{Name: "tasks_action_final", Table: "tasks", Function: "task_action_final", Type: beforeUpdateRow},
 	}
@@ -125,20 +136,20 @@ type column struct {
 
 var entityColumns = []column{
 	{Name: "id", Type: "uuid", Default: "gen_uuid_v7()"},
-	{Name: "created_by", Type: "text"},
-	{Name: "updated_by", Type: "text"},
+	{Name: "created_by", Type: typeText},
+	{Name: "updated_by", Type: typeText},
 	{Name: "created_at", Type: "timestamp with time zone"},
 	{Name: "updated_at", Type: "timestamp with time zone"},
 	{Name: "deleted_at", Type: "timestamp with time zone", Nullable: true},
 	// The session's function and scope of the change (migration 00027).
-	{Name: "created_function_id", Type: "text"},
-	{Name: "created_function", Type: "text"},
-	{Name: "created_scope_id", Type: "text"},
-	{Name: "created_scope", Type: "text"},
-	{Name: "updated_function_id", Type: "text"},
-	{Name: "updated_function", Type: "text"},
-	{Name: "updated_scope_id", Type: "text"},
-	{Name: "updated_scope", Type: "text"},
+	{Name: "created_function_id", Type: typeText},
+	{Name: "created_function", Type: typeText},
+	{Name: "created_scope_id", Type: typeText},
+	{Name: "created_scope", Type: typeText},
+	{Name: "updated_function_id", Type: typeText},
+	{Name: "updated_function", Type: typeText},
+	{Name: "updated_scope_id", Type: typeText},
+	{Name: "updated_scope", Type: typeText},
 }
 
 // Verify checks that the database schema matches what this binary expects:
@@ -148,23 +159,29 @@ var entityColumns = []column{
 // reports every problem found, not only the first.
 func Verify(ctx context.Context, pool *pgxpool.Pool) error {
 	var problems []error
+
 	add := func(format string, args ...any) { problems = append(problems, fmt.Errorf(format, args...)) }
 
 	if err := verifyMigrations(ctx, pool, add); err != nil {
 		return fmt.Errorf("postgres: verifying schema: %w", err)
 	}
+
 	if err := verifyTables(ctx, pool, add); err != nil {
 		return fmt.Errorf("postgres: verifying schema: %w", err)
 	}
+
 	if err := verifyFunctions(ctx, pool, add); err != nil {
 		return fmt.Errorf("postgres: verifying schema: %w", err)
 	}
+
 	if err := verifyTriggers(ctx, pool, add); err != nil {
 		return fmt.Errorf("postgres: verifying schema: %w", err)
 	}
+
 	if len(problems) > 0 {
 		return fmt.Errorf("postgres: schema integrity check failed:\n%w", errors.Join(problems...))
 	}
+
 	return nil
 }
 
@@ -174,18 +191,22 @@ func verifyMigrations(ctx context.Context, pool *pgxpool.Pool, add func(string, 
 		if err != nil {
 			return fmt.Errorf("reading migration status: %w", err)
 		}
+
 		for _, s := range statuses {
 			if s.State != goose.StateApplied {
 				add("migration %d (%s) is %s", s.Source.Version, s.Source.Path, s.State)
 			}
 		}
+
 		current, target, err := p.GetVersions(ctx)
 		if err != nil {
 			return fmt.Errorf("reading migration versions: %w", err)
 		}
+
 		if current > target {
 			add("database is at migration %d, newer than the latest known migration %d", current, target)
 		}
+
 		return nil
 	})
 }
@@ -195,21 +216,25 @@ func verifyTables(ctx context.Context, pool *pgxpool.Pool, add func(string, ...a
 	if err != nil {
 		return err
 	}
+
 	for name := range tables {
 		if !slices.Contains(entityTables, name) && !slices.Contains(plainTables, name) {
 			add("table %s is unknown to the integrity check (entity convention not verified)", name)
 		}
 	}
+
 	for _, name := range slices.Concat(entityTables, plainTables) {
 		if tables[name] == nil {
 			add("table %s is missing", name)
 		}
 	}
+
 	for _, name := range entityTables {
 		if cols := tables[name]; cols != nil {
 			verifyEntityColumns(name, cols, add)
 		}
 	}
+
 	return nil
 }
 
@@ -224,19 +249,27 @@ WHERE t.table_schema = current_schema() AND t.table_type = 'BASE TABLE'`)
 	if err != nil {
 		return nil, fmt.Errorf("listing tables: %w", err)
 	}
+
 	tables := map[string]map[string]column{}
-	var table string
-	var col column
+
+	var (
+		table string
+		col   column
+	)
+
 	_, err = pgx.ForEachRow(rows, []any{&table, &col.Name, &col.Type, &col.Nullable, &col.Default}, func() error {
 		if tables[table] == nil {
 			tables[table] = map[string]column{}
 		}
+
 		tables[table][col.Name] = col
+
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("listing tables: %w", err)
 	}
+
 	return tables, nil
 }
 
@@ -266,7 +299,9 @@ WHERE n.nspname = current_schema() AND p.pronargs = 0`)
 	if err != nil {
 		return fmt.Errorf("listing functions: %w", err)
 	}
+
 	found := map[string]function{}
+
 	var name, result, src string
 	if _, err := pgx.ForEachRow(rows, []any{&name, &result, &src}, func() error {
 		found[name] = function{Result: result, Hash: functionHash(src)}
@@ -274,6 +309,7 @@ WHERE n.nspname = current_schema() AND p.pronargs = 0`)
 	}); err != nil {
 		return fmt.Errorf("listing functions: %w", err)
 	}
+
 	for name, want := range functions {
 		got, ok := found[name]
 		switch {
@@ -285,6 +321,7 @@ WHERE n.nspname = current_schema() AND p.pronargs = 0`)
 			add("function %s() body hash is %s, want %s (changed outside the migrations, or its expected hash is outdated)", name, got.Hash, want.Hash)
 		}
 	}
+
 	return nil
 }
 
@@ -301,6 +338,7 @@ func verifyTriggers(ctx context.Context, pool *pgxpool.Pool, add func(string, ..
 	if err != nil {
 		return err
 	}
+
 	for _, w := range expectedTriggers() {
 		got, ok := found[triggerKey{w.Table, w.Name}]
 		switch {
@@ -316,6 +354,7 @@ func verifyTriggers(ctx context.Context, pool *pgxpool.Pool, add func(string, ..
 			add("trigger %s on %s has arguments %q, want %q", w.Name, w.Table, got.Args, w.Args)
 		}
 	}
+
 	return nil
 }
 
@@ -334,9 +373,10 @@ func expectedTriggers() []trigger {
 	for _, table := range entityTables {
 		want = append(want,
 			trigger{Name: table + "_meta", Table: table, Function: "entity_meta", Type: beforeInsertUpdateRow},
-			trigger{Name: table + "_audit", Table: table, Function: "audit_row_change", Type: afterAllRow},
+			trigger{Name: table + "_audit", Table: table, Function: fnAuditRowChange, Type: afterAllRow},
 		)
 	}
+
 	return want
 }
 
@@ -352,19 +392,25 @@ WHERE NOT t.tgisinternal AND n.nspname = current_schema()`)
 	if err != nil {
 		return nil, fmt.Errorf("listing triggers: %w", err)
 	}
+
 	found := map[triggerKey]foundTrigger{}
-	var tg trigger
-	var enabled string
-	var args []byte
+
+	var (
+		tg      trigger
+		enabled string
+		args    []byte
+	)
 	if _, err := pgx.ForEachRow(rows, []any{&tg.Name, &tg.Table, &tg.Function, &tg.Type, &enabled, &args}, func() error {
 		tg.Args = splitTriggerArgs(args)
 		// 'O' fires in origin and local mode, 'A' always; 'D' is disabled
 		// and 'R' fires only on replicas.
 		found[triggerKey{tg.Table, tg.Name}] = foundTrigger{trigger: tg, disabled: enabled != "O" && enabled != "A"}
+
 		return nil
 	}); err != nil {
 		return nil, fmt.Errorf("listing triggers: %w", err)
 	}
+
 	return found, nil
 }
 
@@ -374,11 +420,14 @@ func splitTriggerArgs(b []byte) []string {
 	if len(b) == 0 {
 		return nil
 	}
+
 	parts := bytes.Split(bytes.TrimSuffix(b, []byte{0}), []byte{0})
+
 	args := make([]string, len(parts))
 	for i, p := range parts {
 		args[i] = string(p)
 	}
+
 	return args
 }
 
@@ -389,7 +438,9 @@ func describeTriggerType(t int16) string {
 	} else {
 		b.WriteString("AFTER")
 	}
+
 	var events []string
+
 	for _, e := range []struct {
 		bit  int16
 		name string
@@ -398,11 +449,14 @@ func describeTriggerType(t int16) string {
 			events = append(events, e.name)
 		}
 	}
+
 	b.WriteString(" " + strings.Join(events, " OR "))
+
 	if t&tgRow != 0 {
 		b.WriteString(" FOR EACH ROW")
 	} else {
 		b.WriteString(" FOR EACH STATEMENT")
 	}
+
 	return b.String()
 }

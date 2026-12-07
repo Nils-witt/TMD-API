@@ -22,6 +22,7 @@ func (r MapSettingsResponse) etag() string {
 	if r.MetaResponse == nil {
 		return ""
 	}
+
 	return r.MetaResponse.etag()
 }
 
@@ -42,6 +43,7 @@ func (h *MapSettingsHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toMapSettingsResponse(m))
 }
 
@@ -56,6 +58,7 @@ func (h *MapSettingsHandler) update(c *gin.Context, mode decodeMode) {
 	if d == nil {
 		return
 	}
+
 	p := usecase.MapSettingsPatch{DefaultOverlays: field[[]string](d, "default_overlays")}
 	if !d.finish(c) {
 		return
@@ -67,20 +70,24 @@ func (h *MapSettingsHandler) update(c *gin.Context, mode decodeMode) {
 	}
 	// null is no overlays.
 	p.DefaultOverlays.Value = slicesx.NonNil(p.DefaultOverlays.Value)
+
 	m, err := h.settings.Update(c.Request.Context(), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toMapSettingsResponse(m))
 }
 
 func toMapSettingsResponse(m domain.MapSettings) MapSettingsResponse {
 	out := MapSettingsResponse{DefaultOverlays: m.DefaultOverlays}
 	out.DefaultOverlays = slicesx.NonNil(out.DefaultOverlays)
+
 	if !m.CreatedAt.IsZero() {
 		meta := toMetaResponse(m.Meta)
 		out.MetaResponse = &meta
 	}
+
 	return out
 }

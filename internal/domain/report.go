@@ -89,26 +89,33 @@ func (v ReportViewer) CanSee(r Report) bool {
 	if v.IsAdmin {
 		return true
 	}
+
 	if v.Username != "" && r.CreatedBy == v.Username {
 		return true
 	}
+
 	if slices.ContainsFunc(v.Groups, func(g string) bool { return slices.Contains(r.SharedGroups, g) }) {
 		return true
 	}
+
 	if v.UserID == "" {
 		return false
 	}
+
 	if slices.Contains(r.SharedUsers, v.UserID) {
 		return true
 	}
+
 	if r.Signed == nil {
 		return false
 	}
+
 	for _, s := range r.Signed.Signatures {
 		if s.UserID == v.UserID {
 			return true
 		}
 	}
+
 	return false
 }
 

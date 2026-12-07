@@ -24,6 +24,7 @@ func RequestID() gin.HandlerFunc {
 		if !validRequestID.MatchString(id) {
 			id = newID()
 		}
+
 		c.Set(requestIDKey, id)
 		// Also in the request context, so every log line written while
 		// handling the request carries it (logctx.Handler).
@@ -44,5 +45,6 @@ const requestIDBytes = 16
 func newID() string {
 	b := make([]byte, requestIDBytes)
 	_, _ = rand.Read(b)
+
 	return hex.EncodeToString(b)
 }

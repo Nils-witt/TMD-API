@@ -39,7 +39,9 @@ func insertInboxEvent(ctx context.Context, q queryRower, actor string, depth int
 	if err != nil {
 		return "", fmt.Errorf("encoding inbox payload of %s: %w", ev.Kind, err)
 	}
+
 	var id string
+
 	err = q.QueryRow(ctx, `
 INSERT INTO worker_inbox (kind, payload, actor, depth, order_key, dedup_key)
 VALUES ($1, $2, $3, $4, $5, $6)
@@ -48,9 +50,11 @@ RETURNING id::text`, ev.Kind, payload, actor, depth, nullIfEmpty(ev.OrderKey), n
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
+
 	if err != nil {
 		return "", fmt.Errorf("writing inbox event %s: %w", ev.Kind, err)
 	}
+
 	return id, nil
 }
 
@@ -61,11 +65,14 @@ func (r *InboxRepository) Insert(ctx context.Context, ev domain.InboxEvent) (str
 	if !ok {
 		return "", false, domain.ErrNoActor
 	}
+
 	id, err := insertInboxEvent(ctx, r.pool, actor, domain.WorkflowDepthFrom(ctx), ev)
 	if err != nil || id == "" {
 		return "", false, err
 	}
+
 	publishInbox(ctx, r.pool, []string{id})
+
 	return id, true, nil
 }
 
@@ -79,6 +86,7 @@ func scanInboxRow(row pgx.Row) (domain.InboxRow, error) {
 		&r.ClaimedBy, &r.ClaimedUntil, &r.Attempts, &r.CreatedAt, &r.FailedAt, &r.Error); err != nil {
 		return domain.InboxRow{}, fmt.Errorf("scanning inbox row: %w", err)
 	}
+
 	return r, nil
 }
 
@@ -98,9 +106,11 @@ RETURNING `+inboxColumns, id, worker, ttl.Milliseconds()))
 	if notFound(err) {
 		return domain.InboxRow{}, false, nil
 	}
+
 	if err != nil {
 		return domain.InboxRow{}, false, fmt.Errorf("claiming inbox row %q: %w", id, err)
 	}
+
 	return row, true, nil
 }
 
@@ -111,9 +121,11 @@ func (r *InboxRepository) claimed(ctx context.Context, what, sql string, args ..
 	if err != nil {
 		return fmt.Errorf("%s inbox row %v: %w", what, args[0], err)
 	}
+
 	if tag.RowsAffected() == 0 {
 		return fmt.Errorf("%s inbox row %v: %w", what, args[0], usecase.ErrInboxClaimLost)
 	}
+
 	return nil
 }
 
@@ -150,9 +162,11 @@ func scanInboxRun(row pgx.Row) (domain.InboxRun, error) {
 	if err := row.Scan(&run.Target, &run.Status, &steps, &run.Error, &run.StartedAt, &run.FinishedAt); err != nil {
 		return domain.InboxRun{}, fmt.Errorf("scanning inbox run: %w", err)
 	}
+
 	if err := json.Unmarshal(steps, &run.Steps); err != nil {
 		return domain.InboxRun{}, fmt.Errorf("decoding the steps of inbox run %s: %w", run.Target, err)
 	}
+
 	return run, nil
 }
 
@@ -161,6 +175,7 @@ func (r *InboxRepository) Runs(ctx context.Context, id string) ([]domain.InboxRu
 	rows, err := r.pool.Query(ctx, `
 SELECT target, status, steps, error, started_at, finished_at
 FROM worker_inbox_runs WHERE inbox_id = $1::uuid ORDER BY target`, id)
+
 	return collect(rows, err, scanInboxRun, "inbox runs")
 }
 
@@ -169,12 +184,14 @@ func (r *InboxRepository) PlanRuns(ctx context.Context, id string, targets []str
 	if len(targets) == 0 {
 		return nil
 	}
+
 	if _, err := r.pool.Exec(ctx, `
 INSERT INTO worker_inbox_runs (inbox_id, target)
 SELECT $1::uuid, t FROM unnest($2::text[]) t
 ON CONFLICT DO NOTHING`, id, targets); err != nil {
 		return fmt.Errorf("planning the runs of inbox row %q: %w", id, err)
 	}
+
 	return nil
 }
 
@@ -184,16 +201,19 @@ func (r *InboxRepository) FinishRun(ctx context.Context, id string, run domain.I
 	if steps == nil {
 		steps = []domain.InboxRunStep{}
 	}
+
 	encoded, err := json.Marshal(steps)
 	if err != nil {
 		return fmt.Errorf("encoding the steps of inbox run %s: %w", run.Target, err)
 	}
+
 	if _, err := r.pool.Exec(ctx, `
 UPDATE worker_inbox_runs SET status = $3, steps = $4, error = $5, started_at = $6, finished_at = $7
 WHERE inbox_id = $1::uuid AND target = $2`,
 		id, run.Target, run.Status, encoded, run.Error, run.StartedAt, run.FinishedAt); err != nil {
 		return fmt.Errorf("recording inbox run %s of %q: %w", run.Target, id, err)
 	}
+
 	return nil
 }
 
@@ -207,12 +227,14 @@ WHERE status <> 'failed'
        OR (status = 'claimed' AND claimed_until < now()))
 ORDER BY id
 LIMIT $3`, minAge.Milliseconds(), nullIfEmpty(after), limit)
+
 	return collectStrings(rows, err, "outstanding inbox rows")
 }
 
 // NextInOrder implements usecase.InboxStore.
 func (r *InboxRepository) NextInOrder(ctx context.Context, orderKey string) (string, bool, error) {
 	var id string
+
 	err := r.pool.QueryRow(ctx, `
 SELECT id::text FROM worker_inbox
 WHERE order_key = $1 AND status <> 'failed'
@@ -220,9 +242,11 @@ ORDER BY seq LIMIT 1`, orderKey).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, nil
 	}
+
 	if err != nil {
 		return "", false, fmt.Errorf("reading the next inbox row of %q: %w", orderKey, err)
 	}
+
 	return id, true, nil
 }
 
@@ -234,6 +258,7 @@ DELETE FROM worker_inbox WHERE status = 'failed' AND failed_at < now() - $1 * in
 	if err != nil {
 		return 0, fmt.Errorf("purging failed inbox rows: %w", err)
 	}
+
 	return tag.RowsAffected(), nil
 }
 
@@ -249,13 +274,16 @@ WHERE ($1::text IS NULL OR i.status = $1)
   AND ($3::uuid IS NULL OR i.id < $3)
 ORDER BY i.id DESC
 LIMIT $4`, nullIfEmpty(string(f.Status)), nullIfEmpty(f.Kind), nullIfEmpty(f.Before), f.Limit)
+
 	list, err := collect(rows, err, scanInboxRow, "inbox rows")
 	if err != nil {
 		return nil, err
 	}
+
 	if err := withRuns(ctx, r.pool, list); err != nil {
 		return nil, err
 	}
+
 	return list, nil
 }
 
@@ -270,13 +298,16 @@ func getInboxRow(ctx context.Context, q inboxQuerier, id string) (domain.InboxRo
 	if notFound(err) {
 		return domain.InboxRow{}, fmt.Errorf("inbox row %q: %w", id, domain.ErrNotFound)
 	}
+
 	if err != nil {
 		return domain.InboxRow{}, err
 	}
+
 	rows := []domain.InboxRow{row}
 	if err := withRuns(ctx, q, rows); err != nil {
 		return domain.InboxRow{}, err
 	}
+
 	return rows[0], nil
 }
 
@@ -291,7 +322,9 @@ func withRuns(ctx context.Context, q inboxQuerier, rows []domain.InboxRow) error
 	if len(rows) == 0 {
 		return nil
 	}
+
 	index := make(map[string]int, len(rows))
+
 	ids := make([]string, len(rows))
 	for i, row := range rows {
 		index[row.ID], ids[i] = i, row.ID
@@ -308,6 +341,7 @@ ORDER BY r.inbox_id, r.target`, ids)
 		return fmt.Errorf("reading inbox runs: %w", err)
 	}
 	defer res.Close()
+
 	for res.Next() {
 		var (
 			inboxID string
@@ -318,15 +352,19 @@ ORDER BY r.inbox_id, r.target`, ids)
 			&run.StartedAt, &run.FinishedAt); err != nil {
 			return fmt.Errorf("scanning inbox run: %w", err)
 		}
+
 		if err := json.Unmarshal(steps, &run.Steps); err != nil {
 			return fmt.Errorf("decoding the steps of inbox run %s: %w", run.Target, err)
 		}
+
 		i := index[inboxID]
 		rows[i].Runs = append(rows[i].Runs, run)
 	}
+
 	if err := res.Err(); err != nil {
 		return fmt.Errorf("reading inbox runs: %w", err)
 	}
+
 	return nil
 }
 
@@ -334,13 +372,16 @@ ORDER BY r.inbox_id, r.target`, ids)
 // changed nothing: it is gone, or not failed.
 func notFailed(ctx context.Context, q queryRower, id string) error {
 	var status domain.InboxStatus
+
 	err := q.QueryRow(ctx, `SELECT status FROM worker_inbox WHERE id = $1::uuid`, id).Scan(&status)
 	if notFound(err) {
 		return fmt.Errorf("inbox row %q: %w", id, domain.ErrNotFound)
 	}
+
 	if err != nil {
 		return fmt.Errorf("reading inbox row %q: %w", id, err)
 	}
+
 	return fmt.Errorf("%w: the inbox row is %s, not failed", domain.ErrConflict, status)
 }
 
@@ -350,9 +391,11 @@ func (r *InboxRepository) Dismiss(ctx context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("dismissing inbox row %q: %w", id, err)
 	}
+
 	if tag.RowsAffected() == 0 {
 		return notFailed(ctx, r.pool, id)
 	}
+
 	return nil
 }
 
@@ -360,6 +403,7 @@ func (r *InboxRepository) Dismiss(ctx context.Context, id string) error {
 // order key: newer rows of the key wait for it again.
 func (r *InboxRepository) Retry(ctx context.Context, id string) (domain.InboxRow, error) {
 	var row domain.InboxRow
+
 	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
 UPDATE worker_inbox SET status = 'pending', claimed_by = '', claimed_until = NULL, failed_at = NULL, error = ''
@@ -367,21 +411,27 @@ WHERE id = $1::uuid AND status = 'failed'`, id)
 		if err != nil {
 			return fmt.Errorf("retrying inbox row %q: %w", id, err)
 		}
+
 		if tag.RowsAffected() == 0 {
 			return notFailed(ctx, tx, id)
 		}
+
 		if _, err := tx.Exec(ctx, `
 UPDATE worker_inbox_runs SET status = 'pending', steps = '[]', error = '', started_at = NULL, finished_at = NULL
 WHERE inbox_id = $1::uuid AND status = 'failed'`, id); err != nil {
 			return fmt.Errorf("resetting the runs of inbox row %q: %w", id, err)
 		}
+
 		row, err = getInboxRow(ctx, tx, id)
+
 		return err
 	})
 	if err != nil {
 		return domain.InboxRow{}, err //nolint:wrapcheck // wrapped inside the transaction
 	}
+
 	publishInbox(ctx, r.pool, []string{id})
+
 	return row, nil
 }
 
@@ -396,5 +446,6 @@ SELECT count(*) FILTER (WHERE status = 'pending'),
 FROM worker_inbox`).Scan(&s.Pending, &s.Claimed, &s.Failed, &s.OldestOutstanding); err != nil {
 		return domain.InboxStats{}, fmt.Errorf("summing up the worker inbox: %w", err)
 	}
+
 	return s, nil
 }

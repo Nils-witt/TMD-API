@@ -83,6 +83,7 @@ func SessionUHS(ctx context.Context) string {
 	if !ok {
 		return ""
 	}
+
 	return s.UHSID
 }
 
@@ -94,7 +95,9 @@ func InUHS(ctx context.Context, p Patient) bool {
 	if id == "" {
 		return true
 	}
+
 	stay := p.CurrentStay()
+
 	return stay != nil && stay.UHSID == id
 }
 

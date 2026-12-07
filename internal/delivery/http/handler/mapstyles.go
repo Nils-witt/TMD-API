@@ -34,15 +34,18 @@ func (h *MapStylesHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	styles, next, err := h.styles.List(c.Request.Context(), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	resp := make([]MapStyleResponse, 0, len(styles))
 	for _, s := range styles {
 		resp = append(resp, toMapStyleResponse(s))
 	}
+
 	writeList(c, "map_styles", resp, next)
 }
 
@@ -53,27 +56,29 @@ func (h *MapStylesHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toMapStyleResponse(s))
 }
 
 // Create adds a map style.
+//
+//nolint:dupl // the same request shape as MessageTagsHandler.Create, for another entity
 func (h *MapStylesHandler) Create(c *gin.Context) {
 	d := readBody(c, modeCreate)
 	if d == nil {
 		return
 	}
+
 	name := requiredField[string](d, "name")
 	u := requiredField[string](d, "url")
+
 	isDefault := field[bool](d, "is_default")
 	if !d.finish(c) {
 		return
 	}
+
 	s, err := h.styles.Create(c.Request.Context(), domain.MapStyle{Name: name.Value, URL: u.Value, IsDefault: isDefault.Value})
-	if err != nil {
-		writeError(c, err)
-		return
-	}
-	writeCreated(c, "/api/v1/map-styles/"+s.ID, toMapStyleResponse(s))
+	writeCreatedOrError(c, err, "/api/v1/map-styles/"+s.ID, func() any { return toMapStyleResponse(s) })
 }
 
 // Replace (PUT) replaces the map style with the id path parameter.
@@ -87,6 +92,7 @@ func (h *MapStylesHandler) update(c *gin.Context, mode decodeMode) {
 	if d == nil {
 		return
 	}
+
 	p := usecase.MapStylePatch{
 		Name:      field[string](d, "name"),
 		URL:       field[string](d, "url"),
@@ -95,11 +101,13 @@ func (h *MapStylesHandler) update(c *gin.Context, mode decodeMode) {
 	if !d.finish(c) {
 		return
 	}
+
 	s, err := h.styles.Update(c.Request.Context(), c.Param("id"), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toMapStyleResponse(s))
 }
 
@@ -109,6 +117,7 @@ func (h *MapStylesHandler) Delete(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	c.Status(http.StatusNoContent)
 }
 

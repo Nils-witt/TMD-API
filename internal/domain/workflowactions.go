@@ -40,9 +40,11 @@ func (a *actionOutput) validateOutput() error {
 	if a.Output == "" {
 		return nil
 	}
+
 	if err := ValidateWorkflowPath(a.Output); err != nil {
 		return errWorkflowParam("output_var", err)
 	}
+
 	return nil
 }
 
@@ -64,12 +66,15 @@ func (a *SetMissionStatusAction) Validate() error {
 	if err := validateEntityValue(ctxKeyMission, a.Mission); err != nil {
 		return err
 	}
+
 	if !a.Status.Valid() {
 		return errWorkflowParam(ctxKeyStatus, fmt.Errorf("unknown mission status %q", a.Status))
 	}
+
 	if a.Status == MissionDraft {
 		return errWorkflowParam(ctxKeyStatus, errors.New("a mission cannot return to draft"))
 	}
+
 	return a.validateOutput()
 }
 
@@ -79,11 +84,14 @@ func (a *SetMissionStatusAction) Run(ctx context.Context, fx WorkflowEffects, wc
 	if err != nil {
 		return nil, err
 	}
+
 	status := a.Status
+
 	m, err := fx.UpdateMission(ctx, id, WorkflowMissionPatch{Status: &status})
 	if err != nil {
 		return nil, err
 	}
+
 	return MissionContext(m), nil
 }
 
@@ -114,19 +122,25 @@ func (a *UpdateMissionAction) Validate() error {
 	if err := validateEntityValue(ctxKeyMission, a.Mission); err != nil {
 		return err
 	}
+
 	set := 0
+
 	for name, s := range a.fields() {
 		if s == nil {
 			continue
 		}
+
 		set++
+
 		if err := ValidateWorkflowTemplate(*s); err != nil {
 			return errWorkflowParam(name, err)
 		}
 	}
+
 	if set == 0 {
 		return errors.New("it needs at least one field to set")
 	}
+
 	return a.validateOutput()
 }
 
@@ -136,13 +150,17 @@ func (a *UpdateMissionAction) Run(ctx context.Context, fx WorkflowEffects, wc *W
 	if err != nil {
 		return nil, err
 	}
+
 	render := func(s *string) *string {
 		if s == nil {
 			return nil
 		}
+
 		out := RenderWorkflowTemplate(*s, wc)
+
 		return &out
 	}
+
 	m, err := fx.UpdateMission(ctx, id, WorkflowMissionPatch{
 		OccurredEvent: render(a.OccurredEvent), ObjectName: render(a.ObjectName),
 		Callee: render(a.Callee), CalleePhone: render(a.CalleePhone),
@@ -150,6 +168,7 @@ func (a *UpdateMissionAction) Run(ctx context.Context, fx WorkflowEffects, wc *W
 	if err != nil {
 		return nil, err
 	}
+
 	return MissionContext(m), nil
 }
 
@@ -171,9 +190,11 @@ func (a *MissionTagAction) Validate() error {
 	if err := validateEntityValue(ctxKeyMission, a.Mission); err != nil {
 		return err
 	}
+
 	if err := validateRequiredTemplate("tag", a.Tag); err != nil {
 		return err
 	}
+
 	return a.validateOutput()
 }
 
@@ -183,18 +204,22 @@ func (a *MissionTagAction) Run(ctx context.Context, fx WorkflowEffects, wc *Work
 	if err != nil {
 		return nil, err
 	}
+
 	tag := strings.TrimSpace(RenderWorkflowTemplate(a.Tag, wc))
 	if tag == "" {
 		return nil, fmt.Errorf("%w: tag %q is empty", ErrWorkflowValue, a.Tag)
 	}
+
 	p := WorkflowMissionPatch{TagsAdd: []string{tag}}
 	if a.kind == ActionRemoveMissionTag {
 		p = WorkflowMissionPatch{TagsRemove: []string{tag}}
 	}
+
 	m, err := fx.UpdateMission(ctx, id, p)
 	if err != nil {
 		return nil, err
 	}
+
 	return MissionContext(m), nil
 }
 
@@ -213,6 +238,7 @@ func (a *LoadMissionAction) Validate() error {
 	if err := validateEntityValue("id", a.ID); err != nil {
 		return err
 	}
+
 	return a.validateOutput()
 }
 
@@ -222,10 +248,12 @@ func (a *LoadMissionAction) Run(ctx context.Context, fx WorkflowEffects, wc *Wor
 	if err != nil {
 		return nil, err
 	}
+
 	m, err := fx.Mission(ctx, id)
 	if err != nil {
 		return nil, err
 	}
+
 	return MissionContext(m), nil
 }
 
@@ -247,15 +275,18 @@ func (a *AddLogEntryAction) Validate() error {
 	if err := validateEntityValue(ctxKeyMission, a.Mission); err != nil {
 		return err
 	}
+
 	a.Type = strings.TrimSpace(a.Type)
 	if a.Type != "" {
 		if _, err := uuid.Parse(a.Type); err != nil || len(a.Type) != 36 {
 			return errWorkflowParam("type", errors.New("must be the ID of a logbook type"))
 		}
 	}
+
 	if err := validateRequiredTemplate("text", a.Text); err != nil {
 		return err
 	}
+
 	return a.validateOutput()
 }
 
@@ -265,11 +296,13 @@ func (a *AddLogEntryAction) Run(ctx context.Context, fx WorkflowEffects, wc *Wor
 	if err != nil {
 		return nil, err
 	}
+
 	e, err := fx.AddLogEntry(ctx, id, a.Type, RenderWorkflowTemplate(a.Text, wc))
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{ctxKeyID: e.ID, "type_id": e.TypeID, "text": e.Text}, nil
+
+	return map[string]any{ctxKeyID: e.ID, ctxKeyTypeID: e.TypeID, "text": e.Text}, nil
 }
 
 // CreateTaskAction creates a task named Name, a template, with the
@@ -302,19 +335,24 @@ func (a *CreateTaskAction) webhook(wc *WorkflowContext) (*WebhookTaskAction, err
 	if strings.TrimSpace(a.WebhookURL) == "" {
 		return nil, nil
 	}
+
 	headers, err := parseWebhookHeaders(a.WebhookHeaders, false)
 	if err != nil {
 		return nil, errWorkflowParam("webhook_headers", err)
 	}
+
 	secret, err := parseWebhookHeaders(a.WebhookSecretHeaders, true)
 	if err != nil {
 		return nil, errWorkflowParam("webhook_secret_headers", err)
 	}
+
 	u := a.WebhookURL
 	if wc != nil {
 		u = RenderWorkflowTemplate(u, wc)
 	}
+
 	w := &WebhookTaskAction{URL: u, Method: a.WebhookMethod, Headers: append(headers, secret...), Body: a.WebhookBody}
+
 	return w, nil
 }
 
@@ -322,17 +360,21 @@ func (a *CreateTaskAction) webhook(wc *WorkflowContext) (*WebhookTaskAction, err
 // lines.
 func parseWebhookHeaders(s string, secret bool) ([]TaskActionHeader, error) {
 	var out []TaskActionHeader
+
 	for line := range strings.SplitSeq(s, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
+
 		name, value, ok := strings.Cut(line, ":")
 		if !ok {
 			return nil, fmt.Errorf("line %q is not \"Name: value\"", line)
 		}
+
 		out = append(out, TaskActionHeader{Name: strings.TrimSpace(name), Value: strings.TrimSpace(value), Secret: secret})
 	}
+
 	return out, nil
 }
 
@@ -344,20 +386,25 @@ func (a *CreateTaskAction) Validate() error {
 	if err := validateEntityValue(ctxKeyMission, a.Mission); err != nil {
 		return err
 	}
+
 	if err := validateRequiredTemplate(ctxKeyName, a.Name); err != nil {
 		return err
 	}
+
 	if a.Description != "" {
 		if err := ValidateWorkflowTemplate(a.Description); err != nil {
 			return errWorkflowParam(ctxKeyDescription, err)
 		}
 	}
+
 	if a.OffsetMinutes != nil && (*a.OffsetMinutes < 0 || *a.OffsetMinutes > maxTaskOffsetMinutes) {
 		return errWorkflowParam("offset_minutes", errors.New("must be between 0 and a year in minutes"))
 	}
+
 	if err := a.validateWebhook(); err != nil {
 		return err
 	}
+
 	return a.validateOutput()
 }
 
@@ -366,24 +413,31 @@ func (a *CreateTaskAction) validateWebhook() error {
 		if a.WebhookMethod != "" || a.WebhookHeaders != "" || a.WebhookSecretHeaders != "" || a.WebhookBody != "" {
 			return errWorkflowParam("webhook_url", errors.New("required for the other webhook parameters"))
 		}
+
 		return nil
 	}
+
 	if err := ValidateWorkflowTemplate(a.WebhookURL); err != nil {
 		return errWorkflowParam("webhook_url", err)
 	}
+
 	w, err := a.webhook(nil)
 	if err != nil {
 		return err
 	}
+
 	if workflowTemplatePart.MatchString(w.URL) {
 		// Rendered and checked when the task is created; a placeholder
 		// stands in to check the rest.
 		w.URL = "https://placeholder.invalid/"
 	}
+
 	if err := w.Validate(); err != nil {
 		return errWorkflowParam("webhook", err)
 	}
+
 	a.WebhookMethod = w.Method
+
 	return nil
 }
 
@@ -393,22 +447,29 @@ func (a *CreateTaskAction) Run(ctx context.Context, fx WorkflowEffects, wc *Work
 	if err != nil {
 		return nil, err
 	}
+
 	var at *time.Time
+
 	if a.OffsetMinutes != nil {
 		t := now.Add(time.Duration(*a.OffsetMinutes) * time.Minute).UTC()
 		at = &t
 	}
+
 	hook, err := a.webhook(wc)
 	if err != nil {
 		return nil, err
 	}
+
 	var action TaskAction
+
 	if hook != nil {
 		if err := hook.Validate(); err != nil {
 			return nil, err
 		}
+
 		action = hook
 	}
+
 	t, err := fx.CreateTask(ctx, WorkflowTask{
 		MissionID: id, Name: RenderWorkflowTemplate(a.Name, wc), Description: RenderWorkflowTemplate(a.Description, wc),
 		ScheduledAt: at, Action: action,
@@ -416,6 +477,7 @@ func (a *CreateTaskAction) Run(ctx context.Context, fx WorkflowEffects, wc *Work
 	if err != nil {
 		return nil, err
 	}
+
 	return TaskContext(t), nil
 }
 
@@ -436,9 +498,11 @@ func (a *SetVariableAction) Validate() error {
 	if err := ValidateWorkflowPath(a.Name); err != nil {
 		return errWorkflowParam(ctxKeyName, err)
 	}
+
 	if err := a.Value.Validate(); err != nil {
 		return errWorkflowParam("value", err)
 	}
+
 	return nil
 }
 
@@ -447,7 +511,7 @@ func (a *SetVariableAction) Run(_ context.Context, _ WorkflowEffects, wc *Workfl
 	return a.Value.Resolve(wc)
 }
 
-var logEntryOutput = []string{ctxKeyID, "type_id", "text"}
+var logEntryOutput = []string{ctxKeyID, ctxKeyTypeID, "text"}
 
 var workflowActionTypes = withPorts(WorkflowCategoryAction,
 	WorkflowNodeType{

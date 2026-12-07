@@ -22,9 +22,11 @@ func Deadline(d time.Duration) gin.HandlerFunc {
 		if d > 0 {
 			at = time.Now().Add(d)
 		}
+
 		rc := http.NewResponseController(c.Writer)
 		_ = rc.SetReadDeadline(at)
 		_ = rc.SetWriteDeadline(at)
+
 		c.Next()
 	}
 }

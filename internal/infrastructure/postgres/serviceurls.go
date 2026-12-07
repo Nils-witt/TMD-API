@@ -29,14 +29,18 @@ var selectServiceURLs = `SELECT s.address_url, s.mtls_address_url, s.tiles_url, 
 // getServiceURLs returns the active row, the zero value without one.
 func getServiceURLs(ctx context.Context, q rowQuerier, suffix string) (domain.ServiceURLs, error) {
 	var u domain.ServiceURLs
+
 	dest := append([]any{&u.AddressURL, &u.MTLSAddressURL, &u.TilesURL, &u.MTLSTilesURL}, metaDest(&u.Meta)...)
+
 	err := q.QueryRow(ctx, selectServiceURLs+suffix).Scan(dest...)
 	if notFound(err) {
 		return domain.ServiceURLs{}, nil
 	}
+
 	if err != nil {
 		return domain.ServiceURLs{}, fmt.Errorf("selecting service URLs: %w", err)
 	}
+
 	return u, nil
 }
 
@@ -49,11 +53,13 @@ func (r *ServiceURLsRepository) Get(ctx context.Context) (domain.ServiceURLs, er
 // first change.
 func (r *ServiceURLsRepository) Update(ctx context.Context, fn func(*domain.ServiceURLs) error) (domain.ServiceURLs, error) {
 	var out domain.ServiceURLs
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		u, err := getServiceURLs(ctx, tx, " FOR UPDATE")
 		if err != nil {
 			return err
 		}
+
 		if err := fn(&u); err != nil {
 			return err
 		}
@@ -67,8 +73,11 @@ ON CONFLICT ((true)) WHERE deleted_at IS NULL DO UPDATE SET
 			u.AddressURL, u.MTLSAddressURL, u.TilesURL, u.MTLSTilesURL); err != nil {
 			return mapWriteErr(err)
 		}
+
 		out, err = getServiceURLs(ctx, tx, "")
+
 		return err
 	})
+
 	return out, err
 }

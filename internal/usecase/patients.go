@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -46,6 +47,51 @@ type PatientPatch struct {
 	MedicalCategoryID Field[string]
 }
 
+// validateOptionalIDs fails for the first non-empty value of ids, by filter
+// name, that is not a UUID.
+func validateOptionalIDs(ids map[string]string) error {
+	for _, name := range slices.Sorted(maps.Keys(ids)) {
+		if id := ids[name]; id != "" && !validID(id) {
+			return fmt.Errorf("%w: %s is not a UUID", ErrInvalidFilter, name)
+		}
+	}
+
+	return nil
+}
+
+// restrictPatientFilter validates the IDs in f and narrows it to the UHS and
+// scope of the caller's session. It reports false when f asks for patients
+// outside of them, which the caller cannot see.
+func restrictPatientFilter(ctx context.Context, f *domain.PatientFilter) (bool, error) {
+	if err := validateOptionalIDs(map[string]string{"mission": f.MissionID, "uhs": f.UHSID}); err != nil {
+		return false, err
+	}
+
+	// An UHS session sees only the patients currently in its UHS.
+	if own := domain.SessionUHS(ctx); own != "" {
+		if f.UHSID != "" && f.UHSID != own {
+			return false, nil
+		}
+
+		f.UHSID = own
+	}
+
+	f.Scope = strings.ToLower(strings.TrimSpace(f.Scope))
+	if f.Scope != "" && f.Scope != domain.MissionScopeGlobal && !validID(f.Scope) {
+		return false, fmt.Errorf("%w: scope is neither a UUID nor %q", ErrInvalidFilter, domain.MissionScopeGlobal)
+	}
+
+	if scope := domain.ScopeFilterFrom(ctx); scope != "" {
+		if f.Scope != "" && f.Scope != scope {
+			return false, nil
+		}
+
+		f.Scope = scope
+	}
+
+	return true, nil
+}
+
 // List returns a page of the patients matching f, newest first, and the
 // cursor of the next page (empty on the last one). f.Words and f.Event are
 // matched as given; f.VisibleSince is set from the caller's permissions.
@@ -53,48 +99,37 @@ func (s *PatientService) List(ctx context.Context, f domain.PatientFilter) ([]do
 	if err := requirePermission(ctx, domain.PermissionPatientsView); err != nil {
 		return nil, "", err
 	}
+
 	page, want, err := normalizePage(f.Page)
 	if err != nil {
 		return nil, "", err
 	}
+
 	f.Page = page
-	if f.MissionID != "" && !validID(f.MissionID) {
-		return nil, "", fmt.Errorf("%w: mission is not a UUID", ErrInvalidFilter)
+
+	visible, err := restrictPatientFilter(ctx, &f)
+	if err != nil || !visible {
+		return []domain.Patient{}, "", err
 	}
-	if f.UHSID != "" && !validID(f.UHSID) {
-		return nil, "", fmt.Errorf("%w: uhs is not a UUID", ErrInvalidFilter)
-	}
-	// An UHS session sees only the patients currently in its UHS.
-	if own := domain.SessionUHS(ctx); own != "" {
-		if f.UHSID != "" && f.UHSID != own {
-			return []domain.Patient{}, "", nil
-		}
-		f.UHSID = own
-	}
-	f.Scope = strings.ToLower(strings.TrimSpace(f.Scope))
-	if f.Scope != "" && f.Scope != domain.MissionScopeGlobal && !validID(f.Scope) {
-		return nil, "", fmt.Errorf("%w: scope is neither a UUID nor %q", ErrInvalidFilter, domain.MissionScopeGlobal)
-	}
-	if scope := domain.ScopeFilterFrom(ctx); scope != "" {
-		if f.Scope != "" && f.Scope != scope {
-			return []domain.Patient{}, "", nil
-		}
-		f.Scope = scope
-	}
+
 	f.Words = slices.DeleteFunc(slices.Clone(f.Words), func(w string) bool { return strings.TrimSpace(w) == "" })
 	f.Event = strings.TrimSpace(f.Event)
+
 	f.VisibleSince = time.Time{}
 	if !domain.PermissionsFrom(ctx).Has(domain.PermissionPatientsHistoryView) {
 		f.VisibleSince = s.now().Add(-domain.ClosedMissionRetention)
 	}
+
 	patients, err := s.repo.List(ctx, f)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing patients: %w", err)
 	}
+
 	patients, next := pageOf(patients, want, func(p domain.Patient) string { return p.ID })
 	for i := range patients {
 		markScope(ctx, &patients[i])
 	}
+
 	return patients, next, nil
 }
 
@@ -114,6 +149,7 @@ func inScope(ctx context.Context, p domain.Patient) bool {
 	if p.Stay != nil && domain.InScope(ctx, p.Stay.UHSScopeID) {
 		return true
 	}
+
 	return slices.ContainsFunc(p.Missions, func(m domain.PatientMission) bool { return domain.InScope(ctx, m.MissionScopeID) })
 }
 
@@ -127,6 +163,7 @@ func refuseInUHSSession(ctx context.Context, what string) error {
 	if domain.SessionUHS(ctx) != "" {
 		return errUHSSession(what)
 	}
+
 	return nil
 }
 
@@ -136,6 +173,7 @@ func missionInScope(ctx context.Context, m domain.Mission) error {
 	if !domain.InScope(ctx, m.ScopeID) {
 		return fmt.Errorf("%w: mission %q does not exist", domain.ErrInvalidReference, m.ID)
 	}
+
 	return nil
 }
 
@@ -150,17 +188,22 @@ func (s *PatientService) Get(ctx context.Context, id string) (domain.Patient, er
 	if err := requirePermission(ctx, domain.PermissionPatientsView); err != nil {
 		return domain.Patient{}, err
 	}
+
 	if err := requireID(id); err != nil {
 		return domain.Patient{}, err
 	}
+
 	p, err := s.repo.Get(ctx, id)
 	if err == nil {
 		err = s.requireVisible(ctx, p)
 	}
+
 	if err != nil {
 		return domain.Patient{}, fmt.Errorf("loading patient %q: %w", id, err)
 	}
+
 	markScope(ctx, &p)
+
 	return p, nil
 }
 
@@ -172,6 +215,7 @@ func (s *PatientService) Create(ctx context.Context, p domain.Patient, missionID
 	if err := requirePermission(ctx, domain.PermissionPatientsEdit); err != nil {
 		return domain.Patient{}, err
 	}
+
 	p = domain.Patient{
 		FirstName: p.FirstName, LastName: p.LastName, BirthDate: p.BirthDate, Event: p.Event,
 		CriticalCategory: p.CriticalCategory, MedicalCategoryID: p.MedicalCategoryID,
@@ -179,36 +223,45 @@ func (s *PatientService) Create(ctx context.Context, p domain.Patient, missionID
 	if err := s.normalize(&p); err != nil {
 		return domain.Patient{}, err
 	}
+
 	if own := domain.SessionUHS(ctx); own != "" {
 		if len(missionIDs) > 0 {
 			return domain.Patient{}, errUHSSession("link patients to missions")
 		}
+
 		if uhsID != own {
 			return domain.Patient{}, errUHSSession("add patients to another UHS")
 		}
 	}
+
 	if uhsID != "" {
 		if err := checkRequiredRef("uhs", uhsID); err != nil {
 			return domain.Patient{}, err
 		}
 	}
+
 	ids, err := checkPatientMissions(missionIDs, uhsID != "")
 	if err != nil {
 		return domain.Patient{}, err
 	}
+
 	out, err := s.repo.Create(ctx, NewPatient{Patient: p, MissionIDs: ids, UHSID: uhsID}, func(m domain.Mission) error {
 		if err := missionInScope(ctx, m); err != nil {
 			return err
 		}
+
 		if m.Status == domain.MissionClosed {
 			return fmt.Errorf("%w: mission %q is closed", domain.ErrInvalidReference, m.ID)
 		}
+
 		return nil
 	}, uhsGuard(ctx))
 	if err != nil {
 		return domain.Patient{}, fmt.Errorf("creating patient: %w", err)
 	}
+
 	markScope(ctx, &out)
+
 	return out, nil
 }
 
@@ -219,9 +272,11 @@ func uhsGuard(ctx context.Context) UHSGuard {
 		if !domain.InScope(ctx, u.ScopeID) {
 			return fmt.Errorf("%w: UHS %q does not exist", domain.ErrInvalidReference, u.ID)
 		}
+
 		if !u.Active {
 			return fmt.Errorf("%w: UHS %q is inactive", domain.ErrConflict, u.Name)
 		}
+
 		return nil
 	}
 }
@@ -232,17 +287,22 @@ func (s *PatientService) AssignUHS(ctx context.Context, id, uhsID string) (domai
 	if err := s.requireWrite(ctx, id); err != nil {
 		return domain.Patient{}, err
 	}
+
 	if err := refuseInUHSSession(ctx, "move patients to another UHS"); err != nil {
 		return domain.Patient{}, err
 	}
+
 	if err := checkRequiredRef("uhs", uhsID); err != nil {
 		return domain.Patient{}, err
 	}
+
 	p, err := s.repo.AssignUHS(ctx, id, uhsID, s.writable(ctx), uhsGuard(ctx))
 	if err != nil {
 		return domain.Patient{}, fmt.Errorf("assigning patient %q to an UHS: %w", id, err)
 	}
+
 	markScope(ctx, &p)
+
 	return p, nil
 }
 
@@ -253,11 +313,14 @@ func (s *PatientService) ArriveUHS(ctx context.Context, id string) (domain.Patie
 	if err := s.requireWrite(ctx, id); err != nil {
 		return domain.Patient{}, err
 	}
+
 	p, err := s.repo.ArriveUHS(ctx, id, s.writable(ctx))
 	if err != nil {
 		return domain.Patient{}, fmt.Errorf("marking patient %q as arrived: %w", id, err)
 	}
+
 	markScope(ctx, &p)
+
 	return p, nil
 }
 
@@ -268,15 +331,19 @@ func (s *PatientService) ReleaseUHS(ctx context.Context, id, reason string) (dom
 	if err := s.requireWrite(ctx, id); err != nil {
 		return domain.Patient{}, err
 	}
+
 	reason, err := removalReason(reason)
 	if err != nil {
 		return domain.Patient{}, err
 	}
+
 	p, err := s.repo.ReleaseUHS(ctx, id, reason, s.writable(ctx))
 	if err != nil {
 		return domain.Patient{}, fmt.Errorf("releasing patient %q from its UHS: %w", id, err)
 	}
+
 	markScope(ctx, &p)
+
 	return p, nil
 }
 
@@ -288,11 +355,14 @@ func (s *PatientService) CheckoutUHS(ctx context.Context, id string) (domain.Pat
 	if err := s.requireWrite(ctx, id); err != nil {
 		return domain.Patient{}, err
 	}
+
 	p, err := s.repo.CheckoutUHS(ctx, id, s.writable(ctx))
 	if err != nil {
 		return domain.Patient{}, fmt.Errorf("checking patient %q out of its UHS: %w", id, err)
 	}
+
 	markScope(ctx, &p)
+
 	return p, nil
 }
 
@@ -302,11 +372,14 @@ func (s *PatientService) Stays(ctx context.Context, id string) ([]domain.Patient
 	if _, err := s.Get(ctx, id); err != nil {
 		return nil, err
 	}
+
 	stays, err := s.repo.Stays(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("loading the stays of patient %q: %w", id, err)
 	}
+
 	stays = slicesx.NonNil(stays)
+
 	return stays, nil
 }
 
@@ -316,6 +389,7 @@ func (s *PatientService) Update(ctx context.Context, id string, patch PatientPat
 	if err := s.requireWrite(ctx, id); err != nil {
 		return domain.Patient{}, err
 	}
+
 	p, err := s.repo.Update(ctx, id, func(p *domain.Patient) error {
 		patch.FirstName.apply(&p.FirstName)
 		patch.LastName.apply(&p.LastName)
@@ -323,12 +397,15 @@ func (s *PatientService) Update(ctx context.Context, id string, patch PatientPat
 		patch.Event.apply(&p.Event)
 		patch.CriticalCategory.apply(&p.CriticalCategory)
 		patch.MedicalCategoryID.apply(&p.MedicalCategoryID)
+
 		return s.normalize(p)
 	}, s.writable(ctx))
 	if err != nil {
 		return domain.Patient{}, fmt.Errorf("updating patient %q: %w", id, err)
 	}
+
 	markScope(ctx, &p)
+
 	return p, nil
 }
 
@@ -339,19 +416,24 @@ func (s *PatientService) Delete(ctx context.Context, id, reason string) error {
 	if err := requirePermission(ctx, domain.PermissionPatientsManage); err != nil {
 		return err
 	}
+
 	if err := refuseInUHSSession(ctx, "delete patients"); err != nil {
 		return err
 	}
+
 	if err := s.requireWrite(ctx, id); err != nil {
 		return err
 	}
+
 	reason, err := removalReason(reason)
 	if err != nil {
 		return err
 	}
+
 	if err := s.repo.Delete(ctx, id, reason, s.writable(ctx)); err != nil {
 		return fmt.Errorf("deleting patient %q: %w", id, err)
 	}
+
 	return nil
 }
 
@@ -360,26 +442,34 @@ func (s *PatientService) Link(ctx context.Context, id, missionID string) (domain
 	if err := s.requireWrite(ctx, id); err != nil {
 		return domain.Patient{}, err
 	}
+
 	if err := refuseInUHSSession(ctx, "link patients to missions"); err != nil {
 		return domain.Patient{}, err
 	}
+
 	if err := checkRequiredRef("mission", missionID); err != nil {
 		return domain.Patient{}, err
 	}
+
 	writable := s.writable(ctx)
+
 	p, err := s.repo.AddMission(ctx, id, missionID, func(p domain.Patient) error {
 		if err := writable(p); err != nil {
 			return err
 		}
+
 		if _, ok := p.Link(missionID); ok {
 			return fmt.Errorf("%w: the patient is already linked to mission %q", domain.ErrConflict, missionID)
 		}
+
 		return nil
 	}, s.linkGuard(ctx))
 	if err != nil {
 		return domain.Patient{}, fmt.Errorf("linking patient %q: %w", id, err)
 	}
+
 	markScope(ctx, &p)
+
 	return p, nil
 }
 
@@ -390,36 +480,46 @@ func (s *PatientService) Unlink(ctx context.Context, id, missionID, reason strin
 	if err := s.requireWrite(ctx, id); err != nil {
 		return domain.Patient{}, err
 	}
+
 	if err := refuseInUHSSession(ctx, "unlink patients from missions"); err != nil {
 		return domain.Patient{}, err
 	}
+
 	if !validID(missionID) {
 		return domain.Patient{}, fmt.Errorf("%w: invalid mission id %q", domain.ErrNotFound, missionID)
 	}
+
 	reason, err := removalReason(reason)
 	if err != nil {
 		return domain.Patient{}, err
 	}
+
 	writable := s.writable(ctx)
+
 	p, err := s.repo.RemoveMission(ctx, id, missionID, reason, func(p domain.Patient) error {
 		if err := writable(p); err != nil {
 			return err
 		}
+
 		link, ok := p.Link(missionID)
 		// A link to a mission outside the caller's scope cannot be removed:
 		// the caller cannot see that mission.
 		if !ok || !domain.InScope(ctx, link.MissionScopeID) {
 			return fmt.Errorf("%w: the patient is not linked to mission %q", domain.ErrNotFound, missionID)
 		}
+
 		if len(p.Missions) == 1 && p.CurrentStay() == nil {
 			return fmt.Errorf("%w: the last mission of a patient outside an UHS cannot be unlinked", domain.ErrConflict)
 		}
+
 		return nil
 	}, s.linkGuard(ctx))
 	if err != nil {
 		return domain.Patient{}, fmt.Errorf("unlinking patient %q: %w", id, err)
 	}
+
 	markScope(ctx, &p)
+
 	return p, nil
 }
 
@@ -430,6 +530,7 @@ func (s *PatientService) linkGuard(ctx context.Context) MissionGuard {
 		if err := missionInScope(ctx, m); err != nil {
 			return err
 		}
+
 		return frozenLinks(m)
 	}
 }
@@ -440,6 +541,7 @@ func frozenLinks(m domain.Mission) error {
 	if m.Status == domain.MissionClosed {
 		return fmt.Errorf("%w: the patient links of mission %q are frozen", domain.ErrMissionClosed, m.ID)
 	}
+
 	return nil
 }
 
@@ -450,9 +552,11 @@ func removalReason(reason string) (string, error) {
 	if err := checkNotBlank("reason", reason); err != nil {
 		return "", err
 	}
+
 	if err := checkMaxLen("reason", reason, domain.MaxRemovalReasonLength); err != nil {
 		return "", err
 	}
+
 	return reason, nil
 }
 
@@ -461,6 +565,7 @@ func (s *PatientService) requireWrite(ctx context.Context, id string) error {
 	if err := requirePermission(ctx, domain.PermissionPatientsEdit); err != nil {
 		return err
 	}
+
 	return requireID(id)
 }
 
@@ -471,10 +576,12 @@ func (s *PatientService) writable(ctx context.Context) PatientCheck {
 		if err := s.requireVisible(ctx, p); err != nil {
 			return err
 		}
+
 		if p.Hidden(s.now()) {
 			return fmt.Errorf("%w: patient %q closed more than %s ago: it cannot be changed",
 				domain.ErrForbidden, p.ID, domain.ClosedMissionRetention)
 		}
+
 		return nil
 	}
 }
@@ -486,9 +593,11 @@ func (s *PatientService) requireVisible(ctx context.Context, p domain.Patient) e
 	if !inScope(ctx, p) || !domain.InUHS(ctx, p) {
 		return fmt.Errorf("%w: patient %q", domain.ErrNotFound, p.ID)
 	}
+
 	if p.Hidden(s.now()) && !domain.PermissionsFrom(ctx).Has(domain.PermissionPatientsHistoryView) {
 		return fmt.Errorf("%w: patient %q", domain.ErrNotFound, p.ID)
 	}
+
 	return nil
 }
 
@@ -504,21 +613,27 @@ func (s *PatientService) normalize(p *domain.Patient) error {
 			return err
 		}
 	}
+
 	if p.BirthDate != nil {
 		y, m, d := p.BirthDate.Date()
 		day := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+
 		ly, lm, ld := s.now().UTC().Add(latestTimeZoneOffset).Date()
 		if day.After(time.Date(ly, lm, ld, 0, 0, 0, 0, time.UTC)) {
 			return fmt.Errorf("%w: birth_date is in the future", domain.ErrInvalid)
 		}
+
 		p.BirthDate = &day
 	}
+
 	if p.CriticalCategory == "" {
 		p.CriticalCategory = domain.PatientCriticalNotSet
 	}
+
 	if !p.CriticalCategory.Valid() {
 		return fmt.Errorf("%w: critical_category must be red, yellow, green or not_set", domain.ErrInvalid)
 	}
+
 	return checkRef("medical_category", p.MedicalCategoryID)
 }
 
@@ -527,20 +642,24 @@ func (s *PatientService) normalize(p *domain.Patient) error {
 // (inUHS).
 func checkPatientMissions(ids []string, inUHS bool) ([]string, error) {
 	var out []string
+
 	for _, id := range ids {
 		if err := checkRequiredRef("missions", id); err != nil {
 			return nil, err
 		}
+
 		if !slices.Contains(out, id) {
 			out = append(out, id)
 		}
 	}
+
 	switch {
 	case len(out) == 0 && !inUHS:
 		return nil, fmt.Errorf("%w: missions must name at least one mission, or uhs an UHS", domain.ErrInvalidReference)
 	case len(out) > domain.MaxPatientMissions:
 		return nil, fmt.Errorf("%w: missions names more than %d missions", domain.ErrInvalid, domain.MaxPatientMissions)
 	}
+
 	return out, nil
 }
 
@@ -551,8 +670,10 @@ func requirePermission(ctx context.Context, name string) error {
 	if domain.PermissionsFrom(ctx).Has(name) {
 		return nil
 	}
+
 	if _, ok := domain.SessionFrom(ctx); !ok && domain.IsPermissionOfKind(name, domain.PermissionFunctional) {
 		return fmt.Errorf("%w: needs permission %s: %w", domain.ErrForbidden, name, domain.ErrSessionRequired)
 	}
+
 	return fmt.Errorf("%w: needs permission %s", domain.ErrForbidden, name)
 }

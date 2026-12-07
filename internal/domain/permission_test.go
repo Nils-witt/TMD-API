@@ -11,30 +11,38 @@ import (
 
 func TestPermissionSet(t *testing.T) {
 	t.Parallel()
+
 	view := domain.NewPermissionSet(domain.PermissionMissionsHistoryView)
 	if !view.Has(domain.PermissionMissionsHistorySearch) {
 		t.Error("view does not imply search")
 	}
+
 	search := domain.NewPermissionSet(domain.PermissionMissionsHistorySearch)
 	if search.Has(domain.PermissionMissionsHistoryView) {
 		t.Error("search implies view")
 	}
+
 	details := domain.NewPermissionSet(domain.PermissionMissionsHistoryDetails)
 	if !details.Has(domain.PermissionMissionsHistorySearch) || details.Has(domain.PermissionMissionsHistoryView) {
 		t.Errorf("details = %v, want details and search", details.Names())
 	}
+
 	if search.Has(domain.PermissionMissionsHistoryDetails) {
 		t.Error("search implies details")
 	}
+
 	if got := view.Names(); !slices.Equal(got, []string{domain.PermissionMissionsHistoryDetails, domain.PermissionMissionsHistorySearch, domain.PermissionMissionsHistoryView}) {
 		t.Errorf("Names() = %v", got)
 	}
+
 	if got := domain.PermissionsFrom(context.Background()); got.Has(domain.PermissionMissionsHistorySearch) || got.Names() == nil {
 		t.Errorf("empty context permissions %v", got.Names())
 	}
+
 	if !domain.PermissionsFrom(domain.WithPermissions(context.Background(), view)).Has(domain.PermissionMissionsHistoryView) {
 		t.Error("WithPermissions lost the set")
 	}
+
 	if domain.IsGrantablePermission("admin") || !domain.IsGrantablePermission(domain.PermissionMissionsHistoryView) {
 		t.Error("IsGrantablePermission")
 	}
@@ -42,10 +50,15 @@ func TestPermissionSet(t *testing.T) {
 
 func TestMissionClosedLongAgo(t *testing.T) {
 	t.Parallel()
+
 	now := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+
 	at := func(status domain.MissionStatus, ago time.Duration) domain.Mission {
-		m := domain.Mission{Status: status}
-		m.UpdatedAt = now.Add(-ago)
+		m := domain.Mission{
+			Status:    status,
+			UpdatedAt: now.Add(-ago),
+		}
+
 		return m
 	}
 	for _, tc := range []struct {
@@ -64,6 +77,7 @@ func TestMissionClosedLongAgo(t *testing.T) {
 
 func TestPermissionSet_Intersect(t *testing.T) {
 	t.Parallel()
+
 	search, details, view := domain.PermissionWorkflowsView, domain.PermissionWorkflowsEdit, domain.PermissionWorkflowsManage
 	for _, tc := range []struct {
 		name   string
@@ -83,6 +97,7 @@ func TestPermissionSet_Intersect(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+
 			got := domain.NewPermissionSet(tc.owner...).Intersect(tc.scopes).Names()
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("got %v, want %v", got, tc.want)
@@ -93,14 +108,18 @@ func TestPermissionSet_Intersect(t *testing.T) {
 
 func TestMCPToken_Expired(t *testing.T) {
 	t.Parallel()
+
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+
 	past, future := now.Add(-time.Second), now.Add(time.Second)
 	if (domain.MCPToken{}).Expired(now) {
 		t.Error("a token without expiry expired")
 	}
+
 	if !(domain.MCPToken{ExpiresAt: &past}).Expired(now) || !(domain.MCPToken{ExpiresAt: &now}).Expired(now) {
 		t.Error("a token at or past its expiry is valid")
 	}
+
 	if (domain.MCPToken{ExpiresAt: &future}).Expired(now) {
 		t.Error("a token before its expiry expired")
 	}
@@ -110,31 +129,38 @@ func TestMCPToken_Expired(t *testing.T) {
 // every name it refers to exists.
 func TestGrantablePermissions_Consistent(t *testing.T) {
 	t.Parallel()
+
 	seen := map[string]bool{}
 	for _, p := range domain.GrantablePermissions {
 		if seen[p.Name] {
 			t.Errorf("%s listed twice", p.Name)
 		}
+
 		seen[p.Name] = true
 		if p.Area == "" || p.Description == "" || (p.Kind != domain.PermissionPersonal && p.Kind != domain.PermissionFunctional) {
 			t.Errorf("%s: incomplete %+v", p.Name, p)
 		}
+
 		for _, i := range p.Implies {
 			if !domain.IsPermissionOfKind(i, p.Kind) {
 				t.Errorf("%s implies %s of another kind or unknown", p.Name, i)
 			}
 		}
+
 		for _, r := range p.Requires {
 			if !domain.IsGrantablePermission(r) {
 				t.Errorf("%s requires unknown %s", p.Name, r)
 			}
 		}
 	}
+
 	var visit func(name string, path []string)
+
 	visit = func(name string, path []string) {
 		if slices.Contains(path, name) {
 			t.Fatalf("implication cycle %v", append(path, name))
 		}
+
 		p, _ := domain.LookupPermission(name)
 		for _, i := range p.Implies {
 			visit(i, append(path, name))
@@ -152,6 +178,7 @@ func TestResolvePermissions(t *testing.T) {
 		[]string{domain.PermissionMissionsHistoryView, domain.PermissionMissionsView, domain.PermissionAuditView},
 		[]string{domain.PermissionMissionsEdit, domain.PermissionAuditView},
 	).Names()
+
 	want := []string{
 		domain.PermissionAuditView, domain.PermissionMissionsEdit, domain.PermissionMissionsHistoryDetails,
 		domain.PermissionMissionsHistorySearch, domain.PermissionMissionsHistoryView, domain.PermissionMissionsView,
@@ -159,6 +186,7 @@ func TestResolvePermissions(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
+
 	if got := domain.ResolvePermissions([]string{domain.PermissionMissionsHistoryView}, nil).Names(); len(got) != 0 {
 		t.Errorf("history without view: %v", got)
 	}

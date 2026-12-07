@@ -35,17 +35,21 @@ func (s *UnitScopeService) List(ctx context.Context, p domain.Page) ([]domain.Un
 	if err := requirePermission(ctx, domain.PermissionUnitsView); err != nil {
 		return nil, "", err
 	}
+
 	page, want, err := normalizePage(p)
 	if err != nil {
 		return nil, "", err
 	}
+
 	list, err := s.repo.List(ctx, page)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing unit scopes: %w", err)
 	}
+
 	list, next := pageOf(list, want, func(u domain.UnitScope) string { return u.ID })
 	// Filtered after paging, so the cursor stays valid; a page may be short.
 	list = slices.DeleteFunc(list, func(u domain.UnitScope) bool { return !domain.InScope(ctx, u.ScopeID) })
+
 	return list, next, nil
 }
 
@@ -56,14 +60,17 @@ func (s *UnitScopeService) Visible(ctx context.Context, perm string) (func(unitI
 	if err := requirePermission(ctx, perm); err != nil {
 		return nil, err
 	}
+
 	scope, restricted := domain.ScopeFrom(ctx)
 	if !restricted {
 		return func(string) bool { return true }, nil
 	}
+
 	scopes, err := s.repo.Scopes(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("loading unit scopes: %w", err)
 	}
+
 	return func(unitID string) bool { return scopes[unitID] == scope }, nil
 }
 
@@ -73,21 +80,26 @@ func (s *UnitScopeService) Set(ctx context.Context, unitID, scopeID string) (dom
 	if strings.TrimSpace(unitID) == "" || len(unitID) > maxUnitIDLength {
 		return domain.UnitScope{}, fmt.Errorf("%w: invalid unit id %q", domain.ErrNotFound, unitID)
 	}
+
 	if err := checkRef("scope", scopeID); err != nil {
 		return domain.UnitScope{}, err
 	}
+
 	visible, err := s.Visible(ctx, domain.PermissionUnitsManage)
 	if err != nil {
 		return domain.UnitScope{}, err
 	}
+
 	if !visible(unitID) {
 		return domain.UnitScope{}, fmt.Errorf("%w: unit %q is not in your scope", domain.ErrNotFound, unitID)
 	}
+
 	if scopeID == "" {
 		// Global already is no change.
 		if err := s.repo.Clear(ctx, unitID); err != nil && !errors.Is(err, domain.ErrNotFound) {
 			return domain.UnitScope{}, fmt.Errorf("clearing scope of unit %q: %w", unitID, err)
 		}
+
 		return domain.UnitScope{}, nil
 	}
 	// Only checked when setting one: a unit the units server dropped can
@@ -97,9 +109,11 @@ func (s *UnitScopeService) Set(ctx context.Context, unitID, scopeID string) (dom
 			return domain.UnitScope{}, fmt.Errorf("%w: unknown unit %q", domain.ErrNotFound, unitID)
 		}
 	}
+
 	u, err := s.repo.Set(ctx, unitID, scopeID)
 	if err != nil {
 		return domain.UnitScope{}, fmt.Errorf("setting scope of unit %q: %w", unitID, err)
 	}
+
 	return u, nil
 }

@@ -38,10 +38,12 @@ const activeUnitIndex = "mission_units_active_unit"
 
 func scanMissionUnit(row pgx.Row) (domain.MissionUnit, error) {
 	var u domain.MissionUnit
+
 	dest := []any{&u.ID, &u.MissionID, &u.UnitID, &u.UnitName, &u.UnitCallSign, &u.UnitFunction, &u.ReleasedAt, &u.ReleasedBy}
 	if err := row.Scan(append(dest, metaDest(&u.Meta)...)...); err != nil {
 		return domain.MissionUnit{}, fmt.Errorf("scanning mission unit: %w", err)
 	}
+
 	return u, nil
 }
 
@@ -53,6 +55,7 @@ func (r *MissionUnitRepository) List(ctx context.Context, f domain.MissionUnitFi
   AND (NOT $2 OR u.released_at IS NULL)
   AND ($3::uuid IS NULL OR u.id < $3)
 ORDER BY u.id DESC LIMIT $4`, nullIfEmpty(f.MissionID), f.Active, nullIfEmpty(f.Before), f.Limit)
+
 	return collect(rows, err, scanMissionUnit, "mission units")
 }
 
@@ -70,10 +73,12 @@ func (r *MissionUnitRepository) ActiveForUnit(ctx context.Context, unitID string
 // Create inserts mu after guard approved its mission.
 func (r *MissionUnitRepository) Create(ctx context.Context, mu domain.MissionUnit, guard usecase.MissionGuard) (domain.MissionUnit, error) {
 	var out domain.MissionUnit
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		if err := lockMission(ctx, tx, mu.MissionID, guard); err != nil {
 			return err
 		}
+
 		var id string
 		if err := tx.QueryRow(ctx, `
 INSERT INTO mission_units (mission, unit_id, unit_name, unit_call_sign, unit_function)
@@ -81,10 +86,14 @@ VALUES ($1::uuid, $2, $3, $4, $5) RETURNING id::text`,
 			mu.MissionID, mu.UnitID, mu.UnitName, mu.UnitCallSign, mu.UnitFunction).Scan(&id); err != nil {
 			return mapMissionUnitErr(err)
 		}
+
 		var err error
+
 		out, err = scanOne(tx.QueryRow(ctx, selectMissionUnits+` AND u.id = $1::uuid`, id), scanMissionUnit, "mission unit", id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -92,23 +101,30 @@ VALUES ($1::uuid, $2, $3, $4, $5) RETURNING id::text`,
 // approved its mission.
 func (r *MissionUnitRepository) Release(ctx context.Context, id, by string, guard usecase.MissionGuard) (domain.MissionUnit, error) {
 	var out domain.MissionUnit
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		u, err := scanOne(tx.QueryRow(ctx, selectMissionUnits+` AND u.id = $1::uuid FOR UPDATE OF u`, id), scanMissionUnit, "mission unit", id)
 		if err != nil {
 			return err
 		}
+
 		if err := lockMission(ctx, tx, u.MissionID, guard); err != nil {
 			return err
 		}
+
 		if u.ReleasedAt != nil {
 			return fmt.Errorf("%w: the unit is released already", domain.ErrConflict)
 		}
+
 		if _, err := tx.Exec(ctx, `UPDATE mission_units SET released_at = now(), released_by = $2 WHERE id = $1::uuid`, id, by); err != nil {
 			return mapWriteErr(err)
 		}
+
 		out, err = scanOne(tx.QueryRow(ctx, selectMissionUnits+` AND u.id = $1::uuid`, id), scanMissionUnit, "mission unit", id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -119,5 +135,6 @@ func mapMissionUnitErr(err error) error {
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == activeUnitIndex {
 		return fmt.Errorf("%w: the unit is assigned to another mission", domain.ErrConflict)
 	}
+
 	return mapWriteErr(err)
 }

@@ -15,6 +15,7 @@ import (
 func newDeadlineServer(t *testing.T, global, route time.Duration) *httptest.Server {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
+
 	r := gin.New()
 	r.Use(middleware.Deadline(global))
 	r.POST("/", middleware.Deadline(route), func(c *gin.Context) {
@@ -22,10 +23,12 @@ func newDeadlineServer(t *testing.T, global, route time.Duration) *httptest.Serv
 			c.String(http.StatusRequestTimeout, err.Error())
 			return
 		}
+
 		c.String(http.StatusOK, "ok")
 	})
 	srv := httptest.NewServer(r)
 	t.Cleanup(srv.Close)
+
 	return srv
 }
 
@@ -34,22 +37,29 @@ func newDeadlineServer(t *testing.T, global, route time.Duration) *httptest.Serv
 // connection once its deadline passes.
 func postSlowly(t *testing.T, url string, delay time.Duration) (int, error) {
 	t.Helper()
+
 	pr, pw := io.Pipe()
 	go func() {
 		_, _ = pw.Write([]byte("a"))
+
 		time.Sleep(delay)
+
 		_, _ = pw.Write([]byte("b"))
 		_ = pw.Close()
 	}()
+
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, pr)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return 0, err
 	}
+
 	_ = resp.Body.Close()
+
 	return resp.StatusCode, nil
 }
 
@@ -66,6 +76,7 @@ func TestDeadline_RouteOverridesGlobal(t *testing.T) {
 func TestDeadline_CutsOffSlowBody(t *testing.T) {
 	t.Parallel()
 	srv := newDeadlineServer(t, 5*time.Second, 50*time.Millisecond)
+
 	code, err := postSlowly(t, srv.URL, 300*time.Millisecond)
 	if err == nil && code == http.StatusOK {
 		t.Fatal("slow body should exceed the route deadline")
@@ -75,10 +86,13 @@ func TestDeadline_CutsOffSlowBody(t *testing.T) {
 func TestDeadline_UnsupportedWriter(t *testing.T) {
 	t.Parallel()
 	gin.SetMode(gin.TestMode)
+
 	r := gin.New()
 	r.GET("/", middleware.Deadline(time.Second), func(c *gin.Context) { c.Status(http.StatusNoContent) })
+
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	r.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("got %d", rec.Code)
 	}

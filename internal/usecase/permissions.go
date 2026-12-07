@@ -35,11 +35,14 @@ func (s *PermissionService) GroupPermissions(ctx context.Context, id string) ([]
 	if err := s.requireGroup(ctx, id); err != nil {
 		return nil, err
 	}
+
 	perms, err := s.grants.ForGroup(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("loading permissions of group %q: %w", id, err)
 	}
+
 	perms = slicesx.NonNil(perms)
+
 	return perms, nil
 }
 
@@ -52,12 +55,15 @@ func (s *PermissionService) SetGroupPermissions(ctx context.Context, id string, 
 	if err != nil {
 		return nil, err
 	}
+
 	if err := s.requireGroup(ctx, id); err != nil {
 		return nil, err
 	}
+
 	if err := s.grants.ReplaceForGroup(ctx, id, perms); err != nil {
 		return nil, fmt.Errorf("setting permissions of group %q: %w", id, err)
 	}
+
 	return perms, nil
 }
 
@@ -68,11 +74,14 @@ func (s *PermissionService) UserPermissions(ctx context.Context, id string) ([]s
 	if err := s.requireUser(ctx, id); err != nil {
 		return nil, err
 	}
+
 	perms, err := s.userGrants.ForUser(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("loading permissions of user %q: %w", id, err)
 	}
+
 	perms = slicesx.NonNil(perms)
+
 	return perms, nil
 }
 
@@ -83,12 +92,15 @@ func (s *PermissionService) SetUserPermissions(ctx context.Context, id string, p
 	if err != nil {
 		return nil, err
 	}
+
 	if err := s.requireUser(ctx, id); err != nil {
 		return nil, err
 	}
+
 	if err := s.userGrants.ReplaceForUser(ctx, id, perms); err != nil {
 		return nil, fmt.Errorf("setting permissions of user %q: %w", id, err)
 	}
+
 	return perms, nil
 }
 
@@ -96,9 +108,11 @@ func (s *PermissionService) requireGroup(ctx context.Context, id string) error {
 	if !validID(id) {
 		return fmt.Errorf("%w: invalid id %q", domain.ErrGroupNotFound, id)
 	}
+
 	if _, err := s.groups.Get(ctx, id); err != nil {
 		return fmt.Errorf("loading group %q: %w", id, err)
 	}
+
 	return nil
 }
 
@@ -106,8 +120,10 @@ func (s *PermissionService) requireUser(ctx context.Context, id string) error {
 	if !validID(id) {
 		return fmt.Errorf("%w: invalid id %q", domain.ErrUserNotFound, id)
 	}
+
 	if _, err := s.users.GetByID(ctx, id); err != nil {
 		return fmt.Errorf("loading user %q: %w", id, err)
 	}
+
 	return nil
 }

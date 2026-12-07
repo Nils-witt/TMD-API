@@ -107,6 +107,7 @@ func (*MissionStatusChangedTrigger) Kind() string { return TriggerMissionStatusC
 func (t *MissionStatusChangedTrigger) Validate() error {
 	t.FromStatuses = normalizeStatuses(t.FromStatuses)
 	t.ToStatuses = normalizeStatuses(t.ToStatuses)
+
 	return validateMissionStatuses(slices.Concat(t.FromStatuses, t.ToStatuses))
 }
 
@@ -152,7 +153,7 @@ const ctxKeyTask = "task"
 // taskContextPaths are the paths of the values in a task as put into a
 // workflow context.
 var taskContextPaths = []string{
-	ctxKeyID, "mission_id", ctxKeyName, ctxKeyDescription, "scheduled_at", "done", "done_at", "done_by",
+	ctxKeyID, ctxKeyMissionID, ctxKeyName, ctxKeyDescription, "scheduled_at", "done", "done_at", "done_by",
 	"archived", ctxKeyCreatedBy, ctxKeyCreatedAt,
 }
 
@@ -163,10 +164,12 @@ func TaskContext(t Task) map[string]any {
 		if at == nil {
 			return nil
 		}
+
 		return formatContextTime(*at)
 	}
+
 	return map[string]any{
-		ctxKeyID: t.ID, "mission_id": t.MissionID, ctxKeyName: t.Name, ctxKeyDescription: t.Description,
+		ctxKeyID: t.ID, ctxKeyMissionID: t.MissionID, ctxKeyName: t.Name, ctxKeyDescription: t.Description,
 		"scheduled_at": optional(t.ScheduledAt), "done": t.DoneAt != nil, "done_at": optional(t.DoneAt),
 		"done_by": t.DoneBy, "archived": t.ArchivedAt != nil,
 		ctxKeyCreatedBy: t.CreatedBy, ctxKeyCreatedAt: formatContextTime(t.CreatedAt),
@@ -179,6 +182,7 @@ func validateMissionStatuses(statuses []MissionStatus) error {
 			return fmt.Errorf("unknown mission status %q", s)
 		}
 	}
+
 	return nil
 }
 
@@ -186,6 +190,7 @@ func validateMissionStatuses(statuses []MissionStatus) error {
 func normalizeStatuses(statuses []MissionStatus) []MissionStatus {
 	statuses = slices.Clone(statuses)
 	slices.Sort(statuses)
+
 	return slices.Compact(statuses)
 }
 

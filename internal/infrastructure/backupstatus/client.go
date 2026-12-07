@@ -50,15 +50,18 @@ func New(rawURL, token string) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse backup status URL: %w", err)
 	}
+
 	switch {
 	case u.Scheme == "https" && u.Host != "":
 	case u.Scheme == "http" && isLoopback(u.Hostname()):
 	default:
 		return nil, fmt.Errorf("backup status URL %q: want https://host[:port] (http only for loopback hosts)", rawURL)
 	}
+
 	if token == "" {
 		return nil, errors.New("backup status token is empty")
 	}
+
 	return &Client{base: u, token: token, http: &http.Client{Timeout: timeout}}, nil
 }
 
@@ -66,7 +69,9 @@ func isLoopback(host string) bool {
 	if host == "localhost" {
 		return true
 	}
+
 	ip := net.ParseIP(host)
+
 	return ip != nil && ip.IsLoopback()
 }
 
@@ -96,24 +101,31 @@ type targetJSON struct {
 // Status implements usecase.BackupStatusSource.
 func (c *Client) Status(ctx context.Context) ([]domain.BackupJob, error) {
 	u := c.base.JoinPath("api", "status")
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("build request: %w", err)
 	}
+
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	req.Header.Set("Accept", "application/json")
+
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("request status: %w", err)
 	}
+
 	defer func() { _ = resp.Body.Close() }()
+
 	if !httpx.IsSuccess(resp.StatusCode) {
 		return nil, &StatusError{Status: resp.StatusCode, Message: httpx.Message(resp.Body, maxMessageBytes)}
 	}
+
 	var jobs []jobJSON
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxJSONBytes)).Decode(&jobs); err != nil {
 		return nil, fmt.Errorf("decode answer: %w", err)
 	}
+
 	out := make([]domain.BackupJob, len(jobs))
 	for i, j := range jobs {
 		targets := make([]domain.BackupTarget, len(j.Targets))
@@ -123,6 +135,7 @@ func (c *Client) Status(ctx context.Context) ([]domain.BackupJob, error) {
 				State: domain.BackupState(t.State), Error: t.Error,
 			}
 		}
+
 		out[i] = domain.BackupJob{
 			Name: j.Name, Kind: j.Kind, State: domain.BackupState(j.State), Error: j.Error,
 			Interval: j.Interval, Size: j.Size,
@@ -130,6 +143,7 @@ func (c *Client) Status(ctx context.Context) ([]domain.BackupJob, error) {
 			Targets: targets,
 		}
 	}
+
 	return out, nil
 }
 
@@ -139,6 +153,7 @@ func nonZero(t time.Time) *time.Time {
 	if t.IsZero() {
 		return nil
 	}
+
 	return &t
 }
 
@@ -152,6 +167,7 @@ func (e *StatusError) Error() string {
 	if e.Message == "" {
 		return fmt.Sprintf("go-backup-tool answered %d", e.Status)
 	}
+
 	return fmt.Sprintf("go-backup-tool answered %d: %s", e.Status, e.Message)
 }
 
@@ -162,11 +178,14 @@ func (c *Client) Version(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("build request: %w", err)
 	}
+
 	req.Header.Set("Accept", "application/json")
+
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("request health: %w", err)
 	}
+
 	defer func() { _ = resp.Body.Close() }()
 	// A degraded instance answers 503 and still tells its version.
 	var v struct {
@@ -175,5 +194,6 @@ func (c *Client) Version(ctx context.Context) (string, error) {
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxMessageBytes)).Decode(&v); err != nil {
 		return "", &StatusError{Status: resp.StatusCode}
 	}
+
 	return usecase.ReleaseVersion(v.Version, ""), nil
 }

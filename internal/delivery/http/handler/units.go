@@ -136,11 +136,13 @@ func (h *UnitsHandler) visible(c *gin.Context, perm string) func(string) bool {
 		problem.Write(c, http.StatusForbidden, "forbidden")
 		return nil
 	}
+
 	v, err := h.access.Visible(c.Request.Context(), perm)
 	if err != nil {
 		writeError(c, err)
 		return nil
 	}
+
 	return v
 }
 
@@ -150,17 +152,21 @@ func (h *UnitsHandler) List(c *gin.Context) {
 	if visible == nil {
 		return
 	}
+
 	if h.units == nil {
 		c.JSON(http.StatusOK, UnitsResponse{Units: []UnitResponse{}})
 		return
 	}
+
 	units := h.units.Units()
+
 	out := UnitsResponse{Enabled: true, Connected: h.units.Connected(), Units: make([]UnitResponse, 0, len(units))}
 	for _, u := range units {
 		if visible(u.ID) {
 			out.Units = append(out.Units, toUnitResponse(u))
 		}
 	}
+
 	c.JSON(http.StatusOK, out)
 }
 
@@ -168,25 +174,31 @@ func (h *UnitsHandler) List(c *gin.Context) {
 // (1 to usecase.MaxUnitStatusChanges, default 50) bounds them.
 func (h *UnitsHandler) StatusChanges(c *gin.Context) {
 	limit := defaultUnitStatusChanges
+
 	if v := c.Query("limit"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 || n > usecase.MaxUnitStatusChanges {
 			problem.Write(c, http.StatusBadRequest,
 				"limit must be an integer from 1 to "+strconv.Itoa(usecase.MaxUnitStatusChanges))
+
 			return
 		}
+
 		limit = n
 	}
+
 	visible := h.visible(c, domain.PermissionUnitsView)
 	if visible == nil {
 		return
 	}
+
 	if h.units == nil {
 		c.JSON(http.StatusOK, UnitStatusChangesResponse{Changes: []UnitStatusChangeResponse{}})
 		return
 	}
 	// Filtered after the limit: changes of other scopes leave gaps.
 	changes := h.units.StatusChanges(limit)
+
 	out := UnitStatusChangesResponse{
 		Enabled: true, Connected: h.units.Connected(), Changes: make([]UnitStatusChangeResponse, 0, len(changes)),
 	}
@@ -194,11 +206,13 @@ func (h *UnitsHandler) StatusChanges(c *gin.Context) {
 		if !visible(ch.UnitID) {
 			continue
 		}
+
 		out.Changes = append(out.Changes, UnitStatusChangeResponse{
 			UnitID: ch.UnitID, Name: ch.Name, CallSign: ch.CallSign, From: ch.From, To: ch.To,
 			At: formatTime(ch.At), ReceivedAt: formatTime(ch.ReceivedAt), Request: ch.Request,
 		})
 	}
+
 	c.JSON(http.StatusOK, out)
 }
 
@@ -210,19 +224,23 @@ func (h *UnitsHandler) Acknowledge(c *gin.Context) {
 	if visible == nil {
 		return
 	}
+
 	if !visible(c.Param("id")) {
 		problem.Write(c, http.StatusNotFound, "the unit has no such status request")
 		return
 	}
+
 	if h.units == nil {
 		problem.Write(c, http.StatusServiceUnavailable, "no units server is configured")
 		return
 	}
+
 	code, err := strconv.Atoi(c.Param("code"))
 	if err != nil {
 		problem.Write(c, http.StatusNotFound, "no such status request")
 		return
 	}
+
 	err = h.units.Acknowledge(c.Request.Context(), c.Param("id"), code)
 	switch {
 	case err == nil:
@@ -245,9 +263,11 @@ func toUnitResponse(u domain.Unit) UnitResponse {
 			LocalAssociation: n.LocalAssociation, Function: n.Function, Number: n.Number,
 		}
 	}
+
 	if u.Status != nil {
 		r.Status = &UnitStatusResponse{Code: u.Status.Code, At: formatTime(u.Status.At)}
 	}
+
 	r.Requests = make([]UnitStatusRequestResponse, len(u.Requests))
 	for j, req := range u.Requests {
 		rr := UnitStatusRequestResponse{Code: req.Code, At: formatTime(req.At)}
@@ -255,15 +275,19 @@ func toUnitResponse(u domain.Unit) UnitResponse {
 			at, by := formatTime(*req.AcknowledgedAt), req.AcknowledgedBy
 			rr.AcknowledgedAt, rr.AcknowledgedBy = &at, &by
 		}
+
 		r.Requests[j] = rr
 	}
+
 	if p := u.Position; p != nil {
 		pr := &UnitPositionResponse{Lat: p.Lat, Lon: p.Lon, Accuracy: p.Accuracy, Course: p.Course}
 		if p.At != nil {
 			at := formatTime(*p.At)
 			pr.At = &at
 		}
+
 		r.Position = pr
 	}
+
 	return r
 }

@@ -45,19 +45,24 @@ func (s *AuthService) AuthenticateBearer(ctx context.Context, rawToken string) (
 		// accepts them (MCPTokenService.Authenticate).
 		return domain.Principal{}, fmt.Errorf("%w: MCP tokens are only accepted on the MCP endpoint", domain.ErrUnauthenticated)
 	}
+
 	p, err := s.verifier.Verify(ctx, rawToken)
 	if err != nil {
 		return domain.Principal{}, err
 	}
+
 	if s.revoked != nil && s.revoked.Revoked(p) {
 		return domain.Principal{}, fmt.Errorf("%w: the user signed out at the provider", domain.ErrUnauthenticated)
 	}
+
 	if p.Username == "" {
 		return domain.Principal{}, fmt.Errorf("%w: token has no preferred_username", domain.ErrUnauthenticated)
 	}
+
 	if _, err := s.ensureUser(ctx, p.Username); err != nil {
 		return domain.Principal{}, err
 	}
+
 	return p, nil
 }
 
@@ -68,10 +73,12 @@ func (s *AuthService) AuthenticateUsername(ctx context.Context, username string)
 	if username == "" {
 		return domain.Principal{}, fmt.Errorf("%w: empty username", domain.ErrUnauthenticated)
 	}
+
 	u, err := s.ensureUser(ctx, username)
 	if err != nil {
 		return domain.Principal{}, err
 	}
+
 	return domain.Principal{
 		Subject:  u.ID,
 		Username: u.Username,
@@ -87,12 +94,14 @@ func (s *AuthService) AuthenticateUsername(ctx context.Context, username string)
 // infrastructure errors are returned wrapped.
 func (s *AuthService) ensureUser(ctx context.Context, username string) (domain.User, error) {
 	username = domain.NormalizeUsername(username)
+
 	u, err := s.users.GetByUsername(ctx, username)
 	switch {
 	case err == nil:
 		if u.Disabled {
 			return domain.User{}, fmt.Errorf("%w: user %q is disabled", domain.ErrUnauthenticated, username)
 		}
+
 		return u, nil
 	case !errors.Is(err, domain.ErrUserNotFound):
 		return domain.User{}, fmt.Errorf("loading user %q: %w", username, err)
@@ -103,17 +112,22 @@ func (s *AuthService) ensureUser(ctx context.Context, username string) (domain.U
 		if errors.Is(err, domain.ErrUserNotFound) {
 			return domain.User{}, fmt.Errorf("%w: user %q not in directory", domain.ErrUnauthenticated, username)
 		}
+
 		return domain.User{}, fmt.Errorf("directory lookup of %q: %w", username, err)
 	}
+
 	u.Username = domain.NormalizeUsername(u.Username)
 	// The import is attributed to the user logging in.
 	id, err := s.users.Upsert(domain.WithActor(ctx, u.Username), u)
 	if errors.Is(err, domain.ErrUserNotFound) {
 		return domain.User{}, fmt.Errorf("%w: user %q is deleted", domain.ErrUnauthenticated, username)
 	}
+
 	if err != nil {
 		return domain.User{}, fmt.Errorf("storing user %q: %w", username, err)
 	}
+
 	u.ID = id
+
 	return u, nil
 }

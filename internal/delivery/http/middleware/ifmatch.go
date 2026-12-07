@@ -27,16 +27,20 @@ func IfMatch(param string) gin.HandlerFunc {
 			c.Next()
 			return
 		}
+
 		var versions []time.Time
+
 		for tag := range strings.SplitSeq(header, ",") {
 			if t, ok := parseETag(strings.TrimSpace(tag)); ok {
 				versions = append(versions, t)
 			}
 		}
+
 		if len(versions) == 0 {
 			problem.Write(c, http.StatusPreconditionFailed, "If-Match names no current version of the entity")
 			return
 		}
+
 		ctx := domain.WithPrecondition(c.Request.Context(), domain.Precondition{
 			EntityID: c.Param(param), UpdatedAt: versions,
 		})
@@ -55,9 +59,11 @@ func parseETag(tag string) (time.Time, bool) {
 	if len(tag) < 2 || tag[0] != '"' || tag[len(tag)-1] != '"' {
 		return time.Time{}, false // weak ("W/...") or malformed
 	}
+
 	t, err := time.Parse(etagTimeFormat, tag[1:len(tag)-1])
 	if err != nil {
 		return time.Time{}, false
 	}
+
 	return t, true
 }

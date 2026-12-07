@@ -30,6 +30,7 @@ func (c PatientCriticalCategory) Valid() bool {
 	case PatientCriticalRed, PatientCriticalYellow, PatientCriticalGreen, PatientCriticalNotSet:
 		return true
 	}
+
 	return false
 }
 
@@ -88,6 +89,7 @@ func (p Patient) MissionIDs() []string {
 	for i, m := range p.Missions {
 		out[i] = m.MissionID
 	}
+
 	return out
 }
 
@@ -98,6 +100,7 @@ func (p Patient) Link(missionID string) (PatientMission, bool) {
 			return m, true
 		}
 	}
+
 	return PatientMission{}, false
 }
 
@@ -106,6 +109,7 @@ func (p Patient) CurrentStay() *PatientStay {
 	if p.Stay == nil || !p.Stay.Current() {
 		return nil
 	}
+
 	return p.Stay
 }
 

@@ -11,10 +11,12 @@ import (
 
 func TestToUser(t *testing.T) {
 	t.Parallel()
+
 	d, err := New(Options{URL: "ldap://localhost", BaseDN: "dc=ldap,dc=goauthentik,dc=io"})
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	e := goldap.NewEntry("cn=alice,ou=users,dc=ldap,dc=goauthentik,dc=io", map[string][]string{
 		"entryUUID":   {"0b2c-uuid"},
 		"cn":          {"alice"},
@@ -27,13 +29,16 @@ func TestToUser(t *testing.T) {
 			"not a dn",
 		},
 	})
+
 	u, err := d.toUser(e)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if u.DirectoryID != "0b2c-uuid" || u.Username != "alice" || u.Email != "alice@example.com" || u.Name != "Alice A." {
 		t.Errorf("user: %+v", u)
 	}
+
 	wantGroups := []domain.Group{
 		{DN: "cn=admins,ou=groups,dc=ldap,dc=goauthentik,dc=io", Name: "admins"},
 		{DN: `cn=team\, ops,ou=groups,dc=ldap,dc=goauthentik,dc=io`, Name: "Team, Ops"},
@@ -49,9 +54,11 @@ func TestToUser(t *testing.T) {
 
 func TestNewRequiresURLAndBaseDN(t *testing.T) {
 	t.Parallel()
+
 	if _, err := New(Options{BaseDN: "dc=x"}); err == nil {
 		t.Error("expected error without URL")
 	}
+
 	if _, err := New(Options{URL: "ldap://x"}); err == nil {
 		t.Error("expected error without base DN")
 	}
@@ -59,6 +66,7 @@ func TestNewRequiresURLAndBaseDN(t *testing.T) {
 
 func TestHostOf(t *testing.T) {
 	t.Parallel()
+
 	for in, want := range map[string]string{
 		"ldap://ldap.example.com:389": "ldap.example.com",
 		"ldap://ldap.example.com":     "ldap.example.com",

@@ -59,10 +59,12 @@ func (h *GroupsHandler) List(c *gin.Context) {
 		internalError(c, err)
 		return
 	}
+
 	resp := GroupListResponse{Groups: make([]GroupResponse, 0, len(groups))}
 	for _, g := range groups {
 		resp.Groups = append(resp.Groups, toGroupResponse(g))
 	}
+
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -74,10 +76,12 @@ func (h *GroupsHandler) Members(c *gin.Context) {
 		problem.Write(c, http.StatusNotFound, "group not found")
 		return
 	}
+
 	if err != nil {
 		internalError(c, err)
 		return
 	}
+
 	resp := GroupMembersResponse{Group: toGroupResponse(g), Members: make([]MemberResponse, 0, len(members))}
 	for _, u := range members {
 		resp.Members = append(resp.Members, MemberResponse{
@@ -85,6 +89,7 @@ func (h *GroupsHandler) Members(c *gin.Context) {
 			Disabled: u.Disabled, MetaResponse: toMetaResponse(u.Meta),
 		})
 	}
+
 	c.JSON(http.StatusOK, resp)
 }
 

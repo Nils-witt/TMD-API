@@ -38,5 +38,6 @@ func (u User) GroupNames() []string {
 	for _, g := range u.Groups {
 		names = append(names, g.Name)
 	}
+
 	return names
 }

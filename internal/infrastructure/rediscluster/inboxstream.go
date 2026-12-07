@@ -55,17 +55,20 @@ func (s *InboxStream) Publish(ctx context.Context, ids ...string) error {
 	if len(ids) == 0 {
 		return nil
 	}
+
 	_, err := s.client.Pipelined(ctx, func(p redis.Pipeliner) error {
 		for _, id := range ids {
 			p.XAdd(ctx, &redis.XAddArgs{
 				Stream: s.key, MaxLen: inboxStreamMaxLen, Approx: true, Values: []any{"id", id},
 			})
 		}
+
 		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("redis: publishing inbox rows: %w", err)
 	}
+
 	return nil
 }
 
@@ -77,15 +80,20 @@ func (s *InboxStream) Receive(ctx context.Context, consumer string) ([]string, e
 		if err := s.createGroup(ctx); err != nil {
 			return nil, err
 		}
+
 		streams, err = s.read(ctx, consumer)
 	}
+
 	if errors.Is(err, redis.Nil) {
 		return nil, nil
 	}
+
 	if err != nil {
 		return nil, err
 	}
+
 	var ids, msgs []string
+
 	for _, st := range streams {
 		for _, m := range st.Messages {
 			msgs = append(msgs, m.ID)
@@ -94,11 +102,13 @@ func (s *InboxStream) Receive(ctx context.Context, consumer string) ([]string, e
 			}
 		}
 	}
+
 	if len(msgs) > 0 {
 		if err := s.client.XAck(ctx, s.key, inboxStreamGroup, msgs...).Err(); err != nil {
 			return ids, fmt.Errorf("redis: acknowledging inbox rows: %w", err)
 		}
 	}
+
 	return ids, nil
 }
 
@@ -109,6 +119,7 @@ func (s *InboxStream) Leave(ctx context.Context, consumer string) error {
 	if err != nil && !isRedisErr(err, "NOGROUP") && s.client.Exists(ctx, s.key).Val() != 0 {
 		return fmt.Errorf("redis: leaving the inbox stream: %w", err)
 	}
+
 	return nil
 }
 
@@ -122,10 +133,11 @@ func (s *InboxStream) read(ctx context.Context, consumer string) ([]redis.XStrea
 	if err != nil {
 		return nil, fmt.Errorf("redis: reading inbox rows: %w", err)
 	}
+
 	return streams, nil
 }
 
-// isRedisErr reports whether err is the Redis error reply of kind kind
+// isRedisErr reports whether err is the Redis error reply of kind
 // (its first word, e.g. NOGROUP).
 func isRedisErr(err error, kind string) bool {
 	var re redis.Error
@@ -140,5 +152,6 @@ func (s *InboxStream) createGroup(ctx context.Context) error {
 	if err != nil && !isRedisErr(err, "BUSYGROUP") {
 		return fmt.Errorf("redis: creating the inbox consumer group: %w", err)
 	}
+
 	return nil
 }

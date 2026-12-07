@@ -49,9 +49,11 @@ func resolve(bi *debug.BuildInfo, ldVersion, ldCommit, ldBuildTime string) Info 
 	if bi != nil {
 		info.fromBuildInfo(bi)
 	}
+
 	if info.Version == "" {
 		info.Version = "dev"
 	}
+
 	return info
 }
 
@@ -62,6 +64,7 @@ func (info *Info) fromBuildInfo(bi *debug.BuildInfo) {
 	for _, s := range bi.Settings {
 		info.applySetting(s)
 	}
+
 	if info.Version == "" && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
 		info.Version = bi.Main.Version
 	}

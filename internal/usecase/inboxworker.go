@@ -55,18 +55,23 @@ func (c InboxWorkerConfig) withDefaults() InboxWorkerConfig {
 	if c.Concurrency <= 0 {
 		c.Concurrency = defaultInboxConcurrency
 	}
+
 	if c.ClaimTTL <= 0 {
 		c.ClaimTTL = defaultInboxClaimTTL
 	}
+
 	if c.StaleInterval <= 0 {
 		c.StaleInterval = defaultInboxStaleInterval
 	}
+
 	if c.StaleAge <= 0 {
 		c.StaleAge = defaultInboxStaleAge
 	}
+
 	if c.FailedRetention == 0 {
 		c.FailedRetention = defaultInboxFailedRetain
 	}
+
 	return c
 }
 
@@ -113,9 +118,25 @@ func (w *InboxWorker) Handle(prefix string, h InboxHandler) {
 	w.handlers[prefix] = h
 }
 
+// leave takes the worker out of the stream's consumer group, if it has a
+// receiver. It runs after ctx is done, so it gets a context of its own.
+func (w *InboxWorker) leave(ctx context.Context) {
+	if w.receiver == nil {
+		return
+	}
+
+	leaveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), inboxFinishTimeout)
+	defer cancel()
+
+	if err := w.receiver.Leave(leaveCtx, w.cfg.ID); err != nil {
+		w.log.Warn("inbox: leaving the stream", "error", err)
+	}
+}
+
 // Run handles rows until ctx is done, then waits for the rows being handled.
 func (w *InboxWorker) Run(ctx context.Context) {
 	ids := make(chan string)
+
 	var workers sync.WaitGroup
 	for range w.cfg.Concurrency {
 		workers.Go(func() {
@@ -124,6 +145,7 @@ func (w *InboxWorker) Run(ctx context.Context) {
 			}
 		})
 	}
+
 	feed := func(id string) bool {
 		select {
 		case ids <- id:
@@ -134,27 +156,25 @@ func (w *InboxWorker) Run(ctx context.Context) {
 	}
 
 	received := make(chan []string)
+
 	var receiving sync.WaitGroup
 	if w.receiver != nil {
 		receiving.Go(func() { w.receive(ctx, received) })
 	}
+
 	defer func() {
 		receiving.Wait()
 		close(ids)
 		workers.Wait()
-		if w.receiver != nil {
-			leaveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), inboxFinishTimeout)
-			defer cancel()
-			if err := w.receiver.Leave(leaveCtx, w.cfg.ID); err != nil {
-				w.log.Warn("inbox: leaving the stream", "error", err)
-			}
-		}
+		w.leave(ctx)
 	}()
 
 	// The rows left when the worker starts are handled at once.
 	w.scan(ctx, 0, feed)
+
 	ticker := time.NewTicker(w.cfg.StaleInterval)
 	defer ticker.Stop()
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -177,24 +197,30 @@ func (w *InboxWorker) Run(ctx context.Context) {
 func (w *InboxWorker) receive(ctx context.Context, out chan<- []string) {
 	retry := time.NewTimer(0)
 	defer retry.Stop()
+
 	for ctx.Err() == nil {
 		ids, err := w.receiver.Receive(ctx, w.cfg.ID)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
+
 			w.log.Warn("inbox: receiving rows; the scans find them meanwhile", "error", err)
 			retry.Reset(inboxReceiveRetry)
+
 			select {
 			case <-ctx.Done():
 				return
 			case <-retry.C:
 			}
+
 			continue
 		}
+
 		if len(ids) == 0 {
 			continue
 		}
+
 		select {
 		case out <- ids:
 		case <-ctx.Done():
@@ -213,16 +239,20 @@ func (w *InboxWorker) scan(ctx context.Context, minAge time.Duration, feed func(
 			if ctx.Err() == nil {
 				w.log.Error("inbox: scanning for outstanding rows", "error", err)
 			}
+
 			return
 		}
+
 		for _, id := range ids {
 			if !feed(id) {
 				return
 			}
 		}
+
 		if len(ids) < inboxScanPage {
 			return
 		}
+
 		after = ids[len(ids)-1]
 	}
 }
@@ -232,8 +262,10 @@ func (w *InboxWorker) purge(ctx context.Context) {
 	if w.cfg.FailedRetention < 0 {
 		return
 	}
+
 	ctx, cancel := context.WithTimeout(ctx, inboxStaleScanPurgeTimeout)
 	defer cancel()
+
 	n, err := w.store.PurgeFailed(ctx, w.cfg.FailedRetention)
 	switch {
 	case err != nil && ctx.Err() == nil:
@@ -251,10 +283,12 @@ func (w *InboxWorker) Drain(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+
 		handled := 0
 		for _, id := range ids {
 			handled += w.process(ctx, id)
 		}
+
 		if handled == 0 {
 			return nil
 		}
@@ -265,29 +299,37 @@ func (w *InboxWorker) Drain(ctx context.Context) error {
 // order key that waited for it. It returns how many it handled.
 func (w *InboxWorker) process(ctx context.Context, id string) int {
 	handled := 0
+
 	for id != "" && ctx.Err() == nil {
 		row, ok, err := w.store.Claim(ctx, id, w.cfg.ID, w.cfg.ClaimTTL)
 		if err != nil {
 			w.log.Error("inbox: claiming a row", "inbox_id", id, "error", err)
 			return handled
 		}
+
 		if !ok {
 			// Taken by another worker, waiting for an older row, or gone.
 			return handled
 		}
+
 		handled++
+
 		w.handle(ctx, row)
+
 		id = ""
+
 		if row.OrderKey != "" {
 			next, ok, err := w.store.NextInOrder(ctx, row.OrderKey)
 			if err != nil {
 				w.log.Error("inbox: reading the next row in order", "order_key", row.OrderKey, "error", err)
 			}
+
 			if ok {
 				id = next
 			}
 		}
 	}
+
 	return handled
 }
 
@@ -296,33 +338,43 @@ func (w *InboxWorker) process(ctx context.Context, id string) int {
 func (w *InboxWorker) handle(ctx context.Context, row domain.InboxRow) {
 	runCtx, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
 	defer cancel(nil)
+
 	stopRenewing := w.keepClaim(runCtx, row.ID, cancel)
 
 	start := time.Now()
 	err := w.dispatch(runCtx, row)
+
 	stopRenewing()
 
 	attrs := []any{"inbox_id", row.ID, "kind", row.Kind, "attempt", row.Attempts, "duration", time.Since(start)}
+
 	if errors.Is(context.Cause(runCtx), ErrInboxClaimLost) {
 		w.lost.Add(1)
 		w.log.Warn("inbox: lost the claim of a row while handling it; another worker takes it over", attrs...)
+
 		return
 	}
+
 	finishCtx, cancelFinish := context.WithTimeout(context.WithoutCancel(ctx), inboxFinishTimeout)
 	defer cancelFinish()
+
 	if err != nil {
 		if ferr := w.store.Fail(finishCtx, row.ID, w.cfg.ID, err.Error()); ferr != nil {
 			w.log.Error("inbox: marking a row failed", append(attrs, "error", ferr)...)
 			return
 		}
+
 		w.failed.Add(1)
 		w.log.Warn("inbox: handling a row failed", append(attrs, "error", err)...)
+
 		return
 	}
+
 	if err := w.store.Complete(finishCtx, row.ID, w.cfg.ID); err != nil {
 		w.log.Error("inbox: completing a row", append(attrs, "error", err)...)
 		return
 	}
+
 	w.completed.Add(1)
 	w.log.Debug("inbox: handled a row", attrs...)
 }
@@ -334,6 +386,7 @@ func (w *InboxWorker) dispatch(ctx context.Context, row domain.InboxRow) error {
 			return h.Handle(ctx, row)
 		}
 	}
+
 	return fmt.Errorf("no handler for inbox rows of kind %q", row.Kind)
 }
 
@@ -342,10 +395,12 @@ func (w *InboxWorker) dispatch(ctx context.Context, row domain.InboxRow) error {
 // ErrInboxClaimLost.
 func (w *InboxWorker) keepClaim(ctx context.Context, id string, cancel context.CancelCauseFunc) (stop func()) {
 	done := make(chan struct{})
+
 	var renewing sync.WaitGroup
 	renewing.Go(func() {
 		t := time.NewTicker(w.cfg.ClaimTTL / inboxClaimRenewalsPerTTL)
 		defer t.Stop()
+
 		for {
 			select {
 			case <-done:
@@ -354,16 +409,19 @@ func (w *InboxWorker) keepClaim(ctx context.Context, id string, cancel context.C
 				return
 			case <-t.C:
 			}
+
 			err := w.store.Extend(ctx, id, w.cfg.ID, w.cfg.ClaimTTL)
 			if errors.Is(err, ErrInboxClaimLost) {
 				cancel(ErrInboxClaimLost)
 				return
 			}
+
 			if err != nil {
 				w.log.Warn("inbox: renewing a claim", "inbox_id", id, "error", err)
 			}
 		}
 	})
+
 	return func() {
 		close(done)
 		renewing.Wait()

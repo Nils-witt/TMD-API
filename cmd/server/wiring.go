@@ -76,6 +76,7 @@ func buildApp(in infra) (app, error) {
 	w := &wiring{infra: in, repos: newRepositories(in.pool), changes: usecase.NewChangeFeed()}
 	// The writes hand the inbox rows they commit to the workers.
 	postgres.SetInboxPublisher(in.pool, rediscluster.NewInboxStream(in.redis, in.cfg.Cluster.KeyPrefix))
+
 	w.cluster = w.startCluster()
 	w.listener = postgres.NewChangeListener(in.pool, w.changes, in.log)
 	in.start(w.listener.Run)
@@ -84,18 +85,24 @@ func buildApp(in infra) (app, error) {
 	if w.directory, err = newDirectory(in.cfg, in.log); err != nil {
 		return app{}, err
 	}
+
 	w.startUserSync()
 	logStartupNotes(in.cfg, in.log)
+
 	if w.integrations, err = newIntegrations(in, w.changes); err != nil {
 		return app{}, err
 	}
+
 	if w.services, err = w.newServices(); err != nil {
 		return app{}, err
 	}
+
 	w.startUnitStatusInbox()
+
 	if w.access, err = w.newAccess(); err != nil {
 		return app{}, err
 	}
+
 	return w.newApp()
 }
 
@@ -120,6 +127,7 @@ func (w *wiring) startCluster() cluster {
 			Registry: cl.registry, Info: info, Interval: leaseRenewInterval(c.LeaseTTL), Now: time.Now, Log: w.log,
 		})
 	})
+
 	return cl
 }
 
@@ -154,6 +162,7 @@ func (w *wiring) newServices() (services, error) {
 	if err != nil {
 		return services{}, err
 	}
+
 	r := w.repos
 	svc := services{
 		renderer: renderer,
@@ -173,12 +182,14 @@ func (w *wiring) newServices() (services, error) {
 	}
 	svc.tasks.SetActions(w.taskActions(svc.logbook))
 	svc.missionUnits.SetUnitScopes(r.unitScopes)
+
 	return svc, nil
 }
 
 // taskActions are the actions tasks run: webhooks.
 func (w *wiring) taskActions(logbook *usecase.LogbookService) usecase.TaskActions {
 	ta := w.cfg.TaskActions
+
 	return usecase.TaskActions{
 		Executors: map[string]usecase.TaskActionExecutor{
 			domain.TaskActionKindWebhook: webhook.New(webhook.Options{
@@ -202,6 +213,7 @@ func (w *wiring) startUnitStatusInbox() {
 	if w.integrations.unitFeed == nil {
 		return
 	}
+
 	w.start(usecase.NewUnitStatusInbox(w.integrations.unitFeed, postgres.NewInboxRepository(w.pool), w.log).Run)
 }
 
@@ -216,11 +228,14 @@ type access struct {
 
 func (w *wiring) newAccess() (access, error) {
 	auth := usecase.NewAuthService(w.verifier, w.repos.users, w.directory)
+
 	logouts, err := newLogouts(w.infra, w.repos.sessions)
 	if err != nil {
 		return access{}, err
 	}
+
 	auth.SetRevocations(logouts)
+
 	r := w.repos
 	identity := usecase.NewIdentityService(usecase.IdentityDeps{
 		AdminGroup: w.cfg.Authz.AdminGroup, Grants: r.grants, UserGrants: r.userGrants,
@@ -228,23 +243,29 @@ func (w *wiring) newAccess() (access, error) {
 		IdleTimeout: w.cfg.Authz.SessionIdleTimeout,
 	})
 	a := access{auth: auth, identity: identity, logouts: logouts}
+
 	if w.cfg.MCP.Enabled {
 		w.log.Info("MCP enabled", "path", "/api/v1/mcp")
+
 		tokens := usecase.NewMCPTokenService(r.mcpTokens, auth)
 		tokens.SetChoices(identity)
 		a.mcpTokens = tokens
 	}
+
 	return a, nil
 }
 
 // newApp builds the router and what serve needs besides it.
 func (w *wiring) newApp() (app, error) {
 	ready := w.newReadiness()
+
 	metrics, err := w.newMetrics()
 	if err != nil {
 		return app{}, err
 	}
+
 	ep := w.verifier.Endpoints()
+
 	docsHandler, err := docs.New(docs.Options{
 		AuthorizationURL: ep.AuthorizationEndpoint,
 		TokenURL:         ep.TokenEndpoint,
@@ -254,14 +275,17 @@ func (w *wiring) newApp() (app, error) {
 	if err != nil {
 		return app{}, err
 	}
+
 	streamsCtx, endStreams := context.WithCancel(context.Background())
 	deps := w.routerDeps()
 	deps.Docs, deps.Ready, deps.Metrics, deps.Shutdown = docsHandler, ready, metrics, streamsCtx
+
 	router, err := httpdelivery.NewRouter(deps)
 	if err != nil {
 		endStreams()
 		return app{}, fmt.Errorf("building router: %w", err)
 	}
+
 	return app{router: router, ready: ready, endStreams: endStreams}, nil
 }
 
@@ -276,6 +300,7 @@ func (w *wiring) newReadiness() *handler.Readiness {
 			if !w.listener.Connected() {
 				return errors.New("not listening")
 			}
+
 			return nil
 		}},
 	)
@@ -320,12 +345,14 @@ func (w *wiring) routerDeps() httpdelivery.Deps {
 	d.Timeouts = httpdelivery.Timeouts{
 		Request: cfg.HTTP.RequestTimeout, Transfer: cfg.HTTP.TransferTimeout, Export: cfg.HTTP.ExportTimeout,
 	}
+
 	return d
 }
 
 // serviceDeps returns the router's dependencies with the use cases only.
 func (w *wiring) serviceDeps() httpdelivery.Deps {
 	r, s, in := w.repos, w.services, w.integrations
+
 	return httpdelivery.Deps{
 		Groups:            usecase.NewGroupService(r.groups),
 		Permissions:       usecase.NewPermissionService(r.groups, r.grants, r.users, r.userGrants),
@@ -377,19 +404,24 @@ func (w *wiring) newMetrics() (prometheus.Registerer, error) {
 	if w.cfg.MetricsAddr == "" {
 		return nil, nil
 	}
+
 	reg := observability.NewRegistry()
 	if err := observability.RegisterPool(reg, w.pool); err != nil {
 		return nil, err
 	}
+
 	if err := observability.RegisterUp(reg, "change_listener_connected",
 		"1 while the PostgreSQL change listener is connected.", w.listener.Connected); err != nil {
 		return nil, err
 	}
+
 	if err := observability.RegisterLeases(reg, w.cfg.Cluster.InstanceID,
 		[]string{usecase.LeaseUserSync, usecase.LeaseWorkflowDue}, w.cluster.leases.LeaseHolders); err != nil {
 		return nil, err
 	}
+
 	w.start(observability.NewServer(w.cfg.MetricsAddr, reg, w.log).Run)
+
 	return reg, nil
 }
 
@@ -414,30 +446,37 @@ type integrations struct {
 func newIntegrations(in infra, changes *usecase.ChangeFeed) (integrations, error) {
 	out := integrations{connections: usecase.NewConnectionMonitor(changes, in.log)}
 	warnRemovedSettings(in.log)
+
 	src, err := newUnitSource(in.cfg, in.log)
 	if err != nil {
 		return out, err
 	}
+
 	if src != nil {
 		feed := usecase.NewUnitFeed(src, changes, in.log)
 		in.start(feed.Run)
 		out.units, out.unitLookup, out.unitFeed = feed, feed, feed
 		out.connections.WatchUnits(feed, src)
 	}
+
 	if err := startDiscovery(in, src); err != nil {
 		return out, err
 	}
+
 	pdf, err := newPDFConverter(in.cfg, in.log)
 	if err != nil {
 		return out, err
 	}
+
 	if pdf != nil {
 		// Assigned only when set: a nil *gotenberg.Client in the interface
 		// would not be nil.
 		out.pdf = pdf
 		out.connections.Watch(domain.ServicePDF, pdf)
 	}
+
 	in.start(out.connections.Run)
+
 	return out, nil
 }
 
@@ -449,6 +488,7 @@ func warnRemovedSettings(log *slog.Logger) {
 	if os.Getenv("ADDRESS_URL") != "" || os.Getenv("ADDRESS_TOKEN") != "" {
 		log.Warn("ADDRESS_URL and ADDRESS_TOKEN are no longer used: the SPA calls address-serv itself; remove them and revoke the token")
 	}
+
 	if os.Getenv("TILESERVER_URL") != "" || os.Getenv("TILESERVER_TOKEN") != "" {
 		log.Warn("TILESERVER_URL and TILESERVER_TOKEN are no longer used: the SPA calls the tile server itself; remove them and revoke the token")
 	}
@@ -464,7 +504,9 @@ func newUnitSource(cfg config.Config, log *slog.Logger) (*unitserver.Client, err
 		if err != nil {
 			return nil, err
 		}
+
 		log.Info("units enabled", "units_url", cfg.Units.URL)
+
 		return src, nil
 	case cfg.Units.Discover:
 		// Wired as usual; the units server shows as disconnected until
@@ -482,11 +524,14 @@ func newPDFConverter(cfg config.Config, log *slog.Logger) (*gotenberg.Client, er
 		log.Warn("GOTENBERG_URL is not set: printing missions and making reports answer 503")
 		return nil, nil
 	}
+
 	pdf, err := gotenberg.New(cfg.Reports.GotenbergURL)
 	if err != nil {
 		return nil, err
 	}
+
 	log.Info("PDF export enabled", "gotenberg_url", cfg.Reports.GotenbergURL, "time_zone", cfg.Reports.TimeZone)
+
 	return pdf, nil
 }
 
@@ -498,6 +543,7 @@ func newLogouts(in infra, sessions *postgres.SessionRepository) (*usecase.Logout
 		Verifier: in.verifier, Repo: postgres.NewLogoutRepository(in.pool), Sessions: sessions,
 		Retention: cfg.Logout.Retention, Log: in.log,
 	}
+
 	var bus *logoutbus.Bus
 	if cfg.Logout.AMQPURL != "" {
 		bus = logoutbus.New(logoutbus.Options{
@@ -508,15 +554,21 @@ func newLogouts(in infra, sessions *postgres.SessionRepository) (*usecase.Logout
 	} else {
 		in.log.Warn("AMQP_URL is not set: back-channel logouts are not shared with the tile server and address-serv")
 	}
+
 	logouts := usecase.NewLogoutService(deps)
+
 	ctx, cancel := context.WithTimeout(context.Background(), logoutLoadTimeout)
 	defer cancel()
+
 	if err := logouts.Load(ctx); err != nil {
 		return nil, err
 	}
+
 	in.start(logouts.Run)
+
 	if bus != nil {
 		in.start(func(ctx context.Context) { bus.Run(ctx, logouts.Receive) })
 	}
+
 	return logouts, nil
 }

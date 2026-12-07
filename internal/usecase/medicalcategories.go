@@ -32,11 +32,14 @@ func (s *MedicalCategoryService) List(ctx context.Context, p domain.Page) ([]dom
 	if err != nil {
 		return nil, "", err
 	}
+
 	cs, err := s.repo.List(ctx, p)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing medical categories: %w", err)
 	}
+
 	cs, next := pageOf(cs, want, func(c domain.MedicalCategory) string { return c.ID })
+
 	return cs, next, nil
 }
 
@@ -45,10 +48,12 @@ func (s *MedicalCategoryService) Get(ctx context.Context, id string) (domain.Med
 	if err := requireID(id); err != nil {
 		return domain.MedicalCategory{}, err
 	}
+
 	c, err := s.repo.Get(ctx, id)
 	if err != nil {
 		return domain.MedicalCategory{}, fmt.Errorf("loading medical category %q: %w", id, err)
 	}
+
 	return c, nil
 }
 
@@ -59,10 +64,12 @@ func (s *MedicalCategoryService) Create(ctx context.Context, c domain.MedicalCat
 	if err := validateMedicalCategory(c); err != nil {
 		return domain.MedicalCategory{}, err
 	}
+
 	c, err := s.repo.Create(ctx, c)
 	if err != nil {
 		return domain.MedicalCategory{}, fmt.Errorf("creating medical category: %w", err)
 	}
+
 	return c, nil
 }
 
@@ -72,18 +79,22 @@ func (s *MedicalCategoryService) Update(ctx context.Context, id string, p Medica
 	if err := requireID(id); err != nil {
 		return domain.MedicalCategory{}, err
 	}
+
 	c, err := s.repo.Update(ctx, id, func(c *domain.MedicalCategory) error {
 		p.Name.apply(&c.Name)
 		p.ParentID.apply(&c.ParentID)
+
 		c.Name = strings.TrimSpace(c.Name)
 		if c.ParentID == c.ID {
 			return fmt.Errorf("%w: a medical category cannot be its own parent", domain.ErrInvalid)
 		}
+
 		return validateMedicalCategory(*c)
 	})
 	if err != nil {
 		return domain.MedicalCategory{}, fmt.Errorf("updating medical category %q: %w", id, err)
 	}
+
 	return c, nil
 }
 
@@ -93,9 +104,11 @@ func (s *MedicalCategoryService) Delete(ctx context.Context, id string) error {
 	if err := requireID(id); err != nil {
 		return err
 	}
+
 	if err := s.repo.Delete(ctx, id); err != nil {
 		return fmt.Errorf("deleting medical category %q: %w", id, err)
 	}
+
 	return nil
 }
 
@@ -103,8 +116,10 @@ func validateMedicalCategory(c domain.MedicalCategory) error {
 	if err := checkNotBlank("name", c.Name); err != nil {
 		return err
 	}
+
 	if err := checkMaxLen("name", c.Name, domain.MaxMedicalCategoryNameLength); err != nil {
 		return err
 	}
+
 	return checkRef("parent_id", c.ParentID)
 }

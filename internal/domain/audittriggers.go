@@ -23,6 +23,7 @@ func MissionStatusChangeOf(e AuditEntry) (from, to MissionStatus) {
 	status := e.Changes["status"]
 	old, _ := status.Old.(string)
 	updated, _ := status.New.(string)
+
 	return MissionStatus(old), MissionStatus(updated)
 }
 
@@ -32,9 +33,11 @@ func TaskTriggerOf(e AuditEntry) string {
 	if e.Action == AuditCreate {
 		return TriggerTaskCreated
 	}
+
 	if e.Action != AuditUpdate {
 		return ""
 	}
+
 	switch done := e.Changes["done_at"]; {
 	case wasSet(done):
 		return TriggerTaskDone

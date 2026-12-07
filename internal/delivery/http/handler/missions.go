@@ -66,23 +66,28 @@ func (h *MissionsHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	includeClosed, ok := parseBool(c, "historic")
 	if !ok {
 		return
 	}
+
 	f := domain.MissionFilter{
 		Status: domain.MissionStatus(c.Query("status")), Tags: c.QueryArray("tag"),
 		IncludeClosed: includeClosed, Page: p,
 	}
+
 	missions, next, err := h.missions.List(c.Request.Context(), f)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	resp := make([]MissionResponse, 0, len(missions))
 	for _, m := range missions {
 		resp = append(resp, toMissionResponse(m))
 	}
+
 	writeList(c, "missions", resp, next)
 }
 
@@ -102,18 +107,22 @@ func (h *MissionsHandler) Search(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	size, ok := parsePositiveInt(c, "page_size")
 	if !ok {
 		return
 	}
+
 	from, ok := parseTime(c, "created_from")
 	if !ok {
 		return
 	}
+
 	to, ok := parseTime(c, "created_to")
 	if !ok {
 		return
 	}
+
 	q := func(name string) string { return strings.TrimSpace(c.Query(name)) }
 	s := domain.MissionSearch{
 		Text: q("q"), OccurredEvent: q("event"), Status: domain.MissionStatus(q("status")),
@@ -122,11 +131,13 @@ func (h *MissionsHandler) Search(c *gin.Context) {
 		Callee: q("callee"), Tag: q("tag"), Unit: q("unit"), Scope: q("scope"), CreatedFrom: from, CreatedTo: to,
 		Sort: domain.MissionSort(q("sort")), Order: domain.SortOrder(q("order")), Page: page, PageSize: size,
 	}
+
 	res, err := h.missions.Search(c.Request.Context(), s)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	resp := MissionSearchResponse{
 		Missions: make([]MissionResponse, 0, len(res.Missions)),
 		Total:    res.Total, Page: res.Page, PageSize: res.PageSize,
@@ -134,6 +145,7 @@ func (h *MissionsHandler) Search(c *gin.Context) {
 	for _, m := range res.Missions {
 		resp.Missions = append(resp.Missions, toMissionResponse(m))
 	}
+
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -144,6 +156,7 @@ func (h *MissionsHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toMissionResponse(m))
 }
 
@@ -153,12 +166,16 @@ func (h *MissionsHandler) Create(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	event := requiredField[string](d, "occurred_event")
+
 	p := decodeMissionFields(d)
 	if !d.finish(c, "mission_type_group") {
 		return
 	}
+
 	var m domain.Mission
+
 	m.OccurredEvent = event.Value
 	m.Tags = p.Tags.Value
 	m.TypeID = p.TypeID.Value
@@ -169,11 +186,13 @@ func (h *MissionsHandler) Create(c *gin.Context) {
 	}
 	m.Destination = p.Destination.Values()
 	m.Callee, m.CalleePhone = p.Callee.Value, p.CalleePhone.Value
+
 	m, err := h.missions.Create(c.Request.Context(), m)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeCreated(c, "/api/v1/missions/"+m.ID, toMissionResponse(m))
 }
 
@@ -183,12 +202,15 @@ func (h *MissionsHandler) Replace(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	p := decodeMissionFields(d)
 	p.OccurredEvent = field[string](d, "occurred_event")
+
 	p.Status = field[domain.MissionStatus](d, "status")
 	if !d.finish(c, "mission_type_group") {
 		return
 	}
+
 	h.update(c, p)
 }
 
@@ -199,17 +221,21 @@ func (h *MissionsHandler) Patch(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	if _, ok := d.fields["tags"]; ok {
 		d.fail("tags cannot be patched, use tags_add and tags_remove")
 	}
+
 	p := decodeMissionFields(d)
 	p.OccurredEvent = field[string](d, "occurred_event")
 	p.Status = field[domain.MissionStatus](d, "status")
 	p.TagsAdd = field[[]string](d, "tags_add").Value
+
 	p.TagsRemove = field[[]string](d, "tags_remove").Value
 	if !d.finish(c, "mission_type_group") {
 		return
 	}
+
 	h.update(c, p)
 }
 
@@ -219,6 +245,7 @@ func (h *MissionsHandler) update(c *gin.Context, p usecase.MissionPatch) {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toMissionResponse(m))
 }
 
@@ -228,6 +255,7 @@ func (h *MissionsHandler) Delete(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	c.Status(http.StatusNoContent)
 }
 
@@ -237,6 +265,7 @@ func decodeMissionFields(d *bodyDecoder) usecase.MissionPatch {
 	if d.mode != modePatch {
 		p.Tags = field[[]string](d, "tags")
 	}
+
 	p.TypeID = nullableID(field[*string](d, "mission_type"))
 	p.ScopeID = nullableID(field[*string](d, "scope"))
 	p.AddressStreet = field[string](d, "address_street")
@@ -248,6 +277,7 @@ func decodeMissionFields(d *bodyDecoder) usecase.MissionPatch {
 	p.Destination = addressFields(d, "destination_")
 	p.Callee = field[string](d, "callee")
 	p.CalleePhone = field[string](d, "callee_phone")
+
 	return p
 }
 
@@ -270,10 +300,12 @@ func coordinatesField(d *bodyDecoder, key string) usecase.Field[*domain.Coordina
 	if !coords.Set {
 		return usecase.Field[*domain.Coordinates]{}
 	}
+
 	var c *domain.Coordinates
 	if coords.Value != nil {
 		c = &domain.Coordinates{Lat: coords.Value.Lat, Lon: coords.Value.Lon}
 	}
+
 	return usecase.Set(c)
 }
 
@@ -281,12 +313,14 @@ func toCoordinatesJSON(c *domain.Coordinates) *CoordinatesJSON {
 	if c == nil {
 		return nil
 	}
+
 	return &CoordinatesJSON{Lat: c.Lat, Lon: c.Lon}
 }
 
 func toMissionResponse(m domain.Mission) MissionResponse {
 	tags := m.Tags
 	tags = slicesx.NonNil(tags)
+
 	return MissionResponse{
 		ID: m.ID, OccurredEvent: m.OccurredEvent, Status: string(m.Status), Tags: tags,
 		MissionType: optionalID(m.TypeID), MissionTypeGroup: optionalID(m.TypeGroupID),

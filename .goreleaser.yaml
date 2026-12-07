@@ -1,0 +1,46 @@
+version: 2
+
+project_name: tmd-api
+
+builds:
+  - id: server
+    main: ./cmd/server
+    binary: server
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w
+      - -X github.com/nils-witt/universal-go-api/internal/buildinfo.version={{.Version}}
+      - -X github.com/nils-witt/universal-go-api/internal/buildinfo.commit={{.FullCommit}}
+      - -X github.com/nils-witt/universal-go-api/internal/buildinfo.buildTime={{.Date}}
+  - id: worker
+    main: ./cmd/worker
+    binary: worker
+    env:
+      - CGO_ENABLED=0
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w
+      - -X github.com/nils-witt/universal-go-api/internal/buildinfo.version={{.Version}}
+      - -X github.com/nils-witt/universal-go-api/internal/buildinfo.commit={{.FullCommit}}
+      - -X github.com/nils-witt/universal-go-api/internal/buildinfo.buildTime={{.Date}}
+
+archives:
+  - formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc
+  filters:
+    exclude: ["^docs", "^test", "^ci", "^chore", "^style"]

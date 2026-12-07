@@ -80,31 +80,39 @@ func (h *BackupStatusHandler) Get(c *gin.Context) {
 		c.JSON(http.StatusOK, BackupStatusResponse{Instances: []BackupInstanceStatusResponse{}})
 		return
 	}
+
 	statuses, err := h.status.Status(c.Request.Context())
 	if err != nil {
 		writeBackupError(c, err)
 		return
 	}
+
 	checked := formatTime(h.now())
+
 	out := BackupStatusResponse{
 		Enabled: len(statuses) > 0, Instances: make([]BackupInstanceStatusResponse, len(statuses)),
 	}
 	if out.Enabled {
 		out.CheckedAt = &checked
 	}
+
 	for i, st := range statuses {
 		r := BackupInstanceStatusResponse{ID: st.Instance.ID, Name: st.Instance.Name, Jobs: toBackupJobResponses(st.Jobs)}
 		if st.Version != "" {
 			r.Version = &st.Version
 		}
+
 		if st.Err != nil {
 			// The cause, which may name the backup server, stays in the log.
 			slog.WarnContext(c.Request.Context(), "backup status request failed",
 				"instance", st.Instance.Name, "error", st.Err)
+
 			r.Error = usecase.ErrBackupUnavailable.Error()
 		}
+
 		out.Instances[i] = r
 	}
+
 	c.JSON(http.StatusOK, out)
 }
 
@@ -117,6 +125,7 @@ func toBackupJobResponses(jobs []domain.BackupJob) []BackupJobResponse {
 				Server: t.Server, Bucket: t.Bucket, Kind: t.Kind, State: string(t.State), Error: t.Error,
 			}
 		}
+
 		out[i] = BackupJobResponse{
 			Name: j.Name, Kind: j.Kind, State: string(j.State), Error: j.Error,
 			Interval: j.Interval, Size: j.Size,
@@ -124,6 +133,7 @@ func toBackupJobResponses(jobs []domain.BackupJob) []BackupJobResponse {
 			NextRun: formatOptionalTime(j.NextRun), Targets: targets,
 		}
 	}
+
 	return out
 }
 
@@ -131,7 +141,9 @@ func formatOptionalTime(t *time.Time) *string {
 	if t == nil {
 		return nil
 	}
+
 	s := formatTime(*t)
+
 	return &s
 }
 
@@ -140,5 +152,6 @@ func writeBackupError(c *gin.Context, err error) {
 		c.Abort()
 		return
 	}
+
 	internalError(c, err)
 }

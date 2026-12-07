@@ -32,10 +32,12 @@ func New(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("blobfs: creating %s: %w", dir, err)
 	}
+
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, fmt.Errorf("blobfs: opening %s: %w", dir, err)
 	}
+
 	return &Store{root: root}, nil
 }
 
@@ -44,6 +46,7 @@ func (s *Store) Close() error {
 	if err := s.root.Close(); err != nil {
 		return fmt.Errorf("blobfs: closing: %w", err)
 	}
+
 	return nil
 }
 
@@ -55,6 +58,7 @@ func (s *Store) Put(ctx context.Context, r io.Reader) (digest string, size int64
 	if err != nil {
 		return "", 0, err
 	}
+
 	tmp, err := s.root.OpenFile(tmpName, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
 	if err != nil {
 		return "", 0, fmt.Errorf("blobfs: creating temporary file: %w", err)
@@ -67,30 +71,37 @@ func (s *Store) Put(ctx context.Context, r io.Reader) (digest string, size int64
 	}()
 
 	h := sha256.New()
+
 	size, err = io.Copy(io.MultiWriter(tmp, h), ctxReader{ctx: ctx, r: r})
 	if err != nil {
 		return "", 0, fmt.Errorf("blobfs: writing content: %w", err)
 	}
+
 	if err = tmp.Sync(); err != nil {
 		return "", 0, fmt.Errorf("blobfs: syncing content: %w", err)
 	}
+
 	if err = tmp.Close(); err != nil {
 		return "", 0, fmt.Errorf("blobfs: closing content: %w", err)
 	}
 
 	digest = hex.EncodeToString(h.Sum(nil))
+
 	name := blobPath(digest)
 	if err = s.root.MkdirAll(path.Dir(name), 0o750); err != nil {
 		return "", 0, fmt.Errorf("blobfs: creating directory: %w", err)
 	}
+
 	if _, statErr := s.root.Stat(name); statErr == nil {
 		// Already stored; identical content by construction.
 		_ = s.root.Remove(tmpName)
 		return digest, size, nil
 	}
+
 	if err = s.root.Rename(tmpName, name); err != nil {
 		return "", 0, fmt.Errorf("blobfs: storing blob: %w", err)
 	}
+
 	return digest, size, nil
 }
 
@@ -99,13 +110,16 @@ func (s *Store) Open(_ context.Context, digest string) (io.ReadSeekCloser, error
 	if !validDigest(digest) {
 		return nil, fmt.Errorf("%w: invalid digest %q", domain.ErrNotFound, digest)
 	}
+
 	f, err := s.root.Open(blobPath(digest))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, fmt.Errorf("%w: blob %s", domain.ErrNotFound, digest)
 	}
+
 	if err != nil {
 		return nil, fmt.Errorf("blobfs: opening blob %s: %w", digest, err)
 	}
+
 	return f, nil
 }
 
@@ -115,11 +129,13 @@ func validDigest(d string) bool {
 	if len(d) != sha256.Size*2 {
 		return false
 	}
+
 	for _, c := range d {
 		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
 			return false
 		}
 	}
+
 	return true
 }
 
@@ -131,6 +147,7 @@ func tempName() (string, error) {
 	if _, err := rand.Read(b[:]); err != nil {
 		return "", fmt.Errorf("blobfs: generating temporary name: %w", err)
 	}
+
 	return ".upload-" + hex.EncodeToString(b[:]), nil
 }
 
@@ -144,9 +161,11 @@ func (c ctxReader) Read(p []byte) (int, error) {
 	if err := c.ctx.Err(); err != nil {
 		return 0, fmt.Errorf("reading content: %w", err)
 	}
+
 	n, err := c.r.Read(p)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return n, fmt.Errorf("reading content: %w", err)
 	}
+
 	return n, err //nolint:wrapcheck // io.EOF must stay unwrapped
 }

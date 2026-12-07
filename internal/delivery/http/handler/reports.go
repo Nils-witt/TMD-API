@@ -19,6 +19,9 @@ import (
 )
 
 // immutableCacheControl caches a digest-addressed response for a year.
+// dispositionFilename is the Content-Disposition parameter naming a download.
+const dispositionFilename = "filename"
+
 const immutableCacheControl = "private, max-age=31536000, immutable"
 
 // SignatureResponse is one signature of a signed report: a user (user_id) or
@@ -73,6 +76,7 @@ func (h *ReportsHandler) viewer(c *gin.Context) (domain.ReportViewer, bool) {
 		writeError(c, err)
 		return v, false
 	}
+
 	return v, true
 }
 
@@ -83,26 +87,32 @@ func (h *ReportsHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	f := domain.ReportFilter{MissionID: c.Query("mission"), Page: p}
 	if c.Query("signed") != "" {
 		signed, ok := parseBool(c, "signed")
 		if !ok {
 			return
 		}
+
 		f.Signed = &signed
 	}
+
 	if f.Viewer, ok = h.viewer(c); !ok {
 		return
 	}
+
 	list, next, err := h.reports.List(c.Request.Context(), f)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	resp := make([]ReportResponse, 0, len(list))
 	for _, r := range list {
 		resp = append(resp, toReportSummary(r))
 	}
+
 	writeList(c, "reports", resp, next)
 }
 
@@ -112,11 +122,13 @@ func (h *ReportsHandler) Get(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	r, err := h.reports.Get(c.Request.Context(), c.Param("id"), v)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toReportDetail(r))
 }
 
@@ -127,16 +139,20 @@ func (h *ReportsHandler) Create(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	mission := requiredField[string](d, "mission")
+
 	tpl := requiredField[string](d, "template")
 	if !d.finish(c) {
 		return
 	}
+
 	r, err := h.reports.Create(c.Request.Context(), mission.Value, tpl.Value)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeCreated(c, "/api/v1/reports/"+r.ID, toReportDetail(r))
 }
 
@@ -158,16 +174,19 @@ func (h *ReportsHandler) Sign(c *gin.Context) {
 		problem.Write(c, http.StatusUnsupportedMediaType, "use multipart/form-data")
 		return
 	}
+
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, h.maxUpload)
 	if err := c.Request.ParseMultipartForm(multipartMemory); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			problem.Write(c, http.StatusRequestEntityTooLarge, fmt.Sprintf("request body larger than %d bytes", h.maxUpload))
 			return
 		}
+
 		problem.Write(c, http.StatusBadRequest, "malformed multipart body")
+
 		return
 	}
+
 	form := c.Request.MultipartForm
 	defer func() { _ = form.RemoveAll() }()
 
@@ -176,36 +195,43 @@ func (h *ReportsHandler) Sign(c *gin.Context) {
 		problem.Write(c, http.StatusBadRequest, err.Error())
 		return
 	}
+
 	var req signingRequest
 	if err := json.Unmarshal(raw, &req); err != nil {
 		problem.Write(c, http.StatusBadRequest, "signing must be a JSON object with signatures and note")
 		return
 	}
+
 	files := form.File["file"]
 	if len(files) != 1 {
 		problem.Write(c, http.StatusBadRequest, "exactly one file part is required")
 		return
 	}
+
 	file, err := files[0].Open()
 	if err != nil {
 		internalError(c, fmt.Errorf("opening signed report upload: %w", err))
 		return
 	}
+
 	defer func() { _ = file.Close() }()
 
 	sigs := make([]domain.Signature, len(req.Signatures))
 	for i, s := range req.Signatures {
 		sigs[i] = domain.Signature{UserID: deref(s.UserID), Name: s.Name, SignedAt: s.SignedAt}
 	}
+
 	v, ok := h.viewer(c)
 	if !ok {
 		return
 	}
+
 	r, err := h.reports.Sign(c.Request.Context(), c.Param("id"), usecase.SignedReport{Content: file, Signatures: sigs, Note: req.Note}, v)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toReportDetail(r))
 }
 
@@ -216,20 +242,25 @@ func (h *ReportsHandler) Share(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	users := field[[]string](d, "users")
+
 	groups := field[[]string](d, "groups")
 	if !d.finish(c) {
 		return
 	}
+
 	v, ok := h.viewer(c)
 	if !ok {
 		return
 	}
+
 	r, err := h.reports.Share(c.Request.Context(), c.Param("id"), usecase.ReportShares{Users: users.Value, Groups: groups.Value}, v)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toReportDetail(r))
 }
 
@@ -259,16 +290,19 @@ func (h *ReportsHandler) servePDF(c *gin.Context, open pdfOpener, file pdfFile) 
 	if !ok {
 		return
 	}
+
 	r, content, err := open(c.Request.Context(), c.Param("id"), v)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	defer func() { _ = content.Close() }()
+
 	name, modified, digest := file(r)
 	hdr := c.Writer.Header()
 	hdr.Set("Content-Type", "application/pdf")
-	hdr.Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": name}))
+	hdr.Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{dispositionFilename: name}))
 	hdr.Set("X-Content-Type-Options", "nosniff")
 	// The content is addressed by its digest, so it never changes.
 	hdr.Set("ETag", `"`+digest+`"`)
@@ -281,6 +315,7 @@ func (h *ReportsHandler) servePDF(c *gin.Context, open pdfOpener, file pdfFile) 
 func toReportDetail(r domain.Report) ReportResponse {
 	out := toReportSummary(r)
 	out.Data = r.Data
+
 	return out
 }
 
@@ -296,10 +331,12 @@ func toReportSummary(r domain.Report) ReportResponse {
 		for i, x := range s.Signatures {
 			sigs[i] = SignatureResponse{UserID: optionalID(x.UserID), Name: x.Name, SignedAt: formatTime(x.SignedAt)}
 		}
+
 		out.Signed = &ReportSigningResponse{
 			Size: s.Size, Signatures: sigs, Note: s.Note, UploadedBy: s.UploadedBy, UploadedAt: formatTime(s.UploadedAt),
 		}
 	}
+
 	return out
 }
 
@@ -308,5 +345,6 @@ func deref[T any](p *T) T {
 	if p == nil {
 		return zero
 	}
+
 	return *p
 }

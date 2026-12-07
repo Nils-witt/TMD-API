@@ -219,7 +219,7 @@ func TestBrokerRoundTrip(t *testing.T) {
 func TestRunUnreachableBroker(t *testing.T) {
 	t.Parallel()
 
-	b, err := New(Options{URL: "amqp://guest:guest@127.0.0.1:1/", Secret: testSecret, Self: Announcement{Service: "api", InstanceID: "a1"}})
+	b, err := New(Options{URL: "amqp://guest:guest@127.0.0.1:1/", Secret: testSecret, Self: Announcement{Service: "api", InstanceID: "a1"}}) //nolint:gosec // G101: RabbitMQ's well-known default login, a fixture
 	if err != nil {
 		t.Fatal(err)
 	}

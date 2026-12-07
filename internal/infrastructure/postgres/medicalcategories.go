@@ -31,6 +31,7 @@ func scanMedicalCategory(row pgx.Row) (domain.MedicalCategory, error) {
 	if err := row.Scan(append([]any{&c.ID, &c.Name, &c.ParentID}, metaDest(&c.Meta)...)...); err != nil {
 		return domain.MedicalCategory{}, fmt.Errorf("scanning medical category: %w", err)
 	}
+
 	return c, nil
 }
 
@@ -39,6 +40,7 @@ func (r *MedicalCategoryRepository) List(ctx context.Context, p domain.Page) ([]
 	rows, err := r.pool.Query(ctx, selectMedicalCategories+`
   AND ($1::uuid IS NULL OR c.id < $1)
 ORDER BY c.id DESC LIMIT $2`, nullIfEmpty(p.Before), p.Limit)
+
 	return collect(rows, err, scanMedicalCategory, "medical categories")
 }
 
@@ -56,21 +58,27 @@ func (r *MedicalCategoryRepository) get(ctx context.Context, tx pgx.Tx, id strin
 // Create inserts c below its (active) parent.
 func (r *MedicalCategoryRepository) Create(ctx context.Context, c domain.MedicalCategory) (domain.MedicalCategory, error) {
 	var out domain.MedicalCategory
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		if c.ParentID != "" {
 			if err := requireActive(ctx, tx, "medical_categories", "parent_id", c.ParentID); err != nil {
 				return err
 			}
 		}
+
 		var id string
 		if err := tx.QueryRow(ctx, `INSERT INTO medical_categories (name, parent) VALUES ($1, $2::uuid) RETURNING id::text`,
 			c.Name, nullIfEmpty(c.ParentID)).Scan(&id); err != nil {
 			return mapWriteErr(err)
 		}
+
 		var err error
+
 		out, err = r.get(ctx, tx, id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -80,23 +88,28 @@ func (r *MedicalCategoryRepository) Create(ctx context.Context, c domain.Medical
 // a cycle together.
 func (r *MedicalCategoryRepository) Update(ctx context.Context, id string, fn func(*domain.MedicalCategory) error) (domain.MedicalCategory, error) {
 	var out domain.MedicalCategory
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		c, err := scanOne(tx.QueryRow(ctx, selectMedicalCategories+` AND c.id = $1::uuid FOR UPDATE`, id),
 			scanMedicalCategory, "medical category", id)
 		if err != nil {
 			return err
 		}
+
 		oldParent := c.ParentID
 		if err := fn(&c); err != nil {
 			return err
 		}
+
 		if c.ParentID != oldParent && c.ParentID != "" {
 			if _, err := tx.Exec(ctx, `LOCK TABLE medical_categories IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 				return fmt.Errorf("locking medical categories: %w", err)
 			}
+
 			if err := requireActive(ctx, tx, "medical_categories", "parent_id", c.ParentID); err != nil {
 				return err
 			}
+
 			var cycle bool
 			if err := tx.QueryRow(ctx, `
 WITH RECURSIVE up(id, parent) AS (
@@ -107,17 +120,22 @@ WITH RECURSIVE up(id, parent) AS (
 SELECT EXISTS (SELECT 1 FROM up WHERE id = $2::uuid)`, c.ParentID, id).Scan(&cycle); err != nil {
 				return fmt.Errorf("checking the parents of medical category %q: %w", id, err)
 			}
+
 			if cycle {
 				return fmt.Errorf("%w: parent_id is below the medical category itself", domain.ErrInvalid)
 			}
 		}
+
 		if _, err := tx.Exec(ctx, `UPDATE medical_categories SET name = $2, parent = $3::uuid WHERE id = $1::uuid`,
 			id, c.Name, nullIfEmpty(c.ParentID)); err != nil {
 			return mapWriteErr(err)
 		}
+
 		out, err = r.get(ctx, tx, id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -133,14 +151,17 @@ func (r *MedicalCategoryRepository) Delete(ctx context.Context, id string) error
 		if _, err := tx.Exec(ctx, `SELECT 1 FROM medical_categories WHERE id = $1::uuid FOR UPDATE`, id); err != nil {
 			return fmt.Errorf("locking medical category %q: %w", id, err)
 		}
+
 		var children bool
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM medical_categories WHERE parent = $1::uuid AND deleted_at IS NULL)`,
 			id).Scan(&children); err != nil {
 			return fmt.Errorf("checking the children of medical category %q: %w", id, err)
 		}
+
 		if children {
 			return fmt.Errorf("%w: the medical category has subcategories", domain.ErrConflict)
 		}
+
 		return softDelete(ctx, tx, "medical_categories", id)
 	})
 }

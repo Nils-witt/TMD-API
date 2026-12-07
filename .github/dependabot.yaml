@@ -1,10 +1,10 @@
 version: 2
 updates:
-  # Go modules; the testcontainers and OpenTelemetry families move together.
+  # Go modules; the testcontainers and golang.org/x families move together.
   - package-ecosystem: gomod
     directory: /
     schedule:
-      interval: weekly
+      interval: daily
     groups:
       testcontainers:
         patterns: ["github.com/testcontainers/*"]
@@ -14,7 +14,7 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: daily
     groups:
       actions:
         patterns: ["*"]
@@ -23,4 +23,4 @@ updates:
   - package-ecosystem: docker
     directory: /
     schedule:
-      interval: weekly
+      interval: daily

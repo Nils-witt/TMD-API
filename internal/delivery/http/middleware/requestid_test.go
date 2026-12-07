@@ -14,6 +14,7 @@ import (
 func TestRequestID(t *testing.T) {
 	t.Parallel()
 	gin.SetMode(gin.TestMode)
+
 	r := gin.New()
 	r.Use(middleware.RequestID())
 	r.GET("/", func(c *gin.Context) { c.String(http.StatusOK, middleware.RequestIDFrom(c)) })
@@ -29,8 +30,10 @@ func TestRequestID(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			req := httptest.NewRequest(http.MethodGet, "/", nil)
+
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 			req.Header.Set(middleware.RequestIDHeader, tc.in)
+
 			rec := httptest.NewRecorder()
 			r.ServeHTTP(rec, req)
 
@@ -38,6 +41,7 @@ func TestRequestID(t *testing.T) {
 			if got == "" || got != rec.Body.String() {
 				t.Fatalf("header %q body %q", got, rec.Body.String())
 			}
+
 			if (got == tc.in) != tc.wantSame {
 				t.Errorf("got %q for input %q", got, tc.in)
 			}

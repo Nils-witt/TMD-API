@@ -25,6 +25,7 @@ func SetInboxPublisher(pool *pgxpool.Pool, p usecase.InboxPublisher) {
 		inboxPublishers.Delete(pool)
 		return
 	}
+
 	inboxPublishers.Store(pool, p)
 }
 
@@ -38,13 +39,17 @@ func publishInbox(ctx context.Context, pool *pgxpool.Pool, ids []string) {
 	if len(ids) == 0 {
 		return
 	}
+
 	v, ok := inboxPublishers.Load(pool)
 	if !ok {
 		return
 	}
+
 	p, _ := v.(usecase.InboxPublisher)
+
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), inboxPublishTimeout)
 	defer cancel()
+
 	if err := p.Publish(ctx, ids...); err != nil {
 		slog.WarnContext(ctx, "inbox: handing rows to the workers failed; their scan finds them", "rows", len(ids), "error", err)
 	}
@@ -65,25 +70,32 @@ SELECT id::text, occurred_at, actor, entity_type, entity_id::text, action, chang
 FROM audit_log
 WHERE tx_id = pg_current_xact_id_if_assigned() AND entity_type = ANY($1)
 ORDER BY tx_seq`, workflowChangeTypes)
+
 	entries, err := collectAuditEntries(rows, err)
 	if err != nil || len(entries) == 0 {
 		return nil, err
 	}
+
 	facts, err := workflowChangeFacts(ctx, tx, entries)
 	if err != nil {
 		return nil, err
 	}
+
 	depth := domain.WorkflowDepthFrom(ctx)
+
 	var ids []string
+
 	for _, ev := range domain.WorkflowInboxEvents(entries, facts) {
 		id, err := insertInboxEvent(ctx, tx, actor, depth, ev)
 		if err != nil {
 			return nil, err
 		}
+
 		if id != "" {
 			ids = append(ids, id)
 		}
 	}
+
 	return ids, nil
 }
 
@@ -95,6 +107,7 @@ func collectAuditEntries(rows pgx.Rows, err error) ([]domain.AuditEntry, error) 
 		if err := row.Scan(&e.ID, &e.OccurredAt, &e.Actor, &e.EntityType, &e.EntityID, &e.Action, &e.Changes); err != nil {
 			return domain.AuditEntry{}, fmt.Errorf("scanning audit entry: %w", err)
 		}
+
 		return e, nil
 	}, "audit entries")
 }
@@ -108,18 +121,23 @@ func workflowChangeFacts(ctx context.Context, tx pgx.Tx, entries []domain.AuditE
 	for _, e := range entries {
 		ids[e.EntityType] = append(ids[e.EntityType], e.EntityID)
 	}
+
 	facts := domain.WorkflowChangeFacts{Missions: map[string]string{}, Patients: map[string]string{}, Staffed: map[string]bool{}}
+
 	var id, mission, patient string
+
 	for table, entity := range map[string]domain.EntityType{
 		"tasks": domain.EntityTasks, "mission_units": domain.EntityMissionUnits,
 	} {
 		if len(ids[entity]) == 0 {
 			continue
 		}
+
 		rows, err := tx.Query(ctx, `SELECT id::text, mission::text FROM `+table+` WHERE id = ANY($1::uuid[])`, ids[entity])
 		if err != nil {
 			return facts, fmt.Errorf("reading the missions of the changed %s: %w", table, err)
 		}
+
 		if _, err := pgx.ForEachRow(rows, []any{&id, &mission}, func() error {
 			facts.Missions[id] = mission
 			return nil
@@ -127,11 +145,13 @@ func workflowChangeFacts(ctx context.Context, tx pgx.Tx, entries []domain.AuditE
 			return facts, fmt.Errorf("reading the missions of the changed %s: %w", table, err)
 		}
 	}
+
 	if links := ids[domain.EntityPatientMissions]; len(links) > 0 {
 		rows, err := tx.Query(ctx, `SELECT id::text, mission::text, patient::text FROM patient_missions WHERE id = ANY($1::uuid[])`, links)
 		if err != nil {
 			return facts, fmt.Errorf("reading the changed patient links: %w", err)
 		}
+
 		if _, err := pgx.ForEachRow(rows, []any{&id, &mission, &patient}, func() error {
 			facts.Missions[id], facts.Patients[id] = mission, patient
 			return nil
@@ -139,6 +159,7 @@ func workflowChangeFacts(ctx context.Context, tx pgx.Tx, entries []domain.AuditE
 			return facts, fmt.Errorf("reading the changed patient links: %w", err)
 		}
 	}
+
 	if units := ids[domain.EntityMissionUnits]; len(units) > 0 {
 		rows, err := tx.Query(ctx, `
 SELECT DISTINCT a.mission::text FROM mission_units a
@@ -147,6 +168,7 @@ WHERE a.released_at IS NULL
 		if err != nil {
 			return facts, fmt.Errorf("reading the staffed missions: %w", err)
 		}
+
 		if _, err := pgx.ForEachRow(rows, []any{&mission}, func() error {
 			facts.Staffed[mission] = true
 			return nil
@@ -154,6 +176,7 @@ WHERE a.released_at IS NULL
 			return facts, fmt.Errorf("reading the staffed missions: %w", err)
 		}
 	}
+
 	return facts, nil
 }
 
@@ -163,5 +186,6 @@ func entityTypeNames(types []domain.EntityType) []string {
 	for i, t := range types {
 		names[i] = string(t)
 	}
+
 	return names
 }

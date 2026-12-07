@@ -35,11 +35,14 @@ func writeTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) error) err
 	if !ok {
 		return domain.ErrNoActor
 	}
+
 	var inboxIDs []string
+
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT set_config('app.actor', $1, true)`, actor); err != nil {
 			return fmt.Errorf("setting actor: %w", err)
 		}
+
 		a := attributionOf(ctx, actor)
 		if _, err := tx.Exec(ctx, `
 SELECT set_config('app.function_id', $1, true), set_config('app.function', $2, true),
@@ -47,26 +50,35 @@ SELECT set_config('app.function_id', $1, true), set_config('app.function', $2, t
 			a.functionID, a.function, a.scopeID, a.scope); err != nil {
 			return fmt.Errorf("setting attribution: %w", err)
 		}
+
 		if p, ok := domain.PreconditionFrom(ctx); ok {
 			if _, err := tx.Exec(ctx, `SELECT set_config('app.if_match', $1, true)`, ifMatchSetting(p)); err != nil {
 				return fmt.Errorf("setting precondition: %w", err)
 			}
 		}
+
 		if err := fn(tx); err != nil {
 			return err
 		}
+
 		var err error
+
 		inboxIDs, err = writeInboxEvents(ctx, tx, actor)
+
 		return err
 	})
+
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == errPreconditionCode {
 		return fmt.Errorf("%w: %s", domain.ErrPreconditionFailed, pgErr.Message)
 	}
+
 	if err != nil {
 		return fmt.Errorf("write transaction: %w", err)
 	}
+
 	publishInbox(ctx, pool, inboxIDs)
+
 	return nil
 }
 
@@ -85,14 +97,17 @@ func attributionOf(ctx context.Context, actor string) attribution {
 		if s.ScopeID == "" {
 			scope = domain.GlobalScopeName
 		}
+
 		return attribution{functionID: s.FunctionID, function: s.FunctionName, scopeID: s.ScopeID, scope: scope}
 	}
+
 	if actor == domain.SystemActor || strings.HasPrefix(actor, usecase.WorkflowActorPrefix) {
 		return attribution{
 			functionID: domain.SystemActor, function: domain.SystemActor,
 			scopeID: domain.SystemActor, scope: domain.SystemActor,
 		}
 	}
+
 	return attribution{}
 }
 
@@ -102,6 +117,7 @@ func ifMatchSetting(p domain.Precondition) string {
 	for i, t := range p.UpdatedAt {
 		versions[i] = t.UTC().Format("2006-01-02T15:04:05.000Z07:00")
 	}
+
 	return p.EntityID + " " + strings.Join(versions, ",")
 }
 
@@ -111,6 +127,8 @@ func notFound(err error) bool {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return true
 	}
+
 	var pgErr *pgconn.PgError
+
 	return errors.As(err, &pgErr) && pgErr.Code == "22P02"
 }

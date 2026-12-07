@@ -268,6 +268,7 @@ func Load(envFile string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+
 	for _, load := range []func(*Config) error{
 		loadUnits, loadReports, loadOIDC, validateStorage, validateDurations, validateLimits,
 		loadCluster, func(c *Config) error { return loadLogout(&c.Logout) }, loadDiscovery, loadProxyAuth,
@@ -276,6 +277,7 @@ func Load(envFile string) (Config, error) {
 			return Config{}, err
 		}
 	}
+
 	return cfg, nil
 }
 
@@ -286,11 +288,14 @@ func parse(envFile string) (Config, error) {
 			return Config{}, fmt.Errorf("loading %s: %w", envFile, err)
 		}
 	}
+
 	cfg, err := env.ParseAs[Config]()
 	if err != nil {
 		return Config{}, fmt.Errorf("parsing environment: %w", err)
 	}
+
 	cfg.CORS.AllowedOrigins = trimList(cfg.CORS.AllowedOrigins)
+
 	return cfg, nil
 }
 
@@ -300,21 +305,26 @@ func loadUnits(cfg *Config) error { return trimUnits(&cfg.Units) }
 
 func trimUnits(u *Units) error {
 	u.URL = strings.TrimSpace(u.URL)
+
 	u.Token = strings.TrimSpace(u.Token)
 	if (u.URL == "") != (u.Token == "") {
 		return errors.New("UNITS_URL and UNITS_TOKEN must be set together")
 	}
+
 	return nil
 }
 
 // loadReports trims the Gotenberg URL and loads the reports' time zone.
 func loadReports(cfg *Config) error {
 	cfg.Reports.GotenbergURL = strings.TrimSpace(cfg.Reports.GotenbergURL)
+
 	loc, err := time.LoadLocation(strings.TrimSpace(cfg.Reports.TimeZone))
 	if err != nil {
 		return fmt.Errorf("REPORT_TIME_ZONE: %w", err)
 	}
+
 	cfg.Reports.Location = loc
+
 	return nil
 }
 
@@ -323,6 +333,7 @@ func loadOIDC(cfg *Config) error {
 	if cfg.OIDC.Audience == "" {
 		cfg.OIDC.Audience = cfg.OIDC.ClientID
 	}
+
 	return nil
 }
 
@@ -352,6 +363,7 @@ func validateDurations(cfg *Config) error {
 			return fmt.Errorf("%s must be positive", name)
 		}
 	}
+
 	return nil
 }
 
@@ -360,6 +372,7 @@ func validateLimits(cfg *Config) error {
 	if l := cfg.Limits; l.WritesPerMinute < 0 || l.ExpensivePerMinute < 0 || l.EventStreamsPerUser < 0 {
 		return errors.New("RATE_LIMIT_* and MAX_EVENT_STREAMS_PER_USER must not be negative")
 	}
+
 	return nil
 }
 
@@ -370,6 +383,7 @@ func loadProxyAuth(cfg *Config) error {
 	if cfg.ProxyAuth.Header != "" && len(cfg.TrustedProxies) == 0 {
 		return errors.New("PROXY_AUTH_HEADER requires TRUSTED_PROXIES: the header is only accepted from trusted proxies")
 	}
+
 	return nil
 }
 
@@ -378,7 +392,9 @@ func loadCluster(cfg *Config) error {
 	if err := validateCluster(&cfg.Cluster); err != nil {
 		return err
 	}
+
 	cfg.TrustedProxies = trimList(cfg.TrustedProxies)
+
 	return nil
 }
 
@@ -389,21 +405,26 @@ func validateCluster(c *Cluster) error {
 	if !strings.HasPrefix(c.RedisURL, "redis://") && !strings.HasPrefix(c.RedisURL, "rediss://") {
 		return errors.New("REDIS_URL must start with redis:// or rediss://")
 	}
+
 	if c.LeaseTTL < 3*time.Second {
 		return errors.New("LEASE_TTL must be at least 3s")
 	}
+
 	if c.DrainDelay < 0 {
 		return errors.New("SHUTDOWN_DRAIN_DELAY must not be negative")
 	}
+
 	if c.InstanceID = strings.TrimSpace(c.InstanceID); c.InstanceID == "" {
 		host, err := os.Hostname()
 		if err != nil || host == "" {
 			host = "instance"
 		}
+
 		suffix := make([]byte, 3)
 		_, _ = rand.Read(suffix)
 		c.InstanceID = host + "-" + hex.EncodeToString(suffix)
 	}
+
 	return nil
 }
 
@@ -411,27 +432,33 @@ func validateCluster(c *Cluster) error {
 func loadLogout(l *Logout) error {
 	l.AMQPURL = strings.TrimSpace(l.AMQPURL)
 	l.Exchange = strings.TrimSpace(l.Exchange)
+
 	l.Queue = strings.TrimSpace(l.Queue)
 	if l.AMQPURL == "" {
 		return nil
 	}
+
 	if !strings.HasPrefix(l.AMQPURL, "amqp://") && !strings.HasPrefix(l.AMQPURL, "amqps://") {
 		return errors.New("AMQP_URL must start with amqp:// or amqps://")
 	}
+
 	if l.Exchange == "" || l.Queue == "" {
 		return errors.New("AMQP_LOGOUT_EXCHANGE and AMQP_LOGOUT_QUEUE must not be empty")
 	}
+
 	return nil
 }
 
 // trimList trims whitespace around each item and drops empty items.
 func trimList(items []string) []string {
 	var out []string
+
 	for _, it := range items {
 		if it = strings.TrimSpace(it); it != "" {
 			out = append(out, it)
 		}
 	}
+
 	return out
 }
 
@@ -439,19 +466,25 @@ func trimList(items []string) []string {
 // whether the units server is found over the broker.
 func loadDiscovery(cfg *Config) error {
 	d := &cfg.Discovery
+
 	d.Secret, d.URL = strings.TrimSpace(d.Secret), strings.TrimSpace(d.URL)
 	if d.AnnounceInterval < time.Second {
 		return errors.New("SERVICE_ANNOUNCE_INTERVAL must be at least 1s")
 	}
+
 	if d.Secret == "" {
 		return nil
 	}
+
 	if len(d.Secret) < discoverySecretMinLen {
 		return fmt.Errorf("SERVICE_DISCOVERY_SECRET must be at least %d bytes", discoverySecretMinLen)
 	}
+
 	if u, err := url.Parse(d.URL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return errors.New("SERVICE_URL must be the http(s):// URL the other services reach the API at, e.g. http://api:8080")
 	}
+
 	cfg.Units.Discover = cfg.Units.URL == "" && cfg.Logout.AMQPURL != ""
+
 	return nil
 }

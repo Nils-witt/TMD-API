@@ -49,15 +49,18 @@ func (h *WorkflowsHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	ws, next, err := h.workflows.List(c.Request.Context(), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	resp := make([]WorkflowResponse, 0, len(ws))
 	for _, w := range ws {
 		resp = append(resp, toWorkflowResponse(w))
 	}
+
 	writeList(c, "workflows", resp, next)
 }
 
@@ -68,6 +71,7 @@ func (h *WorkflowsHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toWorkflowResponse(w))
 }
 
@@ -77,12 +81,15 @@ func (h *WorkflowsHandler) Create(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	name := requiredField[string](d, "name")
 	graph := requiredField[domain.WorkflowGraph](d, "graph")
+
 	enabled := field[bool](d, "enabled")
 	if !d.finish(c) {
 		return
 	}
+
 	w, err := h.workflows.Create(c.Request.Context(), domain.Workflow{
 		Name: name.Value, Graph: graph.Value, Enabled: !enabled.Set || enabled.Value,
 	})
@@ -90,6 +97,7 @@ func (h *WorkflowsHandler) Create(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeCreated(c, "/api/v1/workflows/"+w.ID, toWorkflowResponse(w))
 }
 
@@ -104,6 +112,7 @@ func (h *WorkflowsHandler) update(c *gin.Context, mode decodeMode) {
 	if d == nil {
 		return
 	}
+
 	p := usecase.WorkflowPatch{
 		Name:    field[string](d, "name"),
 		Enabled: field[bool](d, "enabled"),
@@ -112,11 +121,13 @@ func (h *WorkflowsHandler) update(c *gin.Context, mode decodeMode) {
 	if !d.finish(c) {
 		return
 	}
+
 	w, err := h.workflows.Update(c.Request.Context(), c.Param("id"), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toWorkflowResponse(w))
 }
 
@@ -126,6 +137,7 @@ func (h *WorkflowsHandler) Delete(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	c.Status(http.StatusNoContent)
 }
 
@@ -134,5 +146,6 @@ func toWorkflowResponse(w domain.Workflow) WorkflowResponse {
 	// Encode as [] rather than null, which the editor iterates.
 	g.Nodes = slicesx.NonNil(g.Nodes)
 	g.Edges = slicesx.NonNil(g.Edges)
+
 	return WorkflowResponse{ID: w.ID, Name: w.Name, Enabled: w.Enabled, Graph: g, MetaResponse: toMetaResponse(w.Meta)}
 }

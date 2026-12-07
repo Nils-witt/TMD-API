@@ -3,7 +3,6 @@ package http_test
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -34,8 +33,8 @@ const (
 
 // directoryUsers are the users known to the fake LDAP directory.
 var directoryUsers = []domain.User{
-	{DirectoryID: "dir-jdoe", Username: "jdoe", Email: "jdoe@example.com", Groups: []domain.Group{{DN: "cn=users,ou=groups", Name: "users"}}},
-	{DirectoryID: "dir-svc", Username: "svc-backup", Name: "Backup service", Groups: []domain.Group{{DN: "cn=services,ou=groups", Name: "services"}, {DN: "cn=backup,ou=groups", Name: "backup"}}},
+	{DirectoryID: "dir-jdoe", Username: userJDoe, Email: "jdoe@example.com", Groups: []domain.Group{{DN: "cn=users,ou=groups", Name: "users"}}},
+	{DirectoryID: "dir-svc", Username: userSvcBackup, Name: "Backup service", Groups: []domain.Group{{DN: "cn=services,ou=groups", Name: "services"}, {DN: "cn=backup,ou=groups", Name: "backup"}}},
 }
 
 // Entity IDs memRepo assigns, by directory ID or group DN.
@@ -66,6 +65,7 @@ func (memDir) FindByUsername(_ context.Context, name string) (domain.User, error
 			return u, nil
 		}
 	}
+
 	return domain.User{}, domain.ErrUserNotFound
 }
 
@@ -75,6 +75,7 @@ func (memDir) FindByID(_ context.Context, id string) (domain.User, error) {
 			return u, nil
 		}
 	}
+
 	return domain.User{}, domain.ErrUserNotFound
 }
 
@@ -88,11 +89,13 @@ func newMemRepo() *memRepo { return &memRepo{users: map[string]domain.User{}} }
 func (r *memRepo) GetByUsername(_ context.Context, name string) (domain.User, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
 	for _, u := range r.users {
 		if u.Username == name {
 			return u, nil
 		}
 	}
+
 	return domain.User{}, domain.ErrUserNotFound
 }
 
@@ -103,33 +106,42 @@ func (r *memRepo) Upsert(ctx context.Context, u domain.User) (string, error) {
 	if !ok {
 		return "", domain.ErrNoActor
 	}
+
 	meta := domain.Meta{CreatedAt: storedAt, CreatedBy: actor, UpdatedAt: storedAt, UpdatedBy: actor}
 	u.ID, u.Meta = entityIDs[u.DirectoryID], meta
+
 	u.Groups = slices.Clone(u.Groups)
 	for i := range u.Groups {
 		u.Groups[i].ID, u.Groups[i].Meta = entityIDs[u.Groups[i].DN], meta
 	}
+
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
 	r.users[u.ID] = u
+
 	return u.ID, nil
 }
 
 func (r *memRepo) GetByID(_ context.Context, id string) (domain.User, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
 	u, ok := r.users[id]
 	if !ok {
 		return domain.User{}, domain.ErrUserNotFound
 	}
+
 	return u, nil
 }
 
 func (r *memRepo) List(context.Context) ([]domain.User, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
 	users := slices.Collect(maps.Values(r.users))
 	slices.SortFunc(users, func(a, b domain.User) int { return strings.Compare(a.Username, b.Username) })
+
 	return users, nil
 }
 
@@ -141,14 +153,18 @@ type memGroups struct{ users *memRepo }
 func (g memGroups) List(context.Context) ([]domain.Group, error) {
 	g.users.mu.Lock()
 	defer g.users.mu.Unlock()
+
 	byID := map[string]domain.Group{}
+
 	for _, u := range g.users.users {
 		for _, gr := range u.Groups {
 			byID[gr.ID] = gr
 		}
 	}
+
 	groups := slices.Collect(maps.Values(byID))
 	slices.SortFunc(groups, func(a, b domain.Group) int { return strings.Compare(a.Name, b.Name) })
+
 	return groups, nil
 }
 
@@ -159,18 +175,22 @@ func (g memGroups) Get(ctx context.Context, id string) (domain.Group, error) {
 			return gr, nil
 		}
 	}
+
 	return domain.Group{}, domain.ErrGroupNotFound
 }
 
 func (g memGroups) Members(_ context.Context, id string) ([]domain.User, error) {
 	g.users.mu.Lock()
 	defer g.users.mu.Unlock()
+
 	var members []domain.User
+
 	for _, u := range g.users.users {
 		if slices.ContainsFunc(u.Groups, func(gr domain.Group) bool { return gr.ID == id }) {
 			members = append(members, u)
 		}
 	}
+
 	return members, nil
 }
 
@@ -189,26 +209,33 @@ func (g *memGrants) ForGroupNames(ctx context.Context, names []string) ([]string
 	groups, _ := g.groups.List(ctx)
 	g.mu.Lock()
 	defer g.mu.Unlock()
+
 	var out []string
+
 	for _, gr := range groups {
 		if slices.Contains(names, gr.Name) {
 			out = append(out, g.byID[gr.ID]...)
 		}
 	}
+
 	slices.Sort(out)
+
 	return slices.Compact(out), nil
 }
 
 func (g *memGrants) ForGroup(_ context.Context, id string) ([]string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+
 	return slices.Clone(g.byID[id]), nil
 }
 
 func (g *memGrants) ReplaceForGroup(_ context.Context, id string, perms []string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+
 	g.byID[id] = slices.Clone(perms)
+
 	return nil
 }
 
@@ -222,8 +249,9 @@ func (a *memAudit) List(_ context.Context, f domain.AuditFilter) ([]domain.Audit
 	a.mu.Lock()
 	a.got = f
 	a.mu.Unlock()
+
 	return []domain.AuditEntry{{
-		ID: "0196f3a0-0000-7000-8000-0000000000e1", OccurredAt: storedAt, Actor: "jdoe",
+		ID: "0196f3a0-0000-7000-8000-0000000000e1", OccurredAt: storedAt, Actor: userJDoe,
 		EntityType: "users", EntityID: jdoeID, Action: domain.AuditUpdate,
 		Changes: map[string]domain.FieldChange{"email": {Old: "old@example.com", New: "jdoe@example.com"}},
 	}}, nil
@@ -232,6 +260,7 @@ func (a *memAudit) List(_ context.Context, f domain.AuditFilter) ([]domain.Audit
 func (a *memAudit) filter() domain.AuditFilter {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+
 	return a.got
 }
 
@@ -255,17 +284,21 @@ func newEnvWithAdminGroup(t *testing.T, admin string, opts ...func(*httpdelivery
 	return newEnvWithUsers(t, admin, newMemRepo(), opts...)
 }
 
-// newEnvWithUsers is newEnvWithAdminGroup keeping the users signed in in
+// newEnvWithUsers is newEnvWithAdminGroup keeping the users signed in
 // users.
 func newEnvWithUsers(t *testing.T, admin string, users *memRepo, opts ...func(*httpdelivery.Deps)) testEnv {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
+
 	p := oidctest.New(t, clientID)
+
 	v, err := oidc.NewVerifier(t.Context(), oidc.Options{Issuer: p.Issuer(), Audience: clientID})
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	ep := v.Endpoints()
+
 	d, err := docs.New(docs.Options{
 		AuthorizationURL: ep.AuthorizationEndpoint, TokenURL: ep.TokenEndpoint,
 		Scopes:          []string{"openid", "profile", "email"},
@@ -274,10 +307,11 @@ func newEnvWithUsers(t *testing.T, admin string, users *memRepo, opts ...func(*h
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	audit := &memAudit{}
 	authSvc := usecase.NewAuthService(v, users, memDir{})
 	deps := httpdelivery.Deps{
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Logger: slog.New(slog.DiscardHandler),
 		Auth:   authSvc,
 		// Only routed with MCPEnabled.
 		MCPTokens:       usecase.NewMCPTokenService(newMemMCPTokens(users), authSvc),
@@ -302,27 +336,33 @@ func newEnvWithUsers(t *testing.T, admin string, users *memRepo, opts ...func(*h
 		Shutdown:       context.Background(),
 	}
 	accessDeps(admin, users, nil)(&deps)
+
 	deps.UnitScopes = usecase.NewUnitScopeService(memUnitScopes{}, nil)
 	for _, opt := range opts {
 		opt(&deps)
 	}
+
 	r, err := httpdelivery.NewRouter(deps)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	return testEnv{router: r, provider: p, audit: audit}
 }
 
 func (e testEnv) get(path, token string, headers ...string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodGet, path, nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, path, nil)
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
+
 	for i := 0; i+1 < len(headers); i += 2 {
 		req.Header.Set(headers[i], headers[i+1])
 	}
+
 	rec := httptest.NewRecorder()
 	e.router.ServeHTTP(rec, req)
+
 	return rec
 }
 
@@ -340,9 +380,9 @@ func TestRoutes(t *testing.T) {
 	}{
 		{"health", "/api/health", "", 200, `"status":"ok"`},
 		{"version", "/api/version", "", 200, `"version":"v9.9.9"`},
-		{"whoami unauthenticated", "/api/v1/whoami", "", 401, `"status":401`},
-		{"whoami invalid token", "/api/v1/whoami", "garbage", 401, `invalid or expired`},
-		{"whoami", "/api/v1/whoami", token, 200, `"username":"jdoe"`},
+		{"whoami unauthenticated", pathWhoami, "", 401, `"status":401`},
+		{"whoami invalid token", pathWhoami, "garbage", 401, `invalid or expired`},
+		{"whoami", pathWhoami, token, 200, `"username":"jdoe"`},
 		{"auth config", "/auth/config", "", 200, `"client_id":"spa-client"`},
 		{"auth me unauthenticated", "/auth/me", "", 401, ""},
 		{"auth me", "/auth/me", token, 200, `"preferred_username":"jdoe"`},
@@ -357,13 +397,16 @@ func TestRoutes(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+
 			rec := env.get(tc.path, tc.token)
 			if rec.Code != tc.status {
 				t.Fatalf("status = %d, want %d; body: %s", rec.Code, tc.status, rec.Body)
 			}
+
 			if tc.contains != "" && !strings.Contains(rec.Body.String(), tc.contains) {
 				t.Errorf("body does not contain %q:\n%s", tc.contains, rec.Body)
 			}
+
 			if rec.Header().Get("X-Request-ID") == "" {
 				t.Error("missing X-Request-ID")
 			}
@@ -374,11 +417,13 @@ func TestRoutes(t *testing.T) {
 func TestWhoAmIResponse(t *testing.T) {
 	t.Parallel()
 	env := newEnv(t)
-	rec := env.get("/api/v1/whoami", env.provider.Token(t, env.provider.Claims()))
+	rec := env.get(pathWhoami, env.provider.Token(t, env.provider.Claims()))
+
 	var p domain.Principal
 	if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
 		t.Fatal(err)
 	}
+
 	if p.Subject != "user-123" || len(p.Groups) != 2 {
 		t.Errorf("unexpected principal %+v", p)
 	}
@@ -386,6 +431,7 @@ func TestWhoAmIResponse(t *testing.T) {
 
 func TestWhoAmIPermissions(t *testing.T) {
 	t.Parallel()
+
 	type whoami struct {
 		Admin       bool `json:"admin"`
 		Permissions struct {
@@ -394,25 +440,31 @@ func TestWhoAmIPermissions(t *testing.T) {
 		} `json:"permissions"`
 		Session any `json:"session"`
 	}
+
 	read := func(t *testing.T, rec *httptest.ResponseRecorder) whoami {
 		t.Helper()
+
 		var body whoami
+
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d; body %s", rec.Code, rec.Body)
 		}
+
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)
 		}
+
 		if body.Permissions.Personal == nil || body.Permissions.Functional == nil {
 			t.Fatalf("permissions missing or null: %s", rec.Body)
 		}
+
 		return body
 	}
 
 	env := newEnv(t)
 	// jdoe's token has the admins group: every personal permission, but no
 	// functional one without a session.
-	admin := read(t, env.get("/api/v1/whoami", env.provider.Token(t, env.provider.Claims())))
+	admin := read(t, env.get(pathWhoami, env.provider.Token(t, env.provider.Claims())))
 	// The historic ones need a function granting the view.
 	if !admin.Admin || !slices.Equal(admin.Permissions.Personal, domain.ResolvePermissions(domain.PermissionNames(domain.PermissionPersonal), nil).Names()) ||
 		slices.Contains(admin.Permissions.Personal, domain.PermissionMissionsHistoryView) ||
@@ -420,17 +472,17 @@ func TestWhoAmIPermissions(t *testing.T) {
 		t.Errorf("admin = %+v", admin)
 	}
 	// svc-backup (groups services, backup) is no admin.
-	if got := read(t, env.get("/api/v1/whoami", "", proxyHeader, "CN=svc-backup")); got.Admin || len(got.Permissions.Personal) != 0 {
+	if got := read(t, env.get(pathWhoami, "", proxyHeader, "CN=svc-backup")); got.Admin || len(got.Permissions.Personal) != 0 {
 		t.Errorf("non-admin = %+v", got)
 	}
 	// Without ADMIN_GROUP no one is an admin.
 	closed := newEnvWithAdminGroup(t, "")
-	if got := read(t, closed.get("/api/v1/whoami", closed.provider.Token(t, closed.provider.Claims()))); got.Admin || len(got.Permissions.Personal) != 0 {
+	if got := read(t, closed.get(pathWhoami, closed.provider.Token(t, closed.provider.Claims()))); got.Admin || len(got.Permissions.Personal) != 0 {
 		t.Errorf("without admin group = %+v", got)
 	}
 	// In a session the admin holds every functional permission too.
 	sess := svcSession(env)
-	if got := read(t, env.get("/api/v1/whoami", "", proxyHeader, "CN=svc-backup", sessionHeader, sess)); !slices.Contains(got.Permissions.Functional, domain.PermissionMissionsManage) || got.Session == nil {
+	if got := read(t, env.get(pathWhoami, "", proxyHeader, "CN=svc-backup", sessionHeader, sess)); !slices.Contains(got.Permissions.Functional, domain.PermissionMissionsManage) || got.Session == nil {
 		t.Errorf("svc-backup in a session = %+v", got)
 	}
 }
@@ -458,10 +510,12 @@ func TestProxyAuth(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			rec := env.get("/api/v1/whoami", tc.token, proxyHeader, tc.dn)
+
+			rec := env.get(pathWhoami, tc.token, proxyHeader, tc.dn)
 			if rec.Code != tc.status {
 				t.Fatalf("status = %d, want %d; body: %s", rec.Code, tc.status, rec.Body)
 			}
+
 			if !strings.Contains(rec.Body.String(), tc.contains) {
 				t.Errorf("body does not contain %q:\n%s", tc.contains, rec.Body)
 			}
@@ -479,7 +533,8 @@ func TestBearerUserMustExistInLDAP(t *testing.T) {
 	env := newEnv(t)
 	claims := env.provider.Claims()
 	claims["preferred_username"] = "not-in-ldap"
-	rec := env.get("/api/v1/whoami", env.provider.Token(t, claims))
+
+	rec := env.get(pathWhoami, env.provider.Token(t, claims))
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d; body %s", rec.Code, rec.Body)
 	}
@@ -490,7 +545,7 @@ func TestGroups(t *testing.T) {
 	env := newEnv(t)
 	token := env.provider.Token(t, env.provider.Claims())
 	// Import svc-backup (groups services and backup) via its certificate.
-	if rec := env.get("/api/v1/whoami", "", proxyHeader, "CN=svc-backup"); rec.Code != http.StatusOK {
+	if rec := env.get(pathWhoami, "", proxyHeader, "CN=svc-backup"); rec.Code != http.StatusOK {
 		t.Fatalf("import svc-backup: %d %s", rec.Code, rec.Body)
 	}
 
@@ -523,10 +578,12 @@ func TestGroups(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+
 			rec := env.get(tc.path, tc.token)
 			if rec.Code != tc.status {
 				t.Fatalf("status = %d, want %d; body: %s", rec.Code, tc.status, rec.Body)
 			}
+
 			if !strings.Contains(rec.Body.String(), tc.contains) {
 				t.Errorf("body does not contain %q:\n%s", tc.contains, rec.Body)
 			}
@@ -537,8 +594,9 @@ func TestGroups(t *testing.T) {
 func TestUsers(t *testing.T) {
 	t.Parallel()
 	env := newEnv(t)
+
 	token := env.provider.Token(t, env.provider.Claims())
-	if rec := env.get("/api/v1/whoami", "", proxyHeader, "CN=svc-backup"); rec.Code != http.StatusOK {
+	if rec := env.get(pathWhoami, "", proxyHeader, "CN=svc-backup"); rec.Code != http.StatusOK {
 		t.Fatalf("import svc-backup: %d %s", rec.Code, rec.Body)
 	}
 
@@ -567,10 +625,12 @@ func TestUsers(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+
 			rec := env.get(tc.path, tc.token)
 			if rec.Code != tc.status {
 				t.Fatalf("status = %d, want %d; body: %s", rec.Code, tc.status, rec.Body)
 			}
+
 			if !strings.Contains(rec.Body.String(), tc.contains) {
 				t.Errorf("body does not contain %q:\n%s", tc.contains, rec.Body)
 			}
@@ -583,9 +643,10 @@ func TestGroupVisibility(t *testing.T) {
 	env := newEnv(t)
 	token := env.provider.Token(t, env.provider.Claims())
 	// Import jdoe (group users) and svc-backup (groups services, backup).
-	if rec := env.get("/api/v1/whoami", token); rec.Code != http.StatusOK {
+	if rec := env.get(pathWhoami, token); rec.Code != http.StatusOK {
 		t.Fatalf("import jdoe: %d %s", rec.Code, rec.Body)
 	}
+
 	cert := []string{proxyHeader, "CN=svc-backup"}
 
 	// svc-backup is no admin: it sees only its own groups.
@@ -593,13 +654,16 @@ func TestGroupVisibility(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("non-admin list: %d %s", rec.Code, rec.Body)
 	}
+
 	body := rec.Body.String()
 	if !strings.Contains(body, `"id":"`+backupID+`"`) || !strings.Contains(body, `"id":"`+servicesID+`"`) || strings.Contains(body, usersID) {
 		t.Errorf("non-admin list = %s; want backup and services only", body)
 	}
+
 	if rec := env.get("/api/v1/groups/"+backupID+"/members", "", cert...); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), svcID) {
 		t.Errorf("non-admin own group members: %d %s", rec.Code, rec.Body)
 	}
+
 	if rec := env.get("/api/v1/groups/"+usersID+"/members", "", cert...); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "group not found") {
 		t.Errorf("non-admin foreign group members: %d %s", rec.Code, rec.Body)
 	}
@@ -609,20 +673,23 @@ func TestGroupVisibility(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("admin list: %d %s", rec.Code, rec.Body)
 	}
+
 	for _, id := range []string{backupID, servicesID, usersID} {
 		if !strings.Contains(rec.Body.String(), `"id":"`+id+`"`) {
 			t.Errorf("admin list lacks %s: %s", id, rec.Body)
 		}
 	}
+
 	if rec := env.get("/api/v1/groups/"+backupID+"/members", token); rec.Code != http.StatusOK {
 		t.Errorf("admin foreign group members: %d %s", rec.Code, rec.Body)
 	}
 
 	// Without ADMIN_GROUP nobody is admin: everyone sees only their own groups.
 	closed := newEnvWithAdminGroup(t, "")
-	if rec := closed.get("/api/v1/whoami", "", cert...); rec.Code != http.StatusOK {
+	if rec := closed.get(pathWhoami, "", cert...); rec.Code != http.StatusOK {
 		t.Fatalf("import svc-backup: %d %s", rec.Code, rec.Body)
 	}
+
 	ctoken := closed.provider.Token(t, closed.provider.Claims())
 	if rec := closed.get("/api/v1/groups/"+backupID+"/members", ctoken); rec.Code != http.StatusNotFound {
 		t.Errorf("no admin group, foreign group members: %d %s", rec.Code, rec.Body)
@@ -631,6 +698,7 @@ func TestGroupVisibility(t *testing.T) {
 
 func TestDirectoryAccessControl(t *testing.T) {
 	t.Parallel()
+
 	paths := []string{"/api/v1/user-functions", "/api/v1/groups/" + usersID + "/permissions"}
 
 	env := newEnv(t)
@@ -639,6 +707,7 @@ func TestDirectoryAccessControl(t *testing.T) {
 	if rec := env.get("/api/v1/users", "", proxyHeader, "CN=svc-backup"); rec.Code != http.StatusOK {
 		t.Errorf("non-admin /api/v1/users: %d %s", rec.Code, rec.Body)
 	}
+
 	for _, path := range paths {
 		// svc-backup (groups services, backup) is authenticated but no admin.
 		rec := env.get(path, "", proxyHeader, "CN=svc-backup")
@@ -649,6 +718,7 @@ func TestDirectoryAccessControl(t *testing.T) {
 
 	// Without ADMIN_GROUP the endpoints are closed even to admins.
 	closed := newEnvWithAdminGroup(t, "")
+
 	token := closed.provider.Token(t, closed.provider.Claims())
 	for _, path := range paths {
 		rec := closed.get(path, token)
@@ -660,6 +730,7 @@ func TestDirectoryAccessControl(t *testing.T) {
 	if rec := env.get("/api/v1/audit-log", "", proxyHeader, "CN=svc-backup"); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "audit.view") {
 		t.Errorf("non-admin audit log: %d %s", rec.Code, rec.Body)
 	}
+
 	if rec := closed.get("/api/v1/audit-log", token); rec.Code != http.StatusForbidden {
 		t.Errorf("audit log without admin group: %d %s", rec.Code, rec.Body)
 	}
@@ -668,7 +739,7 @@ func TestDirectoryAccessControl(t *testing.T) {
 		t.Errorf("unauthenticated with no admin group: %d", rec.Code)
 	}
 	// Other endpoints are unaffected.
-	if rec := closed.get("/api/v1/whoami", token); rec.Code != http.StatusOK {
+	if rec := closed.get(pathWhoami, token); rec.Code != http.StatusOK {
 		t.Errorf("whoami with no admin group: %d", rec.Code)
 	}
 }
@@ -682,6 +753,7 @@ func TestAuditLog(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d; body %s", rec.Code, rec.Body)
 	}
+
 	want := `{"entries":[{"id":"0196f3a0-0000-7000-8000-0000000000e1","occurred_at":"` + storedAtJSON + `",` +
 		`"actor":"jdoe","entity_type":"users","entity_id":"` + jdoeID + `","action":"update",` +
 		`"changes":{"email":{"old":"old@example.com","new":"jdoe@example.com"}},"function":null,"scope":null}]}`
@@ -689,7 +761,7 @@ func TestAuditLog(t *testing.T) {
 		t.Errorf("body\n got %s\nwant %s", got, want)
 	}
 	// The service asks for one extra entry to detect a next page.
-	if f := env.audit.filter(); f.EntityType != "users" || f.EntityID != jdoeID || f.Actor != "jdoe" || f.Limit != 11 {
+	if f := env.audit.filter(); f.EntityType != "users" || f.EntityID != jdoeID || f.Actor != userJDoe || f.Limit != 11 {
 		t.Errorf("filter = %+v", f)
 	}
 
@@ -704,12 +776,14 @@ func TestTimestampFormat(t *testing.T) {
 	t.Parallel()
 	env := newEnv(t)
 	rec := env.get("/api/v1/users", env.provider.Token(t, env.provider.Claims()))
+
 	var body struct {
 		Users []map[string]any `json:"users"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || len(body.Users) == 0 {
 		t.Fatalf("decoding %s: %v", rec.Body, err)
 	}
+
 	ts := regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$`)
 	for _, field := range []string{"created_at", "updated_at"} {
 		if v, _ := body.Users[0][field].(string); !ts.MatchString(v) {
@@ -720,6 +794,7 @@ func TestTimestampFormat(t *testing.T) {
 
 func TestDocsRedirect(t *testing.T) {
 	t.Parallel()
+
 	env := newEnv(t)
 	for _, p := range []string{"/docs", "/docs/"} {
 		rec := env.get(p, "")
@@ -737,6 +812,7 @@ func TestCORS(t *testing.T) {
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "https://spa.example.com" {
 		t.Errorf("allowed origin: ACAO = %q", got)
 	}
+
 	if got := rec.Header().Get("Access-Control-Allow-Credentials"); got != "true" {
 		t.Errorf("allowed origin: ACAC = %q", got)
 	}
@@ -746,25 +822,31 @@ func TestCORS(t *testing.T) {
 		t.Errorf("disallowed origin: ACAO = %q", got)
 	}
 
-	req := httptest.NewRequest(http.MethodOptions, "/api/v1/whoami", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodOptions, pathWhoami, nil)
 	req.Header.Set("Origin", "https://spa.example.com")
 	req.Header.Set("Access-Control-Request-Method", "GET")
 	req.Header.Set("Access-Control-Request-Headers", "authorization")
+
 	pre := httptest.NewRecorder()
 	env.router.ServeHTTP(pre, req)
+
 	if pre.Code != http.StatusNoContent || !strings.Contains(strings.ToLower(pre.Header().Get("Access-Control-Allow-Headers")), "authorization") {
 		t.Errorf("preflight: %d %v", pre.Code, pre.Header())
 	}
+
 	if got := pre.Header().Get("Access-Control-Allow-Credentials"); got != "true" {
 		t.Errorf("preflight: ACAC = %q", got)
 	}
 }
 
 func TestNewRouterRequiresDependencies(t *testing.T) {
+	t.Parallel()
+
 	_, err := httpdelivery.NewRouter(httpdelivery.Deps{})
 	if err == nil {
 		t.Fatal("NewRouter without dependencies succeeded")
 	}
+
 	for _, want := range []string{"identity service", "user function service", "readiness", "change feed", "shutdown context"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not name the missing %s", err, want)

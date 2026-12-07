@@ -23,10 +23,12 @@ const (
 // node returns the graph node id of kind with params.
 func node(t *testing.T, id, kind string, params any) domain.WorkflowGraphNode {
 	t.Helper()
+
 	raw, err := json.Marshal(params)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	return domain.WorkflowGraphNode{ID: id, Kind: kind, Params: raw}
 }
 
@@ -37,10 +39,12 @@ func edge(from, port, to string) domain.WorkflowEdge {
 // compile returns the compiled workflow named name with graph g.
 func compile(t *testing.T, g domain.WorkflowGraph) *domain.Workflow {
 	t.Helper()
+
 	w := &domain.Workflow{Name: "test", Enabled: true, Graph: g}
 	if err := domain.CompileWorkflow(w); err != nil {
 		t.Fatalf("CompileWorkflow: %v", err)
 	}
+
 	return w
 }
 
@@ -48,6 +52,7 @@ func compile(t *testing.T, g domain.WorkflowGraph) *domain.Workflow {
 // done that is tagged "auto" is reopened as in progress.
 func startGraph(t *testing.T) domain.WorkflowGraph {
 	t.Helper()
+
 	return domain.WorkflowGraph{
 		Nodes: []domain.WorkflowGraphNode{
 			node(t, "trigger", domain.TriggerMissionStatusChanged, &domain.MissionStatusChangedTrigger{
@@ -63,6 +68,7 @@ func startGraph(t *testing.T) domain.WorkflowGraph {
 func TestCompileWorkflow(t *testing.T) {
 	t.Parallel()
 	w := compile(t, startGraph(t))
+
 	trigger, ok := w.Trigger().(*domain.MissionStatusChangedTrigger)
 	if !ok || !slices.Equal(trigger.ToStatuses, []domain.MissionStatus{domain.MissionDone}) {
 		t.Errorf("trigger = %+v", w.Trigger())
@@ -75,6 +81,7 @@ func TestCompileWorkflow(t *testing.T) {
 
 func TestCompileWorkflow_Invalid(t *testing.T) {
 	t.Parallel()
+
 	for name, change := range map[string]func(*domain.WorkflowGraph){
 		"no trigger": func(g *domain.WorkflowGraph) { g.Nodes = g.Nodes[1:]; g.Edges = g.Edges[1:] },
 		"two triggers": func(g *domain.WorkflowGraph) {
@@ -111,6 +118,7 @@ func TestCompileWorkflow_Invalid(t *testing.T) {
 			t.Parallel()
 			g := startGraph(t)
 			change(&g)
+
 			err := domain.CompileWorkflow(&domain.Workflow{Graph: g})
 			if !errors.Is(err, domain.ErrInvalidWorkflow) || !errors.Is(err, domain.ErrInvalid) {
 				t.Errorf("CompileWorkflow() error = %v, want ErrInvalidWorkflow", err)
@@ -124,6 +132,7 @@ func TestCompileWorkflow_Drafts(t *testing.T) {
 	// A node the trigger does not lead to is kept, but never runs.
 	g := startGraph(t)
 	g.Edges = g.Edges[:1]
+
 	w := compile(t, g)
 	if len(w.Graph.Nodes) != 3 {
 		t.Errorf("nodes = %d, want 3", len(w.Graph.Nodes))
@@ -133,6 +142,7 @@ func TestCompileWorkflow_Drafts(t *testing.T) {
 func TestWorkflow_Matches(t *testing.T) {
 	t.Parallel()
 	w := compile(t, startGraph(t))
+
 	m := domain.Mission{ID: missionA, Status: domain.MissionDone}
 	for name, tc := range map[string]struct {
 		ev   domain.WorkflowEvent
@@ -148,10 +158,12 @@ func TestWorkflow_Matches(t *testing.T) {
 			t.Errorf("%s: Matches() = %t, want %t", name, got, tc.want)
 		}
 	}
+
 	w.Enabled = false
 	if w.Matches(domain.MissionStatusEvent(m, domain.MissionOpen, domain.MissionDone)) {
 		t.Error("a disabled workflow matches")
 	}
+
 	if (&domain.Workflow{Enabled: true}).Matches(domain.MissionCreatedEvent(m)) {
 		t.Error("a workflow that is not compiled matches")
 	}
@@ -176,6 +188,7 @@ func newFakeEffects(ms ...*domain.Mission) *fakeEffects {
 	for _, m := range ms {
 		f.missions[m.ID] = m
 	}
+
 	return f
 }
 
@@ -184,6 +197,7 @@ func (f *fakeEffects) Mission(_ context.Context, id string) (domain.Mission, err
 	if !ok {
 		return domain.Mission{}, domain.ErrNotFound
 	}
+
 	return *m, nil
 }
 
@@ -191,17 +205,22 @@ func (f *fakeEffects) UpdateMission(_ context.Context, id string, p domain.Workf
 	if f.fail != nil {
 		return domain.Mission{}, f.fail
 	}
+
 	m, ok := f.missions[id]
 	if !ok {
 		return domain.Mission{}, domain.ErrNotFound
 	}
+
 	if p.Status != nil {
 		m.Status = *p.Status
 	}
+
 	if p.OccurredEvent != nil {
 		m.OccurredEvent = *p.OccurredEvent
 	}
+
 	m.Tags = domain.ApplyTagChanges(m.Tags, p.TagsAdd, p.TagsRemove)
+
 	return *m, nil
 }
 
@@ -216,6 +235,7 @@ func (f *fakeEffects) CreateTask(_ context.Context, wt domain.WorkflowTask) (dom
 		ScheduledAt: wt.ScheduledAt, Action: wt.Action,
 	}
 	f.tasks = append(f.tasks, t)
+
 	return t, nil
 }
 
@@ -223,14 +243,17 @@ func (f *fakeEffects) ReleaseUnit(_ context.Context, unitID string) (domain.Miss
 	if unitID != "u1" {
 		return domain.MissionUnit{}, fmt.Errorf("unit %q: %w", unitID, domain.ErrNotFound)
 	}
+
 	f.released = append(f.released, unitID)
 	at := workflowNow
+
 	return domain.MissionUnit{ID: "assignment-1", MissionID: missionA, UnitID: unitID, ReleasedAt: &at, ReleasedBy: "workflow:test"}, nil
 }
 
 func (f *fakeEffects) SendUnitAlarm(_ context.Context, a domain.UnitAlarm) (domain.UnitAlarm, error) {
 	f.alarms = append(f.alarms, a)
 	a.ID = "alarm-1"
+
 	return a, nil
 }
 
@@ -244,6 +267,7 @@ func (f *fakeEffects) LinkPatient(_ context.Context, patientID, missionID string
 
 func TestUnitWorkflows(t *testing.T) {
 	t.Parallel()
+
 	statusGraph := func(params *domain.UnitStatusChangedTrigger) *domain.Workflow {
 		return compile(t, domain.WorkflowGraph{
 			Nodes: []domain.WorkflowGraphNode{
@@ -254,9 +278,9 @@ func TestUnitWorkflows(t *testing.T) {
 		})
 	}
 	three, four := 3, 4
-	mission := domain.Mission{ID: missionA, OccurredEvent: "Fire", Status: domain.MissionInProgress}
-	assignment := domain.MissionUnit{ID: "assignment-1", MissionID: missionA, UnitID: "u1", UnitName: "RTW 1"}
-	unit := &domain.Unit{ID: "u1", Name: "RTW 1", CallSign: "RK 1", Status: &domain.UnitStatus{Code: 4}}
+	mission := domain.Mission{ID: missionA, OccurredEvent: eventFire, Status: domain.MissionInProgress}
+	assignment := domain.MissionUnit{ID: "assignment-1", MissionID: missionA, UnitID: "u1", UnitName: unitRTW1}
+	unit := &domain.Unit{ID: "u1", Name: unitRTW1, CallSign: "RK 1", Status: &domain.UnitStatus{Code: 4}}
 	change := domain.UnitStatusChange{UnitID: "u1", From: &three, To: &four, At: workflowNow}
 	onMission := domain.UnitStatusEvent(change, unit, &assignment, &mission)
 	nowhere := domain.UnitStatusEvent(change, unit, nil, nil)
@@ -282,13 +306,15 @@ func TestUnitWorkflows(t *testing.T) {
 	}
 
 	fx := newFakeEffects()
+
 	run := statusGraph(&domain.UnitStatusChangedTrigger{}).Run(t.Context(), onMission, fx, workflowNow)
 	if run.Err != nil || !slices.Equal(fx.released, []string{"u1"}) {
 		t.Fatalf("run %+v, released %v", run, fx.released)
 	}
+
 	for path, want := range map[string]any{
 		"trigger.unit.call_sign": "RK 1", "trigger.unit.status": 4.0, "trigger.from": 3.0, "trigger.to": 4.0,
-		"trigger.mission.occurred_event": "Fire", "trigger.assignment.unit_name": "RTW 1",
+		"trigger.mission.occurred_event": eventFire, "trigger.assignment.unit_name": unitRTW1,
 		"steps.release.released": true, "steps.release.unit_id": "u1",
 	} {
 		if got, _ := run.Context.Get(path); got != want {
@@ -300,6 +326,7 @@ func TestUnitWorkflows(t *testing.T) {
 	if _, ok := run.Context.Get("trigger.mission"); ok {
 		t.Error("trigger.mission set for a unit on no mission")
 	}
+
 	if got, _ := run.Context.Get("trigger.from"); got != nil {
 		t.Errorf("trigger.from = %v, want null", got)
 	}
@@ -308,11 +335,13 @@ func TestUnitWorkflows(t *testing.T) {
 	assigned := compile(t, domain.WorkflowGraph{Nodes: []domain.WorkflowGraphNode{
 		node(t, "trigger", domain.TriggerUnitAssigned, nil),
 	}})
+
 	ev := domain.UnitAssignmentEvent(domain.TriggerUnitAssigned, assignment, nil, mission)
 	if !assigned.Matches(ev) || assigned.Matches(domain.UnitAssignmentEvent(domain.TriggerLastUnitReleased, assignment, nil, mission)) {
 		t.Error("unit_assigned matches the wrong events")
 	}
-	if got, _ := assigned.Run(t.Context(), ev, newFakeEffects(), workflowNow).Context.Get("trigger.unit.name"); got != "RTW 1" {
+
+	if got, _ := assigned.Run(t.Context(), ev, newFakeEffects(), workflowNow).Context.Get("trigger.unit.name"); got != unitRTW1 {
 		t.Errorf("trigger.unit.name = %v", got)
 	}
 
@@ -340,6 +369,7 @@ func TestUnitWorkflows(t *testing.T) {
 	if !errors.Is(err, domain.ErrInvalidWorkflow) {
 		t.Errorf("release_unit after mission_created: %v", err)
 	}
+
 	if err := domain.CompileWorkflow(&domain.Workflow{Name: "x", Graph: domain.WorkflowGraph{Nodes: []domain.WorkflowGraphNode{
 		node(t, "trigger", domain.TriggerUnitStatusChanged, map[string]any{"to_statuses": []int{10}}),
 	}}}); !errors.Is(err, domain.ErrInvalidWorkflow) {
@@ -352,6 +382,7 @@ func TestUnitWorkflows(t *testing.T) {
 // it "seen-<status>".
 func branchingWorkflow(t *testing.T) *domain.Workflow {
 	t.Helper()
+
 	return compile(t, domain.WorkflowGraph{
 		Nodes: []domain.WorkflowGraphNode{
 			node(t, "trigger", domain.TriggerMissionCreated, nil),
@@ -360,12 +391,12 @@ func branchingWorkflow(t *testing.T) *domain.Workflow {
 				Text: "Alarm at {{trigger.mission.address.object_name}}: {{trigger.mission.occurred_event}}", Output: "entry",
 			}),
 			node(t, "remember", domain.ActionSetVariable, &domain.SetVariableAction{Name: "event", Value: domain.RefValue("trigger.mission.occurred_event")}),
-			node(t, "open", domain.ActionSetMissionStatus, &domain.SetMissionStatusAction{Status: domain.MissionOpen}),
+			node(t, statusOpen, domain.ActionSetMissionStatus, &domain.SetMissionStatusAction{Status: domain.MissionOpen}),
 			node(t, "seen", domain.ActionAddMissionTag, &domain.MissionTagAction{Tag: "seen-{{trigger.mission.status}}"}),
 		},
 		Edges: []domain.WorkflowEdge{
 			edge("trigger", "next", "bma"), edge("bma", "true", "log"), edge("log", "next", "remember"),
-			edge("remember", "next", "seen"), edge("bma", "false", "open"), edge("open", "next", "seen"),
+			edge("remember", "next", "seen"), edge("bma", "false", statusOpen), edge(statusOpen, "next", "seen"),
 		},
 	})
 }
@@ -375,6 +406,7 @@ func steps(run domain.WorkflowRun) string {
 	for i, s := range run.Steps {
 		out[i] = s.Node + ":" + s.Port
 	}
+
 	return strings.Join(out, " ")
 }
 
@@ -384,28 +416,34 @@ func TestWorkflow_Run(t *testing.T) {
 
 	t.Run("true", func(t *testing.T) {
 		t.Parallel()
+
 		m := &domain.Mission{
-			ID: missionA, OccurredEvent: "Fire", Status: domain.MissionDraft, Tags: []string{"BMA"},
+			ID: missionA, OccurredEvent: eventFire, Status: domain.MissionDraft, Tags: []string{"BMA"},
 			Address: domain.Address{ObjectName: "School"},
 		}
 		fx := newFakeEffects(m)
+
 		run := w.Run(t.Context(), domain.MissionCreatedEvent(*m), fx, workflowNow)
 		if run.Err != nil {
 			t.Fatal(run.Err)
 		}
+
 		if got, want := steps(run), "trigger:next bma:true log:next remember:next seen:next"; got != want {
 			t.Errorf("steps = %s, want %s", got, want)
 		}
+
 		if want := []string{": Alarm at School: Fire"}; !slices.Equal(fx.logs, want) {
 			t.Errorf("logs = %q, want %q", fx.logs, want)
 		}
+
 		for path, want := range map[string]any{
-			"vars.event": "Fire", "vars.entry.text": "Alarm at School: Fire", "steps.seen.tags.1": "seen-draft",
+			"vars.event": eventFire, "vars.entry.text": "Alarm at School: Fire", "steps.seen.tags.1": "seen-draft",
 		} {
 			if got, _ := run.Context.Get(path); got != want {
 				t.Errorf("%s = %v, want %v", path, got, want)
 			}
 		}
+
 		if m.Status != domain.MissionDraft {
 			t.Errorf("the false branch ran: mission %s", m.Status)
 		}
@@ -413,12 +451,15 @@ func TestWorkflow_Run(t *testing.T) {
 
 	t.Run("false", func(t *testing.T) {
 		t.Parallel()
+
 		m := &domain.Mission{ID: missionA, Status: domain.MissionDraft}
 		fx := newFakeEffects(m)
+
 		run := w.Run(t.Context(), domain.MissionCreatedEvent(*m), fx, workflowNow)
 		if got, want := steps(run), "trigger:next bma:false open:next seen:next"; run.Err != nil || got != want {
 			t.Errorf("steps = %s, %v; want %s", got, run.Err, want)
 		}
+
 		if m.Status != domain.MissionOpen || len(fx.logs) > 0 {
 			t.Errorf("mission %s, logs %q", m.Status, fx.logs)
 		}
@@ -443,6 +484,7 @@ func TestWorkflow_RunErrorPort(t *testing.T) {
 	if run.Err != nil || len(run.Steps) != 3 || !errors.Is(run.Steps[1].Err, errFake) {
 		t.Fatalf("Run() = %+v", run)
 	}
+
 	if want := []string{": failed: fake"}; !slices.Equal(fx.logs, want) {
 		t.Errorf("logs = %q, want %q", fx.logs, want)
 	}
@@ -456,6 +498,7 @@ func TestWorkflow_RunErrorPort(t *testing.T) {
 
 func TestWorkflow_RunLoadAndTask(t *testing.T) {
 	t.Parallel()
+
 	other := &domain.Mission{ID: missionB, Status: domain.MissionOpen}
 	offset := 10
 	w := compile(t, domain.WorkflowGraph{
@@ -477,6 +520,7 @@ func TestWorkflow_RunLoadAndTask(t *testing.T) {
 	if run.Err != nil || other.Status != domain.MissionDone {
 		t.Fatalf("Run() = %+v; other mission %s", run, other.Status)
 	}
+
 	if len(fx.tasks) != 1 || fx.tasks[0].Name != "After Call back" || fx.tasks[0].MissionID != other.ID ||
 		!fx.tasks[0].ScheduledAt.Equal(workflowNow.Add(10*time.Minute)) {
 		t.Errorf("tasks = %+v", fx.tasks)
@@ -485,6 +529,7 @@ func TestWorkflow_RunLoadAndTask(t *testing.T) {
 
 func TestWorkflowNodeTypes(t *testing.T) {
 	t.Parallel()
+
 	categories := map[domain.WorkflowNodeCategory]int{}
 	for _, nt := range domain.WorkflowNodeTypes() {
 		categories[nt.Category]++
@@ -494,13 +539,16 @@ func TestWorkflowNodeTypes(t *testing.T) {
 		if err == nil && n.Kind() != nt.Kind {
 			t.Errorf("%s: decoded kind %s", nt.Kind, n.Kind())
 		}
+
 		if nt.Label == "" || len(nt.Ports) == 0 {
 			t.Errorf("%s: no label or ports: %+v", nt.Kind, nt)
 		}
+
 		if nt.Params == nil {
 			t.Errorf("%s: params nil, encodes as null", nt.Kind)
 		}
 	}
+
 	if categories[domain.WorkflowCategoryTrigger] != 12 || categories[domain.WorkflowCategoryFilter] != 3 ||
 		categories[domain.WorkflowCategoryAction] != 12 {
 		t.Errorf("categories = %v", categories)
@@ -509,6 +557,7 @@ func TestWorkflowNodeTypes(t *testing.T) {
 
 func TestSendUnitAlarm(t *testing.T) {
 	t.Parallel()
+
 	graph := func(params map[string]any) *domain.Workflow {
 		return compile(t, domain.WorkflowGraph{
 			Nodes: []domain.WorkflowGraphNode{
@@ -519,25 +568,28 @@ func TestSendUnitAlarm(t *testing.T) {
 		})
 	}
 	mission := &domain.Mission{
-		ID: missionA, OccurredEvent: "Fire", Status: domain.MissionInProgress,
+		ID: missionA, OccurredEvent: eventFire, Status: domain.MissionInProgress,
 		Address: domain.Address{Street: "Main St", HouseNumber: "1", City: "Bonn", Coordinates: &domain.Coordinates{Lat: 50.7, Lon: 7.1}},
 	}
-	assignment := domain.MissionUnit{ID: "assignment-1", MissionID: missionA, UnitID: "u1", UnitName: "RTW 1"}
+	assignment := domain.MissionUnit{ID: "assignment-1", MissionID: missionA, UnitID: "u1", UnitName: unitRTW1}
 	ev := domain.UnitAssignmentEvent(domain.TriggerUnitAssigned, assignment, nil, *mission)
 
 	// The defaults: the trigger's unit and mission, the mission's address.
 	fx := newFakeEffects(mission)
+
 	run := graph(nil).Run(t.Context(), ev, fx, workflowNow)
 	if run.Err != nil || len(fx.alarms) != 1 {
 		t.Fatalf("run %+v, alarms %+v", run, fx.alarms)
 	}
+
 	want := domain.UnitAlarm{
-		UnitID: "u1", Lat: 50.7, Lon: 7.1, Title: "Fire", Address: "Main St 1, Bonn", ReferenceID: missionA,
+		UnitID: "u1", Lat: 50.7, Lon: 7.1, Title: eventFire, Address: "Main St 1, Bonn", ReferenceID: missionA,
 		At: workflowNow.UTC(),
 	}
 	if got := fx.alarms[0]; got != want {
 		t.Errorf("alarm = %+v, want %+v", got, want)
 	}
+
 	for path, want := range map[string]any{"steps.alarm.id": "alarm-1", "steps.alarm.reference_id": missionA} {
 		if got, _ := run.Context.Get(path); got != want {
 			t.Errorf("%s = %v, want %v", path, got, want)
@@ -546,12 +598,14 @@ func TestSendUnitAlarm(t *testing.T) {
 
 	// Templates given replace the defaults.
 	fx = newFakeEffects(mission)
+
 	run = graph(map[string]any{
 		"title": "Alarm: {{trigger.mission.occurred_event}}", "address": "Gate 2", "details": "Unit {{trigger.unit.name}}",
 	}).Run(t.Context(), ev, fx, workflowNow)
 	if run.Err != nil || len(fx.alarms) != 1 {
 		t.Fatalf("run %+v, alarms %+v", run, fx.alarms)
 	}
+
 	if a := fx.alarms[0]; a.Title != "Alarm: Fire" || a.Address != "Gate 2" || a.Details != "Unit RTW 1" {
 		t.Errorf("alarm = %+v", a)
 	}
@@ -559,6 +613,7 @@ func TestSendUnitAlarm(t *testing.T) {
 	// A mission without coordinates cannot be alarmed to.
 	noCoords := *mission
 	noCoords.Address.Coordinates = nil
+
 	fx = newFakeEffects(&noCoords)
 	if run := graph(nil).Run(t.Context(), ev, fx, workflowNow); !errors.Is(run.Err, domain.ErrWorkflowValue) || len(fx.alarms) != 0 {
 		t.Errorf("no coordinates: %v, alarms %+v", run.Err, fx.alarms)

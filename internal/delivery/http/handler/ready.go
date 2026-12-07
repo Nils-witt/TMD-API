@@ -36,7 +36,7 @@ type Readiness struct {
 	draining atomic.Bool
 }
 
-// NewReadiness returns a Readiness for the instance instance running checks.
+// NewReadiness returns a Readiness for the instance running checks.
 func NewReadiness(instance string, checks ...ReadinessCheck) *Readiness {
 	return &Readiness{instance: instance, checks: checks}
 }
@@ -50,18 +50,24 @@ func (r *Readiness) Serve(c *gin.Context) {
 		problem.Write(c, http.StatusServiceUnavailable, "shutting down")
 		return
 	}
+
 	var failed []string
+
 	for _, ch := range r.checks {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), readyCheckTimeout)
 		err := ch.Check(ctx)
+
 		cancel()
+
 		if err != nil {
 			failed = append(failed, ch.Name)
 		}
 	}
+
 	if len(failed) > 0 {
 		problem.Write(c, http.StatusServiceUnavailable, "not ready: "+strings.Join(failed, ", "))
 		return
 	}
+
 	c.JSON(http.StatusOK, ReadyResponse{Status: "ready", Instance: r.instance})
 }

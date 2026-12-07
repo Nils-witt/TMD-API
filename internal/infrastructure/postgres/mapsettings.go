@@ -35,14 +35,18 @@ type rowQuerier interface {
 // getMapSettings returns the active row, the zero value without one.
 func getMapSettings(ctx context.Context, q rowQuerier, suffix string) (domain.MapSettings, error) {
 	var m domain.MapSettings
+
 	err := q.QueryRow(ctx, selectMapSettings+suffix).Scan(append([]any{&m.DefaultOverlays}, metaDest(&m.Meta)...)...)
 	if notFound(err) {
 		return domain.MapSettings{DefaultOverlays: []string{}}, nil
 	}
+
 	if err != nil {
 		return domain.MapSettings{}, fmt.Errorf("selecting map settings: %w", err)
 	}
+
 	m.DefaultOverlays = slicesx.NonNil(m.DefaultOverlays)
+
 	return m, nil
 }
 
@@ -55,11 +59,13 @@ func (r *MapSettingsRepository) Get(ctx context.Context) (domain.MapSettings, er
 // first change.
 func (r *MapSettingsRepository) Update(ctx context.Context, fn func(*domain.MapSettings) error) (domain.MapSettings, error) {
 	var out domain.MapSettings
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		m, err := getMapSettings(ctx, tx, " FOR UPDATE")
 		if err != nil {
 			return err
 		}
+
 		if err := fn(&m); err != nil {
 			return err
 		}
@@ -70,8 +76,11 @@ ON CONFLICT ((true)) WHERE deleted_at IS NULL DO UPDATE SET default_overlays = E
 			m.DefaultOverlays); err != nil {
 			return mapWriteErr(err)
 		}
+
 		out, err = getMapSettings(ctx, tx, "")
+
 		return err
 	})
+
 	return out, err
 }

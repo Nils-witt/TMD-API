@@ -82,6 +82,7 @@ func RunExclusive(ctx context.Context, job ExclusiveJob, fn func(context.Context
 		case ok:
 			runHolding(ctx, lease, log, fn)
 		}
+
 		select {
 		case <-ctx.Done():
 			return
@@ -94,26 +95,34 @@ func RunExclusive(ctx context.Context, job ExclusiveJob, fn func(context.Context
 // releases lease.
 func runHolding(ctx context.Context, lease Lease, log *slog.Logger, fn func(context.Context)) {
 	log.Info("cluster: acquired lease, running job")
+
 	runCtx, cancel := context.WithCancel(ctx)
+
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+
 		fn(runCtx)
 	}()
+
 	select {
 	case <-lease.Lost():
 		log.Warn("cluster: lost lease, stopping job")
 	case <-done:
 	case <-ctx.Done():
 	}
+
 	cancel()
 	<-done
+
 	relCtx, relCancel := context.WithTimeout(context.WithoutCancel(ctx), leaseReleaseTimeout)
 	defer relCancel()
+
 	if err := lease.Release(relCtx); err != nil {
 		log.Warn("cluster: releasing lease", "error", err)
 		return
 	}
+
 	log.Info("cluster: released lease")
 }
 
@@ -132,12 +141,14 @@ type Heartbeat struct {
 func RunHeartbeat(ctx context.Context, hb Heartbeat) {
 	t := time.NewTicker(hb.Interval)
 	defer t.Stop()
+
 	info := hb.Info
 	for {
 		info.LastSeen = hb.Now().UTC()
 		if err := hb.Registry.Heartbeat(ctx, info); err != nil && ctx.Err() == nil {
 			hb.Log.Warn("cluster: sending heartbeat", "error", err)
 		}
+
 		select {
 		case <-ctx.Done():
 			return
@@ -173,14 +184,19 @@ func (s *ClusterService) Status(ctx context.Context) (ClusterStatus, error) {
 	if err != nil {
 		return ClusterStatus{}, err
 	}
+
 	sort.Slice(instances, func(i, j int) bool { return instances[i].ID < instances[j].ID })
+
 	leases, err := s.leases.LeaseHolders(ctx)
 	if err != nil {
 		return ClusterStatus{}, err
 	}
+
 	instances = slicesx.NonNil(instances)
+
 	if leases == nil {
 		leases = map[string]string{}
 	}
+
 	return ClusterStatus{Self: s.self, Instances: instances, Leases: leases}, nil
 }

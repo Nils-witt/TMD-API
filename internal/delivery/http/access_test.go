@@ -58,25 +58,29 @@ func newMemUserGrants() *memUserGrants {
 }
 
 // usernames of the users of memRepo, by ID.
-var usernames = map[string]string{jdoeID: "jdoe", svcID: "svc-backup"}
+var usernames = map[string]string{jdoeID: userJDoe, svcID: userSvcBackup}
 
 func (g *memUserGrants) ForUsername(_ context.Context, username string) ([]string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+
 	return slices.Clone(g.byName[username]), nil
 }
 
 func (g *memUserGrants) ForUser(_ context.Context, id string) ([]string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+
 	return slices.Clone(g.byID[id]), nil
 }
 
 func (g *memUserGrants) ReplaceForUser(_ context.Context, id string, perms []string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+
 	g.byID[id] = slices.Clone(perms)
 	g.byName[usernames[id]] = slices.Clone(perms)
+
 	return nil
 }
 
@@ -102,21 +106,26 @@ func newMemFunctions(groups memGroups) *memFunctions {
 func (f *memFunctions) List(context.Context) ([]domain.UserFunction, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	out := make([]domain.UserFunction, 0, len(f.byID))
 	for _, fn := range f.byID {
 		out = append(out, fn)
 	}
+
 	slices.SortFunc(out, func(a, b domain.UserFunction) int { return strings.Compare(a.Name, b.Name) })
+
 	return out, nil
 }
 
 func (f *memFunctions) Get(_ context.Context, id string) (domain.UserFunction, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	fn, ok := f.byID[id]
 	if !ok {
 		return domain.UserFunction{}, domain.ErrUserFunctionNotFound
 	}
+
 	return fn, nil
 }
 
@@ -125,19 +134,23 @@ func (f *memFunctions) Create(ctx context.Context, fn domain.UserFunction) (doma
 	if !ok {
 		return domain.UserFunction{}, domain.ErrNoActor
 	}
+
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	for _, other := range f.byID {
 		if strings.EqualFold(other.Name, fn.Name) {
 			return domain.UserFunction{}, fmt.Errorf("%w: name already exists", domain.ErrDuplicate)
 		}
 	}
+
 	f.next++
 	fn.ID = fmt.Sprintf("0196f3a0-0000-7000-8000-%012d", 0xf00+f.next)
 	fn.Permissions, fn.GroupIDs = []string{}, []string{}
 	fn.Views, fn.ResponsivePages = slices.Clone(domain.Views), slices.Clone(domain.ResponsivePages)
 	fn.Meta = domain.Meta{CreatedAt: storedAt, CreatedBy: actor, UpdatedAt: storedAt, UpdatedBy: actor}
 	f.byID[fn.ID] = fn
+
 	return fn, nil
 }
 
@@ -146,70 +159,89 @@ func (f *memFunctions) Update(ctx context.Context, id string, fn func(*domain.Us
 	if err != nil {
 		return domain.UserFunction{}, err
 	}
+
 	if err := fn(&cur); err != nil {
 		return domain.UserFunction{}, err
 	}
+
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	f.byID[id] = cur
+
 	return cur, nil
 }
 
 func (f *memFunctions) Delete(_ context.Context, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	if _, ok := f.byID[id]; !ok {
 		return domain.ErrUserFunctionNotFound
 	}
+
 	delete(f.byID, id)
+
 	return nil
 }
 
 func (f *memFunctions) SetPermissions(_ context.Context, id string, perms []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	fn, ok := f.byID[id]
 	if !ok {
 		return domain.ErrUserFunctionNotFound
 	}
+
 	fn.Permissions = slices.Clone(perms)
 	f.byID[id] = fn
+
 	return nil
 }
 
 func (f *memFunctions) SetGroups(_ context.Context, id string, groupIDs []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	fn, ok := f.byID[id]
 	if !ok {
 		return domain.ErrUserFunctionNotFound
 	}
+
 	fn.GroupIDs = slices.Clone(groupIDs)
 	f.byID[id] = fn
+
 	return nil
 }
 
 func (f *memFunctions) SetViews(_ context.Context, id string, views, pages []string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	fn, ok := f.byID[id]
 	if !ok {
 		return domain.ErrUserFunctionNotFound
 	}
+
 	fn.Views, fn.ResponsivePages = slices.Clone(views), slices.Clone(pages)
 	f.byID[id] = fn
+
 	return nil
 }
 
 func (f *memFunctions) ForGroupNames(ctx context.Context, names []string) ([]domain.UserFunction, error) {
 	groups, _ := f.groups.List(ctx)
 	ids := map[string]bool{}
+
 	for _, g := range groups {
 		if slices.Contains(names, g.Name) {
 			ids[g.ID] = true
 		}
 	}
+
 	all, _ := f.List(ctx)
+
 	return slices.DeleteFunc(all, func(fn domain.UserFunction) bool {
 		return !slices.ContainsFunc(fn.GroupIDs, func(g string) bool { return ids[g] })
 	}), nil
@@ -227,66 +259,80 @@ func newMemSessions() *memSessions { return &memSessions{byID: map[string]domain
 func (s *memSessions) Create(_ context.Context, sess domain.Session) (domain.Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	s.next++
 	now := time.Now()
 	sess.ID = fmt.Sprintf("0196f3a0-0000-7000-8000-%012d", 0x5000+s.next)
 	sess.CreatedAt, sess.LastSeen = now, now
 	s.byID[sess.ID] = sess
+
 	return sess, nil
 }
 
 func (s *memSessions) Get(_ context.Context, id string) (domain.Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	sess, ok := s.byID[id]
 	if !ok {
 		return domain.Session{}, domain.ErrNotFound
 	}
+
 	return sess, nil
 }
 
 func (s *memSessions) Touch(_ context.Context, id string, now time.Time, every time.Duration) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	if sess, ok := s.byID[id]; ok && !sess.Ended() && !sess.LastSeen.After(now.Add(-every)) {
 		sess.LastSeen = now
 		s.byID[id] = sess
 	}
+
 	return nil
 }
 
 func (s *memSessions) End(_ context.Context, id string, reason domain.SessionEndReason, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	if sess, ok := s.byID[id]; ok && !sess.Ended() {
 		sess.EndedAt, sess.EndReason = &now, reason
 		s.byID[id] = sess
 	}
+
 	return nil
 }
 
 func (s *memSessions) EndForFunction(_ context.Context, functionID string, reason domain.SessionEndReason, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	for id, sess := range s.byID {
 		if sess.FunctionID == functionID && !sess.Ended() {
 			sess.EndedAt, sess.EndReason = &now, reason
 			s.byID[id] = sess
 		}
 	}
+
 	return nil
 }
 
 func (s *memSessions) ListActive(_ context.Context, username string) ([]domain.Session, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	var out []domain.Session
+
 	for _, sess := range s.byID {
 		if !sess.Ended() && (username == "" || sess.Username == username) {
 			out = append(out, sess)
 		}
 	}
+
 	slices.SortFunc(out, func(a, b domain.Session) int { return strings.Compare(b.ID, a.ID) })
+
 	return out, nil
 }
 
@@ -310,11 +356,13 @@ func (memUnitScopes) Scopes(context.Context) (map[string]string, error) {
 // svcSession starts a session of svc-backup (by its client certificate) as
 // the operator function in the Global scope and returns its ID.
 func svcSession(env testEnv) string {
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/sessions", strings.NewReader(`{"function":"`+operatorFunctionID+`"}`))
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/sessions", strings.NewReader(`{"function":"`+operatorFunctionID+`"}`))
 	req.Header.Set(proxyHeader, "CN=svc-backup,O=Example")
 	req.Header.Set("Content-Type", "application/json")
+
 	rec := httptest.NewRecorder()
 	env.router.ServeHTTP(rec, req)
+
 	var v struct {
 		Session struct {
 			ID string `json:"id"`
@@ -323,5 +371,6 @@ func svcSession(env testEnv) string {
 	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil || rec.Code != http.StatusCreated {
 		panic(fmt.Sprintf("starting a session: %d %s", rec.Code, rec.Body))
 	}
+
 	return v.Session.ID
 }

@@ -84,12 +84,15 @@ type Address struct {
 // parts that are not set are left out.
 func (a Address) Text() string {
 	street := strings.TrimSpace(a.Street + " " + a.HouseNumber)
+
 	var parts []string
+
 	for _, p := range []string{a.ObjectName, street, a.District, a.City} {
 		if p = strings.TrimSpace(p); p != "" {
 			parts = append(parts, p)
 		}
 	}
+
 	return strings.Join(parts, ", ")
 }
 
@@ -127,6 +130,7 @@ func (m Mission) WithoutDetails() Mission {
 	m.Address, m.Destination = Address{}, Address{}
 	m.Callee, m.CalleePhone = "", ""
 	m.DetailsHidden = true
+
 	return m
 }
 
@@ -264,6 +268,7 @@ func NormalizeTags(tags []string) []string {
 	slices.Sort(out)
 	out = slices.Compact(out)
 	out = slicesx.NonNil(out)
+
 	return out
 }
 
@@ -273,5 +278,6 @@ func ApplyTagChanges(tags, add, remove []string) []string {
 	kept := slices.DeleteFunc(slices.Clone(tags), func(t string) bool {
 		return slices.Contains(remove, t) && !slices.Contains(add, t)
 	})
+
 	return NormalizeTags(append(kept, add...))
 }

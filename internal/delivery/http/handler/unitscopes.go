@@ -33,15 +33,18 @@ func (h *UnitScopesHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	list, next, err := h.scopes.List(c.Request.Context(), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	resp := make([]UnitScopeResponse, 0, len(list))
 	for _, u := range list {
 		resp = append(resp, toUnitScopeResponse(u))
 	}
+
 	writeList(c, "unit_scopes", resp, next)
 }
 
@@ -52,19 +55,23 @@ func (h *UnitScopesHandler) Put(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	scope := nullableID(field[*string](d, "scope"))
 	if !d.finish(c, "id", "unit_id") {
 		return
 	}
+
 	u, err := h.scopes.Set(c.Request.Context(), c.Param("unit_id"), scope.Value)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	if scope.Value == "" {
 		c.Status(http.StatusNoContent)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toUnitScopeResponse(u))
 }
 

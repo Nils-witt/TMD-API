@@ -36,6 +36,7 @@ func (f *ChangeFeed) Subscribe() *ChangeSubscription {
 	f.mu.Lock()
 	f.subs[s] = struct{}{}
 	f.mu.Unlock()
+
 	return s
 }
 
@@ -53,10 +54,12 @@ func (f *ChangeFeed) Resync() {
 func (f *ChangeFeed) each(record func(*ChangeSubscription)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+
 	for s := range f.subs {
 		s.mu.Lock()
 		record(s)
 		s.mu.Unlock()
+
 		select {
 		case s.ready <- struct{}{}:
 		default: // already signalled, not taken yet
@@ -74,15 +77,19 @@ func (s *ChangeSubscription) Ready() <-chan struct{} {
 func (s *ChangeSubscription) Take() (types []string, resync bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
 	resync = s.resync
 	if !resync {
 		for t := range s.pending {
 			types = append(types, t)
 		}
+
 		slices.Sort(types)
 	}
+
 	clear(s.pending)
 	s.resync = false
+
 	return types, resync
 }
 

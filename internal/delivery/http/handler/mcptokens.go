@@ -76,10 +76,12 @@ func owner(c *gin.Context) string {
 // Scopes lists the permissions a token may be scoped to.
 func (h *MCPTokensHandler) Scopes(c *gin.Context) {
 	infos := h.tokens.Scopes()
+
 	resp := make([]MCPScopeResponse, 0, len(infos))
 	for _, p := range infos {
 		resp = append(resp, MCPScopeResponse{Name: p.Name, Description: p.Description})
 	}
+
 	writeList(c, "scopes", resp, "")
 }
 
@@ -89,26 +91,33 @@ func (h *MCPTokensHandler) Create(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	name := requiredField[string](d, "name")
 	scopes := field[[]string](d, "scopes")
 	function := field[*string](d, "function")
 	scope := field[*string](d, "scope")
+
 	expires := nullableTime(d, "expires_at", field[*string](d, "expires_at"))
 	if !d.finish(c, "username", "last_used_at", "token") {
 		return
 	}
+
 	var expiresAt *time.Time
 	if expires.Set {
 		expiresAt = expires.Value
 	}
+
 	spec := usecase.MCPTokenSpec{Name: name.Value, Scopes: scopes.Value, ExpiresAt: expiresAt}
 	if function.Value != nil {
 		spec.FunctionID = *function.Value
 	}
+
 	if scope.Value != nil {
 		spec.ScopeID = *scope.Value
 	}
+
 	p, _ := middleware.PrincipalFrom(c)
+
 	t, secret, err := h.tokens.Create(c.Request.Context(), p, spec)
 	if err != nil {
 		writeError(c, err)
@@ -133,6 +142,7 @@ func (h *MCPTokensHandler) GetOwn(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toMCPTokenResponse(t))
 }
 
@@ -142,6 +152,7 @@ func (h *MCPTokensHandler) RevokeOwn(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	c.Status(http.StatusNoContent)
 }
 
@@ -153,6 +164,7 @@ func (h *MCPTokensHandler) List(c *gin.Context) {
 		problem.Write(c, http.StatusBadRequest, "username is too long")
 		return
 	}
+
 	list, err := h.tokens.List(c.Request.Context(), username)
 	h.writeTokens(c, list, err)
 }
@@ -164,6 +176,7 @@ func (h *MCPTokensHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toMCPTokenResponse(t))
 }
 
@@ -173,6 +186,7 @@ func (h *MCPTokensHandler) Revoke(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	c.Status(http.StatusNoContent)
 }
 
@@ -181,16 +195,19 @@ func (h *MCPTokensHandler) writeTokens(c *gin.Context, list []domain.MCPToken, e
 		writeError(c, err)
 		return
 	}
+
 	resp := make([]MCPTokenResponse, 0, len(list))
 	for _, t := range list {
 		resp = append(resp, toMCPTokenResponse(t))
 	}
+
 	writeList(c, "mcp_tokens", resp, "")
 }
 
 func toMCPTokenResponse(t domain.MCPToken) MCPTokenResponse {
 	scopes := t.Scopes
 	scopes = slicesx.NonNil(scopes)
+
 	var function, scope *string
 	if t.FunctionID != "" {
 		function = &t.FunctionID
@@ -198,6 +215,7 @@ func toMCPTokenResponse(t domain.MCPToken) MCPTokenResponse {
 			scope = &t.ScopeID
 		}
 	}
+
 	return MCPTokenResponse{
 		ID: t.ID, Name: t.Name, Username: t.Username, Scopes: scopes, Function: function, Scope: scope,
 		ExpiresAt: optionalTime(t.ExpiresAt), LastUsedAt: optionalTime(t.LastUsedAt),

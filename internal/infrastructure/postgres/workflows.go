@@ -40,9 +40,11 @@ func scanWorkflow(row pgx.Row) (domain.Workflow, error) {
 	if err := row.Scan(append([]any{&w.ID, &w.Name, &w.Enabled, &graph}, metaDest(&w.Meta)...)...); err != nil {
 		return domain.Workflow{}, fmt.Errorf("scanning workflow: %w", err)
 	}
+
 	if err := json.Unmarshal(graph, &w.Graph); err != nil {
 		return domain.Workflow{}, fmt.Errorf("decoding graph of workflow %s: %w", w.ID, err)
 	}
+
 	return w, nil
 }
 
@@ -51,6 +53,7 @@ func (r *WorkflowRepository) List(ctx context.Context, p domain.Page) ([]domain.
 	rows, err := r.pool.Query(ctx, selectWorkflows+`
   AND ($1::uuid IS NULL OR w.id < $1)
 ORDER BY w.id DESC LIMIT $2`, nullIfEmpty(p.Before), p.Limit)
+
 	return collect(rows, err, scanWorkflow, "workflows")
 }
 
@@ -71,42 +74,55 @@ func (r *WorkflowRepository) Create(ctx context.Context, w domain.Workflow) (dom
 	if err != nil {
 		return domain.Workflow{}, fmt.Errorf("encoding workflow graph: %w", err)
 	}
+
 	var out domain.Workflow
+
 	err = writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		var id string
 		if err := tx.QueryRow(ctx, `INSERT INTO workflows (name, enabled, graph) VALUES ($1, $2, $3) RETURNING id::text`,
 			w.Name, w.Enabled, graph).Scan(&id); err != nil {
 			return mapWriteErr(err)
 		}
+
 		var err error
+
 		out, err = scanOne(tx.QueryRow(ctx, selectWorkflows+` AND w.id = $1::uuid`, id), scanWorkflow, "workflow", id)
+
 		return err
 	})
+
 	return out, err
 }
 
 // Update changes the active workflow with the UUID id as fn decides.
 func (r *WorkflowRepository) Update(ctx context.Context, id string, fn func(*domain.Workflow) error) (domain.Workflow, error) {
 	var out domain.Workflow
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		w, err := scanOne(tx.QueryRow(ctx, selectWorkflows+` AND w.id = $1::uuid FOR UPDATE`, id), scanWorkflow, "workflow", id)
 		if err != nil {
 			return err
 		}
+
 		if err := fn(&w); err != nil {
 			return err
 		}
+
 		graph, err := json.Marshal(w.Graph)
 		if err != nil {
 			return fmt.Errorf("encoding workflow graph: %w", err)
 		}
+
 		if _, err := tx.Exec(ctx, `UPDATE workflows SET name = $2, enabled = $3, graph = $4 WHERE id = $1::uuid`,
 			id, w.Name, w.Enabled, graph); err != nil {
 			return mapWriteErr(err)
 		}
+
 		out, err = scanOne(tx.QueryRow(ctx, selectWorkflows+` AND w.id = $1::uuid`, id), scanWorkflow, "workflow", id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -129,6 +145,7 @@ func (r *WorkflowRepository) DueTasks(ctx context.Context, from, to time.Time) (
 	rows, err := r.pool.Query(ctx, selectTasks+dueTaskCond+`
   AND t.scheduled_at > $1 AND t.scheduled_at <= $2
 ORDER BY t.scheduled_at, t.id`, from, to)
+
 	return collect(rows, err, scanTask, "due tasks")
 }
 
@@ -142,5 +159,6 @@ FROM tasks t JOIN missions m ON m.id = t.mission AND m.deleted_at IS NULL
 WHERE t.deleted_at IS NULL`+dueTaskCond+` AND t.scheduled_at > $1`, after).Scan(&at); err != nil {
 		return nil, fmt.Errorf("reading the next due task: %w", err)
 	}
+
 	return at, nil
 }

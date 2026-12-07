@@ -54,10 +54,12 @@ func ReleaseVersion(version, commit string) string {
 	if version != "" && version != "dev" && version != "unknown" {
 		return version
 	}
+
 	commit = strings.TrimSpace(commit)
 	if len(commit) > shortCommit {
 		commit = commit[:shortCommit]
 	}
+
 	return commit
 }
 
@@ -120,10 +122,13 @@ func (m *ConnectionMonitor) Run(ctx context.Context) {
 	if len(m.checked) == 0 && m.unitsVersion == nil {
 		return
 	}
+
 	ticker := time.NewTicker(connectionCheckInterval)
 	defer ticker.Stop()
+
 	for {
 		m.checkAll(ctx)
+
 		select {
 		case <-ctx.Done():
 			return
@@ -141,6 +146,7 @@ func (m *ConnectionMonitor) checkAll(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
+
 	if m.record(probes, units) {
 		m.changes.Publish(ConnectionsChangeType)
 	}
@@ -158,26 +164,32 @@ type probe struct {
 // units server for its version while it is connected.
 func (m *ConnectionMonitor) probeAll(ctx context.Context) (probes []probe, units probe) {
 	probes = make([]probe, len(m.checked))
+
 	var wg sync.WaitGroup
 	for i, s := range m.checked {
 		wg.Go(func() { probes[i] = m.probeService(ctx, s) })
 	}
+
 	if m.unitsVersion != nil && m.units != nil {
 		if connected, _ := m.units.ConnectionState(); connected {
 			wg.Go(func() { units.version, units.versionKnown = m.version(ctx, domain.ServiceUnits, m.unitsVersion) })
 		}
 	}
+
 	wg.Wait()
+
 	return probes, units
 }
 
 func (m *ConnectionMonitor) probeService(ctx context.Context, s *checkedService) probe {
 	pingCtx, cancel := context.WithTimeout(ctx, connectionCheckTimeout)
 	defer cancel()
+
 	var p probe
 	if p.err = s.checker.Ping(pingCtx); p.err == nil {
 		p.version, p.versionKnown = m.version(ctx, s.name, s.checker)
 	}
+
 	return p
 }
 
@@ -187,16 +199,19 @@ func (m *ConnectionMonitor) probeService(ctx context.Context, s *checkedService)
 func (m *ConnectionMonitor) record(probes []probe, units probe) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+
 	changed := units.versionKnown && units.version != m.unitsVer
 	if units.versionKnown {
 		m.unitsVer = units.version
 	}
+
 	at := m.now().UTC()
 	for i, s := range m.checked {
 		if m.recordService(s, probes[i], at) {
 			changed = true
 		}
 	}
+
 	return changed
 }
 
@@ -207,22 +222,28 @@ func (m *ConnectionMonitor) recordService(s *checkedService, p probe, at time.Ti
 	if p.versionKnown {
 		next.Version = p.version
 	}
+
 	if p.err != nil {
 		next.State, next.Error = domain.ConnectionDown, connectionErrorReason(p.err)
 	}
+
 	if next.State == s.state.State && next.Error == s.state.Error {
 		changed := next.Version != s.state.Version
 		s.state.Version = next.Version
+
 		return changed
 	}
+
 	switch {
 	case next.State == domain.ConnectionDown:
 		m.log.Warn("service health check failed", "service", s.name, "error", p.err)
 	case s.state.State == domain.ConnectionDown:
 		m.log.Info("service reachable again", "service", s.name)
 	}
+
 	next.Since = at
 	s.state = next
+
 	return true
 }
 
@@ -233,13 +254,16 @@ func (m *ConnectionMonitor) version(ctx context.Context, name string, checker an
 	if !ok {
 		return "", false
 	}
+
 	vCtx, cancel := context.WithTimeout(ctx, connectionCheckTimeout)
 	defer cancel()
+
 	v, err := reporter.Version(vCtx)
 	if err != nil {
 		m.log.Debug("service version unknown", "service", name, "error", err)
 		return "", false
 	}
+
 	return v, true
 }
 
@@ -262,19 +286,25 @@ func (m *ConnectionMonitor) Connections() []domain.ServiceConnection {
 	out := make([]domain.ServiceConnection, 0, len(m.checked)+1)
 	if m.units != nil {
 		connected, since := m.units.ConnectionState()
+
 		c := domain.ServiceConnection{Service: domain.ServiceUnits, State: domain.ConnectionDown, Since: since.UTC()}
 		if connected {
 			c.State = domain.ConnectionUp
 		}
+
 		m.mu.RLock()
 		c.Version = m.unitsVer
 		m.mu.RUnlock()
+
 		out = append(out, c)
 	}
+
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+
 	for _, s := range m.checked {
 		out = append(out, s.state)
 	}
+
 	return out
 }

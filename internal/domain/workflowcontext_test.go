@@ -11,7 +11,7 @@ import (
 func testContext(t *testing.T) *domain.WorkflowContext {
 	t.Helper()
 
-	m := domain.Mission{ID: missionA, OccurredEvent: "Fire", Status: domain.MissionOpen, Tags: []string{"a", "b"}}
+	m := domain.Mission{ID: missionA, OccurredEvent: eventFire, Status: domain.MissionOpen, Tags: []string{"a", "b"}}
 
 	return domain.NewWorkflowContext(nil, map[string]any{
 		"mission": domain.MissionContext(m), "to": 3, "callsign": "RTW", "blank": "",
@@ -26,7 +26,7 @@ func TestWorkflowContext_GetSet(t *testing.T) {
 	for path, want := range map[string]any{
 		"trigger.mission.tags.1": "b",
 		"trigger.to":             float64(3),
-		"trigger.mission.status": "open",
+		"trigger.mission.status": statusOpen,
 	} {
 		if got, ok := wc.Get(path); !ok || got != want {
 			t.Errorf("Get(%s) = %v, %t; want %v", path, got, ok, want)

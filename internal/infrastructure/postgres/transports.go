@@ -45,17 +45,22 @@ func (p prefixedRow) Scan(dest ...any) error {
 	if err := p.row.Scan(append(p.pre, dest...)...); err != nil {
 		return fmt.Errorf("scanning row: %w", err)
 	}
+
 	return nil
 }
 
 func scanTransport(row pgx.Row) (domain.TransportRequest, error) {
 	var r domain.TransportRequest
+
 	pre := append([]any{&r.ID, &r.PatientID, &r.UHSID, &r.UHSName}, metaDest(&r.Meta)...)
+
 	m, err := scanMission(prefixedRow{row: row, pre: pre})
 	if err != nil {
 		return domain.TransportRequest{}, fmt.Errorf("scanning transport request: %w", err)
 	}
+
 	r.Mission = m
+
 	return r, nil
 }
 
@@ -65,22 +70,28 @@ func (r *TransportRepository) Request(ctx context.Context, patientID, typeID str
 	plan usecase.TransportPlan,
 ) (domain.TransportRequest, error) {
 	var out domain.TransportRequest
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		in, err := r.loadTransportInput(ctx, tx, patientID, typeID, check)
 		if err != nil {
 			return err
 		}
+
 		m, text, err := plan(in.patient, in.uhs, in.missionType, in.open)
 		if err != nil {
 			return err
 		}
+
 		id, err := insertTransport(ctx, tx, patientID, in.uhs.ID, m, text)
 		if err != nil {
 			return err
 		}
+
 		out, err = scanOne(tx.QueryRow(ctx, selectTransports+` AND r.id = $1::uuid`, id), scanTransport, "transport request", id)
+
 		return err
 	})
+
 	return out, err
 }
 
@@ -97,31 +108,39 @@ type transportInput struct {
 func (r *TransportRepository) loadTransportInput(ctx context.Context, tx pgx.Tx, patientID, typeID string,
 	check usecase.PatientCheck,
 ) (transportInput, error) {
-	var in transportInput
-	var err error
+	var (
+		in  transportInput
+		err error
+	)
 	if in.patient, err = r.patients.lock(ctx, tx, patientID, check); err != nil {
 		return in, err
 	}
+
 	stay := in.patient.CurrentStay()
 	if stay == nil {
 		return in, fmt.Errorf("%w: patient %q is in no UHS", domain.ErrConflict, patientID)
 	}
+
 	if in.uhs, err = scanOne(tx.QueryRow(ctx, selectUHS+` AND u.id = $1::uuid`, stay.UHSID), scanUHS, "UHS", stay.UHSID); err != nil {
 		return in, err
 	}
+
 	in.missionType, err = scanMissionType(tx.QueryRow(ctx, selectMissionTypes+` AND t.id = $1::uuid FOR SHARE OF t`, typeID))
 	if notFound(err) {
 		return in, fmt.Errorf("%w: mission_type %q does not exist", domain.ErrInvalidReference, typeID)
 	}
+
 	if err != nil {
 		return in, fmt.Errorf("loading mission type %q: %w", typeID, err)
 	}
+
 	if err := tx.QueryRow(ctx, `
 SELECT EXISTS (SELECT 1 FROM transport_requests r JOIN missions m ON m.id = r.mission AND m.deleted_at IS NULL
                WHERE r.patient = $1::uuid AND r.deleted_at IS NULL AND m.status NOT IN ('done', 'closed'))`,
 		patientID).Scan(&in.open); err != nil {
 		return in, fmt.Errorf("checking the open transport requests of patient %q: %w", patientID, err)
 	}
+
 	return in, nil
 }
 
@@ -133,20 +152,24 @@ func insertTransport(ctx context.Context, tx pgx.Tx, patientID, uhsID string, m 
 	if err != nil {
 		return "", err
 	}
+
 	if _, err := tx.Exec(ctx, `INSERT INTO patient_missions (patient, mission) VALUES ($1::uuid, $2::uuid)`,
 		patientID, missionID); err != nil {
 		return "", mapWriteErr(err)
 	}
+
 	if _, err := tx.Exec(ctx, `INSERT INTO log_entries (mission, text, sender, receiver) VALUES ($1::uuid, $2, '', '')`,
 		missionID, text); err != nil {
 		return "", mapWriteErr(err)
 	}
+
 	var id string
 	if err := tx.QueryRow(ctx, `
 INSERT INTO transport_requests (patient, mission, uhs) VALUES ($1::uuid, $2::uuid, $3::uuid) RETURNING id::text`,
 		patientID, missionID, uhsID).Scan(&id); err != nil {
 		return "", mapWriteErr(err)
 	}
+
 	return id, nil
 }
 
@@ -164,26 +187,32 @@ func (r *TransportRepository) UpdateDestination(ctx context.Context, missionID s
 	fn func(domain.TransportRequest, domain.Patient, *domain.Address) error,
 ) (domain.TransportRequest, error) {
 	var out domain.TransportRequest
+
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		req, err := r.byMission(ctx, tx, missionID, "")
 		if err != nil {
 			return err
 		}
+
 		p, err := r.patients.lock(ctx, tx, req.PatientID, func(domain.Patient) error { return nil })
 		if err != nil {
 			return err
 		}
+
 		if req, err = r.byMission(ctx, tx, missionID, " FOR UPDATE OF m"); err != nil {
 			return err
 		}
+
 		dst := req.Mission.Destination
 		if err := fn(req, p, &dst); err != nil {
 			return err
 		}
+
 		coords, err := encodeCoordinates(dst.Coordinates)
 		if err != nil {
 			return err
 		}
+
 		if _, err := tx.Exec(ctx, `
 UPDATE missions SET destination_street = $2, destination_house_number = $3, destination_city = $4,
     destination_district = $5, destination_object_name = $6, destination_coordinates = $7
@@ -191,9 +220,12 @@ WHERE id = $1::uuid`,
 			missionID, dst.Street, dst.HouseNumber, dst.City, dst.District, dst.ObjectName, coords); err != nil {
 			return mapWriteErr(err)
 		}
+
 		out, err = r.byMission(ctx, tx, missionID, "")
+
 		return err
 	})
+
 	return out, err
 }
 

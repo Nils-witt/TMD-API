@@ -10,6 +10,16 @@ import (
 	"github.com/nils-witt/universal-go-api/internal/domain"
 )
 
+// EntityRepository is the shape of a repository persisting one kind of
+// entity T. Update applies fn to the stored entity and saves the result.
+type EntityRepository[T any] interface {
+	List(ctx context.Context, p domain.Page) ([]T, error)
+	Get(ctx context.Context, id string) (T, error)
+	Create(ctx context.Context, e T) (T, error)
+	Update(ctx context.Context, id string, fn func(*T) error) (T, error)
+	Delete(ctx context.Context, id string) error
+}
+
 // TokenVerifier validates a raw bearer access token and returns the caller.
 // Implementations must return an error wrapping domain.ErrUnauthenticated for
 // any invalid token.
@@ -111,18 +121,12 @@ type CatalogRepository interface {
 	Delete(ctx context.Context, kind domain.CatalogKind, id string) error
 }
 
-// MedicalCategoryRepository persists medical categories.
+// MedicalCategoryRepository persists medical categories. Create fails with
+// domain.ErrInvalidReference for an inactive parent; Update fails with it too,
+// and with domain.ErrInvalid for a parent below the category itself. Delete
+// fails with domain.ErrConflict while the category has active children.
 type MedicalCategoryRepository interface {
-	List(ctx context.Context, p domain.Page) ([]domain.MedicalCategory, error)
-	Get(ctx context.Context, id string) (domain.MedicalCategory, error)
-	// Create fails with domain.ErrInvalidReference for an inactive parent.
-	Create(ctx context.Context, c domain.MedicalCategory) (domain.MedicalCategory, error)
-	// Update fails with domain.ErrInvalidReference for an inactive parent and
-	// domain.ErrInvalid for a parent below the category itself.
-	Update(ctx context.Context, id string, fn func(*domain.MedicalCategory) error) (domain.MedicalCategory, error)
-	// Delete fails with domain.ErrConflict while the category has active
-	// children.
-	Delete(ctx context.Context, id string) error
+	EntityRepository[domain.MedicalCategory]
 }
 
 // MessageRepository persists messages with their receivers.
@@ -164,11 +168,7 @@ type MessageSettingsRepository interface {
 
 // MissionTypeRepository persists mission types.
 type MissionTypeRepository interface {
-	List(ctx context.Context, p domain.Page) ([]domain.MissionType, error)
-	Get(ctx context.Context, id string) (domain.MissionType, error)
-	Create(ctx context.Context, t domain.MissionType) (domain.MissionType, error)
-	Update(ctx context.Context, id string, fn func(*domain.MissionType) error) (domain.MissionType, error)
-	Delete(ctx context.Context, id string) error
+	EntityRepository[domain.MissionType]
 }
 
 // MissionRepository persists missions.
@@ -355,11 +355,7 @@ type BlobStore interface {
 // MapStyleRepository persists the map styles. Create and Update clear the
 // default of every other style when the stored style is the default.
 type MapStyleRepository interface {
-	List(ctx context.Context, p domain.Page) ([]domain.MapStyle, error)
-	Get(ctx context.Context, id string) (domain.MapStyle, error)
-	Create(ctx context.Context, s domain.MapStyle) (domain.MapStyle, error)
-	Update(ctx context.Context, id string, fn func(*domain.MapStyle) error) (domain.MapStyle, error)
-	Delete(ctx context.Context, id string) error
+	EntityRepository[domain.MapStyle]
 }
 
 // BackupInstanceRepository persists the go-backup-tool instances with their
@@ -414,11 +410,7 @@ type LayoutRepository interface {
 
 // ExportTemplateRepository persists the export templates.
 type ExportTemplateRepository interface {
-	List(ctx context.Context, p domain.Page) ([]domain.ExportTemplate, error)
-	Get(ctx context.Context, id string) (domain.ExportTemplate, error)
-	Create(ctx context.Context, t domain.ExportTemplate) (domain.ExportTemplate, error)
-	Update(ctx context.Context, id string, fn func(*domain.ExportTemplate) error) (domain.ExportTemplate, error)
-	Delete(ctx context.Context, id string) error
+	EntityRepository[domain.ExportTemplate]
 }
 
 // ReportRepository persists the mission reports. Reports are never deleted.

@@ -34,6 +34,7 @@ func (f fixedPermissions) Resolve(_ context.Context, p domain.Principal, _ strin
 	if p.Token != nil {
 		set = set.Intersect(p.Token.Scopes)
 	}
+
 	return set, nil, nil
 }
 
@@ -43,25 +44,32 @@ func (fixedPermissions) IsAdmin(domain.Principal) bool { return false }
 // the subject and the permissions of the request context.
 func newMCPEngine(v *fakeVerifier, tokens *fakeTokens, perms fixedPermissions) *gin.Engine {
 	gin.SetMode(gin.TestMode)
+
 	r := gin.New()
+
 	proxy, err := middleware.NewProxyAuth(proxyHeader, []string{"192.0.2.0/24"})
 	if err != nil {
 		panic(err)
 	}
+
 	r.GET("/", middleware.AuthenticateMCP(v, proxy, tokens), middleware.Permissions(perms), func(c *gin.Context) {
 		p, _ := middleware.PrincipalFrom(c)
 		c.String(http.StatusOK, p.Subject+" "+strings.Join(domain.PermissionsFrom(c.Request.Context()).Names(), ","))
 	})
+
 	return r
 }
 
 func TestAuthenticate_RejectsMCPTokens(t *testing.T) {
 	t.Parallel()
+
 	v := &fakeVerifier{principal: domain.Principal{Subject: "u1"}}
+
 	rec := do(newEngine(v), "Bearer "+domain.MCPTokenPrefix+"secret")
 	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "only accepted on /api/v1/mcp") {
 		t.Errorf("got %d %s", rec.Code, rec.Body.String())
 	}
+
 	if v.gotToken != "" {
 		t.Error("an MCP token must not reach the access token verifier")
 	}
@@ -69,6 +77,7 @@ func TestAuthenticate_RejectsMCPTokens(t *testing.T) {
 
 func TestAuthenticateMCP(t *testing.T) {
 	t.Parallel()
+
 	all := fixedPermissions{domain.PermissionWorkflowsView, domain.PermissionWorkflowsManage}
 	for _, tc := range []struct {
 		name       string
@@ -82,12 +91,12 @@ func TestAuthenticateMCP(t *testing.T) {
 			wantStatus: http.StatusOK, wantBody: "jwt-user workflows.edit,workflows.manage,workflows.view",
 		},
 		{
-			name: "MCP token without scopes", authz: "Bearer ugmcp_a",
+			name: "MCP token without scopes", authz: authMCPTokenA,
 			tokens:     fakeTokens{principal: domain.Principal{Subject: "tok-user", Token: &domain.TokenAuth{ID: "t1"}}},
 			wantStatus: http.StatusOK, wantBody: "tok-user ",
 		},
 		{
-			name: "MCP token scoped to search", authz: "Bearer ugmcp_a",
+			name: "MCP token scoped to search", authz: authMCPTokenA,
 			tokens: fakeTokens{principal: domain.Principal{
 				Subject: "tok-user",
 				Token:   &domain.TokenAuth{ID: "t1", Scopes: []string{domain.PermissionWorkflowsView}},
@@ -95,31 +104,36 @@ func TestAuthenticateMCP(t *testing.T) {
 			wantStatus: http.StatusOK, wantBody: "tok-user workflows.view",
 		},
 		{
-			name: "rejected MCP token", authz: "Bearer ugmcp_a",
+			name: "rejected MCP token", authz: authMCPTokenA,
 			tokens:     fakeTokens{err: fmt.Errorf("%w: revoked", domain.ErrUnauthenticated)},
 			wantStatus: http.StatusUnauthorized,
 		},
 		{
-			name: "token backend failure", authz: "Bearer ugmcp_a",
+			name: "token backend failure", authz: authMCPTokenA,
 			tokens:     fakeTokens{err: errors.New("db down")},
 			wantStatus: http.StatusServiceUnavailable,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+
 			v := &fakeVerifier{principal: domain.Principal{Subject: "jwt-user"}}
 			tokens := tc.tokens
+
 			rec := do(newMCPEngine(v, &tokens, all), tc.authz)
 			if rec.Code != tc.wantStatus {
 				t.Fatalf("status = %d, want %d: %s", rec.Code, tc.wantStatus, rec.Body.String())
 			}
+
 			if tc.wantBody != "" && rec.Body.String() != tc.wantBody {
 				t.Errorf("body = %q, want %q", rec.Body.String(), tc.wantBody)
 			}
+
 			isMCP := strings.HasPrefix(strings.TrimPrefix(tc.authz, "Bearer "), domain.MCPTokenPrefix)
 			if isMCP && v.gotToken != "" {
 				t.Error("an MCP token reached the access token verifier")
 			}
+
 			if !isMCP && tokens.got != "" {
 				t.Error("an access token reached the MCP token authenticator")
 			}
@@ -130,11 +144,13 @@ func TestAuthenticateMCP(t *testing.T) {
 // A token never gets more than its owner holds, whatever its scopes.
 func TestPermissions_TokenScopesNeverExceedOwner(t *testing.T) {
 	t.Parallel()
+
 	tokens := &fakeTokens{principal: domain.Principal{
 		Subject: "tok-user",
 		Token:   &domain.TokenAuth{ID: "t1", Scopes: []string{domain.PermissionWorkflowsView}},
 	}}
-	rec := do(newMCPEngine(&fakeVerifier{}, tokens, nil), "Bearer ugmcp_a")
+
+	rec := do(newMCPEngine(&fakeVerifier{}, tokens, nil), authMCPTokenA)
 	if rec.Code != http.StatusOK || rec.Body.String() != "tok-user " {
 		t.Errorf("got %d %q", rec.Code, rec.Body.String())
 	}

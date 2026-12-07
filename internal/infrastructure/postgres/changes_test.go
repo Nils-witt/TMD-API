@@ -2,7 +2,6 @@ package postgres_test
 
 import (
 	"context"
-	"io"
 	"log/slog"
 	"testing"
 	"time"
@@ -25,24 +24,29 @@ func TestListenChanges(t *testing.T) {
 	sink := changeSink{published: make(chan string, 8), resync: make(chan struct{}, 1)}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
+
 	go func() {
-		postgres.ListenChanges(ctx, pool, sink, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		postgres.ListenChanges(ctx, pool, sink, slog.New(slog.DiscardHandler))
 		close(done)
 	}()
+
 	t.Cleanup(func() { cancel(); <-done })
 
 	// Until the LISTEN ran, writes are not announced: retry until one is.
 	styles := postgres.NewMapStyleRepository(pool)
 	deadline := time.After(10 * time.Second)
+
 	for i := 0; ; i++ {
-		if _, err := styles.Create(asActor(t, "alice"), domain.MapStyle{Name: "s" + string(rune('a'+i)), URL: "https://example.com/style.json"}); err != nil {
+		if _, err := styles.Create(asActor(t, userAlice), domain.MapStyle{Name: "s" + string(rune('a'+i)), URL: "https://example.com/style.json"}); err != nil {
 			t.Fatal(err)
 		}
+
 		select {
 		case got := <-sink.published:
 			if got != "map_styles" {
 				t.Fatalf("published %q, want map_styles", got)
 			}
+
 			return
 		case <-time.After(200 * time.Millisecond):
 		case <-deadline:

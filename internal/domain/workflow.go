@@ -33,7 +33,9 @@ func CompileWorkflow(w *Workflow) error {
 	if err != nil {
 		return err
 	}
+
 	w.Graph, w.program = graph, program
+
 	return nil
 }
 
@@ -42,7 +44,9 @@ func (w *Workflow) Trigger() WorkflowTrigger {
 	if w.program == nil {
 		return nil
 	}
+
 	t, _ := w.program.nodes[w.program.trigger].(WorkflowTrigger)
+
 	return t
 }
 
@@ -89,6 +93,7 @@ func (w *Workflow) Run(ctx context.Context, ev WorkflowEvent, fx WorkflowEffects
 	if p == nil {
 		return WorkflowRun{Err: errNotCompiled}
 	}
+
 	trigger, _ := p.nodes[p.trigger].(WorkflowTrigger)
 	wc := NewWorkflowContext(w, trigger.Seed(ev))
 	run := WorkflowRun{Context: wc}
@@ -107,8 +112,10 @@ func (w *Workflow) Run(ctx context.Context, ev WorkflowEvent, fx WorkflowEffects
 				step.Err = err
 				run.Err = fmt.Errorf("node %s (%s): %w", id, n.Kind(), err)
 				run.Steps = append(run.Steps, step)
+
 				return run
 			}
+
 			step.Port = WorkflowPortFalse
 			if holds {
 				step.Port = WorkflowPortTrue
@@ -118,6 +125,7 @@ func (w *Workflow) Run(ctx context.Context, ev WorkflowEvent, fx WorkflowEffects
 			if step.Err != nil && p.next[id][WorkflowPortError] == "" {
 				run.Err = fmt.Errorf("node %s (%s): %w", id, n.Kind(), step.Err)
 				run.Steps = append(run.Steps, step)
+
 				return run
 			}
 		}
@@ -125,6 +133,7 @@ func (w *Workflow) Run(ctx context.Context, ev WorkflowEvent, fx WorkflowEffects
 		run.Steps = append(run.Steps, step)
 		id = p.next[id][step.Port]
 	}
+
 	return run
 }
 
@@ -132,11 +141,13 @@ func (w *Workflow) Run(ctx context.Context, ev WorkflowEvent, fx WorkflowEffects
 // wc, and returns the port to go on at.
 func runAction(ctx context.Context, id string, a WorkflowAction, fx WorkflowEffects, wc *WorkflowContext, now time.Time) (string, error) {
 	stepPath := WorkflowContextSteps + "." + id
+
 	out, err := a.Run(ctx, fx, wc, now)
 	if err != nil {
 		if setErr := wc.Set(stepPath, map[string]any{"error": err.Error()}); setErr != nil {
 			err = errors.Join(err, setErr)
 		}
+
 		return WorkflowPortError, err
 	}
 	// Node IDs and output vars are validated, so this fails only if the
@@ -145,10 +156,12 @@ func runAction(ctx context.Context, id string, a WorkflowAction, fx WorkflowEffe
 	if err := wc.Set(stepPath, out); err != nil {
 		return WorkflowPortError, fmt.Errorf("storing the output of node %s: %w", id, err)
 	}
+
 	if v := a.OutputVar(); v != "" {
 		if err := wc.Set(WorkflowContextVars+"."+v, out); err != nil {
 			return WorkflowPortError, fmt.Errorf("storing the output of node %s: %w", id, err)
 		}
 	}
+
 	return WorkflowPortNext, nil
 }

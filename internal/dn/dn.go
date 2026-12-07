@@ -19,10 +19,12 @@ func FirstCN(s string) (string, error) {
 	if strings.TrimSpace(s) == "" {
 		return "", errors.New("empty DN")
 	}
+
 	parsed, err := goldap.ParseDN(s)
 	if err != nil {
 		return "", fmt.Errorf("parsing DN: %w", err)
 	}
+
 	for _, rdn := range parsed.RDNs {
 		for _, a := range rdn.Attributes {
 			if strings.EqualFold(a.Type, "CN") && a.Value != "" {
@@ -30,6 +32,7 @@ func FirstCN(s string) (string, error) {
 			}
 		}
 	}
+
 	return "", ErrNoCN
 }
 
@@ -40,9 +43,11 @@ func Normalize(s string) (string, error) {
 	if strings.TrimSpace(s) == "" {
 		return "", errors.New("empty DN")
 	}
+
 	parsed, err := goldap.ParseDN(s)
 	if err != nil {
 		return "", fmt.Errorf("parsing DN: %w", err)
 	}
+
 	return strings.ToLower(parsed.String()), nil
 }

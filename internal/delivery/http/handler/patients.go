@@ -99,10 +99,12 @@ func (h *PatientsHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	closed, ok := parseBool(c, "closed")
 	if !ok {
 		return
 	}
+
 	patients, next, err := h.patients.List(c.Request.Context(), domain.PatientFilter{
 		MissionID: c.Query("mission"), Scope: c.Query("scope"), Words: usecase.SearchWords(c.Query("q")),
 		Event: c.Query("event"), UHSID: c.Query("uhs"), IncludeClosed: closed, Page: p,
@@ -111,11 +113,14 @@ func (h *PatientsHandler) List(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	ctx := c.Request.Context()
+
 	resp := make([]PatientResponse, 0, len(patients))
 	for _, pt := range patients {
 		resp = append(resp, toPatientResponseIn(ctx, pt))
 	}
+
 	writeList(c, "patients", resp, next)
 }
 
@@ -131,25 +136,31 @@ func (h *PatientsHandler) Create(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	missions := field[[]string](d, "missions")
 	uhs := field[*string](d, "uhs")
+
 	f := decodePatientFields(d)
 	if !d.finish(c) {
 		return
 	}
+
 	var uhsID string
 	if uhs.Value != nil {
 		uhsID = *uhs.Value
 	}
+
 	p := domain.Patient{
 		FirstName: f.FirstName.Value, LastName: f.LastName.Value, BirthDate: f.BirthDate.Value, Event: f.Event.Value,
 		CriticalCategory: f.CriticalCategory.Value, MedicalCategoryID: f.MedicalCategoryID.Value,
 	}
+
 	created, err := h.patients.Create(c.Request.Context(), p, missions.Value, uhsID)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeCreated(c, "/api/v1/patients/"+created.ID, toPatientResponseIn(c.Request.Context(), created))
 }
 
@@ -159,10 +170,12 @@ func (h *PatientsHandler) Patch(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	f := decodePatientFields(d)
 	if !d.finish(c, patientReadOnly...) {
 		return
 	}
+
 	p, err := h.patients.Update(c.Request.Context(), c.Param("id"), f)
 	h.write(c, p, err)
 }
@@ -173,10 +186,12 @@ func (h *PatientsHandler) Delete(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	if err := h.patients.Delete(c.Request.Context(), c.Param("id"), reason); err != nil {
 		writeError(c, err)
 		return
 	}
+
 	c.Status(http.StatusNoContent)
 }
 
@@ -186,10 +201,12 @@ func (h *PatientsHandler) Link(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	mission := requiredField[string](d, "mission")
 	if !d.finish(c) {
 		return
 	}
+
 	p, err := h.patients.Link(c.Request.Context(), c.Param("id"), mission.Value)
 	h.write(c, p, err)
 }
@@ -201,6 +218,7 @@ func (h *PatientsHandler) Unlink(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	p, err := h.patients.Unlink(c.Request.Context(), c.Param("id"), c.Param("mission"), reason)
 	h.write(c, p, err)
 }
@@ -211,10 +229,12 @@ func (h *PatientsHandler) AssignUHS(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	uhs := requiredField[string](d, "uhs")
 	if !d.finish(c) {
 		return
 	}
+
 	p, err := h.patients.AssignUHS(c.Request.Context(), c.Param("id"), uhs.Value)
 	h.write(c, p, err)
 }
@@ -233,6 +253,7 @@ func (h *PatientsHandler) ReleaseUHS(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	p, err := h.patients.ReleaseUHS(c.Request.Context(), c.Param("id"), reason)
 	h.write(c, p, err)
 }
@@ -251,6 +272,7 @@ func (h *PatientsHandler) Stays(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	resp := make([]PatientStayResponse, 0, len(stays))
 	for _, s := range stays {
 		resp = append(resp, PatientStayResponse{
@@ -260,6 +282,7 @@ func (h *PatientsHandler) Stays(c *gin.Context) {
 			CheckedOutBy: optionalID(s.CheckedOutBy), CreatedBy: s.CreatedBy,
 		})
 	}
+
 	writeList(c, "stays", resp, "")
 }
 
@@ -268,6 +291,7 @@ func (h *PatientsHandler) write(c *gin.Context, p domain.Patient, err error) {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toPatientResponseIn(c.Request.Context(), p))
 }
 
@@ -295,11 +319,13 @@ func nullableDate(d *bodyDecoder, key string, f usecase.Field[*string]) usecase.
 	if !f.Set || f.Value == nil {
 		return usecase.Field[*time.Time]{Set: f.Set}
 	}
+
 	t, err := time.Parse(time.DateOnly, *f.Value)
 	if err != nil {
 		d.fail("%s must be a date (YYYY-MM-DD)", key)
 		return usecase.Field[*time.Time]{}
 	}
+
 	return usecase.Set(&t)
 }
 
@@ -310,16 +336,20 @@ func toPatientResponseIn(ctx context.Context, p domain.Patient) PatientResponse 
 	if r.UHS != nil {
 		r.UHS.InScope = domain.InScope(ctx, p.Stay.UHSScopeID)
 	}
+
 	return r
 }
 
 func toPatientResponse(p domain.Patient) PatientResponse {
 	var birth *string
+
 	if p.BirthDate != nil {
 		s := p.BirthDate.Format(time.DateOnly)
 		birth = &s
 	}
+
 	missions, others := []string{}, []PatientOtherMissionResponse{}
+
 	for _, m := range p.Missions {
 		if m.OutOfScope {
 			others = append(others, PatientOtherMissionResponse{ID: m.MissionID, Name: m.MissionName})
@@ -327,6 +357,7 @@ func toPatientResponse(p domain.Patient) PatientResponse {
 			missions = append(missions, m.MissionID)
 		}
 	}
+
 	var uhs *PatientUHSResponse
 	if s := p.CurrentStay(); s != nil {
 		uhs = &PatientUHSResponse{
@@ -334,6 +365,7 @@ func toPatientResponse(p domain.Patient) PatientResponse {
 			ArrivedAt: optionalTime(s.ArrivedAt), InScope: true,
 		}
 	}
+
 	return PatientResponse{
 		ID: p.ID, FirstName: optionalID(p.FirstName), LastName: optionalID(p.LastName), BirthDate: birth,
 		Event: optionalID(p.Event), CriticalCategory: string(p.CriticalCategory),

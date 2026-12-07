@@ -2,6 +2,7 @@ package usecase_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -32,33 +33,40 @@ func newFakeRepo(users ...domain.User) *fakeRepo {
 	for _, u := range users {
 		r.byID[u.ID] = u
 	}
+
 	return r
 }
 
 func (r *fakeRepo) GetByUsername(_ context.Context, username string) (domain.User, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
 	if r.err != nil {
 		return domain.User{}, r.err
 	}
+
 	for _, u := range r.byID {
 		if u.Username == username {
 			return u, nil
 		}
 	}
+
 	return domain.User{}, fmt.Errorf("%w: %s", domain.ErrUserNotFound, username)
 }
 
 func (r *fakeRepo) GetByID(_ context.Context, id string) (domain.User, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
 	if r.err != nil {
 		return domain.User{}, r.err
 	}
+
 	u, ok := r.byID[id]
 	if !ok {
 		return domain.User{}, fmt.Errorf("%w: id %s", domain.ErrUserNotFound, id)
 	}
+
 	return u, nil
 }
 
@@ -68,7 +76,9 @@ func (r *fakeRepo) recordActor(ctx context.Context) error {
 	if !ok {
 		return domain.ErrNoActor
 	}
+
 	r.actors = append(r.actors, actor)
+
 	return nil
 }
 
@@ -77,54 +87,67 @@ func (r *fakeRepo) recordActor(ctx context.Context) error {
 func (r *fakeRepo) Upsert(ctx context.Context, u domain.User) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
 	if r.err != nil {
 		return "", r.err
 	}
+
 	if err := r.recordActor(ctx); err != nil {
 		return "", err
 	}
+
 	r.upserts++
+
 	u.ID = "uuid-" + u.DirectoryID
 	for _, k := range r.byID {
 		if k.DirectoryID == u.DirectoryID {
 			u.ID = k.ID
 		}
 	}
+
 	u.Disabled = false
 	r.byID[u.ID] = u
+
 	return u.ID, nil
 }
 
 func (r *fakeRepo) List(context.Context) ([]domain.User, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
 	if r.err != nil {
 		return nil, r.err
 	}
+
 	return slices.Collect(maps.Values(r.byID)), nil
 }
 
 func (r *fakeRepo) Disable(ctx context.Context, id string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
 	if err := r.recordActor(ctx); err != nil {
 		return err
 	}
+
 	u := r.byID[id]
 	u.Disabled = true
 	r.byID[id] = u
+
 	return nil
 }
 
 func (r *fakeRepo) get(id string) domain.User {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
 	return r.byID[id]
 }
 
 func (r *fakeRepo) writeActors() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
 	return slices.Clone(r.actors)
 }
 
@@ -139,22 +162,26 @@ func (d *fakeDir) FindByUsername(_ context.Context, username string) (domain.Use
 	if d.err != nil {
 		return domain.User{}, d.err
 	}
+
 	for _, u := range d.users {
 		if strings.EqualFold(u.Username, username) { // LDAP cn matching is case-insensitive
 			return u, nil
 		}
 	}
+
 	return domain.User{}, domain.ErrUserNotFound
 }
 
 func (d *fakeDir) FindByID(_ context.Context, id string) (domain.User, error) {
 	if d.errIDs[id] {
-		return domain.User{}, fmt.Errorf("ldap timeout")
+		return domain.User{}, errors.New("ldap timeout")
 	}
+
 	for _, u := range d.users {
 		if u.DirectoryID == id {
 			return u, nil
 		}
 	}
+
 	return domain.User{}, domain.ErrUserNotFound
 }

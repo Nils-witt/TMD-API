@@ -255,6 +255,7 @@ func LookupPermission(name string) (PermissionInfo, bool) {
 	if i < 0 {
 		return PermissionInfo{}, false
 	}
+
 	return GrantablePermissions[i], true
 }
 
@@ -273,11 +274,13 @@ func IsPermissionOfKind(name string, kind PermissionKind) bool {
 // PermissionNames returns the names of the grantable permissions of kind.
 func PermissionNames(kind PermissionKind) []string {
 	var out []string
+
 	for _, p := range GrantablePermissions {
 		if p.Kind == kind {
 			out = append(out, p.Name)
 		}
 	}
+
 	return out
 }
 
@@ -292,11 +295,14 @@ type PermissionSet struct {
 // ResolvePermissions.
 func NewPermissionSet(names ...string) PermissionSet {
 	s := PermissionSet{names: make(map[string]struct{}, len(names))}
+
 	var add func(string)
+
 	add = func(n string) {
 		if _, ok := s.names[n]; ok {
 			return
 		}
+
 		s.names[n] = struct{}{}
 		if p, ok := LookupPermission(n); ok {
 			for _, i := range p.Implies {
@@ -307,6 +313,7 @@ func NewPermissionSet(names ...string) PermissionSet {
 	for _, n := range names {
 		add(n)
 	}
+
 	return s
 }
 
@@ -316,16 +323,19 @@ func NewPermissionSet(names ...string) PermissionSet {
 // less those whose requirements (PermissionInfo.Requires) are not met.
 func ResolvePermissions(personal, functional []string) PermissionSet {
 	var names []string
+
 	for _, n := range personal {
 		if IsPermissionOfKind(n, PermissionPersonal) {
 			names = append(names, n)
 		}
 	}
+
 	for _, n := range functional {
 		if IsPermissionOfKind(n, PermissionFunctional) {
 			names = append(names, n)
 		}
 	}
+
 	return NewPermissionSet(names...).withRequirements()
 }
 
@@ -334,13 +344,16 @@ func ResolvePermissions(personal, functional []string) PermissionSet {
 func (s PermissionSet) withRequirements() PermissionSet {
 	for changed := true; changed; {
 		changed = false
+
 		for n := range s.names {
 			if !s.requirementsMet(n) {
 				delete(s.names, n)
+
 				changed = true
 			}
 		}
 	}
+
 	return s
 }
 
@@ -363,18 +376,22 @@ func (s PermissionSet) Names() []string {
 	for n := range s.names {
 		out = append(out, n)
 	}
+
 	slices.Sort(out)
+
 	return out
 }
 
 // NamesOfKind returns the permissions of the set of kind, sorted, never nil.
 func (s PermissionSet) NamesOfKind(kind PermissionKind) []string {
 	out := []string{}
+
 	for _, n := range s.Names() {
 		if IsPermissionOfKind(n, kind) {
 			out = append(out, n)
 		}
 	}
+
 	return out
 }
 
@@ -397,11 +414,13 @@ func PermissionsFrom(ctx context.Context) PermissionSet {
 // The result never exceeds s.
 func (s PermissionSet) Intersect(scopes []string) PermissionSet {
 	allowed := NewPermissionSet(scopes...)
+
 	out := PermissionSet{names: make(map[string]struct{}, len(s.names))}
 	for n := range s.names {
 		if allowed.Has(n) {
 			out.names[n] = struct{}{}
 		}
 	}
+
 	return out.withRequirements()
 }

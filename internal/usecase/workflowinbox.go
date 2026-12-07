@@ -77,46 +77,28 @@ func NewWorkflowInboxHandler(d WorkflowInboxDeps) *WorkflowInboxHandler {
 	}
 }
 
-// Handle implements InboxHandler.
-func (h *WorkflowInboxHandler) Handle(ctx context.Context, row domain.InboxRow) error {
-	trigger, ok := domain.WorkflowTriggerOf(row.Kind)
-	if !ok {
-		return fmt.Errorf("%q is no workflow event", row.Kind)
-	}
-	var p domain.WorkflowPayload
-	if err := json.Unmarshal(row.Payload, &p); err != nil {
-		return fmt.Errorf("decoding the payload: %w", err)
-	}
-	ev, ok, err := h.eventOf(ctx, trigger, p)
-	if err != nil || !ok {
-		return err
-	}
-	workflows, err := h.enabled(ctx)
-	if err != nil {
-		return err
-	}
-	runs, err := h.store.Runs(ctx, row.ID)
-	if err != nil {
-		return err
-	}
-	if len(runs) == 0 {
-		if runs, err = h.plan(ctx, row, ev, workflows); err != nil || len(runs) == 0 {
-			return err
-		}
-	}
+// runAll runs the workflows of runs that have not succeeded yet, records
+// each result and returns how many failed.
+func (h *WorkflowInboxHandler) runAll(ctx context.Context, row domain.InboxRow, ev domain.WorkflowEvent,
+	workflows []domain.Workflow, runs []domain.InboxRun,
+) (int, error) {
 	byID := make(map[string]*domain.Workflow, len(workflows))
 	for i := range workflows {
 		byID[workflows[i].ID] = &workflows[i]
 	}
+
 	failed := 0
+
 	for _, run := range runs {
 		if run.Status == domain.InboxRunSucceeded {
 			continue
 		}
+
 		result := h.runOne(ctx, byID[run.Target], run.Target, ev, row)
 		if err := h.store.FinishRun(ctx, row.ID, result); err != nil {
-			return err
+			return failed, err
 		}
+
 		if result.Status == domain.InboxRunFailed {
 			failed++
 			h.failed.Add(1)
@@ -124,9 +106,52 @@ func (h *WorkflowInboxHandler) Handle(ctx context.Context, row domain.InboxRow) 
 			h.succeeded.Add(1)
 		}
 	}
+
+	return failed, nil
+}
+
+// Handle implements InboxHandler.
+func (h *WorkflowInboxHandler) Handle(ctx context.Context, row domain.InboxRow) error {
+	trigger, ok := domain.WorkflowTriggerOf(row.Kind)
+	if !ok {
+		return fmt.Errorf("%q is no workflow event", row.Kind)
+	}
+
+	var p domain.WorkflowPayload
+	if err := json.Unmarshal(row.Payload, &p); err != nil {
+		return fmt.Errorf("decoding the payload: %w", err)
+	}
+
+	ev, ok, err := h.eventOf(ctx, trigger, p)
+	if err != nil || !ok {
+		return err
+	}
+
+	workflows, err := h.enabled(ctx)
+	if err != nil {
+		return err
+	}
+
+	runs, err := h.store.Runs(ctx, row.ID)
+	if err != nil {
+		return err
+	}
+
+	if len(runs) == 0 {
+		if runs, err = h.plan(ctx, row, ev, workflows); err != nil || len(runs) == 0 {
+			return err
+		}
+	}
+
+	failed, err := h.runAll(ctx, row, ev, workflows, runs)
+	if err != nil {
+		return err
+	}
+
 	if failed > 0 {
 		return fmt.Errorf("%d of %d workflow runs failed", failed, len(runs))
 	}
+
 	return nil
 }
 
@@ -137,14 +162,17 @@ func (h *WorkflowInboxHandler) enabled(ctx context.Context) ([]domain.Workflow, 
 	if err != nil {
 		return nil, fmt.Errorf("loading workflows: %w", err)
 	}
+
 	out := ws[:0]
 	for _, w := range ws {
 		if err := domain.CompileWorkflow(&w); err != nil {
 			h.log.Error("workflows: invalid workflow", "workflow", w.ID, "name", w.Name, "error", err)
 			continue
 		}
+
 		out = append(out, w)
 	}
+
 	return out, nil
 }
 
@@ -159,25 +187,33 @@ func (h *WorkflowInboxHandler) plan(ctx context.Context, row domain.InboxRow, ev
 			skip = ""
 		}
 	}
+
 	var targets []string
+
 	for _, w := range workflows {
 		if !w.Matches(ev) || (skip != "" && w.Name == skip) {
 			continue
 		}
+
 		if row.Depth >= maxWorkflowCascade {
 			h.log.Warn("workflows: stopped a cascade of workflows", "workflow", w.ID, "name", w.Name,
 				"trigger", ev.Kind, "depth", row.Depth, "inbox_id", row.ID)
+
 			continue
 		}
+
 		targets = append(targets, w.ID)
 	}
+
 	if err := h.store.PlanRuns(ctx, row.ID, targets); err != nil {
 		return nil, err
 	}
+
 	runs := make([]domain.InboxRun, len(targets))
 	for i, t := range targets {
 		runs[i] = domain.InboxRun{Target: t, Status: domain.InboxRunPending}
 	}
+
 	return runs, nil
 }
 
@@ -186,18 +222,22 @@ func (h *WorkflowInboxHandler) plan(ctx context.Context, row domain.InboxRow, ev
 func (h *WorkflowInboxHandler) runOne(ctx context.Context, w *domain.Workflow, target string, ev domain.WorkflowEvent, row domain.InboxRow) domain.InboxRun {
 	started := h.now()
 	result := domain.InboxRun{Target: target, StartedAt: &started}
+
 	finish := func(err error) domain.InboxRun {
 		finished := h.now()
 		result.FinishedAt = &finished
+
 		result.Status = domain.InboxRunSucceeded
 		if err != nil {
 			result.Status, result.Error = domain.InboxRunFailed, err.Error()
 		}
+
 		return result
 	}
 	if w == nil {
 		return finish(errors.New("the workflow was deleted or disabled"))
 	}
+
 	depth := row.Depth + 1
 	fx := &workflowEffects{svc: h.svc, name: w.Name}
 	run := w.Run(domain.WithWorkflowDepth(ctx, depth), ev, fx, started)
@@ -207,16 +247,19 @@ func (h *WorkflowInboxHandler) runOne(ctx context.Context, w *domain.Workflow, t
 	if ev.Mission != nil {
 		attrs = append(attrs, "mission", ev.Mission.ID)
 	}
+
 	for _, s := range run.Steps {
 		if s.Err != nil {
 			attrs = append(attrs, "failed_"+s.Node, s.Err.Error())
 		}
 	}
+
 	if run.Err != nil {
 		h.log.Warn("workflows: run failed", append(attrs, "error", run.Err)...)
 	} else {
 		h.log.Info("workflows: ran", attrs...)
 	}
+
 	return finish(run.Err)
 }
 
@@ -230,9 +273,11 @@ func (h *WorkflowInboxHandler) eventOf(ctx context.Context, trigger string, p do
 		if err != nil {
 			return goneOrFailed(err)
 		}
+
 		if trigger == domain.TriggerMissionCreated {
 			return domain.MissionCreatedEvent(m), true, nil
 		}
+
 		return domain.MissionStatusEvent(m, p.From, p.To), true, nil
 	case domain.TriggerTaskCreated, domain.TriggerTaskDone, domain.TriggerTaskUndone, domain.TriggerTaskDue:
 		return h.taskEvent(ctx, trigger, p)
@@ -241,15 +286,18 @@ func (h *WorkflowInboxHandler) eventOf(ctx context.Context, trigger string, p do
 		if err != nil {
 			return goneOrFailed(err)
 		}
+
 		m, err := h.missions.Get(ctx, a.MissionID)
 		if err != nil {
 			return goneOrFailed(err)
 		}
+
 		return domain.UnitAssignmentEvent(trigger, a, h.unit(a.UnitID), m), true, nil
 	case domain.TriggerUnitStatusChanged:
 		if p.UnitStatus == nil {
 			return domain.WorkflowEvent{}, false, errors.New("the payload has no unit status")
 		}
+
 		return h.unitStatusEvent(ctx, p.UnitStatus.Change())
 	case domain.TriggerPatientCreated, domain.TriggerPatientLinked, domain.TriggerPatientUnlinked:
 		return h.patientEvent(ctx, trigger, p)
@@ -266,22 +314,28 @@ func (h *WorkflowInboxHandler) taskEvent(ctx context.Context, trigger string, p 
 	if err != nil {
 		return goneOrFailed(err)
 	}
+
 	m, err := h.missions.Get(ctx, t.MissionID)
 	if err != nil {
 		return goneOrFailed(err)
 	}
+
 	if trigger == domain.TriggerTaskDue && (t.DoneAt != nil || t.ArchivedAt != nil || m.Status == domain.MissionClosed ||
 		t.ScheduledAt == nil || p.ScheduledAt == nil || !t.ScheduledAt.Equal(*p.ScheduledAt)) {
 		return noEvent()
 	}
+
 	return domain.TaskEvent(trigger, t, m), true, nil
 }
 
 // unitStatusEvent returns the event of the FMS status change c, with the
 // mission the unit is assigned to now, if any.
 func (h *WorkflowInboxHandler) unitStatusEvent(ctx context.Context, c domain.UnitStatusChange) (domain.WorkflowEvent, bool, error) {
-	var assignment *domain.MissionUnit
-	var mission *domain.Mission
+	var (
+		assignment *domain.MissionUnit
+		mission    *domain.Mission
+	)
+
 	a, err := h.units.ActiveForUnit(ctx, c.UnitID)
 	switch {
 	case errors.Is(err, domain.ErrNotFound):
@@ -292,10 +346,12 @@ func (h *WorkflowInboxHandler) unitStatusEvent(ctx context.Context, c domain.Uni
 		if err != nil && !errors.Is(err, domain.ErrNotFound) {
 			return domain.WorkflowEvent{}, false, fmt.Errorf("loading the mission of unit %q: %w", c.UnitID, err)
 		}
+
 		if err == nil {
 			assignment, mission = &a, &m
 		}
 	}
+
 	return domain.UnitStatusEvent(c, h.unit(c.UnitID), assignment, mission), true, nil
 }
 
@@ -312,13 +368,16 @@ func (h *WorkflowInboxHandler) patientEvent(ctx context.Context, kind string, p 
 	if err != nil {
 		return goneOrFailed(err)
 	}
+
 	if kind == domain.TriggerPatientLinked && link.CreatedAt.Equal(patient.CreatedAt) {
 		kind = domain.TriggerPatientCreated
 	}
+
 	m, err := h.missions.Get(ctx, link.MissionID)
 	if err != nil {
 		return goneOrFailed(err)
 	}
+
 	return domain.PatientEvent(kind, patient, m), true, nil
 }
 
@@ -333,6 +392,7 @@ func goneOrFailed(err error) (domain.WorkflowEvent, bool, error) {
 	if errors.Is(err, domain.ErrNotFound) {
 		return noEvent()
 	}
+
 	return domain.WorkflowEvent{}, false, err
 }
 
@@ -342,9 +402,11 @@ func (h *WorkflowInboxHandler) unit(id string) *domain.Unit {
 	if h.lookup == nil {
 		return nil
 	}
+
 	u, ok := h.lookup.Unit(id)
 	if !ok {
 		return nil
 	}
+
 	return &u
 }

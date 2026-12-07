@@ -61,15 +61,18 @@ func (h *TransportsHandler) Request(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	typeID := requiredField[string](d, "mission_type")
 	if !d.finish(c) {
 		return
 	}
+
 	r, err := h.transports.Request(c.Request.Context(), c.Param("id"), typeID.Value)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeCreated(c, "/api/v1/patients/"+r.PatientID+"/transport", toTransportResponse(r))
 }
 
@@ -88,10 +91,12 @@ func (h *TransportsHandler) PatchDestination(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	p := addressFields(d, "destination_")
 	if !d.finish(c) {
 		return
 	}
+
 	r, err := h.transports.UpdateDestination(c.Request.Context(), c.Param("id"), p)
 	h.write(c, r, err)
 }
@@ -101,11 +106,13 @@ func (h *TransportsHandler) write(c *gin.Context, r domain.TransportRequest, err
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toTransportResponse(r))
 }
 
 func toTransportResponse(r domain.TransportRequest) TransportRequestResponse {
 	m := r.Mission
+
 	return TransportRequestResponse{
 		ID: r.ID, Patient: r.PatientID, UHS: r.UHSID, UHSName: r.UHSName, MetaResponse: toMetaResponse(r.Meta),
 		Mission: TransportMissionResponse{

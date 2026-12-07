@@ -202,17 +202,21 @@ type WorkflowNodeType struct {
 func decodeNode[T WorkflowNode](newNode func() T) func(json.RawMessage) (WorkflowNode, error) {
 	return func(params json.RawMessage) (WorkflowNode, error) {
 		n := newNode()
+
 		trimmed := bytes.TrimSpace(params)
 		if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
 			dec := json.NewDecoder(bytes.NewReader(params))
 			dec.DisallowUnknownFields()
+
 			if err := dec.Decode(n); err != nil {
 				return nil, fmt.Errorf("%w: %s: params: %w", ErrInvalidWorkflow, n.Kind(), err)
 			}
 		}
+
 		if err := n.Validate(); err != nil {
 			return nil, fmt.Errorf("%w: %s: %w", ErrInvalidWorkflow, n.Kind(), err)
 		}
+
 		return n, nil
 	}
 }
@@ -235,6 +239,7 @@ func WorkflowNodeTypeOf(kind string) (WorkflowNodeType, bool) {
 	if i < 0 {
 		return WorkflowNodeType{}, false
 	}
+
 	return workflowNodeTypes[i], true
 }
 
@@ -244,6 +249,7 @@ func DecodeWorkflowNode(kind string, params json.RawMessage) (WorkflowNode, erro
 	if !ok {
 		return nil, fmt.Errorf("%w: unknown node kind %q", ErrInvalidWorkflow, kind)
 	}
+
 	return t.decode(params)
 }
 
@@ -255,6 +261,7 @@ func withPorts(category WorkflowNodeCategory, types ...WorkflowNodeType) []Workf
 		// Encodes as [] rather than null, which the editor iterates.
 		types[i].Params = slicesx.NonNil(types[i].Params)
 	}
+
 	return types
 }
 

@@ -92,6 +92,7 @@ func (s *MissionExportService) IntermediateReport(ctx context.Context, missionID
 	if err != nil {
 		return ExportPDF{}, err
 	}
+
 	if err := s.audit.Record(ctx, domain.AuditEntry{
 		EntityType: domain.EntityMissions, EntityID: report.Mission.ID, Action: domain.AuditIntermediateReport,
 		Changes: map[string]domain.FieldChange{
@@ -101,6 +102,7 @@ func (s *MissionExportService) IntermediateReport(ctx context.Context, missionID
 	}); err != nil {
 		return ExportPDF{}, fmt.Errorf("recording intermediate report: %w", err)
 	}
+
 	return pdf, nil
 }
 
@@ -115,29 +117,37 @@ func (s *MissionExportService) export(ctx context.Context, missionID, templateID
 	if s.pdf == nil {
 		return ExportPDF{}, domain.MissionReport{}, ErrPDFUnavailable
 	}
+
 	if err := requireID(templateID); err != nil {
 		return ExportPDF{}, domain.MissionReport{}, fmt.Errorf("%w: template %q does not exist", domain.ErrInvalidReference, templateID)
 	}
+
 	t, err := s.templates.Get(ctx, templateID)
 	if errors.Is(err, domain.ErrNotFound) {
 		return ExportPDF{}, domain.MissionReport{}, fmt.Errorf("%w: template %q does not exist", domain.ErrInvalidReference, templateID)
 	}
+
 	if err != nil {
 		return ExportPDF{}, domain.MissionReport{}, fmt.Errorf("loading export template %q: %w", templateID, err)
 	}
+
 	report, err := s.Report(ctx, missionID)
 	if err != nil {
 		return ExportPDF{}, domain.MissionReport{}, err
 	}
+
 	report.Intermediate = intermediate
+
 	page, err := s.renderReport(report, t.Source)
 	if err != nil {
 		return ExportPDF{}, domain.MissionReport{}, err
 	}
+
 	content, err := s.pdf.Convert(ctx, page)
 	if err != nil {
 		return ExportPDF{}, domain.MissionReport{}, fmt.Errorf("%w: %w", ErrPDFConversion, err)
 	}
+
 	return ExportPDF{Content: content, Title: report.Mission.OccurredEvent}, report, nil
 }
 
@@ -148,11 +158,14 @@ func (s *MissionExportService) Preview(ctx context.Context, missionID, src strin
 	if err := checkTemplate(s.renderer, src); err != nil {
 		return "", err
 	}
+
 	report, err := s.Report(ctx, missionID)
 	if err != nil {
 		return "", err
 	}
+
 	report.Intermediate = intermediate
+
 	return s.renderReport(report, src)
 }
 
@@ -163,10 +176,12 @@ const watermarkTime = "2006-01-02 15:04 MST"
 // source src, watermarked if it is an intermediate report.
 func (s *MissionExportService) renderReport(report domain.MissionReport, src string) (string, error) {
 	vars := report.Context()
+
 	body, err := s.renderer.Render(src, vars)
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrTemplateRender, err)
 	}
+
 	page := map[string]any{
 		"Title": report.Mission.OccurredEvent,
 		"Body":  template.HTML(body), //nolint:gosec // the template output is HTML; the page's CSP blocks scripts and loads
@@ -178,10 +193,12 @@ func (s *MissionExportService) renderReport(report domain.MissionReport, src str
 			"By": vars["exported_by"],
 		}
 	}
+
 	var b bytes.Buffer
 	if err := exportShell.Execute(&b, page); err != nil {
 		return "", fmt.Errorf("rendering export page: %w", err)
 	}
+
 	return b.String(), nil
 }
 
@@ -191,17 +208,22 @@ func (s *MissionExportService) Report(ctx context.Context, missionID string) (do
 	if err := requireID(missionID); err != nil {
 		return domain.MissionReport{}, fmt.Errorf("%w: mission %q does not exist", domain.ErrInvalidReference, missionID)
 	}
+
 	m, err := s.src.Missions.Get(ctx, missionID)
 	if errors.Is(err, domain.ErrNotFound) {
 		return domain.MissionReport{}, fmt.Errorf("%w: mission %q does not exist", domain.ErrInvalidReference, missionID)
 	}
+
 	if err != nil {
 		return domain.MissionReport{}, fmt.Errorf("loading mission %q: %w", missionID, err)
 	}
+
 	if err := requireMissionAccess(ctx, m); err != nil {
 		return domain.MissionReport{}, err
 	}
+
 	actor, _ := domain.ActorFrom(ctx)
+
 	r := domain.MissionReport{
 		Mission: m, ExportedAt: s.now(), ExportedBy: actor, Location: s.loc,
 		Files: map[string][]domain.LogFile{}, Images: map[string]string{},
@@ -214,6 +236,7 @@ func (s *MissionExportService) Report(ctx context.Context, missionID string) (do
 			return domain.MissionReport{}, err
 		}
 	}
+
 	return r, nil
 }
 
@@ -223,28 +246,33 @@ const exportPage = MaxPageLimit
 // listAll reads every page of list, newest first.
 func listAll[T any](ctx context.Context, list func(context.Context, domain.Page) ([]T, error), id func(T) string) ([]T, error) {
 	var out []T
+
 	p := domain.Page{Limit: exportPage}
 	for {
 		items, err := list(ctx, p)
 		if err != nil {
 			return nil, err
 		}
+
 		out = append(out, items...)
 		if len(items) < p.Limit {
 			return out, nil
 		}
+
 		p.Before = id(items[len(items)-1])
 	}
 }
 
 func (s *MissionExportService) loadLogbook(ctx context.Context, r *domain.MissionReport) error {
 	missionID := r.Mission.ID
+
 	entries, err := listAll(ctx, func(ctx context.Context, p domain.Page) ([]domain.LogEntry, error) {
 		return s.src.Logbook.ListEntries(ctx, domain.LogFilter{MissionID: missionID, IncludeRevoked: true, Page: p})
 	}, func(e domain.LogEntry) string { return e.ID })
 	if err != nil {
 		return fmt.Errorf("listing log entries: %w", err)
 	}
+
 	slices.Reverse(entries)
 	r.Entries = entries
 
@@ -254,18 +282,23 @@ func (s *MissionExportService) loadLogbook(ctx context.Context, r *domain.Missio
 	if err != nil {
 		return fmt.Errorf("listing log files: %w", err)
 	}
+
 	slices.Reverse(files)
+
 	for _, f := range files {
 		r.Files[f.EntryID] = append(r.Files[f.EntryID], f)
 		if f.Revoked != nil || !strings.HasPrefix(f.MediaType, "image/") {
 			continue
 		}
+
 		uri, err := s.dataURI(ctx, f)
 		if err != nil {
 			return err
 		}
+
 		r.Images[f.ID] = uri
 	}
+
 	return nil
 }
 
@@ -279,13 +312,16 @@ func (s *MissionExportService) dataURI(ctx context.Context, f domain.LogFile) (s
 
 	var b strings.Builder
 	b.WriteString("data:" + f.MediaType + ";base64,")
+
 	enc := base64.NewEncoder(base64.StdEncoding, &b)
 	if _, err := io.Copy(enc, content); err != nil {
 		return "", fmt.Errorf("reading log file %q: %w", f.ID, err)
 	}
+
 	if err := enc.Close(); err != nil {
 		return "", fmt.Errorf("encoding log file %q: %w", f.ID, err)
 	}
+
 	return b.String(), nil
 }
 
@@ -293,12 +329,14 @@ func (s *MissionExportService) dataURI(ctx context.Context, f domain.LogFile) (s
 // time, then the others oldest first.
 func (s *MissionExportService) loadTasks(ctx context.Context, r *domain.MissionReport) error {
 	missionID := r.Mission.ID
+
 	tasks, err := listAll(ctx, func(ctx context.Context, p domain.Page) ([]domain.Task, error) {
 		return s.src.Tasks.List(ctx, domain.TaskFilter{MissionID: missionID, Page: p})
 	}, func(t domain.Task) string { return t.ID })
 	if err != nil {
 		return fmt.Errorf("listing tasks: %w", err)
 	}
+
 	tasks = slices.DeleteFunc(tasks, func(t domain.Task) bool { return t.ArchivedAt != nil })
 	slices.SortStableFunc(tasks, func(a, b domain.Task) int {
 		switch {
@@ -313,6 +351,7 @@ func (s *MissionExportService) loadTasks(ctx context.Context, r *domain.MissionR
 		}
 	})
 	r.Tasks = tasks
+
 	return nil
 }
 
@@ -326,17 +365,21 @@ func (s *MissionExportService) loadTypeNames(ctx context.Context, r *domain.Miss
 		if err != nil {
 			return fmt.Errorf("listing %s: %w", kind, err)
 		}
+
 		for _, e := range entries {
 			r.TypeNames[e.ID] = e.Name
 		}
 	}
+
 	types, err := listAll(ctx, s.src.MissionTypes.List, func(t domain.MissionType) string { return t.ID })
 	if err != nil {
 		return fmt.Errorf("listing mission types: %w", err)
 	}
+
 	for _, t := range types {
 		r.TypeNames[t.ID] = t.Name
 	}
+
 	return nil
 }
 
@@ -345,11 +388,13 @@ func (s *MissionExportService) loadUserNames(ctx context.Context, r *domain.Miss
 	if err != nil {
 		return fmt.Errorf("listing users: %w", err)
 	}
+
 	for _, u := range users {
 		if u.Username != "" && u.Name != "" {
 			r.UserNames[u.Username] = u.Name
 		}
 	}
+
 	return nil
 }
 

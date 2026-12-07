@@ -34,6 +34,7 @@ func (l ProviderLogout) RevokesToken(subject, sid string, issuedAt time.Time) bo
 	if issuedAt.After(l.IssuedAt) {
 		return false
 	}
+
 	return l.matches(subject, sid)
 }
 
@@ -45,6 +46,7 @@ func (l ProviderLogout) RevokesSessionsBefore(now time.Time) time.Time {
 	if before := l.IssuedAt.Add(logoutClockSkew); before.Before(now) {
 		return before
 	}
+
 	return now
 }
 
@@ -55,6 +57,7 @@ func (l ProviderLogout) RevokesSession(subject, sid string, startedAt, now time.
 	if startedAt.After(l.RevokesSessionsBefore(now)) {
 		return false
 	}
+
 	return l.matches(subject, sid)
 }
 
@@ -62,5 +65,6 @@ func (l ProviderLogout) matches(subject, sid string) bool {
 	if l.SID != "" && sid != "" {
 		return l.SID == sid && (l.Subject == "" || l.Subject == subject)
 	}
+
 	return l.Subject != "" && l.Subject == subject
 }

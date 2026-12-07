@@ -34,9 +34,11 @@ func (r *Registry) Heartbeat(ctx context.Context, info usecase.InstanceInfo) err
 	if err != nil {
 		return fmt.Errorf("encoding instance info: %w", err)
 	}
+
 	if err := r.client.Set(ctx, r.prefix+info.ID, b, r.ttl).Err(); err != nil {
 		return fmt.Errorf("redis: heartbeat: %w", err)
 	}
+
 	return nil
 }
 
@@ -46,21 +48,26 @@ func (r *Registry) Instances(ctx context.Context) ([]usecase.InstanceInfo, error
 	if err != nil || len(keys) == 0 {
 		return nil, err
 	}
+
 	vals, err := r.client.MGet(ctx, keys...).Result()
 	if err != nil && !errors.Is(err, redis.Nil) {
 		return nil, fmt.Errorf("redis: reading instances: %w", err)
 	}
+
 	out := make([]usecase.InstanceInfo, 0, len(vals))
 	for _, v := range vals {
 		s, ok := v.(string)
 		if !ok {
 			continue // expired meanwhile
 		}
+
 		var info usecase.InstanceInfo
 		if err := json.Unmarshal([]byte(s), &info); err != nil {
 			return nil, fmt.Errorf("decoding instance info: %w", err)
 		}
+
 		out = append(out, info)
 	}
+
 	return out, nil
 }

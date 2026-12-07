@@ -34,14 +34,17 @@ func NewHandler(h slog.Handler) *Handler { return &Handler{Handler: h} }
 func (h *Handler) Handle(ctx context.Context, r slog.Record) error {
 	if id := RequestID(ctx); id != "" {
 		has := false
+
 		r.Attrs(func(a slog.Attr) bool {
 			has = a.Key == "request_id"
 			return !has
 		})
+
 		if !has {
 			r.AddAttrs(slog.String("request_id", id))
 		}
 	}
+
 	return h.Handler.Handle(ctx, r) //nolint:wrapcheck // a decorator passes the inner handler's error through
 }
 

@@ -24,6 +24,7 @@ func (r ServiceURLsResponse) etag() string {
 	if r.MetaResponse == nil {
 		return ""
 	}
+
 	return r.MetaResponse.etag()
 }
 
@@ -44,6 +45,7 @@ func (h *ServiceURLsHandler) Get(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toServiceURLsResponse(u))
 }
 
@@ -61,10 +63,12 @@ func (h *ServiceURLsHandler) update(c *gin.Context, mode decodeMode) {
 	// null clears a URL, like "".
 	str := func(key string) usecase.Field[string] {
 		f := field[*string](d, key)
+
 		out := usecase.Field[string]{Set: f.Set}
 		if f.Value != nil {
 			out.Value = *f.Value
 		}
+
 		return out
 	}
 	p := usecase.ServiceURLsPatch{
@@ -73,14 +77,17 @@ func (h *ServiceURLsHandler) update(c *gin.Context, mode decodeMode) {
 		TilesURL:       str("tiles_url"),
 		MTLSTilesURL:   str("mtls_tiles_url"),
 	}
+
 	if !d.finish(c) {
 		return
 	}
+
 	u, err := h.urls.Update(c.Request.Context(), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toServiceURLsResponse(u))
 }
 
@@ -93,5 +100,6 @@ func toServiceURLsResponse(u domain.ServiceURLs) ServiceURLsResponse {
 		meta := toMetaResponse(u.Meta)
 		out.MetaResponse = &meta
 	}
+
 	return out
 }

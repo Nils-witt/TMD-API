@@ -136,16 +136,20 @@ type streamCounter struct {
 func (c *streamCounter) acquire(subject string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
 	if c.max > 0 && c.open[subject] >= c.max {
 		return false
 	}
+
 	c.open[subject]++
+
 	return true
 }
 
 func (c *streamCounter) release(subject string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+
 	if c.open[subject]--; c.open[subject] <= 0 {
 		delete(c.open, subject)
 	}
@@ -179,10 +183,12 @@ func (h *EventsHandler) Serve(c *gin.Context) {
 		return // Accept has answered the request
 	}
 	defer func() { _ = conn.CloseNow() }()
+
 	conn.SetReadLimit(eventsReadLimit)
 
 	ctx, cancel := context.WithCancel(c.Request.Context())
 	defer cancel()
+
 	stop := context.AfterFunc(h.shutdown, cancel)
 	defer stop()
 
@@ -191,10 +197,12 @@ func (h *EventsHandler) Serve(c *gin.Context) {
 		session: c.Query("session"),
 	}
 	go s.read(ctx, cancel)
+
 	err = s.run(ctx)
 	if s.counted != "" {
 		h.streams.release(s.counted)
 	}
+
 	h.closeStream(ctx, conn, err)
 }
 
@@ -206,11 +214,13 @@ func (h *EventsHandler) proxyPrincipal(c *gin.Context) (p *domain.Principal, ok 
 	if !isProxied {
 		return nil, true
 	}
+
 	principal, err := middleware.ProxyPrincipal(c.Request.Context(), h.auth, subject)
 	if err != nil {
 		middleware.WriteProxyError(c, err)
 		return nil, false
 	}
+
 	return &principal, true
 }
 
@@ -227,6 +237,7 @@ func (h *EventsHandler) closeStream(ctx context.Context, conn *websocket.Conn, e
 		// The client went away.
 	default:
 		h.log.WarnContext(ctx, "event stream", "error", err)
+
 		_ = conn.Close(websocket.StatusInternalError, "")
 	}
 }
@@ -265,15 +276,18 @@ type eventStream struct {
 // cancels ctx. It must run for the pings to be answered.
 func (s *eventStream) read(ctx context.Context, cancel context.CancelFunc) {
 	defer cancel()
+
 	for {
 		typ, data, err := s.conn.Read(ctx)
 		if err != nil {
 			return
 		}
+
 		var msg clientMessage
 		if typ != websocket.MessageText || json.Unmarshal(data, &msg) != nil || msg.Type != "auth" {
 			continue // unknown messages are ignored, for compatibility
 		}
+
 		p, err := s.h.auth.AuthenticateBearer(ctx, msg.Token)
 		select {
 		case s.auths <- authResult{principal: p, session: msg.Session, err: err}:
@@ -293,6 +307,7 @@ func (s *eventStream) run(ctx context.Context) error {
 	// connecting, then when its token expires.
 	expiry := time.NewTimer(eventsAuthTimeout)
 	defer expiry.Stop()
+
 	if s.principal != nil {
 		if err := s.authenticated(ctx, *s.principal, expiry); err != nil {
 			return err
@@ -313,6 +328,7 @@ func (s *eventStream) run(ctx context.Context) error {
 			if !s.ready {
 				continue // pending until the client authenticated
 			}
+
 			if err := s.sendChanges(ctx); err != nil {
 				return err
 			}
@@ -330,11 +346,14 @@ func (s *eventStream) reauthenticated(ctx context.Context, r authResult, expiry 
 		if errors.Is(r.err, domain.ErrUnauthenticated) {
 			return closeError{code: statusUnauthenticated, reason: "invalid or expired access token"}
 		}
+
 		return closeError{code: websocket.StatusTryAgainLater, reason: "identity backend unavailable"}
 	}
+
 	if r.session != "" {
 		s.session = r.session
 	}
+
 	return s.authenticated(ctx, r.principal, expiry)
 }
 
@@ -344,14 +363,18 @@ func (s *eventStream) ping(ctx context.Context) error {
 	if s.principal != nil && s.h.revoked != nil && s.h.revoked.Revoked(*s.principal) {
 		return closeError{code: statusUnauthenticated, reason: "signed out"}
 	}
+
 	if err := s.keepAlive(ctx); err != nil {
 		return err
 	}
+
 	pctx, cancel := context.WithTimeout(ctx, eventsWriteTimeout)
 	defer cancel()
+
 	if err := s.conn.Ping(pctx); err != nil {
 		return fmt.Errorf("ping: %w", err)
 	}
+
 	return nil
 }
 
@@ -363,22 +386,28 @@ func (s *eventStream) authenticated(ctx context.Context, p domain.Principal, exp
 	if err := s.keepAlive(ctx); err != nil {
 		return err
 	}
+
 	if p.ExpiresAt.IsZero() {
 		expiry.Stop()
 	} else {
 		expiry.Reset(time.Until(p.ExpiresAt))
 	}
+
 	if s.ready {
 		return nil
 	}
+
 	if !s.h.streams.acquire(p.Subject) {
 		return closeError{code: statusTooManyStreams, reason: "too many event streams"}
 	}
+
 	s.counted = p.Subject
+
 	s.ready = true
 	if err := s.send(ctx, event{Type: "ready"}); err != nil {
 		return err
 	}
+
 	return s.sendChanges(ctx)
 }
 
@@ -388,7 +417,9 @@ func (s *eventStream) keepAlive(ctx context.Context) error {
 	if s.session == "" || s.principal == nil || s.h.sessions == nil {
 		return nil
 	}
+
 	err := s.h.sessions.KeepAlive(ctx, *s.principal, s.session)
+
 	var ended domain.SessionEndedError
 	switch {
 	case errors.As(err, &ended):
@@ -396,6 +427,7 @@ func (s *eventStream) keepAlive(ctx context.Context) error {
 	case err != nil:
 		s.h.log.WarnContext(ctx, "keeping a session alive failed", "error", err)
 	}
+
 	return nil
 }
 
@@ -407,6 +439,7 @@ func (s *eventStream) sendChanges(ctx context.Context) error {
 	case len(types) > 0:
 		return s.send(ctx, event{Type: "changed", Types: types})
 	}
+
 	return nil
 }
 
@@ -415,10 +448,13 @@ func (s *eventStream) send(ctx context.Context, e event) error {
 	if err != nil {
 		return fmt.Errorf("encoding %s event: %w", e.Type, err)
 	}
+
 	ctx, cancel := context.WithTimeout(ctx, eventsWriteTimeout)
 	defer cancel()
+
 	if err := s.conn.Write(ctx, websocket.MessageText, data); err != nil {
 		return fmt.Errorf("sending %s event: %w", e.Type, err)
 	}
+
 	return nil
 }

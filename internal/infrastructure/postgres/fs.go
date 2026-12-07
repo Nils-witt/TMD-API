@@ -7,5 +7,6 @@ func mustSub(fsys fs.FS, dir string) fs.FS {
 	if err != nil {
 		panic(err) // embedded path is static; cannot fail at runtime
 	}
+
 	return sub
 }

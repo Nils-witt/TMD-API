@@ -65,6 +65,7 @@ func NewVerifier(ctx context.Context, opts Options) (*Verifier, error) {
 	if opts.Audience == "" {
 		return nil, errors.New("oidc: audience must not be empty")
 	}
+
 	provider, err := gooidc.NewProvider(ctx, opts.Issuer)
 	if err != nil {
 		return nil, fmt.Errorf("oidc discovery for %q: %w", opts.Issuer, err)
@@ -79,10 +80,12 @@ func NewVerifier(ctx context.Context, opts Options) (*Verifier, error) {
 	if now == nil {
 		now = time.Now
 	}
+
 	groupsClaim := opts.GroupsClaim
 	if groupsClaim == "" {
 		groupsClaim = "groups"
 	}
+
 	clientID := opts.ClientID
 	if clientID == "" {
 		clientID = opts.Audience
@@ -152,6 +155,7 @@ func stringClaim(claims map[string]any, key string) string {
 // single space-separated string.
 func stringsClaim(claims map[string]any, key string) []string {
 	out := []string{}
+
 	switch val := claims[key].(type) {
 	case []any:
 		for _, item := range val {
@@ -162,5 +166,6 @@ func stringsClaim(claims map[string]any, key string) []string {
 	case string:
 		out = append(out, strings.Fields(val)...)
 	}
+
 	return out
 }

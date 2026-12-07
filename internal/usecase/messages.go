@@ -87,10 +87,12 @@ func messageSession(ctx context.Context, perm string) (domain.Session, error) {
 	if err := requirePermission(ctx, perm); err != nil {
 		return domain.Session{}, err
 	}
+
 	s, ok := domain.SessionFrom(ctx)
 	if !ok {
 		return domain.Session{}, fmt.Errorf("%w: %w", domain.ErrForbidden, domain.ErrSessionRequired)
 	}
+
 	return s, nil
 }
 
@@ -100,6 +102,7 @@ func (s *MessageService) ChatEnabled(ctx context.Context) (bool, error) {
 	if !ok {
 		return false, nil
 	}
+
 	return s.chatEnabled(ctx, sess.ScopeID)
 }
 
@@ -109,12 +112,15 @@ func (s *MessageService) chatEnabled(ctx context.Context, scopeID string) (bool,
 		if err != nil {
 			return false, fmt.Errorf("loading message settings: %w", err)
 		}
+
 		return set.GlobalChatEnabled, nil
 	}
+
 	scope, err := s.scopes.Get(ctx, domain.CatalogScopes, scopeID)
 	if err != nil {
 		return false, fmt.Errorf("loading scope %q: %w", scopeID, err)
 	}
+
 	return scope.ChatEnabled, nil
 }
 
@@ -126,9 +132,11 @@ func (s *MessageService) List(ctx context.Context, q MessageQuery) ([]domain.Mes
 	if err != nil {
 		return nil, "", err
 	}
+
 	if q.Box == "" {
 		q.Box = domain.MessageInbox
 	}
+
 	switch q.Box {
 	case domain.MessageInbox, domain.MessageSent:
 	case domain.MessageAll:
@@ -138,13 +146,16 @@ func (s *MessageService) List(ctx context.Context, q MessageQuery) ([]domain.Mes
 	default:
 		return nil, "", fmt.Errorf("%w: box must be inbox, sent or all", ErrInvalidFilter)
 	}
+
 	if err := checkRef("tag", q.TagID); err != nil {
 		return nil, "", fmt.Errorf("%w: %w", ErrInvalidFilter, err)
 	}
+
 	p, want, err := normalizePage(q.Page)
 	if err != nil {
 		return nil, "", err
 	}
+
 	list, err := s.repo.List(ctx, domain.MessageFilter{
 		Scope: domain.ScopeFilterFrom(ctx), Box: q.Box, FunctionID: sess.FunctionID,
 		TagID: q.TagID, Unacknowledged: q.Unacknowledged, Page: p,
@@ -152,8 +163,10 @@ func (s *MessageService) List(ctx context.Context, q MessageQuery) ([]domain.Mes
 	if err != nil {
 		return nil, "", fmt.Errorf("listing messages: %w", err)
 	}
+
 	list, next := pageOf(list, want, func(m domain.Message) string { return m.ID })
 	list = slicesx.NonNil(list)
+
 	return list, next, nil
 }
 
@@ -163,6 +176,7 @@ func (s *MessageService) Get(ctx context.Context, id string) (domain.Message, er
 	if err != nil {
 		return domain.Message{}, err
 	}
+
 	return s.visible(ctx, sess, id)
 }
 
@@ -173,14 +187,17 @@ func (s *MessageService) visible(ctx context.Context, sess domain.Session, id st
 	if err := requireID(id); err != nil {
 		return domain.Message{}, err
 	}
+
 	m, err := s.repo.Get(ctx, id)
 	if err == nil && (m.ScopeID != sess.ScopeID ||
 		(!m.VisibleTo(sess.FunctionID) && !domain.PermissionsFrom(ctx).Has(domain.PermissionMessagesViewAll))) {
 		err = fmt.Errorf("%w: message %q", domain.ErrNotFound, id)
 	}
+
 	if err != nil {
 		return domain.Message{}, fmt.Errorf("loading message %q: %w", id, err)
 	}
+
 	return m, nil
 }
 
@@ -192,9 +209,11 @@ func (s *MessageService) Create(ctx context.Context, d MessageDraft) (domain.Mes
 	if err != nil {
 		return domain.Message{}, err
 	}
+
 	if err := validateMessageDraft(d); err != nil {
 		return domain.Message{}, err
 	}
+
 	m := domain.Message{
 		ScopeID: sess.ScopeID, SenderFunctionID: sess.FunctionID, SenderFunctionName: sess.FunctionName,
 		Priority: d.Priority, Text: d.Text, Receivers: []domain.MessageReceiver{},
@@ -204,19 +223,24 @@ func (s *MessageService) Create(ctx context.Context, d MessageDraft) (domain.Mes
 	if m.TransmissionWayID != "" && !validID(m.TransmissionWayID) {
 		return domain.Message{}, fmt.Errorf("%w: transmission way %q does not exist", domain.ErrInvalidReference, m.TransmissionWayID)
 	}
+
 	if m.Receivers, err = s.resolveReceivers(ctx, sess.FunctionID, d); err != nil {
 		return domain.Message{}, err
 	}
+
 	if m.TagIDs, err = s.checkTags(ctx, d.TagIDs, nil); err != nil {
 		return domain.Message{}, err
 	}
+
 	if m.Files, err = s.storeUploads(ctx, d.Files); err != nil {
 		return domain.Message{}, err
 	}
+
 	out, err := s.repo.Create(ctx, m)
 	if err != nil {
 		return domain.Message{}, fmt.Errorf("creating message: %w", err)
 	}
+
 	return out, nil
 }
 
@@ -227,13 +251,16 @@ func (s *MessageService) sendingSession(ctx context.Context) (domain.Session, er
 	if err != nil {
 		return domain.Session{}, err
 	}
+
 	on, err := s.chatEnabled(ctx, sess.ScopeID)
 	if err != nil {
 		return domain.Session{}, err
 	}
+
 	if !on {
 		return domain.Session{}, domain.ErrChatDisabled
 	}
+
 	return sess, nil
 }
 
@@ -244,25 +271,30 @@ func (s *MessageService) resolveReceivers(ctx context.Context, sender string, d 
 	if err != nil {
 		return nil, fmt.Errorf("loading user functions: %w", err)
 	}
+
 	r := receivers{byID: make(map[string]domain.UserFunction, len(fns)), list: []domain.MessageReceiver{}}
 	for _, f := range fns {
 		r.byID[f.ID] = f
 	}
+
 	for _, id := range d.To {
 		if err := r.add(id, domain.MessageTo); err != nil {
 			return nil, err
 		}
 	}
+
 	for _, id := range d.CC {
 		if err := r.add(id, domain.MessageCC); err != nil {
 			return nil, err
 		}
 	}
+
 	for _, f := range fns {
 		if f.AlwaysCC && f.CanReceiveMessages && f.ID != sender && !r.has(f.ID) {
 			r.list = append(r.list, domain.MessageReceiver{FunctionID: f.ID, FunctionName: f.Name, Kind: domain.MessageCC})
 		}
 	}
+
 	return r.list, nil
 }
 
@@ -283,6 +315,7 @@ func (r *receivers) add(id string, kind domain.MessageReceiverKind) error {
 	if id == domain.AllPermissionsFunctionID {
 		return fmt.Errorf("%w: the %s function cannot receive messages", domain.ErrInvalid, domain.AllPermissionsFunctionName)
 	}
+
 	f, ok := r.byID[id]
 	switch {
 	case !validID(id) || !ok:
@@ -292,7 +325,9 @@ func (r *receivers) add(id string, kind domain.MessageReceiverKind) error {
 	case r.has(id):
 		return fmt.Errorf("%w: user function %q is addressed twice", domain.ErrInvalid, f.Name)
 	}
+
 	r.list = append(r.list, domain.MessageReceiver{FunctionID: id, FunctionName: f.Name, Kind: kind})
+
 	return nil
 }
 
@@ -304,26 +339,33 @@ func (s *MessageService) storeUploads(ctx context.Context, uploads []MessageUplo
 	if len(uploads) == 0 {
 		return []domain.MessageFile{}, nil
 	}
+
 	if s.blobs == nil {
 		return nil, errors.New("storing attachments: no blob store")
 	}
+
 	files := make([]domain.MessageFile, 0, len(uploads))
 	for _, u := range uploads {
 		name := baseName(u.Name)
 		want, _ := messageAttachmentType(name)
+
 		content, got, err := detectMediaType(u.Content, "")
 		if err != nil {
 			return nil, fmt.Errorf("reading file %q: %w", name, err)
 		}
+
 		if got != want {
 			return nil, fmt.Errorf("%w: the content of %q is not %s", domain.ErrInvalid, name, want)
 		}
+
 		digest, size, err := s.blobs.Put(ctx, content)
 		if err != nil {
 			return nil, fmt.Errorf("storing file %q: %w", name, err)
 		}
+
 		files = append(files, domain.MessageFile{Filename: name, ContentType: want, Digest: digest, Size: size})
 	}
+
 	return files, nil
 }
 
@@ -341,14 +383,17 @@ func (s *MessageService) OpenFile(ctx context.Context, id, fileID string) (domai
 	if err != nil {
 		return domain.MessageFile{}, nil, err
 	}
+
 	f, ok := m.File(strings.ToLower(fileID))
 	if !ok || s.blobs == nil {
 		return domain.MessageFile{}, nil, fmt.Errorf("%w: file %q of message %q", domain.ErrNotFound, fileID, id)
 	}
+
 	content, err := s.blobs.Open(ctx, f.Digest)
 	if err != nil {
 		return domain.MessageFile{}, nil, fmt.Errorf("opening file %q of message %q: %w", fileID, id, err)
 	}
+
 	return f, content, nil
 }
 
@@ -359,20 +404,25 @@ func (s *MessageService) UpdateTags(ctx context.Context, id string, tagIDs []str
 	if err != nil {
 		return domain.Message{}, err
 	}
+
 	if _, err := s.visible(ctx, sess, id); err != nil {
 		return domain.Message{}, err
 	}
+
 	out, err := s.repo.UpdateTags(ctx, id, func(m *domain.Message) error {
 		ids, err := s.checkTags(ctx, tagIDs, m.TagIDs)
 		if err != nil {
 			return err
 		}
+
 		m.TagIDs = ids
+
 		return nil
 	})
 	if err != nil {
 		return domain.Message{}, fmt.Errorf("updating the tags of message %q: %w", id, err)
 	}
+
 	return out, nil
 }
 
@@ -381,33 +431,41 @@ func (s *MessageService) UpdateTags(ctx context.Context, id string, tagIDs []str
 // message has already, which may have been deleted since).
 func (s *MessageService) checkTags(ctx context.Context, ids, kept []string) ([]string, error) {
 	out := []string{}
+
 	for _, id := range ids {
 		id = strings.ToLower(strings.TrimSpace(id))
 		if !validID(id) {
 			return nil, fmt.Errorf("%w: tag %q is not a UUID", domain.ErrInvalid, id)
 		}
+
 		if !slices.Contains(out, id) {
 			out = append(out, id)
 		}
 	}
+
 	if len(out) > domain.MaxMessageTags {
 		return nil, fmt.Errorf("%w: a message has at most %d tags", domain.ErrInvalid, domain.MaxMessageTags)
 	}
+
 	var active []domain.MessageTag
+
 	for _, id := range out {
 		if slices.Contains(kept, id) {
 			continue
 		}
+
 		if active == nil {
 			var err error
 			if active, err = s.tags.List(ctx, domain.ScopeFilterFrom(ctx), false); err != nil {
 				return nil, fmt.Errorf("loading message tags: %w", err)
 			}
 		}
+
 		if !slices.ContainsFunc(active, func(t domain.MessageTag) bool { return t.ID == id }) {
 			return nil, fmt.Errorf("%w: tag %q does not exist in this scope", domain.ErrInvalidReference, id)
 		}
 	}
+
 	return out, nil
 }
 
@@ -419,21 +477,26 @@ func (s *MessageService) Acknowledge(ctx context.Context, id string) (domain.Mes
 	if err != nil {
 		return domain.Message{}, err
 	}
+
 	m, err := s.visible(ctx, sess, id)
 	if err != nil {
 		return domain.Message{}, err
 	}
+
 	if rc, ok := m.Receiver(sess.FunctionID); !ok || rc.Kind != domain.MessageTo {
 		return domain.Message{}, fmt.Errorf("%w: only a To receiver acknowledges a message", domain.ErrForbidden)
 	}
+
 	actor, ok := domain.ActorFrom(ctx)
 	if !ok {
 		return domain.Message{}, domain.ErrNoActor
 	}
+
 	out, err := s.repo.Acknowledge(ctx, id, sess.FunctionID, actor)
 	if err != nil {
 		return domain.Message{}, fmt.Errorf("acknowledging message %q: %w", id, err)
 	}
+
 	return out, nil
 }
 
@@ -442,16 +505,20 @@ func (s *MessageService) Receivers(ctx context.Context) ([]domain.MessageReceive
 	if _, err := messageSession(ctx, domain.PermissionMessagesView); err != nil {
 		return nil, err
 	}
+
 	fns, err := s.functions.List(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("loading user functions: %w", err)
 	}
+
 	out := []domain.MessageReceiverOption{}
+
 	for _, f := range fns {
 		if f.CanReceiveMessages {
 			out = append(out, domain.MessageReceiverOption{ID: f.ID, Name: f.Name, AlwaysCC: f.AlwaysCC})
 		}
 	}
+
 	return out, nil
 }
 
@@ -459,36 +526,46 @@ func validateMessageDraft(d MessageDraft) error {
 	if d.Priority < domain.MessagePriorityHighest || d.Priority > domain.MessagePriorityLowest {
 		return fmt.Errorf("%w: priority must be between %d and %d", domain.ErrInvalid, domain.MessagePriorityHighest, domain.MessagePriorityLowest)
 	}
+
 	if err := checkNotBlank("text", d.Text); err != nil {
 		return err
 	}
+
 	if err := checkMaxLen("text", d.Text, domain.MaxMessageTextLength); err != nil {
 		return err
 	}
+
 	if err := checkMaxLen("origin", strings.TrimSpace(d.Origin), domain.MaxMessageOriginLength); err != nil {
 		return err
 	}
+
 	if len(d.To) == 0 {
 		return fmt.Errorf("%w: address at least one To function", domain.ErrInvalid)
 	}
+
 	if len(d.To)+len(d.CC) > domain.MaxMessageReceivers {
 		return fmt.Errorf("%w: a message has at most %d receivers", domain.ErrInvalid, domain.MaxMessageReceivers)
 	}
+
 	if len(d.Files) > domain.MaxMessageFiles {
 		return fmt.Errorf("%w: a message has at most %d files", domain.ErrInvalid, domain.MaxMessageFiles)
 	}
+
 	for _, f := range d.Files {
 		name := baseName(f.Name)
 		if err := checkNotBlank("file name", name); err != nil {
 			return err
 		}
+
 		if err := checkMaxLen("file name", name, maxMessageFilenameLength); err != nil {
 			return err
 		}
+
 		if _, ok := messageAttachmentType(name); !ok {
 			return fmt.Errorf("%w: %q: only %s files can be attached", domain.ErrInvalid, name, attachmentExtensions())
 		}
 	}
+
 	return nil
 }
 
@@ -527,6 +604,7 @@ func tagAccess(ctx context.Context) error {
 	if domain.CallerFrom(ctx).Admin {
 		return nil
 	}
+
 	return requirePermission(ctx, domain.PermissionMessagesView)
 }
 
@@ -546,15 +624,19 @@ func (s *MessageTagService) list(ctx context.Context, includeDeleted bool) ([]do
 	if err := tagAccess(ctx); err != nil {
 		return nil, err
 	}
+
 	scope := domain.ScopeFilterFrom(ctx)
 	if scope == "" {
 		return []domain.MessageTag{}, nil
 	}
+
 	list, err := s.repo.List(ctx, scope, includeDeleted)
 	if err != nil {
 		return nil, fmt.Errorf("listing message tags: %w", err)
 	}
+
 	list = slicesx.NonNil(list)
+
 	return list, nil
 }
 
@@ -569,19 +651,24 @@ func (s *MessageTagService) Create(ctx context.Context, t domain.MessageTag) (do
 		if err := requirePermission(ctx, domain.PermissionMessagesView); err != nil {
 			return domain.MessageTag{}, err
 		}
+
 		sess, ok := domain.SessionFrom(ctx)
 		if !ok {
 			return domain.MessageTag{}, fmt.Errorf("%w: %w", domain.ErrForbidden, domain.ErrSessionRequired)
 		}
+
 		t.ScopeID = sess.ScopeID
 	}
+
 	if err := validateMessageTag(t); err != nil {
 		return domain.MessageTag{}, err
 	}
+
 	out, err := s.repo.Create(ctx, t)
 	if err != nil {
 		return domain.MessageTag{}, fmt.Errorf("creating message tag: %w", err)
 	}
+
 	return out, nil
 }
 
@@ -593,11 +680,14 @@ func changeable(ctx context.Context, t domain.MessageTag) error {
 		if !domain.CallerFrom(ctx).Admin {
 			return fmt.Errorf("%w: only admins change global tags", domain.ErrForbidden)
 		}
+
 		return nil
 	}
+
 	if !domain.InScope(ctx, t.ScopeID) {
 		return fmt.Errorf("%w: message tag %q", domain.ErrNotFound, t.ID)
 	}
+
 	return tagAccess(ctx)
 }
 
@@ -606,21 +696,26 @@ func (s *MessageTagService) Update(ctx context.Context, id string, p MessageTagP
 	if err := tagAccess(ctx); err != nil {
 		return domain.MessageTag{}, err
 	}
+
 	if err := requireID(id); err != nil {
 		return domain.MessageTag{}, err
 	}
+
 	out, err := s.repo.Update(ctx, id, func(t *domain.MessageTag) error {
 		if err := changeable(ctx, *t); err != nil {
 			return err
 		}
+
 		p.Name.apply(&t.Name)
 		p.Color.apply(&t.Color)
 		t.Name, t.Color = strings.TrimSpace(t.Name), strings.ToLower(strings.TrimSpace(t.Color))
+
 		return validateMessageTag(*t)
 	})
 	if err != nil {
 		return domain.MessageTag{}, fmt.Errorf("updating message tag %q: %w", id, err)
 	}
+
 	return out, nil
 }
 
@@ -629,12 +724,15 @@ func (s *MessageTagService) Delete(ctx context.Context, id string) error {
 	if err := tagAccess(ctx); err != nil {
 		return err
 	}
+
 	if err := requireID(id); err != nil {
 		return err
 	}
+
 	if err := s.repo.Delete(ctx, id, func(t domain.MessageTag) error { return changeable(ctx, t) }); err != nil {
 		return fmt.Errorf("deleting message tag %q: %w", id, err)
 	}
+
 	return nil
 }
 
@@ -642,12 +740,15 @@ func validateMessageTag(t domain.MessageTag) error {
 	if err := checkNotBlank("name", t.Name); err != nil {
 		return err
 	}
+
 	if err := checkMaxLen("name", t.Name, domain.MaxMessageTagNameLength); err != nil {
 		return err
 	}
+
 	if !tagColorRE.MatchString(t.Color) {
 		return fmt.Errorf("%w: color must be #rrggbb", domain.ErrInvalid)
 	}
+
 	return nil
 }
 
@@ -674,6 +775,7 @@ func (s *MessageSettingsService) Get(ctx context.Context) (domain.MessageSetting
 	if err != nil {
 		return domain.MessageSettings{}, fmt.Errorf("loading message settings: %w", err)
 	}
+
 	return m, nil
 }
 
@@ -681,31 +783,40 @@ func (s *MessageSettingsService) Get(ctx context.Context) (domain.MessageSetting
 // trimmed and must not be blank.
 func (s *MessageSettingsService) Update(ctx context.Context, p MessageSettingsPatch) (domain.MessageSettings, error) {
 	var labels []string
+
 	if p.PriorityLabels.Set {
 		if len(p.PriorityLabels.Value) != domain.MessagePriorityLowest {
 			return domain.MessageSettings{}, fmt.Errorf("%w: priority_labels must list %d labels", domain.ErrInvalid, domain.MessagePriorityLowest)
 		}
+
 		for i, l := range p.PriorityLabels.Value {
 			l = strings.TrimSpace(l)
+
 			field := fmt.Sprintf("priority_labels[%d]", i)
 			if err := checkNotBlank(field, l); err != nil {
 				return domain.MessageSettings{}, err
 			}
+
 			if err := checkMaxLen(field, l, domain.MaxMessagePriorityLabelLength); err != nil {
 				return domain.MessageSettings{}, err
 			}
+
 			labels = append(labels, l)
 		}
 	}
+
 	m, err := s.repo.Update(ctx, func(m *domain.MessageSettings) error {
 		if labels != nil {
 			m.PriorityLabels = labels
 		}
+
 		p.GlobalChatEnabled.apply(&m.GlobalChatEnabled)
+
 		return nil
 	})
 	if err != nil {
 		return domain.MessageSettings{}, fmt.Errorf("updating message settings: %w", err)
 	}
+
 	return m, nil
 }

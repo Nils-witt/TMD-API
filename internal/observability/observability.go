@@ -24,6 +24,7 @@ const namespace = "universalgoapi"
 func NewRegistry() *prometheus.Registry {
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
+
 	return reg
 }
 
@@ -41,6 +42,7 @@ func RegisterUp(reg prometheus.Registerer, name, help string, up func() bool) er
 		if up() {
 			return 1
 		}
+
 		return 0
 	}))
 }
@@ -57,6 +59,7 @@ func register(reg prometheus.Registerer, c prometheus.Collector) error {
 	if err := reg.Register(c); err != nil {
 		return fmt.Errorf("registering metrics: %w", err)
 	}
+
 	return nil
 }
 
@@ -76,6 +79,7 @@ func NewServer(addr string, gatherer prometheus.Gatherer, log *slog.Logger) *Ser
 	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
 	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
 	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+
 	return &Server{
 		srv: &http.Server{Addr: addr, Handler: mux, ReadHeaderTimeout: 5 * time.Second},
 		log: log,
@@ -92,13 +96,17 @@ func (s *Server) Run(ctx context.Context) {
 		s.log.Error("metrics: listening", "addr", s.srv.Addr, "error", err)
 		return
 	}
+
 	s.log.Info("metrics listening", "addr", ln.Addr().String())
+
 	stop := context.AfterFunc(ctx, func() {
 		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
+
 		_ = s.srv.Shutdown(shutdownCtx)
 	})
 	defer stop()
+
 	if err := s.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		s.log.Error("metrics: serving", "error", err)
 	}
@@ -133,11 +141,17 @@ func (c *poolCollector) Describe(ch chan<- *prometheus.Desc) {
 func (c *poolCollector) Collect(ch chan<- prometheus.Metric) {
 	s := c.pool.Stat()
 	ch <- prometheus.MustNewConstMetric(poolConns, prometheus.GaugeValue, float64(s.IdleConns()), "idle")
+
 	ch <- prometheus.MustNewConstMetric(poolConns, prometheus.GaugeValue, float64(s.AcquiredConns()), "acquired")
+
 	ch <- prometheus.MustNewConstMetric(poolConns, prometheus.GaugeValue, float64(s.ConstructingConns()), "constructing")
+
 	ch <- prometheus.MustNewConstMetric(poolMax, prometheus.GaugeValue, float64(s.MaxConns()))
+
 	ch <- prometheus.MustNewConstMetric(poolAcquires, prometheus.CounterValue, float64(s.AcquireCount()))
+
 	ch <- prometheus.MustNewConstMetric(poolWaits, prometheus.CounterValue, float64(s.EmptyAcquireCount()))
+
 	ch <- prometheus.MustNewConstMetric(poolWaitSeconds, prometheus.CounterValue, s.AcquireDuration().Seconds())
 }
 
@@ -150,26 +164,33 @@ type leaseCollector struct {
 
 func (c *leaseCollector) Describe(ch chan<- *prometheus.Desc) {
 	ch <- leaseHeld
+
 	ch <- leaseScrapeError
 }
 
 func (c *leaseCollector) Collect(ch chan<- prometheus.Metric) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+
 	holders, err := c.holders(ctx)
+
 	failed := 0.0
 	if err != nil {
 		failed = 1
 	}
+
 	ch <- prometheus.MustNewConstMetric(leaseScrapeError, prometheus.GaugeValue, failed)
+
 	if err != nil {
 		return
 	}
+
 	for _, name := range c.leases {
 		held := 0.0
 		if holders[name] == c.instance {
 			held = 1
 		}
+
 		ch <- prometheus.MustNewConstMetric(leaseHeld, prometheus.GaugeValue, held, name)
 	}
 }

@@ -8,6 +8,8 @@ func validID(id string) bool {
 	if len(id) != 36 {
 		return false
 	}
+
 	_, err := uuid.Parse(id)
+
 	return err == nil
 }

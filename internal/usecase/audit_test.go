@@ -21,6 +21,7 @@ func (f *fakeAuditLog) List(_ context.Context, filter domain.AuditFilter) ([]dom
 	if f.err != nil {
 		return nil, f.err
 	}
+
 	return f.entries[:min(filter.Limit, len(f.entries))], nil
 }
 
@@ -29,6 +30,7 @@ func auditEntries(n int) []domain.AuditEntry {
 	for i := range es {
 		es[i] = domain.AuditEntry{ID: fmt.Sprintf("0196f3a0-0000-7000-8000-%012d", n-i)}
 	}
+
 	return es
 }
 
@@ -37,6 +39,7 @@ func TestAuditServiceList(t *testing.T) {
 
 	t.Run("empty", func(t *testing.T) {
 		t.Parallel()
+
 		got, next, err := usecase.NewAuditService(&fakeAuditLog{}).List(t.Context(), domain.AuditFilter{})
 		if err != nil || got == nil || len(got) != 0 || next != "" {
 			t.Errorf("List = %#v, %q, %v; want non-nil empty", got, next, err)
@@ -59,18 +62,23 @@ func TestAuditServiceList(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+
 			repo := &fakeAuditLog{entries: auditEntries(tc.stored)}
+
 			got, next, err := usecase.NewAuditService(repo).List(t.Context(), domain.AuditFilter{Limit: tc.limit})
 			if err != nil {
 				t.Fatal(err)
 			}
+
 			if len(got) != tc.wantLen || repo.got.Limit != tc.wantQuery {
 				t.Errorf("got %d entries (queried %d), want %d (%d)", len(got), repo.got.Limit, tc.wantLen, tc.wantQuery)
 			}
+
 			wantNext := ""
 			if tc.wantNext {
 				wantNext = got[len(got)-1].ID
 			}
+
 			if next != wantNext {
 				t.Errorf("next = %q, want %q", next, wantNext)
 			}

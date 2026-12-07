@@ -283,5 +283,6 @@ func encodeJSON(v any) []byte {
 	if err != nil {
 		panic(fmt.Sprintf("encode %T: %v", v, err))
 	}
+
 	return raw
 }

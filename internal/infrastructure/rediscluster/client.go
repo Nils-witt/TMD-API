@@ -22,13 +22,17 @@ func Open(ctx context.Context, url string) (*redis.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("redis: parsing url: %w", err)
 	}
+
 	client := redis.NewClient(opts)
+
 	pingCtx, cancel := context.WithTimeout(ctx, pingTimeout)
 	defer cancel()
+
 	if err := client.Ping(pingCtx).Err(); err != nil {
 		_ = client.Close()
 		return nil, fmt.Errorf("redis: connecting: %w", err)
 	}
+
 	return client, nil
 }
 
@@ -38,12 +42,15 @@ const scanBatchSize = 100
 // scanKeys returns every key matching pattern.
 func scanKeys(ctx context.Context, client *redis.Client, pattern string) ([]string, error) {
 	var keys []string
+
 	iter := client.Scan(ctx, 0, pattern, scanBatchSize).Iterator()
 	for iter.Next(ctx) {
 		keys = append(keys, iter.Val())
 	}
+
 	if err := iter.Err(); err != nil {
 		return nil, fmt.Errorf("redis: scanning %s: %w", pattern, err)
 	}
+
 	return keys, nil
 }

@@ -39,10 +39,12 @@ func (h *MissionUnitsHandler) List(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	active, ok := parseBool(c, "active")
 	if !ok {
 		return
 	}
+
 	list, next, err := h.units.List(c.Request.Context(), domain.MissionUnitFilter{
 		MissionID: c.Query("mission"), Active: active, Page: p,
 	})
@@ -50,10 +52,12 @@ func (h *MissionUnitsHandler) List(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	resp := make([]MissionUnitResponse, 0, len(list))
 	for _, u := range list {
 		resp = append(resp, toMissionUnitResponse(u))
 	}
+
 	writeList(c, "mission_units", resp, next)
 }
 
@@ -69,16 +73,20 @@ func (h *MissionUnitsHandler) Create(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	mission := requiredField[string](d, "mission")
+
 	unit := requiredField[string](d, "unit_id")
 	if !d.finish(c) {
 		return
 	}
+
 	u, err := h.units.Assign(c.Request.Context(), mission.Value, unit.Value)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeCreated(c, "/api/v1/mission-units/"+u.ID, toMissionUnitResponse(u))
 }
 
@@ -93,6 +101,7 @@ func (h *MissionUnitsHandler) write(c *gin.Context, u domain.MissionUnit, err er
 		writeError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toMissionUnitResponse(u))
 }
 

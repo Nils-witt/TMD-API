@@ -23,13 +23,16 @@ type ProxyAuth struct {
 // authentication.
 func NewProxyAuth(header string, trusted []string) (ProxyAuth, error) {
 	p := ProxyAuth{header: header}
+
 	for _, t := range trusted {
 		prefix, err := parsePrefix(t)
 		if err != nil {
 			return ProxyAuth{}, err
 		}
+
 		p.trusted = append(p.trusted, prefix)
 	}
+
 	return p, nil
 }
 
@@ -46,15 +49,19 @@ func (p ProxyAuth) Subject(r *http.Request) (string, bool) {
 	if p.header == "" {
 		return "", false
 	}
+
 	v := r.Header.Get(p.header)
 	if v == "" {
 		return "", false
 	}
+
 	if !p.trustedPeer(r.RemoteAddr) {
 		slog.WarnContext(r.Context(), "ignoring proxy authentication header from untrusted peer",
 			"header", p.header, "peer", r.RemoteAddr)
+
 		return "", false
 	}
+
 	return v, true
 }
 
@@ -63,16 +70,19 @@ func (p ProxyAuth) trustedPeer(remoteAddr string) bool {
 	if err != nil {
 		host = remoteAddr
 	}
+
 	addr, err := netip.ParseAddr(host)
 	if err != nil {
 		return false
 	}
+
 	addr = addr.Unmap()
 	for _, prefix := range p.trusted {
 		if prefix.Contains(addr) {
 			return true
 		}
 	}
+
 	return false
 }
 
@@ -83,12 +93,16 @@ func parsePrefix(s string) (netip.Prefix, error) {
 		if err != nil {
 			return netip.Prefix{}, fmt.Errorf("trusted proxy %q: %w", s, err)
 		}
+
 		return prefix.Masked(), nil
 	}
+
 	addr, err := netip.ParseAddr(s)
 	if err != nil {
 		return netip.Prefix{}, fmt.Errorf("trusted proxy %q: %w", s, err)
 	}
+
 	addr = addr.Unmap()
+
 	return netip.PrefixFrom(addr, addr.BitLen()), nil
 }

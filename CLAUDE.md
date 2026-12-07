@@ -4,7 +4,7 @@
 
 ## TMD: shared instructions
 
-This section is the same in the CLAUDE.md of every TMD repository: the TMD root (the deployment), `api/`, `frontend/`, `Tiles/`, `address-serv/`, `address-collectors/` and `unitsServe/`. The project's own notes follow it.
+This section is the same in the CLAUDE.md of every TMD repository: the TMD root (the deployment), `kit/`, `api/`, `frontend/`, `Tiles/`, `address-serv/`, `address-collectors/` and `unitsServe/`. The project's own notes follow it.
 
 ### Required skills
 
@@ -19,6 +19,7 @@ This section is the same in the CLAUDE.md of every TMD repository: the TMD root 
 | Directory             | Repository         | What                                                                             |
 | --------------------- | ------------------ | -------------------------------------------------------------------------------- |
 | `./` (TMD)            | TMD                | Deployment: `compose.yaml`, `.env.example`, `docs/REVERSE-PROXY.md`, `Backup.md` |
+| `kit/`                | TMD-Kit            | tmd-kit: the Go packages every service shares (`nilswitt.dev/tmd-kit`)           |
 | `api/`                | TMD-API            | Universam's API (Go, clean architecture, PostgreSQL)                             |
 | `frontend/`           | TMD-SPA            | Universam's SPA (Vite, React 19, TypeScript)                                     |
 | `Tiles/`              | TMD-Tiles          | tileserve-go: map tiles, geo objects, layers (Go + embedded React UI)            |
@@ -33,7 +34,8 @@ Each directory is its own Git repository with its own `main`. The TMD root does 
 - Commit messages carry no `Co-Authored-By` or other Claude/AI attribution trailers.
 - Keep the docs true in the same change: this repository's `CLAUDE.md` (and any nested `CLAUDE.md`), `README.md`, `docs/` and the API spec it serves. A new or renamed environment variable, port or service URL also goes into the TMD root's `compose.yaml`, `.env.example` and `README.md`. A changed public path or header also goes into this repository's and the TMD root's `docs/REVERSE-PROXY.md`.
 - Contracts between repositories: when you change one side, check the other.
-  - Service discovery (`servicebus`, RabbitMQ topic exchange `tmd.services`) has its own copy in the API, the tile server, address-serv and the units server. OIDC back-channel logouts (`logoutbus`, fanout exchange `oidc.logout`) have one in the API, the tile server and address-serv. The copies differ in their connection code, but their wire formats must stay compatible.
+  - Service discovery (`servicebus`, RabbitMQ topic exchange `tmd.services`), OIDC back-channel logouts (`logoutbus`, fanout exchange `oidc.logout`) and user events (`userbus`, fanout exchange `tmd.users`) live in tmd-kit, whose contract tests pin their wire formats. Services that have not adopted tmd-kit yet keep their own copies of servicebus and logoutbus: those must stay compatible with tmd-kit's.
+  - Static API and MCP tokens (`tmd_<service>_<kind>_…`), their tables and routes come from tmd-kit `tokens`.
   - The SPA calls the API, address-serv (`/api/suggest/*`) and the tile server directly.
   - Collectors implement address-serv's `docs/collectors/contract.md`.
 - Comments explain why. Don't restate names.
@@ -46,7 +48,7 @@ Each directory is its own Git repository with its own `main`. The TMD root does 
 - Architecture: clean architecture with manual constructor injection. Wiring lives only in `cmd/server` (the API) and `cmd/worker` (the workflow worker, see `docs/plans/worker-inbox.md`).
 - Keep `/api`, `/auth`, `/docs` route groups in `internal/delivery/http/router.go`.
 - When adding or changing endpoints, update `internal/delivery/http/docs/openapi.yaml.tmpl`.
-- Before finishing: `make lint test`. The pre-commit hook (`.githooks/pre-commit`, enabled via `make hooks`) runs hygiene, secret, tidy, format, lint and test checks.
+- Before finishing: `make lint test` (`make check` adds govulncheck). Lint uses the shared strict TMD config in `.golangci.yaml`; don't change it here alone. The pre-commit hook (`.githooks/pre-commit`, enabled via `make hooks`) runs hygiene, secret, tidy, format, lint and test checks.
 
 ## Data Entities
 - Each one has an uuid v7 primary key, a `created_by`field for the username, a `updated_by` field for the username, a `created_at` timestamp, and an `updated_at` timestamp. The API returns them in RFC 3339 format with millisecond precision and UTC timezone.

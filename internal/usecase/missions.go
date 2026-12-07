@@ -58,6 +58,7 @@ type AddressPatch struct {
 func (p AddressPatch) Values() domain.Address {
 	var a domain.Address
 	p.apply(&a)
+
 	return a
 }
 
@@ -77,28 +78,37 @@ func (s *MissionService) List(ctx context.Context, f domain.MissionFilter) ([]do
 	if err != nil {
 		return nil, "", err
 	}
+
 	f.Page = page
+
 	if err := requirePermission(ctx, domain.PermissionMissionsView); err != nil {
 		return nil, "", err
 	}
+
 	f.Scope = domain.ScopeFilterFrom(ctx)
 	if f.Status != "" && !f.Status.Valid() {
 		return nil, "", fmt.Errorf("%w: unknown status %q", ErrInvalidFilter, f.Status)
 	}
+
 	if f.IncludeClosed && !domain.PermissionsFrom(ctx).Has(domain.PermissionMissionsHistorySearch) {
 		return nil, "", fmt.Errorf("%w: historic needs permission %s", domain.ErrForbidden, domain.PermissionMissionsHistorySearch)
 	}
+
 	cutoff := time.Now().Add(-domain.ClosedMissionRetention)
+
 	f.ClosedSince = time.Time{}
 	if !f.IncludeClosed {
 		f.ClosedSince = cutoff
 	}
+
 	missions, err := s.repo.List(ctx, f)
 	if err != nil {
 		return nil, "", fmt.Errorf("listing missions: %w", err)
 	}
+
 	missions, next := pageOf(missions, want, func(m domain.Mission) string { return m.ID })
 	hideClosedDetails(ctx, missions, cutoff)
+
 	return missions, next, nil
 }
 
@@ -114,6 +124,7 @@ func hideClosedDetails(ctx context.Context, missions []domain.Mission, cutoff ti
 	if !hidesClosedDetails(ctx) {
 		return
 	}
+
 	for i, m := range missions {
 		if m.ClosedBefore(cutoff) {
 			missions[i] = m.WithoutDetails()
@@ -132,39 +143,62 @@ func (s *MissionService) Search(ctx context.Context, q domain.MissionSearch) (do
 	if err := normalizeSearch(&q); err != nil {
 		return domain.MissionSearchPage{}, err
 	}
+
 	if err := requirePermission(ctx, domain.PermissionMissionsView); err != nil {
 		return domain.MissionSearchPage{}, err
 	}
+
 	if scope := domain.ScopeFilterFrom(ctx); scope != "" {
 		if q.Scope != "" && !strings.EqualFold(q.Scope, scope) {
 			return domain.MissionSearchPage{Missions: []domain.Mission{}, Page: q.Page, PageSize: q.PageSize}, nil
 		}
+
 		q.Scope = scope
 	}
+
 	cutoff := time.Now().Add(-domain.ClosedMissionRetention)
+
 	q.ClosedSince, q.DetailsSince = time.Time{}, time.Time{}
 	if !domain.PermissionsFrom(ctx).Has(domain.PermissionMissionsHistorySearch) {
 		q.ClosedSince = cutoff
 	}
+
 	if hidesClosedDetails(ctx) {
 		q.DetailsSince = cutoff
 	}
+
 	missions, total, err := s.repo.Search(ctx, q)
 	if err != nil {
 		return domain.MissionSearchPage{}, fmt.Errorf("searching missions: %w", err)
 	}
+
 	missions = slicesx.NonNil(missions)
 	hideClosedDetails(ctx, missions, cutoff)
+
 	return domain.MissionSearchPage{Missions: missions, Total: total, Page: q.Page, PageSize: q.PageSize}, nil
 }
 
+// normalizeSearch fills in the defaults of q and rejects invalid values.
 func normalizeSearch(q *domain.MissionSearch) error {
+	if err := normalizePaging(q); err != nil {
+		return err
+	}
+
+	if err := normalizeSort(q); err != nil {
+		return err
+	}
+
+	return validateSearchFilters(*q)
+}
+
+func normalizePaging(q *domain.MissionSearch) error {
 	switch {
 	case q.Page < 0:
 		return fmt.Errorf("%w: page must be at least 1", ErrInvalidFilter)
 	case q.Page == 0:
 		q.Page = 1
 	}
+
 	switch {
 	case q.PageSize < 0:
 		return fmt.Errorf("%w: negative page_size", ErrInvalidFilter)
@@ -173,12 +207,21 @@ func normalizeSearch(q *domain.MissionSearch) error {
 	case q.PageSize > MaxPageLimit:
 		q.PageSize = MaxPageLimit
 	}
+
+	return nil
+}
+
+// normalizeSort defaults to the newest missions first, and to ascending
+// order for every other sort.
+func normalizeSort(q *domain.MissionSearch) error {
 	if q.Sort == "" {
 		q.Sort = domain.MissionSortCreated
 	}
+
 	if !q.Sort.Valid() {
 		return fmt.Errorf("%w: unknown sort %q", ErrInvalidFilter, q.Sort)
 	}
+
 	switch q.Order {
 	case "":
 		q.Order = domain.SortAscending
@@ -189,6 +232,11 @@ func normalizeSearch(q *domain.MissionSearch) error {
 	default:
 		return fmt.Errorf("%w: order must be asc or desc", ErrInvalidFilter)
 	}
+
+	return nil
+}
+
+func validateSearchFilters(q domain.MissionSearch) error {
 	switch {
 	case q.Status != "" && !q.Status.Valid():
 		return fmt.Errorf("%w: unknown status %q", ErrInvalidFilter, q.Status)
@@ -201,6 +249,7 @@ func normalizeSearch(q *domain.MissionSearch) error {
 	case !q.CreatedFrom.IsZero() && !q.CreatedTo.IsZero() && !q.CreatedFrom.Before(q.CreatedTo):
 		return fmt.Errorf("%w: created_from must be before created_to", ErrInvalidFilter)
 	}
+
 	return nil
 }
 
@@ -209,13 +258,16 @@ func (s *MissionService) Get(ctx context.Context, id string) (domain.Mission, er
 	if err := requireID(id); err != nil {
 		return domain.Mission{}, err
 	}
+
 	m, err := s.repo.Get(ctx, id)
 	if err != nil {
 		return domain.Mission{}, fmt.Errorf("loading mission %q: %w", id, err)
 	}
+
 	if err := requireMissionAccess(ctx, m); err != nil {
 		return domain.Mission{}, err
 	}
+
 	return m, nil
 }
 
@@ -224,22 +276,28 @@ func (s *MissionService) Create(ctx context.Context, m domain.Mission) (domain.M
 	if err := requirePermission(ctx, domain.PermissionMissionsEdit); err != nil {
 		return domain.Mission{}, err
 	}
+
 	if scope, restricted := domain.ScopeFrom(ctx); restricted {
 		if m.ScopeID != "" && m.ScopeID != scope {
 			return domain.Mission{}, fmt.Errorf("%w: missions are created in your session's scope", domain.ErrInvalidReference)
 		}
+
 		m.ScopeID = scope
 	}
+
 	m.ID, m.TypeGroupID, m.Meta = "", "", domain.Meta{}
 	m.Status = domain.MissionDraft
+
 	m.Tags = domain.NormalizeTags(m.Tags)
 	if err := validateMission(m); err != nil {
 		return domain.Mission{}, err
 	}
+
 	m, err := s.repo.Create(ctx, m)
 	if err != nil {
 		return domain.Mission{}, fmt.Errorf("creating mission: %w", err)
 	}
+
 	return m, nil
 }
 
@@ -249,7 +307,9 @@ func (s *MissionService) Update(ctx context.Context, id string, p MissionPatch) 
 	if err := requireID(id); err != nil {
 		return domain.Mission{}, err
 	}
+
 	guard := openAndAccessible(ctx)
+
 	m, err := s.repo.Update(ctx, id, func(m *domain.Mission) error {
 		if err := guard(*m); err != nil {
 			return err
@@ -261,12 +321,15 @@ func (s *MissionService) Update(ctx context.Context, id string, p MissionPatch) 
 				return err
 			}
 		}
+
 		if p.Status.Set {
 			if err := domain.CheckStatusChange(m.Status, p.Status.Value); err != nil {
 				return err
 			}
+
 			m.Status = p.Status.Value
 		}
+
 		p.OccurredEvent.apply(&m.OccurredEvent)
 		p.Tags.apply(&m.Tags)
 		m.Tags = domain.ApplyTagChanges(m.Tags, p.TagsAdd, p.TagsRemove)
@@ -281,11 +344,13 @@ func (s *MissionService) Update(ctx context.Context, id string, p MissionPatch) 
 		p.Destination.apply(&m.Destination)
 		p.Callee.apply(&m.Callee)
 		p.CalleePhone.apply(&m.CalleePhone)
+
 		return validateMission(*m)
 	})
 	if err != nil {
 		return domain.Mission{}, fmt.Errorf("updating mission %q: %w", id, err)
 	}
+
 	return m, nil
 }
 
@@ -295,21 +360,26 @@ func (s *MissionService) Delete(ctx context.Context, id string) error {
 	if err := requireID(id); err != nil {
 		return err
 	}
+
 	err := s.repo.Delete(ctx, id, func(m domain.Mission) error {
 		if err := requireMissionAccess(ctx, m); err != nil {
 			return err
 		}
+
 		if err := requirePermission(ctx, domain.PermissionMissionsManage); err != nil {
 			return err
 		}
+
 		if m.Status != domain.MissionDraft {
 			return fmt.Errorf("%w: only draft missions can be deleted", domain.ErrConflict)
 		}
+
 		return nil
 	})
 	if err != nil {
 		return fmt.Errorf("deleting mission %q: %w", id, err)
 	}
+
 	return nil
 }
 
@@ -317,25 +387,31 @@ func validateMission(m domain.Mission) error {
 	if err := checkNotBlank("occurred_event", m.OccurredEvent); err != nil {
 		return err
 	}
+
 	if !m.Status.Valid() {
 		return fmt.Errorf("%w: unknown status %q", domain.ErrInvalid, m.Status)
 	}
+
 	for _, t := range m.Tags {
 		if err := checkNotBlank("tag", t); err != nil {
 			return err
 		}
 	}
+
 	if err := checkRef("mission_type", m.TypeID); err != nil {
 		return err
 	}
+
 	if err := checkRef("scope", m.ScopeID); err != nil {
 		return err
 	}
+
 	for _, c := range []*domain.Coordinates{m.Address.Coordinates, m.Destination.Coordinates} {
 		if err := checkCoordinates(c); err != nil {
 			return err
 		}
 	}
+
 	return nil
 }
 
@@ -344,5 +420,6 @@ func checkCoordinates(c *domain.Coordinates) error {
 	if c != nil && !c.Valid() {
 		return fmt.Errorf("%w: coordinates out of range", domain.ErrInvalid)
 	}
+
 	return nil
 }

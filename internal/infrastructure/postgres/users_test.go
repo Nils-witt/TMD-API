@@ -19,6 +19,7 @@ import (
 // skipped with -short and when no Docker daemon is available.
 func newPool(t *testing.T) *pgxpool.Pool {
 	t.Helper()
+
 	pool := newEmptyPool(t)
 	if err := postgres.Migrate(t.Context(), pool); err != nil {
 		t.Fatal(err)
@@ -27,6 +28,7 @@ func newPool(t *testing.T) *pgxpool.Pool {
 	if err := postgres.Migrate(t.Context(), pool); err != nil {
 		t.Fatal(err)
 	}
+
 	return pool
 }
 
@@ -42,6 +44,7 @@ func newEmptyPool(t *testing.T) *pgxpool.Pool {
 // every mission and unit permission (no session: every scope).
 func asActor(t *testing.T, actor string) context.Context {
 	t.Helper()
+
 	return domain.WithPermissions(domain.WithActor(t.Context(), actor),
 		domain.NewPermissionSet(domain.PermissionMissionsManage, domain.PermissionUnitsManage))
 }
@@ -53,6 +56,7 @@ func groupKeys(gs []domain.Group) []string {
 	for _, g := range gs {
 		keys = append(keys, g.DN+"|"+g.Name)
 	}
+
 	return keys
 }
 
@@ -60,30 +64,36 @@ const missingID = "0196f3a0-0000-7000-8000-0000000000ff"
 
 // TestUserRepository walks through the life of synced users as one
 // scenario: each subtest builds on the state the ones before left.
+//
+//nolint:paralleltest // subtests build on each other's state and run in order.
 func TestUserRepository(t *testing.T) {
 	t.Parallel()
 	pool := newPool(t)
 	repo := postgres.NewUserRepository(pool)
-	ctx := asActor(t, "admin")
+	ctx := asActor(t, userAdmin)
 	// noActor is ctx without an acting user, which writes need.
 	noActor := domain.WithActor(ctx, "")
-	admins := domain.Group{DN: "cn=admins,ou=groups", Name: "admins"}
+	admins := domain.Group{DN: "cn=admins,ou=groups", Name: groupAdmins}
 	ops := domain.Group{DN: "cn=ops,ou=groups", Name: "ops"}
-	alice := domain.User{DirectoryID: "a", Username: "alice", Email: "a@x", Name: "Alice", Groups: []domain.Group{ops, admins, ops}}
+	alice := domain.User{DirectoryID: "a", Username: userAlice, Email: emailA, Name: "Alice", Groups: []domain.Group{ops, admins, ops}}
 	// The users the subtests share, and alice as first stored.
-	var aliceID, bobID string
-	var stored domain.User
+	var (
+		aliceID, bobID string
+		stored         domain.User
+	)
 
 	t.Run("an empty database has no users and writes need an actor", func(t *testing.T) {
-		if _, err := repo.GetByUsername(ctx, "alice"); !errors.Is(err, domain.ErrUserNotFound) {
+		if _, err := repo.GetByUsername(ctx, userAlice); !errors.Is(err, domain.ErrUserNotFound) {
 			t.Fatalf("empty DB: %v", err)
 		}
+
 		for _, id := range []string{missingID, "not-a-uuid"} {
 			if _, err := repo.GetByID(ctx, id); !errors.Is(err, domain.ErrUserNotFound) {
 				t.Fatalf("GetByID(%q) on empty DB: %v", id, err)
 			}
 		}
-		if _, err := repo.Upsert(noActor, domain.User{DirectoryID: "a", Username: "alice"}); !errors.Is(err, domain.ErrNoActor) {
+
+		if _, err := repo.Upsert(noActor, domain.User{DirectoryID: "a", Username: userAlice}); !errors.Is(err, domain.ErrNoActor) {
 			t.Fatalf("Upsert without actor: %v", err)
 		}
 	})
@@ -93,28 +103,35 @@ func TestUserRepository(t *testing.T) {
 		if aliceID, err = repo.Upsert(ctx, alice); err != nil {
 			t.Fatal(err)
 		}
+
 		if !isUUIDv7(aliceID) {
 			t.Errorf("id %q is not a UUIDv7", aliceID)
 		}
-		if stored, err = repo.GetByUsername(ctx, "alice"); err != nil {
+
+		if stored, err = repo.GetByUsername(ctx, userAlice); err != nil {
 			t.Fatal(err)
 		}
-		if stored.ID != aliceID || stored.DirectoryID != "a" || stored.Email != "a@x" || stored.Name != "Alice" || stored.Disabled ||
+
+		if stored.ID != aliceID || stored.DirectoryID != "a" || stored.Email != emailA || stored.Name != "Alice" || stored.Disabled ||
 			!slices.Equal(groupKeys(stored.Groups), []string{"cn=admins,ou=groups|admins", "cn=ops,ou=groups|ops"}) {
 			t.Errorf("got %+v", stored)
 		}
-		if stored.CreatedBy != "admin" || stored.UpdatedBy != "admin" || stored.CreatedAt.IsZero() || !stored.UpdatedAt.Equal(stored.CreatedAt) {
+
+		if stored.CreatedBy != userAdmin || stored.UpdatedBy != userAdmin || stored.CreatedAt.IsZero() || !stored.UpdatedAt.Equal(stored.CreatedAt) {
 			t.Errorf("meta after insert: %+v", stored.Meta)
 		}
+
 		for _, g := range stored.Groups {
-			if !isUUIDv7(g.ID) || g.CreatedBy != "admin" || g.CreatedAt.IsZero() {
+			if !isUUIDv7(g.ID) || g.CreatedBy != userAdmin || g.CreatedAt.IsZero() {
 				t.Errorf("group %+v", g)
 			}
 		}
-		if byID, err := repo.GetByID(ctx, aliceID); err != nil || byID.Username != "alice" || !slices.Equal(groupKeys(byID.Groups), groupKeys(stored.Groups)) {
+
+		if byID, err := repo.GetByID(ctx, aliceID); err != nil || byID.Username != userAlice || !slices.Equal(groupKeys(byID.Groups), groupKeys(stored.Groups)) {
 			t.Errorf("GetByID = %+v, %v", byID, err)
 		}
-		if _, err := repo.Upsert(ctx, domain.User{DirectoryID: "upper", Username: "Bob"}); err == nil {
+
+		if _, err := repo.Upsert(ctx, domain.User{DirectoryID: "upper", Username: nameBob}); err == nil {
 			t.Error("DB must reject non-lowercase usernames")
 		}
 	})
@@ -123,21 +140,24 @@ func TestUserRepository(t *testing.T) {
 		if id, err := repo.Upsert(domain.WithActor(ctx, "other"), alice); err != nil || id != aliceID {
 			t.Fatalf("re-upsert = %q, %v", id, err)
 		}
-		if again, _ := repo.GetByID(ctx, aliceID); again.UpdatedBy != "admin" || !again.UpdatedAt.Equal(stored.UpdatedAt) {
+
+		if again, _ := repo.GetByID(ctx, aliceID); again.UpdatedBy != userAdmin || !again.UpdatedAt.Equal(stored.UpdatedAt) {
 			t.Errorf("no-op upsert touched metadata: %+v", again.Meta)
 		}
 	})
 
 	t.Run("a renamed group keeps its id", func(t *testing.T) {
 		renamedAdmins := domain.Group{DN: admins.DN, Name: "Administrators"}
-		if _, err := repo.Upsert(ctx, domain.User{DirectoryID: "c", Username: "carol", Groups: []domain.Group{renamedAdmins}}); err != nil {
+		if _, err := repo.Upsert(ctx, domain.User{DirectoryID: "c", Username: userCarol, Groups: []domain.Group{renamedAdmins}}); err != nil {
 			t.Fatal(err)
 		}
-		after, _ := repo.GetByUsername(ctx, "alice")
+
+		after, _ := repo.GetByUsername(ctx, userAlice)
 		if !slices.Equal(groupKeys(after.Groups), []string{"cn=admins,ou=groups|Administrators", "cn=ops,ou=groups|ops"}) ||
 			after.Groups[0].ID != stored.Groups[0].ID {
 			t.Errorf("after group rename: %+v", after.Groups)
 		}
+
 		if _, err := repo.Upsert(ctx, domain.User{DirectoryID: "upper-group", Username: "dave", Groups: []domain.Group{{DN: "CN=X", Name: "X"}}}); err == nil {
 			t.Error("DB must reject non-lowercase group DNs")
 		}
@@ -145,15 +165,17 @@ func TestUserRepository(t *testing.T) {
 
 	t.Run("an update changes the user in place and leaves its groups", func(t *testing.T) {
 		// Nil groups are stored as empty.
-		alice.Email, alice.Groups = "new@x", nil
+		alice.Email, alice.Groups = emailNew, nil
 		if _, err := repo.Upsert(domain.WithActor(ctx, "editor"), alice); err != nil {
 			t.Fatal(err)
 		}
-		updated, _ := repo.GetByUsername(ctx, "alice")
-		if updated.Email != "new@x" || len(updated.Groups) != 0 || updated.Groups == nil {
+
+		updated, _ := repo.GetByUsername(ctx, userAlice)
+		if updated.Email != emailNew || len(updated.Groups) != 0 || updated.Groups == nil {
 			t.Errorf("after update: %+v", updated)
 		}
-		if updated.CreatedBy != "admin" || !updated.CreatedAt.Equal(stored.CreatedAt) || updated.UpdatedBy != "editor" || !updated.UpdatedAt.After(stored.UpdatedAt) {
+
+		if updated.CreatedBy != userAdmin || !updated.CreatedAt.Equal(stored.CreatedAt) || updated.UpdatedBy != "editor" || !updated.UpdatedAt.After(stored.UpdatedAt) {
 			t.Errorf("meta after update: %+v (before %+v)", updated.Meta, stored.Meta)
 		}
 	})
@@ -162,18 +184,23 @@ func TestUserRepository(t *testing.T) {
 		if err := repo.Disable(noActor, aliceID); !errors.Is(err, domain.ErrNoActor) {
 			t.Errorf("Disable without actor: %v", err)
 		}
+
 		if err := repo.Disable(ctx, aliceID); err != nil {
 			t.Fatal(err)
 		}
-		if got, _ := repo.GetByUsername(ctx, "alice"); !got.Disabled {
+
+		if got, _ := repo.GetByUsername(ctx, userAlice); !got.Disabled {
 			t.Error("expected disabled")
 		}
+
 		if _, err := repo.Upsert(ctx, alice); err != nil {
 			t.Fatal(err)
 		}
-		if got, _ := repo.GetByUsername(ctx, "alice"); got.Disabled {
+
+		if got, _ := repo.GetByUsername(ctx, userAlice); got.Disabled {
 			t.Error("upsert must re-enable")
 		}
+
 		for _, id := range []string{missingID, "missing"} {
 			if err := repo.Disable(ctx, id); !errors.Is(err, domain.ErrUserNotFound) {
 				t.Errorf("Disable(%q): %v", id, err)
@@ -183,12 +210,14 @@ func TestUserRepository(t *testing.T) {
 
 	t.Run("a new directory entry takes over a username", func(t *testing.T) {
 		var err error
-		if bobID, err = repo.Upsert(ctx, domain.User{DirectoryID: "b", Username: "alice"}); err != nil {
+		if bobID, err = repo.Upsert(ctx, domain.User{DirectoryID: "b", Username: userAlice}); err != nil {
 			t.Fatal(err)
 		}
-		if got, _ := repo.GetByUsername(ctx, "alice"); got.ID != bobID {
+
+		if got, _ := repo.GetByUsername(ctx, userAlice); got.ID != bobID {
 			t.Errorf("takeover: got id %q, want %q", got.ID, bobID)
 		}
+
 		users, err := repo.List(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -204,20 +233,26 @@ func TestUserRepository(t *testing.T) {
 		if _, err := pool.Exec(ctx, `UPDATE users SET deleted_at = now() WHERE id = $1`, bobID); err == nil {
 			t.Error("DB must reject a write without app.actor")
 		}
+
 		softDelete(ctx, t, pool, "users", bobID)
+
 		if _, err := repo.GetByID(ctx, bobID); !errors.Is(err, domain.ErrUserNotFound) {
 			t.Errorf("GetByID deleted: %v", err)
 		}
-		if _, err := repo.GetByUsername(ctx, "alice"); !errors.Is(err, domain.ErrUserNotFound) {
+
+		if _, err := repo.GetByUsername(ctx, userAlice); !errors.Is(err, domain.ErrUserNotFound) {
 			t.Errorf("GetByUsername deleted: %v", err)
 		}
+
 		if users, _ := repo.List(ctx); len(users) != 2 {
 			t.Errorf("List includes deleted: %+v", users)
 		}
+
 		if err := repo.Disable(ctx, bobID); !errors.Is(err, domain.ErrUserNotFound) {
 			t.Errorf("Disable deleted: %v", err)
 		}
-		if _, err := repo.Upsert(ctx, domain.User{DirectoryID: "b", Username: "bob"}); !errors.Is(err, domain.ErrUserNotFound) {
+
+		if _, err := repo.Upsert(ctx, domain.User{DirectoryID: "b", Username: userBob}); !errors.Is(err, domain.ErrUserNotFound) {
 			t.Errorf("Upsert deleted: %v", err)
 		}
 	})
@@ -226,11 +261,14 @@ func TestUserRepository(t *testing.T) {
 // softDelete sets deleted_at of the row with id in table, as actor "admin".
 func softDelete(ctx context.Context, t *testing.T, pool *pgxpool.Pool, table, id string) {
 	t.Helper()
+
 	err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT set_config('app.actor', 'admin', true)`); err != nil {
 			return err
 		}
+
 		_, err := tx.Exec(ctx, `UPDATE `+pgx.Identifier{table}.Sanitize()+` SET deleted_at = now() WHERE id = $1`, id)
+
 		return err
 	})
 	if err != nil {

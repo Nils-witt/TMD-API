@@ -36,10 +36,12 @@ func toSessionResponse(s domain.Session) SessionResponse {
 	if s.ScopeID == "" {
 		scope = domain.GlobalScopeName
 	}
+
 	var uhs *AttributionResponse
 	if s.UHSID != "" {
 		uhs = &AttributionResponse{ID: s.UHSID, Name: s.FunctionName}
 	}
+
 	return SessionResponse{
 		ID: s.ID, Username: s.Username, UHS: uhs,
 		Function:  AttributionResponse{ID: s.FunctionID, Name: s.FunctionName},
@@ -84,10 +86,12 @@ func toUserFunctionResponse(f domain.UserFunction) UserFunctionResponse {
 	views, pages := f.Views, f.ResponsivePages
 	views = slicesx.NonNil(views)
 	pages = slicesx.NonNil(pages)
+
 	var uhs *FunctionUHSResponse
 	if f.UHSID != "" {
 		uhs = &FunctionUHSResponse{ID: f.UHSID, Name: f.UHSName, Scope: optionalID(f.UHSScopeID)}
 	}
+
 	return UserFunctionResponse{
 		ID: f.ID, Name: f.Name, Description: f.Description, Permissions: perms, Groups: groups,
 		Views: views, ResponsivePages: pages, UHS: uhs,
@@ -131,11 +135,13 @@ func NewSessionsHandler(identity IdentityService, scopes CatalogService) *Sessio
 // session with. No function means the caller cannot sign in.
 func (h *SessionsHandler) Choices(c *gin.Context) {
 	p, _ := middleware.PrincipalFrom(c)
+
 	fns, err := h.identity.Functions(c.Request.Context(), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	resp := SessionChoicesResponse{
 		Functions: make([]UserFunctionResponse, 0, len(fns)),
 		Scopes:    []ScopeChoiceResponse{{ID: "", Name: domain.GlobalScopeName}},
@@ -143,6 +149,7 @@ func (h *SessionsHandler) Choices(c *gin.Context) {
 	for _, f := range fns {
 		resp.Functions = append(resp.Functions, toUserFunctionResponse(f))
 	}
+
 	if h.scopes != nil {
 		var before string
 		for {
@@ -151,15 +158,19 @@ func (h *SessionsHandler) Choices(c *gin.Context) {
 				writeError(c, err)
 				return
 			}
+
 			for _, e := range list {
 				resp.Scopes = append(resp.Scopes, ScopeChoiceResponse{ID: e.ID, Name: e.Name})
 			}
+
 			if next == "" {
 				break
 			}
+
 			before = next
 		}
 	}
+
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -170,15 +181,19 @@ func readChoice(c *gin.Context) (usecase.SessionChoice, bool) {
 	if d == nil {
 		return usecase.SessionChoice{}, false
 	}
+
 	fn := requiredField[string](d, "function")
+
 	scope := field[*string](d, "scope")
 	if !d.finish(c) {
 		return usecase.SessionChoice{}, false
 	}
+
 	choice := usecase.SessionChoice{FunctionID: fn.Value}
 	if scope.Value != nil {
 		choice.ScopeID = *scope.Value
 	}
+
 	return choice, true
 }
 
@@ -188,12 +203,15 @@ func (h *SessionsHandler) Start(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	p, _ := middleware.PrincipalFrom(c)
+
 	s, a, err := h.identity.StartSession(c.Request.Context(), p, choice, c.Request.UserAgent())
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	writeCreated(c, "/api/v1/sessions/"+s.ID,
 		SessionStartedResponse{Session: toSessionResponse(s), WhoAmI: whoAmI(h.identity, p, a)})
 }
@@ -206,16 +224,20 @@ func (h *SessionsHandler) Switch(c *gin.Context) {
 		problem.WriteTyped(c, http.StatusForbidden, problem.TypeSessionRequired, "no session to switch", "")
 		return
 	}
+
 	choice, ok := readChoice(c)
 	if !ok {
 		return
 	}
+
 	p, _ := middleware.PrincipalFrom(c)
+
 	s, a, err := h.identity.SwitchSession(c.Request.Context(), p, current, choice, c.Request.UserAgent())
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	c.JSON(http.StatusOK, SessionStartedResponse{Session: toSessionResponse(s), WhoAmI: whoAmI(h.identity, p, a)})
 }
 
@@ -224,21 +246,26 @@ func (h *SessionsHandler) Switch(c *gin.Context) {
 func (h *SessionsHandler) End(c *gin.Context) {
 	id := c.Param("id")
 	p, _ := middleware.PrincipalFrom(c)
+
 	var err error
+
 	if id == currentSession {
 		id = c.GetHeader(middleware.SessionHeader)
 		if id == "" {
 			c.Status(http.StatusNoContent)
 			return
 		}
+
 		err = h.identity.EndOwnSession(c.Request.Context(), p, id)
 	} else {
 		err = h.identity.EndSession(c.Request.Context(), id)
 	}
+
 	if err != nil {
 		writeError(c, err)
 		return
 	}
+
 	c.Status(http.StatusNoContent)
 }
 
@@ -275,7 +302,9 @@ func (h *SessionsHandler) ScopeSessions(c *gin.Context) {
 		writeError(c, err)
 		return
 	}
+
 	own, _ := domain.SessionFrom(c.Request.Context())
+
 	out := make([]ScopePeerResponse, len(list))
 	for i, s := range list {
 		r := toSessionResponse(s)
@@ -284,6 +313,7 @@ func (h *SessionsHandler) ScopeSessions(c *gin.Context) {
 			CreatedAt: r.CreatedAt, LastSeen: r.LastSeen,
 		}
 	}
+
 	c.JSON(http.StatusOK, gin.H{"sessions": out})
 }
 
@@ -292,10 +322,12 @@ func (h *SessionsHandler) writeSessions(c *gin.Context, list []domain.Session, e
 		writeError(c, err)
 		return
 	}
+
 	out := make([]SessionResponse, len(list))
 	for i, s := range list {
 		out[i] = toSessionResponse(s)
 	}
+
 	c.JSON(http.StatusOK, gin.H{"sessions": out})
 }
 
@@ -316,10 +348,12 @@ func (h *UserFunctionsHandler) List(c *gin.Context) {
 		writeUserFunctionError(c, err)
 		return
 	}
+
 	out := make([]UserFunctionResponse, len(list))
 	for i, f := range list {
 		out[i] = toUserFunctionResponse(f)
 	}
+
 	c.JSON(http.StatusOK, gin.H{"functions": out})
 }
 
@@ -335,13 +369,16 @@ func (h *UserFunctionsHandler) Create(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	name := requiredField[string](d, "name")
 	desc := field[string](d, "description")
 	receive := field[bool](d, "can_receive_messages")
+
 	alwaysCC := field[bool](d, "always_cc")
 	if !d.finish(c, "permissions", "groups", "views", "responsive_pages") {
 		return
 	}
+
 	f, err := h.functions.Create(c.Request.Context(), domain.UserFunction{
 		Name: name.Value, Description: desc.Value, CanReceiveMessages: receive.Value, AlwaysCC: alwaysCC.Value,
 	})
@@ -349,6 +386,7 @@ func (h *UserFunctionsHandler) Create(c *gin.Context) {
 		writeUserFunctionError(c, err)
 		return
 	}
+
 	writeCreated(c, "/api/v1/user-functions/"+f.ID, toUserFunctionResponse(f))
 }
 
@@ -358,6 +396,7 @@ func (h *UserFunctionsHandler) Patch(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	p := usecase.UserFunctionPatch{
 		Name: field[string](d, "name"), Description: field[string](d, "description"),
 		CanReceiveMessages: field[bool](d, "can_receive_messages"), AlwaysCC: field[bool](d, "always_cc"),
@@ -365,6 +404,7 @@ func (h *UserFunctionsHandler) Patch(c *gin.Context) {
 	if !d.finish(c, "permissions", "groups") {
 		return
 	}
+
 	f, err := h.functions.Update(c.Request.Context(), c.Param("id"), p)
 	h.write(c, f, err)
 }
@@ -375,6 +415,7 @@ func (h *UserFunctionsHandler) Delete(c *gin.Context) {
 		writeUserFunctionError(c, err)
 		return
 	}
+
 	c.Status(http.StatusNoContent)
 }
 
@@ -385,6 +426,7 @@ func (h *UserFunctionsHandler) ReplacePermissions(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	f, err := h.functions.SetPermissions(c.Request.Context(), c.Param("id"), perms)
 	h.write(c, f, err)
 }
@@ -396,6 +438,7 @@ func (h *UserFunctionsHandler) ReplaceGroups(c *gin.Context) {
 	if !ok {
 		return
 	}
+
 	f, err := h.functions.SetGroups(c.Request.Context(), c.Param("id"), groups)
 	h.write(c, f, err)
 }
@@ -407,11 +450,14 @@ func (h *UserFunctionsHandler) ReplaceViews(c *gin.Context) {
 	if d == nil {
 		return
 	}
+
 	views := requiredField[[]string](d, "views")
+
 	pages := requiredField[[]string](d, "responsive_pages")
 	if !d.finish(c) {
 		return
 	}
+
 	f, err := h.functions.SetViews(c.Request.Context(), c.Param("id"), views.Value, pages.Value)
 	h.write(c, f, err)
 }
@@ -421,6 +467,7 @@ func (h *UserFunctionsHandler) write(c *gin.Context, f domain.UserFunction, err 
 		writeUserFunctionError(c, err)
 		return
 	}
+
 	writeEntity(c, http.StatusOK, toUserFunctionResponse(f))
 }
 
@@ -429,6 +476,7 @@ func writeUserFunctionError(c *gin.Context, err error) {
 		problem.Write(c, http.StatusNotFound, "user function not found")
 		return
 	}
+
 	writeError(c, err)
 }
 
@@ -438,9 +486,11 @@ func readStringList(c *gin.Context, key string) ([]string, bool) {
 	if d == nil {
 		return nil, false
 	}
+
 	v := requiredField[[]string](d, key)
 	if !d.finish(c) {
 		return nil, false
 	}
+
 	return v.Value, true
 }

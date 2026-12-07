@@ -1,73 +1,62 @@
-BINARY        := bin/server
-WORKER        := bin/worker
-PKG           := ./...
-IMAGE         ?= universal-go-api:dev
+IMAGE         ?= tmd-api:dev
 BUILDINFO     := github.com/nils-witt/universal-go-api/internal/buildinfo
 VERSION       ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT        ?= $(shell git rev-parse HEAD 2>/dev/null)
 BUILD_TIME    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS       := -s -w -X $(BUILDINFO).version=$(VERSION) -X $(BUILDINFO).commit=$(COMMIT) -X $(BUILDINFO).buildTime=$(BUILD_TIME)
 
-.PHONY: all build run test cover cover-check lint vuln fmt tidy hooks precommit docker clean
-
-all: lint test build
-
-build:
-	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o $(BINARY) ./cmd/server
-	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o $(WORKER) ./cmd/worker
-
-run:
-	go run ./cmd/server
-
-test:
-	go test -race -count=1 $(PKG)
-
-# Coverage counts code exercised by any package's tests (-coverpkg), so the
-# handlers covered by the router tests count too.
-COVERPKG     := ./internal/...
-# Minimum total coverage in percent, enforced by cover-check and CI. Raise it
-# when coverage grows; never lower it.
-COVERAGE_MIN := 85.0
-
-cover:
-	go test -race -count=1 -coverpkg=$(COVERPKG) -coverprofile=coverage.out $(PKG)
-	go tool cover -func=coverage.out | tail -1
-
-# Fails when the total coverage in coverage.out (from make cover) is below
-# COVERAGE_MIN.
-cover-check:
-	./scripts/coverage-check.sh coverage.out $(COVERAGE_MIN)
-
 # Tool versions, pinned so local runs and CI agree. GOLANGCI_LINT_VERSION
-# must match .github/workflows/ci.yml.
+# must match .github/workflows/ci.yaml.
 GOLANGCI_LINT_VERSION := 2.15.0
 GOVULNCHECK_VERSION   := v1.9.0
 
-lint:
+.DEFAULT_GOAL := help
+
+.PHONY: help build run test cover lint fmt fmt-check vuln tidy check hooks docker clean
+
+help: ## List the targets
+	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+build: ## Build the API and the worker into bin/
+	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o bin/ ./cmd/server ./cmd/worker
+
+run: ## Run the API locally
+	go run ./cmd/server
+
+test: ## Run the tests (PostgreSQL/Redis/RabbitMQ tests need Docker)
+	go test -race -shuffle=on ./...
+
+# -coverpkg counts code exercised by any package's tests, so the handlers
+# covered by the router tests count too.
+cover: ## Write a coverage profile to coverage.out and print the total
+	go test -race -shuffle=on -coverpkg=./internal/... -coverprofile=coverage.out ./...
+	go tool cover -func=coverage.out | tail -1
+
+lint: ## Run golangci-lint
 	@golangci-lint --version | grep -q "version $(GOLANGCI_LINT_VERSION) " || \
 		echo "warning: golangci-lint is not v$(GOLANGCI_LINT_VERSION) (the version CI uses)" >&2
 	golangci-lint run
 
-vuln:
-	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) $(PKG)
-
-fmt:
+fmt: ## Format the Go code
 	golangci-lint fmt
 
-tidy:
+fmt-check: ## Fail on unformatted Go code
+	golangci-lint fmt --diff
+
+vuln: ## Check for known vulnerabilities
+	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
+
+tidy: ## Tidy go.mod and go.sum
 	go mod tidy
 
-# Enables the versioned git hooks in .githooks/ for this clone.
-hooks:
+check: lint vuln test ## What CI and the pre-commit hook check
+
+hooks: ## Enable the versioned git hooks in .githooks/ for this clone
 	git config core.hooksPath .githooks
 	@echo "git hooks enabled (.githooks)"
 
-# Runs the pre-commit checks against the currently staged files.
-precommit:
-	./.githooks/pre-commit
-
-docker:
+docker: ## Build the container image
 	docker build --build-arg VERSION=$(VERSION) --build-arg COMMIT=$(COMMIT) --build-arg BUILD_TIME=$(BUILD_TIME) -t $(IMAGE) .
 
-clean:
-	rm -rf bin coverage.out
+clean: ## Remove build output and coverage
+	rm -rf bin dist coverage.out

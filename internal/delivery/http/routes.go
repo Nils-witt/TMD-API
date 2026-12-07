@@ -31,9 +31,11 @@ func (rt v1Routes) register() {
 	rt.v1.GET("/whoami", handler.NewWhoAmIHandler(rt.d.Identity).Get)
 	rt.sessions()
 	rt.userFunctions()
+
 	if rt.d.MCPEnabled && rt.d.MCPTokens != nil {
 		rt.mcpTokens()
 	}
+
 	rt.directory()
 	rt.permissions()
 	rt.missions()
@@ -88,6 +90,7 @@ func (rt v1Routes) mcpTokens() {
 	rt.v1.GET("/me/mcp-tokens/scopes", h.Scopes)
 	rt.v1.GET("/me/mcp-tokens/:id", h.GetOwn)
 	rt.v1.DELETE("/me/mcp-tokens/:id", ifMatch, h.RevokeOwn)
+
 	manage := need(domain.PermissionMCPTokensManage)
 	rt.v1.GET("/mcp-tokens", manage, h.List)
 	rt.v1.GET("/mcp-tokens/:id", manage, h.Get)
@@ -232,6 +235,7 @@ func (rt v1Routes) catalogs() {
 	rt.v1.PUT("/medical-categories/:id", catalogs, ifMatch, medicalH.Replace)
 	rt.v1.PATCH("/medical-categories/:id", catalogs, ifMatch, medicalH.Patch)
 	rt.v1.DELETE("/medical-categories/:id", catalogs, ifMatch, medicalH.Delete)
+
 	for _, cat := range []struct {
 		path   string
 		svc    handler.CatalogService
@@ -390,9 +394,11 @@ func (rt v1Routes) operations() {
 	rt.v1.GET("/units/status-changes", unitsH.StatusChanges)
 	rt.v1.POST("/units/:id/requests/:code/acknowledge", unitsH.Acknowledge)
 	rt.v1.GET("/connections", handler.NewConnectionsHandler(rt.d.Connections).List)
+
 	if rt.d.BackupInstances != nil {
 		rt.backupInstances()
 	}
+
 	if rt.d.Cluster != nil {
 		rt.v1.GET("/cluster", need(domain.PermissionClusterView), handler.NewClusterHandler(rt.d.Cluster).Get)
 	}

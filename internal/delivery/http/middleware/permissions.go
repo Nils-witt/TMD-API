@@ -39,22 +39,28 @@ func Permissions(r AccessResolver) gin.HandlerFunc {
 			c.Next()
 			return
 		}
+
 		set, sess, err := r.Resolve(c.Request.Context(), p, c.GetHeader(SessionHeader))
-		var ended domain.SessionEndedError
-		if errors.As(err, &ended) {
+
+		if ended, ok := errors.AsType[domain.SessionEndedError](err); ok {
 			problem.WriteTyped(c, http.StatusForbidden, problem.TypeSessionEnded, "the session has ended", string(ended.Reason))
 			return
 		}
+
 		if err != nil {
 			slog.ErrorContext(c.Request.Context(), "resolving permissions failed", "error", err)
 			problem.Write(c, http.StatusInternalServerError, "")
+
 			return
 		}
+
 		ctx := domain.WithPermissions(c.Request.Context(), set)
+
 		ctx = domain.WithCaller(ctx, domain.Caller{Groups: p.Groups, Admin: r.IsAdmin(p)})
 		if sess != nil {
 			ctx = domain.WithSession(ctx, *sess)
 		}
+
 		c.Request = c.Request.WithContext(ctx)
 		c.Next()
 	}
@@ -68,6 +74,7 @@ func RequirePermission(name string) gin.HandlerFunc {
 			problem.Write(c, http.StatusForbidden, "forbidden: needs permission "+name)
 			return
 		}
+
 		c.Next()
 	}
 }

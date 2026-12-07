@@ -37,20 +37,25 @@ func writeError(c *gin.Context, err error) {
 		// The converter's message stays in the log.
 		slog.ErrorContext(c.Request.Context(), "PDF conversion failed", "path", c.FullPath(), "error", err)
 		problem.Write(c, http.StatusBadGateway, usecase.ErrPDFConversion.Error())
+
 		return
 	}
+
 	if errors.Is(err, domain.ErrChatDisabled) {
 		problem.WriteTyped(c, http.StatusForbidden, problem.TypeChatDisabled, domain.ErrChatDisabled.Error(), "")
 		return
 	}
+
 	if errors.Is(err, domain.ErrSessionRequired) {
 		problem.WriteTyped(c, http.StatusForbidden, problem.TypeSessionRequired, detailOf(err, domain.ErrForbidden), "")
 		return
 	}
+
 	if status, detail, ok := classifyError(err); ok {
 		problem.Write(c, status, detail)
 		return
 	}
+
 	internalError(c, err)
 }
 
@@ -82,6 +87,7 @@ func classifyError(err error) (status int, detail string, ok bool) {
 			return m.status, detailOf(err, m.target), true
 		}
 	}
+
 	return 0, "", false
 }
 
@@ -92,6 +98,7 @@ func detailOf(err, target error) string {
 	if i := strings.LastIndex(msg, target.Error()); i >= 0 {
 		return msg[i:]
 	}
+
 	return target.Error()
 }
 
@@ -101,6 +108,7 @@ func writeList[T any](c *gin.Context, key string, items []T, next string) {
 	if next != "" {
 		resp["next_before"] = next
 	}
+
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -108,6 +116,17 @@ func writeList[T any](c *gin.Context, key string, items []T, next string) {
 func writeCreated(c *gin.Context, location string, v any) {
 	c.Header("Location", location)
 	writeEntity(c, http.StatusCreated, v)
+}
+
+// writeCreatedOrError writes err when it is set and the entity resp returns,
+// created at location, otherwise.
+func writeCreatedOrError(c *gin.Context, err error, location string, resp func() any) {
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+
+	writeCreated(c, location, resp())
 }
 
 // parsePage reads the before and limit query parameters. It writes a 400
@@ -120,8 +139,10 @@ func parsePage(c *gin.Context) (domain.Page, bool) {
 			problem.Write(c, http.StatusBadRequest, "limit must be an integer")
 			return p, false
 		}
+
 		p.Limit = n
 	}
+
 	return p, true
 }
 
@@ -131,11 +152,13 @@ func parseBool(c *gin.Context, name string) (bool, bool) {
 	if v == "" {
 		return false, true
 	}
+
 	b, err := strconv.ParseBool(v)
 	if err != nil {
 		problem.Write(c, http.StatusBadRequest, name+" must be a boolean")
 		return false, false
 	}
+
 	return b, true
 }
 
@@ -146,11 +169,13 @@ func parsePositiveInt(c *gin.Context, name string) (int, bool) {
 	if v == "" {
 		return 0, true
 	}
+
 	n, err := strconv.Atoi(v)
 	if err != nil || n < 1 {
 		problem.Write(c, http.StatusBadRequest, name+" must be a positive integer")
 		return 0, false
 	}
+
 	return n, true
 }
 
@@ -160,11 +185,13 @@ func parseTime(c *gin.Context, name string) (time.Time, bool) {
 	if v == "" {
 		return time.Time{}, true
 	}
+
 	t, err := time.Parse(time.RFC3339Nano, v)
 	if err != nil {
 		problem.Write(c, http.StatusBadRequest, name+" must be an RFC 3339 timestamp")
 		return time.Time{}, false
 	}
+
 	return t, true
 }
 
@@ -193,19 +220,22 @@ type bodyDecoder struct {
 func readBody(c *gin.Context, mode decodeMode) *bodyDecoder {
 	raw, err := io.ReadAll(http.MaxBytesReader(c.Writer, c.Request.Body, maxJSONBody))
 	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			problem.Write(c, http.StatusRequestEntityTooLarge, "request body too large")
 			return nil
 		}
+
 		problem.Write(c, http.StatusBadRequest, "reading request body failed")
+
 		return nil
 	}
+
 	d, err := decodeObject(raw, mode)
 	if err != nil {
 		problem.Write(c, http.StatusBadRequest, err.Error())
 		return nil
 	}
+
 	return d
 }
 
@@ -215,6 +245,7 @@ func decodeObject(raw []byte, mode decodeMode) (*bodyDecoder, error) {
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil || !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) {
 		return nil, errors.New("request body must be a JSON object")
 	}
+
 	return &bodyDecoder{fields: fields, mode: mode}, nil
 }
 
@@ -230,18 +261,22 @@ func (d *bodyDecoder) finish(c *gin.Context, readOnly ...string) bool {
 	for _, k := range append(readOnly, readOnlyFields...) {
 		delete(d.fields, k)
 	}
+
 	if d.err == nil && len(d.fields) > 0 {
 		keys := make([]string, 0, len(d.fields))
 		for k := range d.fields {
 			keys = append(keys, k)
 		}
+
 		slices.Sort(keys)
 		d.fail("unknown field %q", keys[0])
 	}
+
 	if d.err != nil {
 		problem.Write(c, http.StatusBadRequest, d.err.Error())
 		return false
 	}
+
 	return true
 }
 
@@ -259,22 +294,26 @@ func requiredField[T any](d *bodyDecoder, key string) usecase.Field[T] {
 func decodeField[T any](d *bodyDecoder, key string, required bool) usecase.Field[T] {
 	raw, ok := d.fields[key]
 	delete(d.fields, key)
+
 	if !ok {
 		if required {
 			d.fail("%s is required", key)
 		}
+
 		return usecase.Field[T]{}
 	}
+
 	var v T
 	if err := json.Unmarshal(raw, &v); err != nil {
-		var typeErr *json.UnmarshalTypeError
-		if errors.As(err, &typeErr) {
+		if typeErr, ok := errors.AsType[*json.UnmarshalTypeError](err); ok {
 			d.fail("%s must be of type %s", key, jsonType(typeErr.Type.Kind().String()))
 		} else {
 			d.fail("%s is malformed", key)
 		}
+
 		return usecase.Field[T]{}
 	}
+
 	return usecase.Set(v)
 }
 
@@ -298,9 +337,11 @@ func nullableID(f usecase.Field[*string]) usecase.Field[string] {
 	if !f.Set {
 		return usecase.Field[string]{}
 	}
+
 	if f.Value == nil {
 		return usecase.Set("")
 	}
+
 	return usecase.Set(*f.Value)
 }
 
@@ -309,14 +350,17 @@ func nullableTime(d *bodyDecoder, key string, f usecase.Field[*string]) usecase.
 	if !f.Set {
 		return usecase.Field[*time.Time]{}
 	}
+
 	if f.Value == nil {
 		return usecase.Set[*time.Time](nil)
 	}
+
 	t, err := time.Parse(time.RFC3339Nano, *f.Value)
 	if err != nil {
 		d.fail("%s must be an RFC 3339 timestamp", key)
 		return usecase.Field[*time.Time]{}
 	}
+
 	return usecase.Set(&t)
 }
 
@@ -325,6 +369,7 @@ func optionalID(id string) *string {
 	if id == "" {
 		return nil
 	}
+
 	return &id
 }
 
@@ -333,6 +378,7 @@ func optionalString(s string) *string {
 	if s == "" {
 		return nil
 	}
+
 	return &s
 }
 
@@ -341,7 +387,9 @@ func optionalTime(t *time.Time) *string {
 	if t == nil {
 		return nil
 	}
+
 	s := formatTime(*t)
+
 	return &s
 }
 
@@ -357,7 +405,9 @@ func toRevocationResponse(r *domain.Revocation) RevocationResponse {
 	if r == nil {
 		return RevocationResponse{}
 	}
+
 	at := formatTime(r.At)
+
 	return RevocationResponse{RevokedAt: &at, RevokeReason: &r.Reason, RevokedBy: &r.By}
 }
 
@@ -367,9 +417,11 @@ func readRevokeReason(c *gin.Context) (string, bool) {
 	if d == nil {
 		return "", false
 	}
+
 	reason := requiredField[string](d, "reason")
 	if !d.finish(c) {
 		return "", false
 	}
+
 	return reason.Value, true
 }

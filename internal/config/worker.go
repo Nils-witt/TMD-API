@@ -51,17 +51,21 @@ func LoadWorker(envFile string) (WorkerConfig, error) {
 			return WorkerConfig{}, fmt.Errorf("loading %s: %w", envFile, err)
 		}
 	}
+
 	cfg, err := env.ParseAs[WorkerConfig]()
 	if err != nil {
 		return WorkerConfig{}, fmt.Errorf("parsing environment: %w", err)
 	}
+
 	cfg.HTTPAddr = strings.TrimSpace(cfg.HTTPAddr)
 	if err := trimUnits(&cfg.Units); err != nil {
 		return WorkerConfig{}, err
 	}
+
 	if err := validateCluster(&cfg.Cluster); err != nil {
 		return WorkerConfig{}, err
 	}
+
 	in := cfg.Inbox
 	switch {
 	case in.Concurrency <= 0:
@@ -73,5 +77,6 @@ func LoadWorker(envFile string) (WorkerConfig, error) {
 	case cfg.TaskActions.WebhookTimeout <= 0:
 		return WorkerConfig{}, errors.New("TASK_WEBHOOK_TIMEOUT must be positive")
 	}
+
 	return cfg, nil
 }

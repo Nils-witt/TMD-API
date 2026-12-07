@@ -39,11 +39,13 @@ func NewBackchannelLogoutHandler(logouts BackchannelLogouts) *BackchannelLogoutH
 func (h *BackchannelLogoutHandler) Logout(c *gin.Context) {
 	c.Header("Cache-Control", "no-store")
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxLogoutRequestBytes)
+
 	raw := c.Request.PostFormValue("logout_token")
 	if raw == "" {
 		logoutError(c, "invalid_request", "missing logout_token")
 		return
 	}
+
 	err := h.logouts.BackchannelLogout(c.Request.Context(), raw)
 	switch {
 	case err == nil:
