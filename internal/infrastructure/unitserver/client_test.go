@@ -10,8 +10,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/unitserver"
+	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/infrastructure/unitserver"
 )
 
 const token = "secret-token"

@@ -1,4 +1,4 @@
-module github.com/nils-witt/universal-go-api
+module nilswitt.dev/tmd-api
 
 go 1.27.4
 

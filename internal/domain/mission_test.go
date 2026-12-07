@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/domain"
 )
 
 func TestApplyTagChanges(t *testing.T) {

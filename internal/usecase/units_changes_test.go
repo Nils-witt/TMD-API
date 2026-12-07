@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 // discoveredSource is not found until ready is set; Changed tells the feed.

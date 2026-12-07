@@ -16,15 +16,15 @@ import (
 	"testing"
 	"time"
 
-	httpdelivery "github.com/nils-witt/universal-go-api/internal/delivery/http"
-	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/blobfs"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/pongo2tpl"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres/pgtest"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/webhook"
-	"github.com/nils-witt/universal-go-api/internal/testutil"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	httpdelivery "nilswitt.dev/tmd-api/internal/delivery/http"
+	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/infrastructure/blobfs"
+	"nilswitt.dev/tmd-api/internal/infrastructure/pongo2tpl"
+	"nilswitt.dev/tmd-api/internal/infrastructure/postgres"
+	"nilswitt.dev/tmd-api/internal/infrastructure/postgres/pgtest"
+	"nilswitt.dev/tmd-api/internal/infrastructure/webhook"
+	"nilswitt.dev/tmd-api/internal/testutil"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 const (

@@ -352,7 +352,7 @@ UserFunction gains `can_receive_messages` and `always_cc` (which needs
 ## Automation
 
 ### Workflow (`workflows`, `workflow*.go`)
-A no-code rule the workers run on their own (`cmd/worker`,
+A no-code rule the workers run on their own (`cmd/api-worker`,
 `usecase.WorkflowInboxHandler`), ported from
 missioncontroller without its unit nodes. Admin group only.
 

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/domain"
 )
 
 // UnitsChangeType is announced on the ChangeFeed when the units or their

@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/nils-witt/universal-go-api/internal/logctx"
+	"nilswitt.dev/tmd-api/internal/logctx"
 )
 
 func TestHandlerAddsRequestID(t *testing.T) {

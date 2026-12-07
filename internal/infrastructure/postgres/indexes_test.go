@@ -7,7 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres/pgtest"
+	"nilswitt.dev/tmd-api/internal/infrastructure/postgres/pgtest"
 )
 
 // errRollback ends a transaction whose writes are only for the test.

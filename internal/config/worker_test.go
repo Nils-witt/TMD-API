@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/config"
+	"nilswitt.dev/tmd-api/internal/config"
 )
 
 func clearWorkerEnv(t *testing.T) {

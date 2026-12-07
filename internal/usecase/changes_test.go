@@ -4,7 +4,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 func TestChangeFeedCoalesces(t *testing.T) {

@@ -6,8 +6,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/middleware"
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/problem"
+	"nilswitt.dev/tmd-api/internal/delivery/http/middleware"
+	"nilswitt.dev/tmd-api/internal/delivery/http/problem"
 )
 
 // AuthConfig is the public OIDC configuration the SPA needs to run the

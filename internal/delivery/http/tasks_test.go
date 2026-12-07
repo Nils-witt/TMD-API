@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nils-witt/universal-go-api/internal/testutil"
+	"nilswitt.dev/tmd-api/internal/testutil"
 )
 
 // actionGraph creates, on a mission set to open, an action task sending a

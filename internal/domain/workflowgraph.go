@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nils-witt/universal-go-api/internal/slicesx"
+	"nilswitt.dev/tmd-api/internal/slicesx"
 )
 
 // MaxWorkflowNodes is the most nodes a workflow graph may have.

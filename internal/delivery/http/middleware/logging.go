@@ -7,7 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/problem"
+	"nilswitt.dev/tmd-api/internal/delivery/http/problem"
 )
 
 // Logger logs one structured line per request. Query strings and headers are

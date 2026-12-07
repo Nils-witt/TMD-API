@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/slicesx"
+	"nilswitt.dev/tmd-api/internal/slicesx"
 )
 
 // MissionStatus is the state of a mission.

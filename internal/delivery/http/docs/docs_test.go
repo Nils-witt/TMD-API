@@ -6,7 +6,7 @@ import (
 
 	"github.com/goccy/go-yaml"
 
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/docs"
+	"nilswitt.dev/tmd-api/internal/delivery/http/docs"
 )
 
 func TestSpecIsValidYAML(t *testing.T) {

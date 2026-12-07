@@ -9,8 +9,8 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	tcredis "github.com/testcontainers/testcontainers-go/modules/redis"
 
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/rediscluster"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	"nilswitt.dev/tmd-api/internal/infrastructure/rediscluster"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 // newClient starts a throwaway Redis container. The test is skipped with

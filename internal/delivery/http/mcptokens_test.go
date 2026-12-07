@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	httpdelivery "github.com/nils-witt/universal-go-api/internal/delivery/http"
-	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/testutil"
+	httpdelivery "nilswitt.dev/tmd-api/internal/delivery/http"
+	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/testutil"
 )
 
 // memMCPTokens is an in-memory usecase.MCPTokenRepository over the users of

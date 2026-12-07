@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/testutil"
+	"nilswitt.dev/tmd-api/internal/testutil"
 )
 
 func TestIfMatch(t *testing.T) {

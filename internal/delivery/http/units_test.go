@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	httpdelivery "github.com/nils-witt/universal-go-api/internal/delivery/http"
-	"github.com/nils-witt/universal-go-api/internal/domain"
+	httpdelivery "nilswitt.dev/tmd-api/internal/delivery/http"
+	"nilswitt.dev/tmd-api/internal/domain"
 )
 
 type fakeUnits struct{}

@@ -3,7 +3,7 @@ package dn_test
 import (
 	"testing"
 
-	"github.com/nils-witt/universal-go-api/internal/dn"
+	"nilswitt.dev/tmd-api/internal/dn"
 )
 
 func TestFirstCN(t *testing.T) {

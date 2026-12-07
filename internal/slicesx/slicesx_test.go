@@ -3,7 +3,7 @@ package slicesx_test
 import (
 	"testing"
 
-	"github.com/nils-witt/universal-go-api/internal/slicesx"
+	"nilswitt.dev/tmd-api/internal/slicesx"
 )
 
 func TestNonNil(t *testing.T) {

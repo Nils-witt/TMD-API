@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/domain"
 )
 
 // UserFunctionRepository persists the user functions with their functional

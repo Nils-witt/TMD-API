@@ -8,7 +8,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/slicesx"
+	"nilswitt.dev/tmd-api/internal/slicesx"
 )
 
 // WorkflowNode is a node of a workflow graph: a trigger, a filter or an

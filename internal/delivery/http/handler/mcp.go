@@ -10,9 +10,9 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/nils-witt/universal-go-api/internal/buildinfo"
-	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	"nilswitt.dev/tmd-api/internal/buildinfo"
+	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 // MCPDeps are the read-only services the MCP tools query. Units may be nil;
@@ -37,7 +37,7 @@ func NewMCPHandler(d MCPDeps) http.Handler {
 		version = "dev"
 	}
 
-	s := mcp.NewServer(&mcp.Implementation{Name: "universal-go-api", Version: version}, &mcp.ServerOptions{
+	s := mcp.NewServer(&mcp.Implementation{Name: "tmd-api", Version: version}, &mcp.ServerOptions{
 		Instructions: "Read-only access to missions, their logbook, tasks, assigned units and patients. " +
 			"Timestamps are RFC 3339 in UTC. Lists are paged: pass next_before as before to get the next page.",
 	})

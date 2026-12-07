@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/domain"
 )
 
 // LogoutOrigin names this service in the logouts it announces.

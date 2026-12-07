@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/rediscluster"
+	"nilswitt.dev/tmd-api/internal/infrastructure/rediscluster"
 )
 
 func TestInboxStream(t *testing.T) {

@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/testutil"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/testutil"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 // memInbox is an InboxStore in memory. Claims expire when expired says so.

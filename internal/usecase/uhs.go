@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/slicesx"
+	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/slicesx"
 )
 
 // UHSService manages the UHS. Every caller may list the UHS of its session's

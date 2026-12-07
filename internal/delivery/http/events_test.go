@@ -12,9 +12,9 @@ import (
 
 	"github.com/coder/websocket"
 
-	httpdelivery "github.com/nils-witt/universal-go-api/internal/delivery/http"
-	"github.com/nils-witt/universal-go-api/internal/testutil"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	httpdelivery "nilswitt.dev/tmd-api/internal/delivery/http"
+	"nilswitt.dev/tmd-api/internal/testutil"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 type serverEvent struct {

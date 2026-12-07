@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/config"
+	"nilswitt.dev/tmd-api/internal/config"
 )
 
 // Tests in this file use t.Setenv and therefore cannot run in parallel.

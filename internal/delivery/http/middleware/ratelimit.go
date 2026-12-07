@@ -10,7 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"golang.org/x/time/rate"
 
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/problem"
+	"nilswitt.dev/tmd-api/internal/delivery/http/problem"
 )
 
 // limiterIdle is how long an idle caller's limiter is kept.

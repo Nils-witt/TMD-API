@@ -12,12 +12,12 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/nils-witt/universal-go-api/internal/buildinfo"
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/docs"
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/handler"
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/middleware"
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/problem"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	"nilswitt.dev/tmd-api/internal/buildinfo"
+	"nilswitt.dev/tmd-api/internal/delivery/http/docs"
+	"nilswitt.dev/tmd-api/internal/delivery/http/handler"
+	"nilswitt.dev/tmd-api/internal/delivery/http/middleware"
+	"nilswitt.dev/tmd-api/internal/delivery/http/problem"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 // Deps are the dependencies of the HTTP router.

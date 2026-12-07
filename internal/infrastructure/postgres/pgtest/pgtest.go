@@ -10,7 +10,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
+	"nilswitt.dev/tmd-api/internal/infrastructure/postgres"
 )
 
 // NewPool starts a throwaway PostgreSQL container with all migrations

@@ -3,7 +3,7 @@ package domain_test
 import (
 	"testing"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/domain"
 )
 
 func auditEntry(action string, changes map[string]domain.FieldChange) domain.AuditEntry {

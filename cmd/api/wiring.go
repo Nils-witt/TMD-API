@@ -12,26 +12,26 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/redis/go-redis/v9"
 
-	"github.com/nils-witt/universal-go-api/internal/buildinfo"
-	"github.com/nils-witt/universal-go-api/internal/config"
-	httpdelivery "github.com/nils-witt/universal-go-api/internal/delivery/http"
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/docs"
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/handler"
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/middleware"
-	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/backupstatus"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/blobfs"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/gotenberg"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/ldap"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/logoutbus"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/oidc"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/pongo2tpl"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/rediscluster"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/unitserver"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/webhook"
-	"github.com/nils-witt/universal-go-api/internal/observability"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	"nilswitt.dev/tmd-api/internal/buildinfo"
+	"nilswitt.dev/tmd-api/internal/config"
+	httpdelivery "nilswitt.dev/tmd-api/internal/delivery/http"
+	"nilswitt.dev/tmd-api/internal/delivery/http/docs"
+	"nilswitt.dev/tmd-api/internal/delivery/http/handler"
+	"nilswitt.dev/tmd-api/internal/delivery/http/middleware"
+	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/infrastructure/backupstatus"
+	"nilswitt.dev/tmd-api/internal/infrastructure/blobfs"
+	"nilswitt.dev/tmd-api/internal/infrastructure/gotenberg"
+	"nilswitt.dev/tmd-api/internal/infrastructure/ldap"
+	"nilswitt.dev/tmd-api/internal/infrastructure/logoutbus"
+	"nilswitt.dev/tmd-api/internal/infrastructure/oidc"
+	"nilswitt.dev/tmd-api/internal/infrastructure/pongo2tpl"
+	"nilswitt.dev/tmd-api/internal/infrastructure/postgres"
+	"nilswitt.dev/tmd-api/internal/infrastructure/rediscluster"
+	"nilswitt.dev/tmd-api/internal/infrastructure/unitserver"
+	"nilswitt.dev/tmd-api/internal/infrastructure/webhook"
+	"nilswitt.dev/tmd-api/internal/observability"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 // Burst divisors of the rate limits: a caller may send this fraction of the
@@ -196,7 +196,7 @@ func (w *wiring) taskActions(logbook *usecase.LogbookService) usecase.TaskAction
 				Timeout:      ta.WebhookTimeout,
 				AllowPrivate: ta.WebhookAllowPrivate,
 				AllowedHosts: ta.WebhookAllowedHosts,
-				UserAgent:    "universal-go-api/" + w.build.Version,
+				UserAgent:    "tmd-api/" + w.build.Version,
 			}),
 		},
 		Logbook:    logbook,
@@ -548,7 +548,7 @@ func newLogouts(in infra, sessions *postgres.SessionRepository) (*usecase.Logout
 	if cfg.Logout.AMQPURL != "" {
 		bus = logoutbus.New(logoutbus.Options{
 			URL: cfg.Logout.AMQPURL, Exchange: cfg.Logout.Exchange, Queue: cfg.Logout.Queue,
-			Name: "universal-go-api " + cfg.Cluster.InstanceID, Log: in.log,
+			Name: "tmd-api " + cfg.Cluster.InstanceID, Log: in.log,
 		})
 		deps.Broadcast = bus
 	} else {

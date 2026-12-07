@@ -88,7 +88,7 @@ With `MCP_ENABLED=true`, users can create long-lived tokens for MCP clients such
 Example Claude Desktop / Claude Code config:
 
 ```json
-{ "mcpServers": { "universal-go-api": {
+{ "mcpServers": { "tmd-api": {
     "type": "http", "url": "https://api.example.com/api/v1/mcp",
     "headers": { "Authorization": "Bearer ugmcp_…" } } } }
 ```
@@ -265,7 +265,7 @@ Values come from environment variables. A `.env` file in the working directory i
 
 ### Worker
 
-The workflow worker (`/worker` in the image, `cmd/worker`) reads `DATABASE_URL`, `REDIS_URL`, `REDIS_KEY_PREFIX`, `INSTANCE_ID`, `LEASE_TTL`, `METRICS_ADDR`, `LOG_LEVEL`, `UNITS_URL`/`UNITS_TOKEN` and the `TASK_WEBHOOK_*` settings like the API, and:
+The workflow worker (`/api-worker` in the image, `cmd/api-worker`) reads `DATABASE_URL`, `REDIS_URL`, `REDIS_KEY_PREFIX`, `INSTANCE_ID`, `LEASE_TTL`, `METRICS_ADDR`, `LOG_LEVEL`, `UNITS_URL`/`UNITS_TOKEN` and the `TASK_WEBHOOK_*` settings like the API, and:
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -323,7 +323,7 @@ Two or more instances can run side by side on the same PostgreSQL cluster. All o
 - **Requests** carry no server-side session: tokens are verified against the JWKS, and permissions and data are read from the database on each request. Writes use database transactions.
 - **Change events** (`/api/v1/events`) reach every instance through PostgreSQL `LISTEN/NOTIFY`, fired from the audit trigger on commit. A WebSocket client connected to any instance sees every change.
 - **Cluster jobs** (the LDAP sync, and on the workers the due task scanner) must run once per cluster, not once per instance. Each one is guarded by a lease in Redis. The instance holding the lease runs the job and renews the lease. When that instance stops, it releases the lease and another instance takes the job over at once. When it dies, the takeover happens within `LEASE_TTL`. The due time handled is kept in Redis, so the next worker carries on where the last one stopped.
-- **Workflows** run on the workers (`cmd/worker`, the same image with `--entrypoint /worker`), any number side by side. Each change that may start workflows writes a row to the worker inbox table in its own transaction, and the row's id is handed to the workers over a Redis stream after the commit. A worker claims the row, runs the workflows and deletes it; a failed row stays for `WORKER_FAILED_RETENTION`. Rows whose id was lost, or whose worker died, are picked up by the workers' scan. If Redis is down, the rows wait for the scan. The workers verify the schema the API migrates, so start them after the API.
+- **Workflows** run on the workers (`cmd/api-worker`, the same image with `--entrypoint /api-worker`), any number side by side. Each change that may start workflows writes a row to the worker inbox table in its own transaction, and the row's id is handed to the workers over a Redis stream after the commit. A worker claims the row, runs the workflows and deletes it; a failed row stays for `WORKER_FAILED_RETENTION`. Rows whose id was lost, or whose worker died, are picked up by the workers' scan. If Redis is down, the rows wait for the scan. The workers verify the schema the API migrates, so start them after the API.
 - **Migrations** run under a PostgreSQL advisory lock, so instances can start at the same time.
 - **Readiness:** `GET /api/ready` answers 200 while the database answers and the instance listens for changes. On SIGTERM it answers 503 for `SHUTDOWN_DRAIN_DELAY` while still serving. Point the load balancer's active health check at it. `GET /api/health` is liveness only. Redis is not checked: if it is down, requests are still served and the cluster jobs pause until it is back.
 - **Status:** `GET /api/v1/cluster` (admin group) lists the instances alive and the lease holders.
@@ -342,7 +342,7 @@ Upgrades: an instance refuses to start on a database migrated by a newer version
 cp .env.example .env   # then fill in OIDC_*, DATABASE_URL and LDAP_*
 docker run -d --name pg -e POSTGRES_USER=app -e POSTGRES_PASSWORD=app -p 5432:5432 postgres:17-alpine
 make help              # list the targets
-make run               # go run ./cmd/server
+make run               # go run ./cmd/api
 make test              # tests with -race -shuffle=on (PostgreSQL/Redis/RabbitMQ tests need Docker, skipped otherwise)
 make cover             # coverage profile across packages (-coverpkg), report only
 make lint              # golangci-lint v2 (.golangci.yaml, the shared TMD config)
@@ -374,7 +374,7 @@ CI also compares the shared section of `CLAUDE.md` with the TMD root's copy. The
 ## Layout
 
 ```
-cmd/server/                     entrypoint: config, manual wiring, graceful shutdown
+cmd/api/                        entrypoint: config, manual wiring, graceful shutdown
 internal/config/                env + .env loading
 internal/domain/                Principal, User, Mission, LogEntry, Task, catalogs, domain errors (no dependencies)
 internal/dn/                    RFC 4514 DN parsing (first CN)
@@ -388,13 +388,13 @@ internal/delivery/http/         gin router, middleware, handlers, problem detail
 internal/delivery/http/docs/    OpenAPI template, served at /docs/openapi.yaml
 ```
 
-Dependencies point inward: `delivery → usecase → domain`, and `infrastructure` implements the `usecase` ports. Everything is wired in `cmd/server` (the API) and `cmd/worker` (the workflow worker).
+Dependencies point inward: `delivery → usecase → domain`, and `infrastructure` implements the `usecase` ports. Everything is wired in `cmd/api` (the API) and `cmd/api-worker` (the workflow worker).
 
 To require a group on a route, use `middleware.RequireGroup("name")` after `middleware.Authenticate`.
 
 ## Releasing
 
-Push a `v*` tag (for example `v1.4.0`). The Docker workflow builds the image, scans it with Trivy (fixable HIGH and CRITICAL findings stop it) and pushes it to `ghcr.io/nils-witt/tmd-api` with the semver tags. The Release workflow runs GoReleaser, which attaches the `server` and `worker` binaries for Linux, macOS and Windows to a GitHub release.
+Push a `v*` tag (for example `v1.4.0`). The Docker workflow builds the image, scans it with Trivy (fixable HIGH and CRITICAL findings stop it) and pushes it to `ghcr.io/nils-witt/tmd-api` with the semver tags. The Release workflow runs GoReleaser, which attaches the `api` and `api-worker` binaries for Linux, macOS and Windows to a GitHub release.
 
 ## License
 

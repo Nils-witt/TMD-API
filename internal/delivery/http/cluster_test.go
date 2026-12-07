@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	httpdelivery "github.com/nils-witt/universal-go-api/internal/delivery/http"
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/handler"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	httpdelivery "nilswitt.dev/tmd-api/internal/delivery/http"
+	"nilswitt.dev/tmd-api/internal/delivery/http/handler"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 type fakeCluster struct{}

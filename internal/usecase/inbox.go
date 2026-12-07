@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/domain"
 )
 
 // ErrInboxClaimLost is returned when a worker acts on an inbox row it no

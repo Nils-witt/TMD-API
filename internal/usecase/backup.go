@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/domain"
 )
 
 // ErrBackupUnavailable is returned when go-backup-tool cannot be reached or

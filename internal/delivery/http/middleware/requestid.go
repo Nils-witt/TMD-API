@@ -7,7 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/nils-witt/universal-go-api/internal/logctx"
+	"nilswitt.dev/tmd-api/internal/logctx"
 )
 
 // RequestIDHeader is the header carrying the request ID.

@@ -1,4 +1,4 @@
-# TMD-API (universalGoApi)
+# TMD-API (tmd-api)
 
 <!-- BEGIN TMD SHARED: identical in every TMD repository's CLAUDE.md; change it in all of them at once. -->
 
@@ -45,7 +45,7 @@ Each directory is its own Git repository with its own `main`. The TMD root does 
 
 ## Project notes
 
-- Architecture: clean architecture with manual constructor injection. Wiring lives only in `cmd/server` (the API) and `cmd/worker` (the workflow worker, see `docs/plans/worker-inbox.md`).
+- Architecture: clean architecture with manual constructor injection. Wiring lives only in `cmd/api` (the API) and `cmd/api-worker` (the workflow worker, see `docs/plans/worker-inbox.md`).
 - Keep `/api`, `/auth`, `/docs` route groups in `internal/delivery/http/router.go`.
 - When adding or changing endpoints, update `internal/delivery/http/docs/openapi.yaml.tmpl`.
 - Before finishing: `make lint test` (`make check` adds govulncheck). Lint uses the shared strict TMD config in `.golangci.yaml`; don't change it here alone. The pre-commit hook (`.githooks/pre-commit`, enabled via `make hooks`) runs hygiene, secret, tidy, format, lint and test checks.
