@@ -367,6 +367,10 @@ make hooks             # enable the git pre-commit hook (once per clone)
 
 Run the checks without committing via `./.githooks/pre-commit`, and skip them once with `git commit --no-verify`. The Go checks run against the working tree, so unstaged edits in partially staged files are included.
 
+### CI
+
+CI also compares the shared section of `CLAUDE.md` with the TMD root's copy. The TMD repository is private, so the check reads it with the Actions secret `TMD_ROOT_TOKEN`, a fine-grained token that can only read Nils-witt/TMD's contents. Dependabot runs get no Actions secrets and skip the comparison.
+
 ## Layout
 
 ```
