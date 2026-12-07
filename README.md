@@ -6,7 +6,7 @@ A small Go API built with gin and organized as clean architecture. It accepts OA
 |---|---|
 | `/api/...` | API endpoints (`GET /api/health` is public; `GET /api/v1/whoami` needs a token; `GET /api/v1/users` and `/api/v1/users/{id}` need only a token; `/api/v1/groups` and `/api/v1/groups/{id}/members` show callers only the groups they are a member of (others answer 404), the admin group every group; the audit log needs `audit.view`; managing user functions and granting permissions need membership in `ADMIN_GROUP`. See [Permissions and sessions](#permissions-and-sessions). The mission endpoints are described under [Missions](#missions), intermediate and final reports under [Reports](#reports). Every `{id}` is the entity's UUID) |
 | `/auth/...` | Auth helpers for the SPA: `GET /auth/config` (public OIDC client settings) and `GET /auth/me` (claims of the validated token) |
-| `/docs/` | Swagger UI, with the spec at `/docs/openapi.yaml`. "Authorize" logs in through Authentik using PKCE |
+| `/docs/openapi.yaml` | The OpenAPI spec (`/docs` and `/docs/` redirect to it). Open it in any OpenAPI viewer |
 
 
 ## How auth works
@@ -160,7 +160,7 @@ The rules:
 
 1. Create an **OAuth2/OpenID Provider** with these settings:
    - **Client type:** `Public` (the SPA cannot keep a secret).
-   - **Redirect URIs:** your SPA's callback URL(s), plus `http(s)://<api-host>/docs/oauth2-redirect.html` for Swagger UI.
+   - **Redirect URIs:** your SPA's callback URL(s).
    - **Signing Key:** select a certificate. Without one, Authentik signs with HS256 using the client secret, and this API rejects those tokens.
    - **Scopes:** `openid`, `profile`, `email`. The default `profile` mapping includes `groups`.
 2. Create an **Application** that uses this provider.
@@ -178,7 +178,7 @@ Values come from environment variables. A `.env` file in the working directory i
 | `OIDC_ISSUER` | — (required) | Authentik provider issuer URL |
 | `OIDC_CLIENT_ID` | — (required) | SPA client ID |
 | `OIDC_AUDIENCE` | `OIDC_CLIENT_ID` | Required `aud` value |
-| `OIDC_SCOPES` | `openid profile email` | Space-separated scopes for Swagger UI and `/auth/config` |
+| `OIDC_SCOPES` | `openid profile email` | Space-separated scopes for the OpenAPI spec and `/auth/config` |
 | `OIDC_GROUPS_CLAIM` | `groups` | Claim mapped to `Principal.Groups` |
 | `OIDC_DISCOVERY_TIMEOUT` | `15s` | Deadline for fetching the provider's discovery document at startup |
 | `CORS_ALLOWED_ORIGINS` | empty (CORS off) | Comma-separated SPA origins. Credentials are allowed for them, so a browser can present a client certificate cross-origin |
@@ -316,7 +316,6 @@ make vuln              # govulncheck
 make docker            # build container image
 docker run -d --name redis -p 6379:6379 redis:7-alpine
 docker compose up --build  # 2 API instances + nginx + PostgreSQL + Redis (reads OIDC_*/LDAP_* from .env)
-make swagger-ui        # re-vendor the pinned swagger-ui-dist release
 make hooks             # enable the git pre-commit hook (once per clone)
 ```
 
@@ -326,7 +325,7 @@ make hooks             # enable the git pre-commit hook (once per clone)
 
 | Check | What it does |
 |---|---|
-| Hygiene | trailing whitespace and conflict markers, missing final newline, files over 1 MiB (the vendored Swagger UI is exempt), YAML syntax (`tools/yamlcheck`) |
+| Hygiene | trailing whitespace and conflict markers, missing final newline, files over 1 MiB, YAML syntax (`tools/yamlcheck`) |
 | Secrets | rejects `.env*` (except `.env.example`) and key files. Uses [gitleaks](https://github.com/gitleaks/gitleaks) if installed, otherwise built-in patterns (private keys, AWS/GitHub/Slack tokens, JWTs) |
 | Go (only when Go files changed) | `go mod tidy -diff`, `golangci-lint fmt --diff`, `golangci-lint run`, `go test -short ./...` |
 
@@ -346,9 +345,19 @@ internal/infrastructure/postgres/ repositories (pgx) + goose migrations; pgtest/
 internal/infrastructure/blobfs/ BlobStore implementation (content-addressed files)
 internal/infrastructure/rediscluster/ cluster coordination in Redis (leases, instance registry, worker inbox stream, due scan state)
 internal/delivery/http/         gin router, middleware, handlers, problem details
-internal/delivery/http/docs/    OpenAPI template + embedded Swagger UI
+internal/delivery/http/docs/    OpenAPI template, served at /docs/openapi.yaml
 ```
 
 Dependencies point inward: `delivery → usecase → domain`, and `infrastructure` implements the `usecase` ports. Everything is wired in `cmd/server` (the API) and `cmd/worker` (the workflow worker).
 
 To require a group on a route, use `middleware.RequireGroup("name")` after `middleware.Authenticate`.
+
+## License
+
+Copyright (C) 2026 Nils Witt
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, version 3 of the License.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with this program. If not, see <https://www.gnu.org/licenses/>. The full text is in [LICENSE](LICENSE) and [COPYING](COPYING).

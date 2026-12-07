@@ -14,7 +14,6 @@ func TestSpecIsValidYAML(t *testing.T) {
 	h, err := docs.New(docs.Options{
 		AuthorizationURL: "https://auth.example.com/application/o/authorize/",
 		TokenURL:         "https://auth.example.com/application/o/token/",
-		ClientID:         "abc",
 		Scopes:           []string{"openid", "profile", "email", "goauthentik.io/api"},
 		ProxyAuthHeader:  "X-SSL-Client-DN",
 	})
@@ -76,7 +75,7 @@ func TestSpecIsValidYAML(t *testing.T) {
 
 func TestSpecWithoutProxyAuth(t *testing.T) {
 	t.Parallel()
-	h, err := docs.New(docs.Options{AuthorizationURL: "https://a/", TokenURL: "https://t/", ClientID: "abc"})
+	h, err := docs.New(docs.Options{AuthorizationURL: "https://a/", TokenURL: "https://t/"})
 	if err != nil {
 		t.Fatal(err)
 	}

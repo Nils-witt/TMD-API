@@ -182,7 +182,7 @@ type Timeouts struct {
 //
 //	/api/...  application endpoints
 //	/auth/... auth helpers for the SPA
-//	/docs/... OpenAPI spec and Swagger UI
+//	/docs/... OpenAPI spec
 func NewRouter(d Deps) (*gin.Engine, error) {
 	if err := d.validate(); err != nil {
 		return nil, err
@@ -210,7 +210,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 
 	registerAuth(r.Group("/auth"), d, authn)
 
-	r.GET("/docs", func(c *gin.Context) { c.Redirect(http.StatusMovedPermanently, "/docs/") })
+	r.GET("/docs", func(c *gin.Context) { c.Redirect(http.StatusMovedPermanently, docs.SpecPath) })
 	r.GET("/docs/*filepath", d.Docs.Serve)
 
 	r.NoRoute(func(c *gin.Context) { problem.Write(c, http.StatusNotFound, "") })

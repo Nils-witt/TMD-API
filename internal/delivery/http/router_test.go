@@ -268,7 +268,7 @@ func newEnvWithUsers(t *testing.T, admin string, users *memRepo, opts ...func(*h
 	ep := v.Endpoints()
 	d, err := docs.New(docs.Options{
 		AuthorizationURL: ep.AuthorizationEndpoint, TokenURL: ep.TokenEndpoint,
-		ClientID: clientID, Scopes: []string{"openid", "profile", "email"},
+		Scopes:          []string{"openid", "profile", "email"},
 		ProxyAuthHeader: proxyHeader,
 	})
 	if err != nil {
@@ -346,11 +346,9 @@ func TestRoutes(t *testing.T) {
 		{"auth config", "/auth/config", "", 200, `"client_id":"spa-client"`},
 		{"auth me unauthenticated", "/auth/me", "", 401, ""},
 		{"auth me", "/auth/me", token, 200, `"preferred_username":"jdoe"`},
-		{"docs index", "/docs/", "", 200, `swagger-ui-bundle.js`},
 		{"docs spec", "/docs/openapi.yaml", "", 200, `tokenUrl: "` + env.provider.Issuer() + `token/"`},
-		{"docs initializer", "/docs/swagger-initializer.js", "", 200, `"clientId":"spa-client"`},
-		{"docs asset", "/docs/swagger-ui.css", "", 200, ""},
-		{"docs redirect page", "/docs/oauth2-redirect.html", "", 200, "oauth2-redirect.js"},
+		{"docs ui is gone", "/docs/swagger-initializer.js", "", 404, ""},
+		{"docs redirect page is gone", "/docs/oauth2-redirect.html", "", 404, ""},
 		{"docs hidden file", "/docs/VERSION", "", 404, ""},
 		{"docs traversal", "/docs/../../go.mod", "", 404, ""},
 		{"not found", "/nope", "", 404, `"status":404`},
@@ -722,9 +720,12 @@ func TestTimestampFormat(t *testing.T) {
 
 func TestDocsRedirect(t *testing.T) {
 	t.Parallel()
-	rec := newEnv(t).get("/docs", "")
-	if rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != "/docs/" {
-		t.Errorf("got %d → %q", rec.Code, rec.Header().Get("Location"))
+	env := newEnv(t)
+	for _, p := range []string{"/docs", "/docs/"} {
+		rec := env.get(p, "")
+		if rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != "/docs/openapi.yaml" {
+			t.Errorf("%s: got %d → %q", p, rec.Code, rec.Header().Get("Location"))
+		}
 	}
 }
 
