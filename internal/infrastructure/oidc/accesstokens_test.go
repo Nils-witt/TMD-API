@@ -1,11 +1,9 @@
 package oidc_test
 
 import (
-	"context"
 	"errors"
 	"slices"
 	"testing"
-	"time"
 
 	"nilswitt.dev/tmd-kit/oidcauth"
 	"nilswitt.dev/tmd-kit/oidcauth/oidctest"
@@ -52,17 +50,43 @@ func TestAccessTokens_Verify(t *testing.T) {
 	}
 }
 
-// fakeVerifier returns a fixed principal.
-type fakeVerifier struct{ p oidcauth.Principal }
-
-func (f fakeVerifier) Verify(context.Context, string) (oidcauth.Principal, error) { return f.p, nil }
-
-func TestAccessTokens_VerifyRefusesReadOnlyIssuers(t *testing.T) {
+func TestAccessTokens_VerifyMarksReadOnlyIssuers(t *testing.T) {
 	t.Parallel()
 
-	v := fakeVerifier{p: oidcauth.Principal{Subject: "s", Username: "u", ReadOnly: true, ExpiresAt: time.Now().Add(time.Hour)}}
+	main := oidctest.New(t, clientID)
+	trusted := oidctest.New(t, clientID)
+	readOnly := oidctest.New(t, "other-app")
 
-	if _, err := oidc.NewAccessTokens(v).Verify(t.Context(), "token"); !errors.Is(err, domain.ErrUnauthenticated) {
-		t.Fatalf("read-only principal accepted: %v", err)
+	v, err := oidcauth.New(t.Context(), oidcauth.Options{
+		Issuer: main.Issuer(), Audience: clientID,
+		TrustedIssuers: []string{trusted.Issuer()}, ReadOnlyIssuers: []string{readOnly.Issuer()},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name         string
+		provider     *oidctest.Provider
+		wantReadOnly bool
+	}{
+		{name: "provider", provider: main},
+		{name: "trusted issuer", provider: trusted},
+		// A read-only issuer's tokens count whatever their audience.
+		{name: "read-only issuer", provider: readOnly, wantReadOnly: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := oidc.NewAccessTokens(v).Verify(t.Context(), tc.provider.Token(t, tc.provider.Claims()))
+			if err != nil {
+				t.Fatalf("Verify: %v", err)
+			}
+
+			if got.ReadOnly != tc.wantReadOnly {
+				t.Errorf("ReadOnly = %v, want %v", got.ReadOnly, tc.wantReadOnly)
+			}
+		})
 	}
 }

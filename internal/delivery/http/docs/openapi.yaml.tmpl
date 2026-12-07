@@ -7,6 +7,13 @@ info:
     Protected endpoints require an OAuth 2.0 access token issued by the
     configured OpenID provider, sent as `Authorization: Bearer <token>`.
     The token's `preferred_username` must exist in the LDAP directory.
+    Tokens of the trusted issuers (`OIDC_TRUSTED_ISSUERS`, other applications
+    of the provider) are accepted for the same audience with full access.
+    Tokens of the read-only issuers (`OIDC_READONLY_ISSUERS`) are accepted
+    whatever their audience, but only for GET requests, and not for the MCP
+    token routes: anything else answers 403. They have their user's personal
+    permissions only; a session they name is ignored. whoami marks them
+    `read_only`.
 
     Permissions are personal (granted to users and groups; see
     GET /api/v1/permissions) or functional (held only through the user
@@ -5481,6 +5488,9 @@ components:
           type: string
           format: date-time
           description: Token expiry; absent for proxy-authenticated callers.
+        read_only:
+          type: boolean
+          description: Present and true for the token of a read-only issuer (OIDC_READONLY_ISSUERS), which may only make GET requests.
     WhoAmI:
       allOf:
         - $ref: "#/components/schemas/Principal"

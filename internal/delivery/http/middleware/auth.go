@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -100,9 +101,38 @@ func authenticate(a Authenticator, proxy ProxyAuth, tokens MCPTokenAuthenticator
 			return
 		}
 
+		if p.ReadOnly && !readOnlyAllowed(c) {
+			c.Header("WWW-Authenticate", `Bearer error="insufficient_scope"`)
+			problem.Write(c, http.StatusForbidden, "a token of a read-only issuer may only read")
+
+			return
+		}
+
 		setPrincipal(c, p)
 		c.Next()
 	}
+}
+
+// fullAccessRoutes are the route prefixes a read-only principal may not read
+// either: MCP tokens, which outlive the access token, are managed only with
+// full access, as in tmd-kit.
+var fullAccessRoutes = []string{"/api/v1/me/mcp-tokens", "/api/v1/mcp-tokens"}
+
+// readOnlyAllowed reports whether a read-only principal (the access token of
+// one of OIDC_READONLY_ISSUERS) may make the request: GET and HEAD only, so
+// it changes nothing. The use cases give it its user's personal permissions
+// only (usecase.IdentityService.Access). The route template is matched
+// rather than the path, so no spelling of a path reaches another route.
+func readOnlyAllowed(c *gin.Context) bool {
+	if m := c.Request.Method; m != http.MethodGet && m != http.MethodHead {
+		return false
+	}
+
+	route := c.FullPath()
+
+	return !slices.ContainsFunc(fullAccessRoutes, func(prefix string) bool {
+		return route == prefix || strings.HasPrefix(route, prefix+"/")
+	})
 }
 
 func authenticateProxy(c *gin.Context, a Authenticator, subjectDN string) {

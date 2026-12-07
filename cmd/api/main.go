@@ -120,18 +120,13 @@ func startLogging(cfg config.Config) (*slog.Logger, buildinfo.Info) {
 	return log, build
 }
 
-// discoverOIDC reads the provider's discovery document, within
-// OIDC_DISCOVERY_TIMEOUT.
+// discoverOIDC reads the discovery documents of the provider and of the
+// trusted and read-only issuers, within OIDC_DISCOVERY_TIMEOUT.
 func discoverOIDC(ctx context.Context, cfg config.Config) (*oidcauth.Verifier, error) {
 	ctx, cancel := context.WithTimeout(ctx, cfg.OIDC.DiscoveryTimeout)
 	defer cancel()
 
-	v, err := oidcauth.New(ctx, oidcauth.Options{
-		Issuer:      cfg.OIDC.Issuer,
-		Audience:    cfg.OIDC.Audience,
-		ClientID:    cfg.OIDC.ClientID,
-		GroupsClaim: cfg.OIDC.GroupsClaim,
-	})
+	v, err := oidcauth.New(ctx, cfg.OIDC.Options())
 	if err != nil {
 		return nil, fmt.Errorf("oidc: %w", err)
 	}

@@ -30,6 +30,9 @@ type Principal struct {
 	// Token is set when the caller authenticated with a static MCP token,
 	// whose scopes limit its permissions; nil otherwise.
 	Token *TokenAuth `json:"-"`
+	// ReadOnly is set for the access tokens of a read-only issuer
+	// (OIDC_READONLY_ISSUERS): the delivery layer lets them only read.
+	ReadOnly bool `json:"read_only,omitempty"`
 }
 
 // InGroup reports whether the principal is a member of group.

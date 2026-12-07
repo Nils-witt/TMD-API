@@ -51,11 +51,18 @@ The SPA runs the authorization code + PKCE flow against Authentik itself. It can
 The API validates each token locally and never stores tokens or sessions. On startup it fetches the provider's OIDC discovery document. The JWKS signing keys are cached and rotated automatically. A token is accepted only if:
 
 - its signature uses an asymmetric algorithm (RS*/ES*/PS*/EdDSA); HS* and `none` are rejected,
-- `iss` equals `OIDC_ISSUER`,
-- `aud` contains `OIDC_AUDIENCE` (defaults to `OIDC_CLIENT_ID`),
+- `iss` equals `OIDC_ISSUER` or one of the extra issuers below, and the signature checks out against that issuer's own keys,
+- `aud` contains `OIDC_AUDIENCE` (defaults to `OIDC_CLIENT_ID`), except for read-only issuers,
 - `exp` and `nbf` are valid.
 
 The token's `preferred_username` must also belong to a known, enabled LDAP user (see [Users and LDAP](#users-and-ldap)). Otherwise the request gets 401.
+
+Authentik gives every application its own issuer, so other applications' tokens are told apart by issuer (tmd-kit `oidcauth`, as in every TMD service):
+
+- **Trusted issuers** (`OIDC_TRUSTED_ISSUERS`): their tokens, issued for `OIDC_AUDIENCE`, get full access, like the SPA's.
+- **Read-only issuers** (`OIDC_READONLY_ISSUERS`): their tokens are accepted whatever their audience, but only for GET requests. Every other request, including starting or ending a session, and the MCP token routes answer 403. Such a caller reads with its user's personal permissions only: a session (`X-Session-ID`, the event stream's `session`) is ignored, so it never gets a user function's permissions. `/api/v1/whoami` marks it `"read_only": true`.
+
+An issuer listed twice, or as both trusted and read-only, stops the API at startup.
 
 ### Back-channel logout
 
@@ -216,7 +223,9 @@ Values come from environment variables. A `.env` file in the working directory i
 | `OIDC_AUDIENCE` | `OIDC_CLIENT_ID` | Required `aud` value |
 | `OIDC_SCOPES` | `openid profile email` | Space-separated scopes for the OpenAPI spec and `/auth/config` |
 | `OIDC_GROUPS_CLAIM` | `groups` | Claim mapped to `Principal.Groups` |
-| `OIDC_DISCOVERY_TIMEOUT` | `15s` | Deadline for fetching the provider's discovery document at startup |
+| `OIDC_TRUSTED_ISSUERS` | — | Comma-separated issuers of other applications whose tokens (for `OIDC_AUDIENCE`) get full access (see [How auth works](#how-auth-works)) |
+| `OIDC_READONLY_ISSUERS` | — | Comma-separated issuers whose tokens (any audience) may only make GET requests |
+| `OIDC_DISCOVERY_TIMEOUT` | `15s` | Deadline for fetching the discovery documents of the provider and the extra issuers at startup |
 | `CORS_ALLOWED_ORIGINS` | empty (CORS off) | Comma-separated SPA origins. Credentials are allowed for them, so a browser can present a client certificate cross-origin |
 | `DATABASE_URL` | — (required) | PostgreSQL connection string |
 | `PROXY_AUTH_HEADER` | empty (off) | Header carrying the client certificate subject DN from the reverse proxy. Only accepted from `TRUSTED_PROXIES`, which is then required |
