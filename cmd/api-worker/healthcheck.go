@@ -8,21 +8,19 @@ import (
 	"time"
 )
 
-// defaultHTTPAddr matches the envDefault of config.Config.HTTPAddr.
-const defaultHTTPAddr = ":8080"
+// defaultHTTPAddr matches the envDefault of config.WorkerConfig.HTTPAddr.
+const defaultHTTPAddr = ":8081"
 
-// healthcheck asks the server listening on HTTP_ADDR for GET /api/health and
-// returns nil on 200. The image is distroless, with no shell or HTTP client,
-// so its HEALTHCHECK runs `server healthcheck`. It reads HTTP_ADDR directly
-// instead of config.Load, which would demand the full configuration.
+// healthcheck asks the worker listening on WORKER_HTTP_ADDR for GET /health
+// and returns nil on 200. The image is distroless, with no shell or HTTP
+// client, so the worker's health check runs `api-worker healthcheck`.
 func healthcheck() error {
-	addr := os.Getenv("HTTP_ADDR")
+	addr := os.Getenv("WORKER_HTTP_ADDR")
 	if addr == "" {
 		addr = defaultHTTPAddr
 	}
 
-	url := "http://" + loopbackAddr(addr) + "/api/health"
-
+	url := "http://" + loopbackAddr(addr) + "/health"
 	client := &http.Client{Timeout: 3 * time.Second}
 
 	resp, err := client.Get(url) //nolint:noctx,gosec // one-shot probe of our own loopback port, bounded by the client timeout
@@ -39,7 +37,7 @@ func healthcheck() error {
 }
 
 // loopbackAddr turns a listen address into one to dial: an empty or
-// unspecified host (":8080", "0.0.0.0:8080", "[::]:8080") becomes 127.0.0.1.
+// unspecified host becomes 127.0.0.1.
 func loopbackAddr(listen string) string {
 	host, port, err := net.SplitHostPort(listen)
 	if err != nil {

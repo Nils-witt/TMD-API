@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/gotenberg"
+	"nilswitt.dev/tmd-api/internal/infrastructure/gotenberg"
 )
 
 func TestNew_URLs(t *testing.T) {

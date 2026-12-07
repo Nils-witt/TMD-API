@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/domain"
 )
 
 // WorkflowActorPrefix starts the actor of every change a workflow makes,

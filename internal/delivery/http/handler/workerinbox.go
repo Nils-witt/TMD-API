@@ -6,7 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/domain"
 )
 
 // WorkerInboxRowResponse is the JSON representation of a worker inbox row:

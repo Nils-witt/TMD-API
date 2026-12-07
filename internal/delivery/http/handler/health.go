@@ -6,7 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/nils-witt/universal-go-api/internal/buildinfo"
+	"nilswitt.dev/tmd-api/internal/buildinfo"
 )
 
 // HealthResponse is returned by GET /api/health.

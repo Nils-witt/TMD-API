@@ -6,7 +6,7 @@ import (
 	"sort"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/slicesx"
+	"nilswitt.dev/tmd-api/internal/slicesx"
 )
 
 // Lease names of the jobs only one instance of a cluster runs at a time.

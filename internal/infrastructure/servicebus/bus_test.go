@@ -13,7 +13,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
-	"github.com/nils-witt/universal-go-api/internal/testutil"
+	"nilswitt.dev/tmd-api/internal/testutil"
 )
 
 // brokerURL returns TEST_AMQP_URL, e.g. amqp://guest:guest@localhost:5672/,

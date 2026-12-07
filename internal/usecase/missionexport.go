@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/domain"
 )
 
 var (

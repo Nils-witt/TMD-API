@@ -17,15 +17,15 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/nils-witt/universal-go-api/internal/buildinfo"
-	"github.com/nils-witt/universal-go-api/internal/config"
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/handler"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/blobfs"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/ldap"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/oidc"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/rediscluster"
-	"github.com/nils-witt/universal-go-api/internal/logctx"
+	"nilswitt.dev/tmd-api/internal/buildinfo"
+	"nilswitt.dev/tmd-api/internal/config"
+	"nilswitt.dev/tmd-api/internal/delivery/http/handler"
+	"nilswitt.dev/tmd-api/internal/infrastructure/blobfs"
+	"nilswitt.dev/tmd-api/internal/infrastructure/ldap"
+	"nilswitt.dev/tmd-api/internal/infrastructure/oidc"
+	"nilswitt.dev/tmd-api/internal/infrastructure/postgres"
+	"nilswitt.dev/tmd-api/internal/infrastructure/rediscluster"
+	"nilswitt.dev/tmd-api/internal/logctx"
 )
 
 func main() {

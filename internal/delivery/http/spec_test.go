@@ -9,8 +9,8 @@ import (
 
 	"github.com/goccy/go-yaml"
 
-	httpdelivery "github.com/nils-witt/universal-go-api/internal/delivery/http"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	httpdelivery "nilswitt.dev/tmd-api/internal/delivery/http"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 // pathParamRE matches gin path parameters (":id").

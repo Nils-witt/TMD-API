@@ -11,7 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 // renewScript extends the lease KEYS[1] by ARGV[2] ms if it is still held

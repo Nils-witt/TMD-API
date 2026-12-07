@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 var alice = domain.User{ID: "uuid-a", DirectoryID: "a", Username: userAlice, Email: "a@example.com", Name: "Alice", Groups: []domain.Group{{DN: "cn=admins", Name: groupAdmins}}}

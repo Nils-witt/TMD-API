@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/testutil"
+	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/testutil"
 )
 
 // doneGraph runs on a mission set to done: it logs a line and creates a

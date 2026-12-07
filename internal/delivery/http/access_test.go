@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	httpdelivery "github.com/nils-witt/universal-go-api/internal/delivery/http"
-	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	httpdelivery "nilswitt.dev/tmd-api/internal/delivery/http"
+	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 // operatorFunctionID is the user function the members of the services

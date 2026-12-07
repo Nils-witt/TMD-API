@@ -2,9 +2,9 @@
 //
 // Release builds set the variables below via the linker, e.g.
 //
-//	go build -ldflags "-X github.com/nils-witt/universal-go-api/internal/buildinfo.version=v1.2.3 \
-//	  -X github.com/nils-witt/universal-go-api/internal/buildinfo.commit=abc123 \
-//	  -X github.com/nils-witt/universal-go-api/internal/buildinfo.buildTime=2026-01-01T00:00:00Z"
+//	go build -ldflags "-X nilswitt.dev/tmd-api/internal/buildinfo.version=v1.2.3 \
+//	  -X nilswitt.dev/tmd-api/internal/buildinfo.commit=abc123 \
+//	  -X nilswitt.dev/tmd-api/internal/buildinfo.buildTime=2026-01-01T00:00:00Z"
 //
 // Values left unset fall back to the VCS data the Go toolchain embeds when
 // building inside a git checkout.

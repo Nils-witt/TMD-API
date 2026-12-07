@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/testutil"
+	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/testutil"
 )
 
 // multipartSigning builds a signed report upload.

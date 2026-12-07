@@ -19,12 +19,12 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/nils-witt/universal-go-api/internal/buildinfo"
-	"github.com/nils-witt/universal-go-api/internal/config"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/rediscluster"
-	"github.com/nils-witt/universal-go-api/internal/logctx"
-	"github.com/nils-witt/universal-go-api/internal/observability"
+	"nilswitt.dev/tmd-api/internal/buildinfo"
+	"nilswitt.dev/tmd-api/internal/config"
+	"nilswitt.dev/tmd-api/internal/infrastructure/postgres"
+	"nilswitt.dev/tmd-api/internal/infrastructure/rediscluster"
+	"nilswitt.dev/tmd-api/internal/logctx"
+	"nilswitt.dev/tmd-api/internal/observability"
 )
 
 // shutdownTimeout bounds stopping the health listener.

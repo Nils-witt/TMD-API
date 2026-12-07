@@ -8,7 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus"
 
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/middleware"
+	"nilswitt.dev/tmd-api/internal/delivery/http/middleware"
 )
 
 func TestMetrics_RecordsRouteTemplate(t *testing.T) {

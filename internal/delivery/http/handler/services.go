@@ -4,8 +4,8 @@ import (
 	"context"
 	"io"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 // EntityService is the shape of a service managing one kind of entity: T is

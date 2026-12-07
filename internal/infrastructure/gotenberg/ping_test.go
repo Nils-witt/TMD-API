@@ -8,8 +8,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/gotenberg"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	"nilswitt.dev/tmd-api/internal/infrastructure/gotenberg"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 func TestClient_Ping(t *testing.T) {

@@ -15,9 +15,9 @@ import (
 
 	goldap "github.com/go-ldap/ldap/v3"
 
-	"github.com/nils-witt/universal-go-api/internal/dn"
-	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	"nilswitt.dev/tmd-api/internal/dn"
+	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 // Options configures a Directory.

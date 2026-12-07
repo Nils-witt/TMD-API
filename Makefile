@@ -1,5 +1,5 @@
 IMAGE         ?= tmd-api:dev
-BUILDINFO     := github.com/nils-witt/universal-go-api/internal/buildinfo
+BUILDINFO     := nilswitt.dev/tmd-api/internal/buildinfo
 VERSION       ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT        ?= $(shell git rev-parse HEAD 2>/dev/null)
 BUILD_TIME    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -18,10 +18,10 @@ help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-10s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 build: ## Build the API and the worker into bin/
-	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o bin/ ./cmd/server ./cmd/worker
+	CGO_ENABLED=0 go build -trimpath -ldflags="$(LDFLAGS)" -o bin/ ./cmd/api ./cmd/api-worker
 
 run: ## Run the API locally
-	go run ./cmd/server
+	go run ./cmd/api
 
 test: ## Run the tests (PostgreSQL/Redis/RabbitMQ tests need Docker)
 	go test -race -shuffle=on ./...

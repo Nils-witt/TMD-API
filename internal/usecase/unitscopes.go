@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/domain"
 )
 
 // maxUnitIDLength matches the CHECK constraints on unit IDs.

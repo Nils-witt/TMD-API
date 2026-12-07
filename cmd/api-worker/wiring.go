@@ -10,15 +10,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
-	"github.com/nils-witt/universal-go-api/internal/buildinfo"
-	"github.com/nils-witt/universal-go-api/internal/config"
-	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/rediscluster"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/unitserver"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/webhook"
-	"github.com/nils-witt/universal-go-api/internal/observability"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	"nilswitt.dev/tmd-api/internal/buildinfo"
+	"nilswitt.dev/tmd-api/internal/config"
+	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/infrastructure/postgres"
+	"nilswitt.dev/tmd-api/internal/infrastructure/rediscluster"
+	"nilswitt.dev/tmd-api/internal/infrastructure/unitserver"
+	"nilswitt.dev/tmd-api/internal/infrastructure/webhook"
+	"nilswitt.dev/tmd-api/internal/observability"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 // infra is what run opened for the worker. start runs a background job
@@ -142,7 +142,7 @@ func taskActions(ta config.TaskActions, logbook *usecase.LogbookService, log *sl
 				Timeout:      ta.WebhookTimeout,
 				AllowPrivate: ta.WebhookAllowPrivate,
 				AllowedHosts: ta.WebhookAllowedHosts,
-				UserAgent:    "universal-go-api-worker/" + buildinfo.Get().Version,
+				UserAgent:    "tmd-api-worker/" + buildinfo.Get().Version,
 			}),
 		},
 		Logbook:    logbook,

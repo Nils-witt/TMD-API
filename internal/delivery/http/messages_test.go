@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nils-witt/universal-go-api/internal/testutil"
+	"nilswitt.dev/tmd-api/internal/testutil"
 )
 
 // messagesPath is the collection of the messages.

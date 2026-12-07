@@ -5,8 +5,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/middleware"
-	"github.com/nils-witt/universal-go-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/delivery/http/middleware"
+	"nilswitt.dev/tmd-api/internal/domain"
 )
 
 // timeFormat is RFC 3339 with millisecond precision; times are always

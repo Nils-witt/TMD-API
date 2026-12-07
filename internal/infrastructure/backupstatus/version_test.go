@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/backupstatus"
+	"nilswitt.dev/tmd-api/internal/infrastructure/backupstatus"
 )
 
 func TestClient_Version(t *testing.T) {

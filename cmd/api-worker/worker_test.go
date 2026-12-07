@@ -15,13 +15,13 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	tcredis "github.com/testcontainers/testcontainers-go/modules/redis"
 
-	"github.com/nils-witt/universal-go-api/internal/config"
-	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres/pgtest"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/rediscluster"
-	"github.com/nils-witt/universal-go-api/internal/observability"
-	"github.com/nils-witt/universal-go-api/internal/testutil"
+	"nilswitt.dev/tmd-api/internal/config"
+	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/infrastructure/postgres"
+	"nilswitt.dev/tmd-api/internal/infrastructure/postgres/pgtest"
+	"nilswitt.dev/tmd-api/internal/infrastructure/rediscluster"
+	"nilswitt.dev/tmd-api/internal/observability"
+	"nilswitt.dev/tmd-api/internal/testutil"
 )
 
 // newRedis starts a throwaway Redis container; skipped like pgtest.

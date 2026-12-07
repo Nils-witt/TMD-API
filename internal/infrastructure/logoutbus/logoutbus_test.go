@@ -11,10 +11,10 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/logoutbus"
-	"github.com/nils-witt/universal-go-api/internal/testutil"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/infrastructure/logoutbus"
+	"nilswitt.dev/tmd-api/internal/testutil"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 func TestEncodeDecode(t *testing.T) {

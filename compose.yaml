@@ -14,7 +14,7 @@
 
 x-api: &api
   build: .
-  image: universal-go-api:dev
+  image: tmd-api:dev
   restart: unless-stopped
   # Drain (SHUTDOWN_DRAIN_DELAY) + HTTP shutdown (up to 15s) + releasing the
   # cluster leases, before Docker kills the instance.
@@ -65,9 +65,9 @@ services:
   # start once api1 has migrated the database: a worker only verifies the
   # schema.
   worker1: &worker
-    image: universal-go-api:dev
+    image: tmd-api:dev
     restart: unless-stopped
-    entrypoint: ["/worker"]
+    entrypoint: ["/api-worker"]
     # Finishing the workflows being run, before Docker kills the worker.
     stop_grace_period: 60s
     env_file:
@@ -78,7 +78,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       INSTANCE_ID: worker-1
     healthcheck:
-      test: ["CMD", "/worker", "healthcheck"]
+      test: ["CMD", "/api-worker", "healthcheck"]
       interval: 30s
       timeout: 5s
       start_period: 30s

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/postgres"
+	"nilswitt.dev/tmd-api/internal/infrastructure/postgres"
 )
 
 func TestVerifyMigratedSchema(t *testing.T) {

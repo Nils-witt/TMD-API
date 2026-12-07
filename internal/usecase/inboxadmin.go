@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/domain"
 )
 
 // maxInboxKind bounds the kind filter of the worker inbox list.

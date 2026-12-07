@@ -12,9 +12,9 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/oidc"
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/oidc/oidctest"
+	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/infrastructure/oidc"
+	"nilswitt.dev/tmd-api/internal/infrastructure/oidc/oidctest"
 )
 
 const clientID = "spa-client"

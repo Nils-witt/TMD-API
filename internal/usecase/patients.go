@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/slicesx"
+	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/slicesx"
 )
 
 // latestTimeZoneOffset is how far ahead of UTC the earliest time zone is: a

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/problem"
+	"nilswitt.dev/tmd-api/internal/delivery/http/problem"
 )
 
 // TestErrorsAreProblems sends malformed input to every route, as an admin

@@ -7,7 +7,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/domain"
 )
 
 // UnitStatusFeed records the FMS status changes of the units server

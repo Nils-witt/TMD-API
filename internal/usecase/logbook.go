@@ -10,7 +10,7 @@ import (
 	"path"
 	"strings"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/domain"
 )
 
 // LogbookService manages the immutable log entries of missions and the files

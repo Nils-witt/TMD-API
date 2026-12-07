@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/domain"
 )
 
 // CatalogService manages one name-only catalog (mission type groups, logbook

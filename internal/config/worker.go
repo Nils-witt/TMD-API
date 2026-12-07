@@ -12,7 +12,7 @@ import (
 	"github.com/joho/godotenv"
 )
 
-// WorkerConfig is the configuration of the worker (cmd/worker), which runs
+// WorkerConfig is the configuration of the worker (cmd/api-worker), which runs
 // the workflows of the worker inbox. It shares the database, Redis, units
 // server and task action settings with the API.
 type WorkerConfig struct {

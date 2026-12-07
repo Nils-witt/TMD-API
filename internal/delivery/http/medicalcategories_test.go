@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nils-witt/universal-go-api/internal/testutil"
+	"nilswitt.dev/tmd-api/internal/testutil"
 )
 
 func TestMedicalCategoryEndpoints(t *testing.T) {

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/infrastructure/pongo2tpl"
+	"nilswitt.dev/tmd-api/internal/infrastructure/pongo2tpl"
 )
 
 func newRenderer(t *testing.T) *pongo2tpl.Renderer {

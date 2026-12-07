@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/domain"
 )
 
 var workflowNow = time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)

@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 func TestUserServiceList(t *testing.T) {

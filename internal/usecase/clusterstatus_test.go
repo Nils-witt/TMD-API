@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 // fakeRegistry records heartbeats and answers Instances with instances.

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 // fakeLeases hands out one lease per name; lose makes the holder lose it.

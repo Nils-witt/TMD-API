@@ -3,9 +3,9 @@ package http
 import (
 	"github.com/gin-gonic/gin"
 
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/handler"
-	"github.com/nils-witt/universal-go-api/internal/delivery/http/middleware"
-	"github.com/nils-witt/universal-go-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/delivery/http/handler"
+	"nilswitt.dev/tmd-api/internal/delivery/http/middleware"
+	"nilswitt.dev/tmd-api/internal/domain"
 )
 
 // v1Routes registers the authenticated /api/v1 routes, one resource group

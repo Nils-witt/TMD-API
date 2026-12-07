@@ -9,8 +9,8 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/nils-witt/universal-go-api/internal/domain"
-	"github.com/nils-witt/universal-go-api/internal/usecase"
+	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
 // backchannelLogoutEvent in the "events" claim tells a logout token apart
