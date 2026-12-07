@@ -1,7 +1,7 @@
 
 ## Missions
 
-### Mission (`mission`, `mission.go`)
+### Mission (`missions`, `mission.go`)
 
 An incident that is being handled. Any node can write it.
 
@@ -26,14 +26,14 @@ Rules:
 - → Scope, optional (via `ScopeID`).
 - ← LogEntry, LogFile, Task, MissionUnit (via their mission field).
 
-### MissionTypeGroup (`mission_type_group`, `missiontypegroup.go`)
+### MissionTypeGroup (`mission_type_groups`, `catalog.go`)
 A group of mission types, e.g. "Fire", "Rescue"
 | Field | Stored as | Type | Notes |
 |---|---|---|---|
 | ID | entity ID | UUIDv7 | |
 | Name | `name` | string | The name of the mission type group. unique. |
 
-### Scope (`scope`, `catalog.go`)
+### Scope (`scopes`, `catalog.go`)
 A mission scope, e.g. a site or an event that missions are handled for. A
 mission without one is in the implicit Global scope, which has no row. Not
 to be confused with the `scope` of a DashboardLayout. Table `scopes`, changed
@@ -48,7 +48,7 @@ by the admin group.
 - ← Mission (via `ScopeID`).
 - ← Message, MessageTag (via `ScopeID`).
 
-### MissionType (`mission_type`, `missiontype.go`)
+### MissionType (`mission_types`, `catalog.go`)
 A type of mission, e.g. "Fire", "Rescue", "Traffic Accident".
 
 | Field | Stored as | Type | Notes |
@@ -63,7 +63,7 @@ A type of mission, e.g. "Fire", "Rescue", "Traffic Accident".
 - ← Mission (via `Type`).
 - → MissionTypeGroup (via `GroupID`).
 
-### LogEntry (`log_entry`, `logentry.go`)
+### LogEntry (`log_entries`, `logbook.go`)
 
 An immutable entry in a mission's logbook. Because entries never change,
 concurrent writes never conflict. An entry can only be *revoked*: the
@@ -79,7 +79,7 @@ revoke reason is written, then the entry is deleted.
 | Sender / Receiver | `sender`, `receiver` | string | Optional, e.g. the parties to a radio message. |
 | CreatedAt / DeletedAt | — | time | `DeletedAt` is the revocation time. |
 | RevokeReason | `revoke_reason` | string | Written just before the delete. |
-| RevokedBy / RevokedByRole | `revoked_by`, `revoked_by_role` | string / RoleRef | |
+| RevokedBy | `revoked_by` | string | Written with `RevokeReason`. |
 
 Entry text can mention units as `@{uuid}` (the `/unit` command). In
 exports these mentions resolve through `MissionReport.UnitNames`.
@@ -89,14 +89,14 @@ exports these mentions resolve through `MissionReport.UnitNames`.
 - → LogbookType
 - ← LogFile
 
-### LogbookType (`logbook_type`, `logbooktype.go`)
+### LogbookType (`logbook_types`, `catalog.go`)
 A type of logbook entry, e.g. "Radio", "Dispatch", "Status Update"
 | Field | Stored as | Type | Notes |
 |---|---|---|---|
 | ID | entity ID | UUIDv7 | |
 | Name | `name` | string | The name of the logbook type. unique.
 
-### LogFile (`log_file`, `logfile.go`)
+### LogFile (`log_files`, `logbook.go`)
 
 A file attached to a log entry. It is written together with its entry, it
 is immutable, and it can only be revoked or pinned to its mission. The file content is a **blob**
@@ -118,7 +118,7 @@ the fields.
 | CreatedBy | `created_by` | string | Optional. |
 | CreatedAt / DeletedAt | — | time | `DeletedAt` is the revocation time. |
 
-### FileType (`file_type`, `filetype.go`)
+### FileType (`file_types`, `catalog.go`)
 A type of file, e.g. "Image", "Video", "Transcript".
 
 | Field | Stored as | Type | Notes |
@@ -127,7 +127,7 @@ A type of file, e.g. "Image", "Video", "Transcript".
 | Name | `name` | string | The name of the file type. unique. |
 
 
-### Task (`task`, `task.go`)
+### Task (`tasks`, `task.go`)
 
 Something to be done within a mission, either at a scheduled time or
 without one. Any node can write tasks. Tasks are **never deleted**.
@@ -147,7 +147,7 @@ header values live in `task_action_secrets` (no audit, never returned).
 | Name | `name` | string | Required, ≤ 200 characters. |
 | Description | `description` | string | ≤ 5000 characters. |
 | ScheduledAt | `scheduled_at` | RFC 3339 \| null | |
-| CreatedBy / CreatedByRole | `created_by`, `created_by_role` | string / RoleRef | |
+| CreatedBy | `created_by` | string | |
 | DoneAt / DoneBy | `done_at`, `done_by` | time / string | Toggled. `null`/`""` while the task is not done. |
 | ArchivedAt / ArchivedBy | `archived_at`, `archived_by` | time / string | Reversible. |
 | Action | `action` | `{kind, params}` \| null | Workflow-set, immutable (trigger `task_action_final`). |
@@ -186,7 +186,7 @@ was deleted are not listed, so those units count as Global.
 | UnitID | `unit_id` | string | The unit's ID on the units server; ≤ 200 characters. |
 | ScopeID | `scope` | UUID | → Scope; must be active when set. |
 
-### ExportTemplate (`export_template`, `report.go`)
+### ExportTemplate (`export_templates`, `report.go`)
 A template the admin group writes to render a mission as PDF: the pongo2
 (Jinja-like) source of the body of an HTML page. The migration seeds
 "Mission report". Every caller reads the templates and prints missions with
@@ -222,7 +222,7 @@ are shown in `REPORT_TIME_ZONE`, users by their display name:
 - `is_intermediate`: true for an intermediate report, false for a final
   one, so a template can leave out what belongs only in a final report.
 
-### Report (`report`, `report.go`)
+### Report (`reports`, `report.go`)
 A PDF an export template rendered of a done or closed mission, stored with the
 data it was rendered from. Reports are **never deleted**. The admin group sees
 every report; anyone else the reports they created, sign as a user, or that
@@ -249,7 +249,7 @@ the admin group uploads the signed PDF once and changes the shares.
 
 ## Maps
 
-### MapStyle (`map_style`, `mapstyle.go`)
+### MapStyle (`map_styles`, `mapstyle.go`)
 A basemap the SPA's map widgets can show: a MapLibre style JSON. The migration
 seeds the basemap.de Color (default), Gray and Black and white styles.
 
@@ -351,7 +351,7 @@ UserFunction gains `can_receive_messages` and `always_cc` (which needs
 
 ## Automation
 
-### Workflow (`workflow`, `workflow*.go`)
+### Workflow (`workflows`, `workflow*.go`)
 A no-code rule the workers run on their own (`cmd/worker`,
 `usecase.WorkflowInboxHandler`), ported from
 missioncontroller without its unit nodes. Admin group only.
@@ -410,7 +410,7 @@ handed over, or whose worker died, are found by each worker's scan every
 
 ## Dashboard
 
-### Layout (`dashboard_layout`, `layout.go`)
+### Layout (`dashboard_layouts`, `layout.go`)
 A dashboard layout of the SPA. Global layouts are seen by everyone, group
 layouts by the members of their groups; both are changed by the admin group; user layouts exist only for their owner (others
 get 404). The admin group manages every layout: it lists all of them with
