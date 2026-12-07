@@ -8,6 +8,39 @@ A small Go API built with gin and organized as clean architecture. It accepts OA
 | `/auth/...` | Auth helpers for the SPA: `GET /auth/config` (public OIDC client settings) and `GET /auth/me` (claims of the validated token) |
 | `/docs/openapi.yaml` | The OpenAPI spec (`/docs` and `/docs/` redirect to it). Open it in any OpenAPI viewer |
 
+It is the backend of Universam ([TMD-SPA](https://github.com/Nils-witt/TMD-SPA)) and part of the TMD stack. To run it behind a reverse proxy (TLS, forwarded headers, WebSockets, body sizes, rate limiting, mTLS), see [docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md).
+
+## Features
+
+- **Missions** with a status lifecycle, tags, types and scopes, a [mission search](#missions) over every field, and an immutable **logbook** with file attachments that can only be revoked.
+- **Tasks**, also created and executed by **workflows** (webhooks, run by the separate worker).
+- **Patients** and **UHS** (Unfallhilfsstellen): patient stays, arrivals, check-outs and transport requests; patient data is never deleted.
+- **Reports**: intermediate and final mission reports rendered from Jinja-like export templates to PDF (via Gotenberg), shared with users and groups, and signed PDFs uploaded back.
+- **Messages**: an in-application chat between user functions, with priorities, tags, transmission ways and acknowledgements.
+- **Units**: the FMS statuses, positions and status requests of the units of a [units server](https://github.com/Nils-witt/TMD-Units), and the assignment of units to missions and scopes.
+- **Permissions and sessions**: personal and functional permissions, user functions picked per session and mission scope, an admin group.
+- **Users from LDAP**: every caller must exist in LDAP; users and groups are mirrored into PostgreSQL and resynced periodically.
+- **Auth**: Authentik access tokens, client certificates through an mTLS proxy, static MCP tokens; OIDC back-channel logout shared with the other services over RabbitMQ.
+- **Audit log** of every change, **optimistic concurrency** with ETags, and **live change events** over a WebSocket (`/api/v1/events`).
+- **MCP server** (`/api/v1/mcp`) with read-only tools for AI agents.
+- **High availability**: any number of equal instances on one PostgreSQL, coordinated through Redis.
+- **Service discovery** over RabbitMQ, Prometheus **metrics** and pprof.
+
+## Dependencies
+
+| Dependency | Required | Used for |
+|---|---|---|
+| PostgreSQL (with `pg_trgm`, a trusted extension) | yes | All data; change events via `LISTEN/NOTIFY` |
+| Redis | yes | Cluster coordination: leases, instance registry, the worker inbox |
+| OpenID Connect provider (Authentik) | yes | Access tokens of the SPA, back-channel logout |
+| LDAP (the Authentik LDAP outpost) | yes | Users and their groups |
+| [Gotenberg](https://gotenberg.dev) 8 or 9 | no | PDF reports; without it reports answer 503 |
+| RabbitMQ | no | Shared back-channel logouts and service discovery |
+| [TMD-Units](https://github.com/Nils-witt/TMD-Units) | no | Unit FMS statuses and positions; found by service discovery or `UNITS_URL` |
+| Shared storage for `BLOB_DIR` | with more than one instance | Log files and report PDFs |
+
+The SPA ([TMD-SPA](https://github.com/Nils-witt/TMD-SPA)) calls this API. It also calls [TMD-Address](https://github.com/Nils-witt/TMD-Address) and [TMD-Tiles](https://github.com/Nils-witt/TMD-Tiles) directly, not through the API (see [Address suggestions](#address-suggestions)).
+
 
 ## How auth works
 
@@ -68,7 +101,7 @@ When `PROXY_AUTH_HEADER` is set (e.g. `X-SSL-Client-DN`), a reverse proxy that t
 - When the header is present it **takes precedence** over `Authorization`. If the DN is invalid or the user is unknown or disabled, the request gets 401, and the Bearer token is **not** tried as a fallback.
 - The principal's profile and groups come from the stored LDAP user. `expires_at` is absent, and `/auth/me` returns empty `claims`.
 
-> **Security:** the header is only accepted when the request's direct peer is listed in `TRUSTED_PROXIES`, and the server refuses to start when `PROXY_AUTH_HEADER` is set without `TRUSTED_PROXIES`. A header from any other peer is ignored (and logged), so the Bearer token is used instead. The proxy must still **overwrite** the header on every request so that clients cannot pass their own value through it.
+> **Security:** the header is only accepted when the request's direct peer is listed in `TRUSTED_PROXIES`, and the server refuses to start when `PROXY_AUTH_HEADER` is set without `TRUSTED_PROXIES`. A header from any other peer is ignored (and logged), so the Bearer token is used instead. The proxy must still **overwrite** the header on every request so that clients cannot pass their own value through it. See [docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md).
 
 nginx example:
 
@@ -169,7 +202,7 @@ The rules:
 
 ## Configuration
 
-Values come from environment variables. A `.env` file in the working directory is loaded if it exists, and real environment variables take precedence over it. See [`.env.example`](.env.example).
+Values come from environment variables. A `.env` file in the working directory is loaded if it exists, and real environment variables take precedence over it. See [`.env.example`](.env.example). The settings a reverse proxy has to match (`TRUSTED_PROXIES`, `PROXY_AUTH_HEADER`, `MAX_UPLOAD_BYTES`, the `HTTP_*_TIMEOUT`s and the rate limits) are explained in [docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md).
 
 | Variable | Default | Description |
 |---|---|---|
@@ -245,7 +278,7 @@ The workflow worker (`/worker` in the image, `cmd/worker`) reads `DATABASE_URL`,
 
 ### Address suggestions
 
-The API no longer proxies the address directory: `ADDRESS_URL`, `ADDRESS_TOKEN` and `/api/v1/address/*` are gone, and a leftover `ADDRESS_URL` or `ADDRESS_TOKEN` only logs a warning at startup. The SPA asks [address-serv](https://address.nilswitt.dev/docs) itself (its `/api/suggest/*`), configured by the admin group in `/api/v1/service-urls` (Admin → Service URLs), else by `addressBaseUrl` and `mtlsAddressBaseUrl` in the SPA's `config.json`. address-serv accepts the SPA's tokens read-only when its `OIDC_READONLY_AUDIENCES` holds the SPA's client ID (the `aud` of its tokens), and the SPA origin must be in its `CORS_ALLOWED_ORIGIN`. Client certificate users reach it through the mTLS proxy, which names the client in address-serv's `PROXY_AUTH_HEADER` (trusted from its `TRUSTED_PROXIES` only), like the API's. After upgrading, revoke the `asv_` token the API used. The Connections view shows the browser's own connection to address-serv.
+The API no longer proxies the address directory: `ADDRESS_URL`, `ADDRESS_TOKEN` and `/api/v1/address/*` are gone, and a leftover `ADDRESS_URL` or `ADDRESS_TOKEN` only logs a warning at startup. The SPA asks [address-serv](https://address.nilswitt.dev/docs) itself (its `/api/suggest/*`), configured by the admin group in `/api/v1/service-urls` (Admin → Service URLs), else by `addressBaseUrl` and `mtlsAddressBaseUrl` in the SPA's `config.json`. address-serv accepts the SPA's tokens read-only when its `OIDC_READONLY_ISSUER_URLS` lists the SPA's issuer (`OIDC_ISSUER`), and the SPA origin must be in its `CORS_ALLOWED_ORIGIN`. Client certificate users reach it through the mTLS proxy, which names the client in address-serv's `PROXY_AUTH_HEADER` (trusted from its `TRUSTED_PROXIES` only), like the API's. After upgrading, revoke the `asv_` token the API used. The Connections view shows the browser's own connection to address-serv.
 
 The API no longer proxies the map overlays either: `TILESERVER_URL`, `TILESERVER_TOKEN`, `/api/v1/overlays`, `/api/v1/overlay-access` and the `overlays.manage` permission are gone (migration 42 drops the grants), and a leftover `TILESERVER_URL` or `TILESERVER_TOKEN` only logs a warning at startup. The SPA loads the map list, bounds and tiles from [TMD-Tiles](https://github.com/Nils-witt/TMD-Tiles) itself, configured by the admin group in `/api/v1/service-urls` (Admin → Service URLs), else by `tilesBaseUrl` and `mtlsTilesBaseUrl` in the SPA's `config.json`. The tile server decides who sees which map, so give the users read access to the overlay maps there. It must accept the SPA's OIDC access tokens (`-oidc-access-token-audience` / `-oidc-access-token-issuers`) and list the SPA origin in `-cors-allowed-origins`. Client certificate users reach it through an mTLS proxy that authenticates them to the tile server. After upgrading, revoke the token the API used. The Connections view shows the browser's own connection to the tile server.
 
@@ -299,7 +332,7 @@ Requirements:
 
 - `BLOB_DIR` must be **shared storage** mounted by every instance (NFS, CephFS, …). Otherwise a file uploaded through one instance is missing on the others. Blobs are written to a temp file and renamed, so concurrent writes are safe.
 - `DATABASE_URL` must reach the **primary** directly, or through a session-mode pooler. `LISTEN` does not work through PgBouncer transaction mode or on replicas.
-- The load balancer must pass WebSocket upgrades for `/api/v1/events` and allow long idle times. Set `TRUSTED_PROXIES` to its address.
+- The load balancer must pass WebSocket upgrades for `/api/v1/events` and allow long idle times. Set `TRUSTED_PROXIES` to its address. See [docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md).
 
 Upgrades: an instance refuses to start on a database migrated by a newer version. Roll out by starting the new version's instances first, then stopping the old ones. Old instances keep running until they are replaced, but cannot be restarted.
 
