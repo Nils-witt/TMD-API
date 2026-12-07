@@ -21,7 +21,7 @@ func clearEnv(t *testing.T) {
 
 	for _, k := range []string{
 		"HTTP_ADDR", "HTTP_REQUEST_TIMEOUT", "HTTP_TRANSFER_TIMEOUT", "HTTP_EXPORT_TIMEOUT", "HTTP_SHUTDOWN_TIMEOUT", "OIDC_DISCOVERY_TIMEOUT", "RATE_LIMIT_WRITES_PER_MINUTE", "RATE_LIMIT_EXPENSIVE_PER_MINUTE", "MAX_EVENT_STREAMS_PER_USER", "LOG_LEVEL", "LOG_FORMAT", "OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_AUDIENCE",
-		"OIDC_SCOPES", "OIDC_GROUPS_CLAIM", "CORS_ALLOWED_ORIGINS",
+		"OIDC_SCOPES", "OIDC_GROUPS_CLAIM", "OIDC_TRUSTED_ISSUERS", "OIDC_READONLY_ISSUERS", "CORS_ALLOWED_ORIGINS",
 		"DATABASE_URL", "PROXY_AUTH_HEADER", "LDAP_URL", "LDAP_STARTTLS", "LDAP_TLS_INSECURE_SKIP_VERIFY", "LDAP_CA_CERT_FILE", "LDAP_BIND_DN",
 		"LDAP_BIND_PASSWORD", "LDAP_BASE_DN", "LDAP_USER_FILTER", "LDAP_ID_ATTR",
 		"LDAP_USERNAME_ATTR", "LDAP_SYNC_INTERVAL", "ADMIN_GROUP", "ADDRESS_URL", "ADDRESS_TOKEN",
@@ -76,7 +76,8 @@ func TestLoad_Defaults(t *testing.T) {
 		t.Errorf("audience should default to client id, got %q", cfg.OIDC.Audience)
 	}
 
-	if !slices.Equal(cfg.OIDC.Scopes, []string{"openid", "profile", "email"}) || cfg.OIDC.GroupsClaim != "groups" {
+	if !slices.Equal(cfg.OIDC.Scopes, []string{"openid", "profile", "email"}) || cfg.OIDC.GroupsClaim != "groups" ||
+		cfg.OIDC.TrustedIssuers != nil || cfg.OIDC.ReadOnlyIssuers != nil {
 		t.Errorf("oidc defaults: %+v", cfg.OIDC)
 	}
 
@@ -219,6 +220,35 @@ func TestLoad_CORSOriginsAreTrimmed(t *testing.T) {
 				t.Errorf("origins = %q, want %q", cfg.CORS.AllowedOrigins, tc.want)
 			}
 		})
+	}
+}
+
+func TestLoad_ExtraIssuers(t *testing.T) {
+	clearEnv(t)
+	setBackends(t)
+	t.Setenv("OIDC_ISSUER", "https://auth.example.com/application/o/api/")
+	t.Setenv("OIDC_CLIENT_ID", "client")
+	t.Setenv("OIDC_TRUSTED_ISSUERS", " https://auth.example.com/application/o/a/ ,,https://auth.example.com/application/o/b/")
+	t.Setenv("OIDC_READONLY_ISSUERS", "https://auth.example.com/application/o/c/, ")
+
+	cfg, err := config.Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	opts := cfg.OIDC.Options()
+
+	wantTrusted := []string{"https://auth.example.com/application/o/a/", "https://auth.example.com/application/o/b/"}
+	if !slices.Equal(opts.TrustedIssuers, wantTrusted) {
+		t.Errorf("trusted issuers = %q, want %q", opts.TrustedIssuers, wantTrusted)
+	}
+
+	if !slices.Equal(opts.ReadOnlyIssuers, []string{"https://auth.example.com/application/o/c/"}) {
+		t.Errorf("read-only issuers = %q", opts.ReadOnlyIssuers)
+	}
+
+	if opts.Issuer != "https://auth.example.com/application/o/api/" || opts.Audience != "client" || opts.ClientID != "client" {
+		t.Errorf("options: %+v", opts)
 	}
 }
 

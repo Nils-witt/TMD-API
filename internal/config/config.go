@@ -16,6 +16,7 @@ import (
 	"github.com/joho/godotenv"
 
 	"nilswitt.dev/tmd-kit/logging"
+	"nilswitt.dev/tmd-kit/oidcauth"
 )
 
 // Config is the application configuration.
@@ -241,19 +242,14 @@ type ProxyAuth struct {
 	Header string `env:"PROXY_AUTH_HEADER"`
 }
 
-// OIDC configures access token validation against the OpenID provider.
+// OIDC configures access token validation against the OpenID provider: the
+// variables every TMD service shares (oidcauth.Config, including
+// OIDC_TRUSTED_ISSUERS and OIDC_READONLY_ISSUERS), plus the scopes the SPA
+// asks for.
 type OIDC struct {
-	// Issuer is the provider's issuer URL, e.g.
-	// https://auth.example.com/application/o/my-app/
-	Issuer   string `env:"OIDC_ISSUER,required,notEmpty"`
-	ClientID string `env:"OIDC_CLIENT_ID,required,notEmpty"`
-	// Audience the access token must contain. Defaults to ClientID.
-	Audience    string   `env:"OIDC_AUDIENCE"`
-	Scopes      []string `env:"OIDC_SCOPES" envSeparator:" " envDefault:"openid profile email"`
-	GroupsClaim string   `env:"OIDC_GROUPS_CLAIM" envDefault:"groups"`
-	// DiscoveryTimeout bounds fetching the provider's discovery document at
-	// startup.
-	DiscoveryTimeout time.Duration `env:"OIDC_DISCOVERY_TIMEOUT" envDefault:"15s"`
+	oidcauth.Config
+
+	Scopes []string `env:"OIDC_SCOPES" envSeparator:" " envDefault:"openid profile email"`
 }
 
 // CORS configures cross-origin access for the SPA.
@@ -330,11 +326,16 @@ func loadReports(cfg *Config) error {
 	return nil
 }
 
-// loadOIDC defaults the audience to the client id.
+// loadOIDC defaults the audience to the client id and drops empty entries
+// of the issuer lists.
 func loadOIDC(cfg *Config) error {
-	if cfg.OIDC.Audience == "" {
-		cfg.OIDC.Audience = cfg.OIDC.ClientID
+	o := &cfg.OIDC
+	if o.Audience == "" {
+		o.Audience = o.ClientID
 	}
+
+	o.TrustedIssuers = trimList(o.TrustedIssuers)
+	o.ReadOnlyIssuers = trimList(o.ReadOnlyIssuers)
 
 	return nil
 }

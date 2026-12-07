@@ -182,7 +182,9 @@ func (s *IdentityService) Access(ctx context.Context, p domain.Principal, sessio
 		return s.tokenAccess(ctx, p, personal)
 	}
 
-	if sessionID == "" {
+	// A read-only principal (OIDC_READONLY_ISSUERS) has its personal
+	// permissions only: a session's function is for full access.
+	if sessionID == "" || p.ReadOnly {
 		return Access{Permissions: domain.ResolvePermissions(personal, nil)}, nil
 	}
 
@@ -351,8 +353,13 @@ func (s *IdentityService) scopeName(ctx context.Context, id string) (string, err
 }
 
 // StartSession starts a session of p working as c. Signing in needs a
-// function: without any to choose it is domain.ErrForbidden.
+// function: without any to choose, and for a read-only principal, it is
+// domain.ErrForbidden.
 func (s *IdentityService) StartSession(ctx context.Context, p domain.Principal, c SessionChoice, userAgent string) (domain.Session, Access, error) {
+	if p.ReadOnly {
+		return domain.Session{}, Access{}, fmt.Errorf("%w: a read-only principal cannot start a session", domain.ErrForbidden)
+	}
+
 	draft, err := s.CheckChoice(ctx, p, c)
 	if err != nil {
 		return domain.Session{}, Access{}, err
@@ -420,8 +427,13 @@ func (s *IdentityService) EndOwnSession(ctx context.Context, p domain.Principal,
 }
 
 // KeepAlive records that p's session id is in use (an open event stream)
-// and fails like Access once it can no longer be used.
+// and fails like Access once it can no longer be used. A read-only principal
+// keeps nothing alive, as Access ignores its session.
 func (s *IdentityService) KeepAlive(ctx context.Context, p domain.Principal, id string) error {
+	if p.ReadOnly {
+		return nil
+	}
+
 	sess, _, err := s.activeSession(ctx, p, id)
 	if err != nil {
 		return err

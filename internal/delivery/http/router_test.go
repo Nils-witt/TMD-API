@@ -270,6 +270,9 @@ func (a *memAudit) filter() domain.AuditFilter {
 type testEnv struct {
 	router   *gin.Engine
 	provider *oidctest.Provider
+	// readOnly is an issuer of OIDC_READONLY_ISSUERS, another application
+	// whose tokens carry its own audience.
+	readOnly *oidctest.Provider
 	audit    *memAudit
 }
 
@@ -294,8 +297,11 @@ func newEnvWithUsers(t *testing.T, admin string, users *memRepo, opts ...func(*h
 	gin.SetMode(gin.TestMode)
 
 	p := oidctest.New(t, clientID)
+	readOnly := oidctest.New(t, "other-app")
 
-	v, err := oidcauth.New(t.Context(), oidcauth.Options{Issuer: p.Issuer(), Audience: clientID})
+	v, err := oidcauth.New(t.Context(), oidcauth.Options{
+		Issuer: p.Issuer(), Audience: clientID, ReadOnlyIssuers: []string{readOnly.Issuer()},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +357,7 @@ func newEnvWithUsers(t *testing.T, admin string, users *memRepo, opts ...func(*h
 		t.Fatal(err)
 	}
 
-	return testEnv{router: r, provider: p, audit: audit}
+	return testEnv{router: r, provider: p, readOnly: readOnly, audit: audit}
 }
 
 func (e testEnv) get(path, token string, headers ...string) *httptest.ResponseRecorder {
@@ -544,6 +550,53 @@ func TestBearerUserMustExistInLDAP(t *testing.T) {
 	rec := env.get(pathWhoami, env.provider.Token(t, claims))
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d; body %s", rec.Code, rec.Body)
+	}
+}
+
+func TestReadOnlyIssuer(t *testing.T) {
+	t.Parallel()
+
+	const refused = "may only read"
+
+	env := newEnvWithAdminGroup(t, adminGroup, func(d *httpdelivery.Deps) { d.MCPEnabled = true })
+	full := "bearer:" + env.provider.Token(t, env.provider.Claims())
+	readOnly := "bearer:" + env.readOnly.Token(t, env.readOnly.Claims())
+
+	tests := []struct {
+		name     string
+		method   string
+		path     string
+		authz    string
+		body     string
+		status   int
+		contains string
+	}{
+		{"whoami", http.MethodGet, pathWhoami, readOnly, "", 200, `"read_only":true`},
+		{"permission catalog", http.MethodGet, "/api/v1/permissions", readOnly, "", 200, ""},
+		{"full access whoami", http.MethodGet, pathWhoami, full, "", 200, `"username":"jdoe"`},
+		{"start a session", http.MethodPost, "/api/v1/sessions", readOnly, `{}`, 403, refused},
+		{"change preferences", http.MethodPut, "/api/v1/me/preferences", readOnly, `{}`, 403, refused},
+		{"list own mcp tokens", http.MethodGet, "/api/v1/me/mcp-tokens", readOnly, "", 403, refused},
+		{"mcp", http.MethodPost, "/api/v1/mcp", readOnly, `{}`, 403, refused},
+		{"full access mcp tokens", http.MethodGet, "/api/v1/me/mcp-tokens", full, "", 200, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			rec, _ := tokenCall(t, env, tc.method, tc.path, tc.authz, tc.body)
+			if rec.Code != tc.status {
+				t.Fatalf("status = %d, want %d; body: %s", rec.Code, tc.status, rec.Body)
+			}
+
+			if !strings.Contains(rec.Body.String(), tc.contains) {
+				t.Errorf("body does not contain %q:\n%s", tc.contains, rec.Body)
+			}
+
+			if tc.authz == full && strings.Contains(rec.Body.String(), "read_only") {
+				t.Errorf("full access principal marked read-only: %s", rec.Body)
+			}
+		})
 	}
 }
 

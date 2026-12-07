@@ -126,6 +126,67 @@ func TestAuthenticate_ValidToken(t *testing.T) {
 	}
 }
 
+func TestAuthenticate_ReadOnly(t *testing.T) {
+	t.Parallel()
+
+	gin.SetMode(gin.TestMode)
+
+	const missions = "/api/v1/missions"
+
+	readOnly := domain.Principal{Subject: "u1", ReadOnly: true}
+	full := domain.Principal{Subject: "u1"}
+
+	engine := func(p domain.Principal) *gin.Engine {
+		v := &fakeVerifier{principal: p}
+		r := gin.New()
+		ok := func(c *gin.Context) { c.Status(http.StatusOK) }
+		authn := middleware.Authenticate(v, middleware.ProxyAuth{})
+
+		for _, path := range []string{missions, "/api/v1/me/mcp-tokens/:id", "/api/v1/mcp-tokens"} {
+			r.Handle(http.MethodGet, path, authn, ok)
+			r.Handle(http.MethodHead, path, authn, ok)
+			r.Handle(http.MethodPost, path, authn, ok)
+		}
+
+		return r
+	}
+
+	tests := []struct {
+		name      string
+		principal domain.Principal
+		method    string
+		path      string
+		want      int
+	}{
+		{name: "read-only get", principal: readOnly, method: http.MethodGet, path: missions, want: http.StatusOK},
+		{name: "read-only head", principal: readOnly, method: http.MethodHead, path: missions, want: http.StatusOK},
+		{name: "read-only post", principal: readOnly, method: http.MethodPost, path: missions, want: http.StatusForbidden},
+		{name: "read-only own mcp token", principal: readOnly, method: http.MethodGet, path: "/api/v1/me/mcp-tokens/t1", want: http.StatusForbidden},
+		{name: "read-only mcp tokens", principal: readOnly, method: http.MethodGet, path: "/api/v1/mcp-tokens", want: http.StatusForbidden},
+		{name: "full access post", principal: full, method: http.MethodPost, path: missions, want: http.StatusOK},
+		{name: "full access mcp tokens", principal: full, method: http.MethodGet, path: "/api/v1/mcp-tokens", want: http.StatusOK},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			req := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, nil)
+			req.Header.Set("Authorization", "Bearer tok")
+
+			rec := httptest.NewRecorder()
+			engine(tc.principal).ServeHTTP(rec, req)
+
+			if rec.Code != tc.want {
+				t.Fatalf("got %d, want %d: %s", rec.Code, tc.want, rec.Body.String())
+			}
+
+			if tc.want == http.StatusForbidden && rec.Header().Get("WWW-Authenticate") != `Bearer error="insufficient_scope"` {
+				t.Errorf("WWW-Authenticate = %q", rec.Header().Get("WWW-Authenticate"))
+			}
+		})
+	}
+}
+
 func TestAuthenticate_BackendFailure(t *testing.T) {
 	t.Parallel()
 

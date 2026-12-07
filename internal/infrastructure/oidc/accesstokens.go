@@ -30,18 +30,12 @@ func NewAccessTokens(v TokenVerifier) *AccessTokens {
 	return &AccessTokens{verifier: v}
 }
 
-// Verify checks rawToken and returns its principal. Failures wrap
-// domain.ErrUnauthenticated.
+// Verify checks rawToken and returns its principal, ReadOnly for the tokens
+// of a read-only issuer. Failures wrap domain.ErrUnauthenticated.
 func (a *AccessTokens) Verify(ctx context.Context, rawToken string) (domain.Principal, error) {
 	p, err := a.verifier.Verify(ctx, rawToken)
 	if err != nil {
 		return domain.Principal{}, fmt.Errorf("%w: %w", domain.ErrUnauthenticated, err)
-	}
-	// The API has no read-only routes yet, so it configures no read-only
-	// issuers; refusing their tokens keeps a misconfiguration from granting
-	// them full access.
-	if p.ReadOnly {
-		return domain.Principal{}, fmt.Errorf("%w: tokens of read-only issuers are not accepted", domain.ErrUnauthenticated)
 	}
 
 	return domain.Principal{
@@ -54,5 +48,6 @@ func (a *AccessTokens) Verify(ctx context.Context, rawToken string) (domain.Prin
 		IssuedAt:    p.IssuedAt,
 		ProviderSID: p.SID,
 		Claims:      p.Claims,
+		ReadOnly:    p.ReadOnly,
 	}, nil
 }

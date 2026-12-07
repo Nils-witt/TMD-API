@@ -20,11 +20,14 @@ func (noGrants) ForGroupNames(context.Context, []string) ([]string, error) { ret
 func (noGrants) ForGroup(context.Context, string) ([]string, error)        { return nil, nil }
 func (noGrants) ReplaceForGroup(context.Context, string, []string) error   { return nil }
 
-// oneFunction lets the members of group "medics" choose the medic function.
+// groupMedics may choose the medic function (oneFunction).
+const groupMedics = "medics"
+
+// oneFunction lets the members of groupMedics choose the medic function.
 type oneFunction struct{ usecase.UserFunctionRepository }
 
 func (oneFunction) ForGroupNames(_ context.Context, names []string) ([]domain.UserFunction, error) {
-	if !slices.Contains(names, "medics") {
+	if !slices.Contains(names, groupMedics) {
 		return nil, nil
 	}
 
@@ -122,7 +125,7 @@ func TestIdentity_Sessions(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	id, store := newIdentity(30 * time.Minute)
-	medic := domain.Principal{Username: userAlice, Groups: []string{"medics"}}
+	medic := domain.Principal{Username: userAlice, Groups: []string{groupMedics}}
 
 	// Without a function to choose, there is no session.
 	if _, _, err := id.StartSession(ctx, domain.Principal{Username: userBob}, usecase.SessionChoice{FunctionID: medicID}, ""); !errors.Is(err, domain.ErrForbidden) {
@@ -146,7 +149,7 @@ func TestIdentity_Sessions(t *testing.T) {
 		t.Errorf("access %v, session %+v", a.Permissions.Names(), sess)
 	}
 	// Another user cannot use it.
-	_, err = id.Access(ctx, domain.Principal{Username: "carol", Groups: []string{"medics"}}, sess.ID)
+	_, err = id.Access(ctx, domain.Principal{Username: "carol", Groups: []string{groupMedics}}, sess.ID)
 	wantEnded(t, err, domain.SessionInvalid)
 
 	// Listing ends idle sessions that are never used again.
@@ -180,6 +183,39 @@ func TestIdentity_Sessions(t *testing.T) {
 	wantEnded(t, err, domain.SessionFunctionRevoked)
 }
 
+func TestIdentity_ReadOnly(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	id, _ := newIdentity(30 * time.Minute)
+	medic := domain.Principal{Username: userAlice, Groups: []string{groupMedics}}
+
+	sess, _, err := id.StartSession(ctx, medic, usecase.SessionChoice{FunctionID: medicID}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	readOnly := medic
+	readOnly.ReadOnly = true
+
+	if _, _, err := id.StartSession(ctx, readOnly, usecase.SessionChoice{FunctionID: medicID}, ""); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("read-only start: %v", err)
+	}
+
+	// The user's session does not lend its function to a read-only token.
+	a, err := id.Access(ctx, readOnly, sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if a.Session != nil || a.Permissions.Has(domain.PermissionPatientsView) {
+		t.Errorf("read-only access %v, session %+v", a.Permissions.Names(), a.Session)
+	}
+
+	if err := id.KeepAlive(ctx, readOnly, "unknown"); err != nil {
+		t.Errorf("read-only keep-alive: %v", err)
+	}
+}
+
 func TestIdentity_Admin(t *testing.T) {
 	t.Parallel()
 
@@ -209,7 +245,7 @@ func TestIdentity_TokenFunction(t *testing.T) {
 	t.Parallel()
 
 	id, _ := newIdentity(0)
-	token := domain.Principal{Username: userAlice, Groups: []string{"medics"}, Token: &domain.TokenAuth{
+	token := domain.Principal{Username: userAlice, Groups: []string{groupMedics}, Token: &domain.TokenAuth{
 		ID: "t", Scopes: []string{domain.PermissionPatientsView}, FunctionID: medicID,
 	}}
 
