@@ -2,6 +2,7 @@ package postgres_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -60,7 +61,7 @@ func TestPatients(t *testing.T) {
 		FirstName: " Jane ", LastName: lastNameDoe, BirthDate: &born, Event: "City run",
 	}, []string{a.ID, b.ID}, ""))
 	if jane.FirstName != firstNameJane || jane.BirthDate.Format(time.DateOnly) != "1980-05-17" ||
-		len(jane.MissionIDs()) != 2 || jane.MissionIDs()[0] != a.ID {
+		len(jane.MissionIDs()) != 2 || !slices.Contains(jane.MissionIDs(), a.ID) || !slices.Contains(jane.MissionIDs(), b.ID) {
 		t.Fatalf("jane %+v", jane)
 	}
 
