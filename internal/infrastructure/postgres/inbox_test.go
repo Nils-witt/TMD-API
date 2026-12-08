@@ -150,7 +150,11 @@ func TestInboxOrderAndStale(t *testing.T) {
 	if ids, err := repo.Outstanding(ctx, time.Hour, "", 10); err != nil || len(ids) != 0 {
 		t.Fatalf("outstanding an hour old = %v, %v", ids, err)
 	}
-	// An expired claim is outstanding and can be taken over.
+	// An expired claim is outstanding and can be taken over. c1 must sort
+	// after a2 by id (Outstanding pages by id), and UUIDv7 only orders by the
+	// millisecond.
+	time.Sleep(2 * time.Millisecond)
+
 	c1 := insert("")
 	if _, ok, err := repo.Claim(ctx, c1, "crashed", time.Millisecond); err != nil || !ok {
 		t.Fatalf("claim c1 = %t, %v", ok, err)
