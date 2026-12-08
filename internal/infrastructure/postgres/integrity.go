@@ -51,7 +51,7 @@ var (
 	// which defines them the same in every TMD service.
 	plainTables = []string{
 		"audit_log", "backup_instance_tokens", "goose_db_version", "message_files",
-		"message_receivers", "provider_logouts", "sessions", "task_action_secrets", "user_groups",
+		"message_receivers", "provider_logouts", "disabled_user_events", "sessions", "task_action_secrets", "user_groups",
 		"worker_inbox", "worker_inbox_runs",
 		"api_tokens", "mcp_tokens", "mcp_token_scopes", tokens.VersionTable,
 	}

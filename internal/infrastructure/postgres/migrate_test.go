@@ -37,7 +37,7 @@ INSERT INTO user_groups VALUES ('dir-a', 'cn=admins');`); err != nil {
 		t.Fatal(err)
 	}
 
-	if len(users) != 2 || users[0].DirectoryID != "dir-a" || users[0].Username != userAlice || users[0].Email != emailA ||
+	if len(users) != 2 || users[0].DirectoryID != dirAlice || users[0].Username != userAlice || users[0].Email != emailA ||
 		users[1].DirectoryID != "dir-b" || !users[1].Disabled || users[0].ID == users[1].ID {
 		t.Fatalf("users after migration: %+v", users)
 	}
@@ -49,7 +49,7 @@ INSERT INTO user_groups VALUES ('dir-a', 'cn=admins');`); err != nil {
 	}
 
 	// The next sync upserts by directory ID and restores memberships.
-	sync := domain.User{DirectoryID: "dir-a", Username: userAlice, Email: emailA, Groups: []domain.Group{{DN: dnAdmins, Name: groupAdmins}}}
+	sync := domain.User{DirectoryID: dirAlice, Username: userAlice, Email: emailA, Groups: []domain.Group{{DN: dnAdmins, Name: groupAdmins}}}
 
 	id, err := repo.Upsert(domain.WithActor(ctx, domain.SystemActor), sync)
 	if err != nil || id != users[0].ID {

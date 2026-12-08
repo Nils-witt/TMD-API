@@ -153,11 +153,17 @@ func (r *UserRepository) List(ctx context.Context) ([]domain.User, error) {
 	return users, nil
 }
 
-// Disable marks the user with the UUID id as disabled.
+// Disable marks the user with the UUID id as disabled and adds the event
+// to deliver to disabled_user_events, in one transaction, so it is never
+// lost. Disabling the user again, after they came back, starts the event's
+// delivery over.
 func (r *UserRepository) Disable(ctx context.Context, id string) error {
 	return writeTx(ctx, r.pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx,
-			`UPDATE users SET disabled = true WHERE id = $1::uuid AND deleted_at IS NULL`, id)
+		var directoryID string
+
+		err := tx.QueryRow(ctx,
+			`UPDATE users SET disabled = true WHERE id = $1::uuid AND deleted_at IS NULL RETURNING directory_id`,
+			id).Scan(&directoryID)
 		if notFound(err) {
 			return fmt.Errorf("%w: id %q", domain.ErrUserNotFound, id)
 		}
@@ -166,8 +172,11 @@ func (r *UserRepository) Disable(ctx context.Context, id string) error {
 			return fmt.Errorf("updating user %q: %w", id, err)
 		}
 
-		if tag.RowsAffected() == 0 {
-			return fmt.Errorf("%w: id %q", domain.ErrUserNotFound, id)
+		if _, err := tx.Exec(ctx, `
+INSERT INTO disabled_user_events (directory_id, disabled_at) VALUES ($1, now())
+ON CONFLICT (directory_id) DO UPDATE SET disabled_at = EXCLUDED.disabled_at, revoked_at = NULL`,
+			directoryID); err != nil {
+			return fmt.Errorf("recording that user %q was disabled: %w", id, err)
 		}
 
 		return nil

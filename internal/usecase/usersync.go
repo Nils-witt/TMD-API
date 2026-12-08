@@ -14,16 +14,21 @@ import (
 // Users missing from the directory are disabled; returning users are
 // re-enabled.
 type UserSync struct {
-	users    UserRepository
-	dir      UserDirectory
-	interval time.Duration
-	log      *slog.Logger
+	users      UserRepository
+	dir        UserDirectory
+	interval   time.Duration
+	onDisabled func()
+	log        *slog.Logger
 }
 
 // NewUserSync creates a UserSync.
 func NewUserSync(users UserRepository, dir UserDirectory, interval time.Duration, log *slog.Logger) *UserSync {
 	return &UserSync{users: users, dir: dir, interval: interval, log: log}
 }
+
+// OnDisabled has f called after a sync that disabled users, e.g. to deliver
+// their events at once (DisabledUserRelay.Wake). It must not block.
+func (s *UserSync) OnDisabled(f func()) { s.onDisabled = f }
 
 // Run refreshes users once right away and then every interval until ctx is
 // cancelled.
@@ -102,6 +107,10 @@ func (s *UserSync) SyncOnce(ctx context.Context) error {
 	}
 
 	s.log.InfoContext(ctx, "user sync finished", "users", len(known), "updated", updated, "disabled", disabled, "failed", failed)
+
+	if disabled > 0 && s.onDisabled != nil {
+		s.onDisabled()
+	}
 
 	return nil
 }

@@ -104,6 +104,16 @@ Example Claude Desktop / Claude Code config:
     "headers": { "Authorization": "Bearer tmd_api_mcp_…" } } } }
 ```
 
+### Disabled users
+
+When the LDAP sync disables a user, it records a `user.disabled` event in the same transaction (table `disabled_user_events`, the outbox). The instance running the sync then revokes the user's static API and MCP tokens and, with `AMQP_URL`, publishes the event on the fanout exchange `tmd.users` (tmd-kit `userbus`), where the tile server, address-serv and the units server revoke theirs. The event stays in the outbox until both are done, retried every 15 s, so a RabbitMQ outage or a restart only delays it. The message is JSON, with the user's directory ID (the `sub` the tokens belong to):
+
+```json
+{"type": "user.disabled", "sub": "<entryUUID>", "at": "2026-12-08T12:00:00Z"}
+```
+
+In the API, a disabled user's tokens stop working at once anyway, as every request checks the owner; revoking keeps them dead should the user come back. The other services don't check the owner per request, so they rely on the event. A user who comes back before the event is delivered loses the tokens issued in between, too.
+
 ### Client certificates via a reverse proxy
 
 When `PROXY_AUTH_HEADER` is set (e.g. `X-SSL-Client-DN`), a reverse proxy that terminates mTLS can forward the verified client certificate's subject DN in that header, in RFC 4514 form such as `CN=alice,O=Example,C=DE`.
@@ -131,7 +141,7 @@ location / {
 Users live in the PostgreSQL table `users`. Migrations run automatically at startup. The table is filled **only from LDAP**, never from token claims:
 
 1. **First login.** If the username (Bearer: `preferred_username`; proxy: certificate CN) is not in the DB yet, the API searches LDAP for `(&LDAP_USER_FILTER(LDAP_USERNAME_ATTR=<name>))` below `LDAP_BASE_DN`. A match is stored. No match → 401.
-2. **Right after startup, then every `LDAP_SYNC_INTERVAL`.** Each stored user is looked up again by `LDAP_ID_ATTR` (default `entryUUID`), and its username, `mail`, `displayName` and groups are updated. A user that no longer exists in LDAP is marked **disabled** and gets 401 until it shows up in LDAP again.
+2. **Right after startup, then every `LDAP_SYNC_INTERVAL`.** Each stored user is looked up again by `LDAP_ID_ATTR` (default `entryUUID`), and its username, `mail`, `displayName` and groups are updated. A user that no longer exists in LDAP is marked **disabled** and gets 401 until it shows up in LDAP again. Their [static tokens](#static-api-and-mcp-tokens) are revoked for good, in the API and, over RabbitMQ, in the other services (see [Disabled users](#disabled-users)).
 
 Usernames are always stored and compared **lowercase**: the certificate CN, `preferred_username` and the LDAP value are all lowercased first, and a DB constraint enforces this. Groups are stored as their own entity (`groups` table, linked through `user_groups`): each `memberOf` DN becomes a group whose ID is the canonical lowercase DN and whose name is its `CN`. A user's memberships are replaced on every login import and sync. Group names (not IDs) are what appears in `Principal.Groups` and what `RequireGroup` matches. Users are matched to LDAP entries by their LDAP ID (`directory_id`), and groups by their DN, so renames are picked up by the sync. If a username moves to a different LDAP entry, the newer entry takes it over.
 
@@ -258,7 +268,7 @@ Values come from environment variables. A `.env` file in the working directory i
 | `TASK_WEBHOOK_ALLOWED_HOSTS` | — | Comma-separated hosts action task webhooks may reach (`.example.com` for subdomains). Unset: any host |
 | `GOTENBERG_URL` | — | [Gotenberg](https://gotenberg.dev) 8 or 9 server (`http(s)://host[:port]`) that converts mission exports to PDF. Unset: intermediate and final reports answer 503 |
 | `REPORT_TIME_ZONE` | `Europe/Berlin` | IANA time zone the times of intermediate and final reports are shown in |
-| `AMQP_URL` | empty (off) | RabbitMQ `amqp://user:pass@host:5672/vhost` (or `amqps://`) sharing [back-channel logouts](#back-channel-logout) with the other services. Empty: logouts this service receives apply here only |
+| `AMQP_URL` | empty (off) | RabbitMQ `amqp://user:pass@host:5672/vhost` (or `amqps://`) sharing [back-channel logouts](#back-channel-logout) and [disabled users](#disabled-users) with the other services. Empty: logouts this service receives apply here only, and the other services keep the tokens of disabled users |
 | `AMQP_LOGOUT_EXCHANGE` | `oidc.logout` | Fanout exchange all services publish their logouts to; the same everywhere |
 | `AMQP_LOGOUT_QUEUE` | `oidc.logout.api` | This service's durable queue on the exchange, shared by its instances |
 | `OIDC_LOGOUT_RETENTION` | `24h` | How long a logout is remembered; longer than the access tokens live |

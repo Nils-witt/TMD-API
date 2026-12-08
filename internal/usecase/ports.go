@@ -45,8 +45,36 @@ type UserRepository interface {
 	// List returns all users ordered by username (users without a username
 	// last).
 	List(ctx context.Context) ([]domain.User, error)
-	// Disable marks the user with the UUID id as disabled.
+	// Disable marks the user with the UUID id as disabled and, in the same
+	// transaction, adds its event to the DisabledUserOutbox.
 	Disable(ctx context.Context, id string) error
+}
+
+// DisabledUserOutbox holds the users UserRepository.Disable disabled whose
+// event is not delivered yet (see DisabledUserRelay).
+type DisabledUserOutbox interface {
+	// Pending returns the events still to deliver, oldest first.
+	Pending(ctx context.Context) ([]domain.DisabledUserEvent, error)
+	// MarkRevoked records that the user's static tokens of e are revoked.
+	MarkRevoked(ctx context.Context, e domain.DisabledUserEvent) error
+	// Delete forgets the delivered e. Neither changes a later event of the
+	// same user.
+	Delete(ctx context.Context, e domain.DisabledUserEvent) error
+}
+
+// TokenRevoker revokes every static API and MCP token of an owner, an OIDC
+// subject (tmd-kit tokens.Store). Revoking again changes nothing.
+type TokenRevoker interface {
+	RevokeOwner(ctx context.Context, owner string) (int64, error)
+}
+
+// UserEventPublisher tells the other services of disabled users (tmd-kit
+// userbus.Bus on the tmd.users exchange).
+type UserEventPublisher interface {
+	// Connected reports whether the message broker is reachable.
+	Connected() bool
+	// PublishUserDisabled publishes that the user sub was disabled at.
+	PublishUserDisabled(ctx context.Context, sub string, at time.Time) error
 }
 
 // UserDirectory is the authoritative source of users (LDAP). Returned users

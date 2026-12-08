@@ -20,7 +20,7 @@ func TestUserFunctionsAndGrants(t *testing.T) {
 	ctx := asActor(t, userAdmin)
 	users := postgres.NewUserRepository(pool)
 	userID := must[string](t)(users.Upsert(domain.WithActor(t.Context(), domain.SystemActor), domain.User{
-		DirectoryID: "dir-a", Username: userAlice, Groups: []domain.Group{{DN: "cn=medics", Name: "medics"}},
+		DirectoryID: dirAlice, Username: userAlice, Groups: []domain.Group{{DN: "cn=medics", Name: "medics"}},
 	}))
 	groups := must[[]domain.Group](t)(postgres.NewGroupRepository(pool).List(t.Context()))
 	medics := groups[0].ID
