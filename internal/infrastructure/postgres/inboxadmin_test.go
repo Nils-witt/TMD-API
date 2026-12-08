@@ -40,7 +40,13 @@ func TestInboxAdmin(t *testing.T) {
 
 		return id
 	}
-	failed, pending := insert("workflow.a"), insert("workflow.b")
+	failed := insert("workflow.a")
+	// UUIDv7 orders rows by the millisecond only (gen_uuid_v7 fills the rest
+	// at random), and List shows the newest first by id: two rows of one
+	// millisecond would come in either order.
+	time.Sleep(2 * time.Millisecond)
+
+	pending := insert("workflow.b")
 
 	pub.take()
 
