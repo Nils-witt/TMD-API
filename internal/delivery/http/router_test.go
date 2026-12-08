@@ -389,7 +389,6 @@ func TestRoutes(t *testing.T) {
 		contains string
 	}{
 		{"health", "/health", "", 200, `"status":"ok"`},
-		{"legacy health", "/api/health", "", 200, `"status":"ok"`},
 		{"status", "/api/status", "", 200, `"instance":"api-1"`},
 		{"status version", "/api/status", "", 200, `"version":"v9.9.9"`},
 		{"version", "/api/version", "", 200, `"version":"v9.9.9"`},
@@ -868,7 +867,7 @@ func TestCORS(t *testing.T) {
 	t.Parallel()
 	env := newEnv(t)
 
-	rec := env.get("/api/health", "", "Origin", "https://spa.example.com")
+	rec := env.get("/api/status", "", "Origin", "https://spa.example.com")
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "https://spa.example.com" {
 		t.Errorf("allowed origin: ACAO = %q", got)
 	}
@@ -877,7 +876,7 @@ func TestCORS(t *testing.T) {
 		t.Errorf("allowed origin: ACAC = %q", got)
 	}
 
-	rec = env.get("/api/health", "", "Origin", "https://evil.example.com")
+	rec = env.get("/api/status", "", "Origin", "https://evil.example.com")
 	if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
 		t.Errorf("disallowed origin: ACAO = %q", got)
 	}

@@ -186,20 +186,6 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Status" }
-  /api/health:
-    get:
-      tags: [api]
-      operationId: getHealth
-      summary: Liveness check (deprecated)
-      description: Answers like `/health`, which replaces it.
-      deprecated: true
-      security: []
-      responses:
-        "200":
-          description: Service is up.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Health" }
   /api/version:
     get:
       tags: [api]
@@ -213,25 +199,6 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Version" }
-  /api/ready:
-    get:
-      tags: [api]
-      operationId: getReady
-      summary: Readiness check (deprecated)
-      description: Answers like `/ready`, which replaces it.
-      deprecated: true
-      security: []
-      responses:
-        "200":
-          description: The instance is ready.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Ready" }
-        "503":
-          description: The instance is shutting down or a dependency is unavailable.
-          content:
-            application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
   /api/v1/cluster:
     get:
       tags: [api]
