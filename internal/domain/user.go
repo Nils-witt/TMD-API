@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"strings"
+	"time"
 )
 
 // ErrUserNotFound is returned when a user does not exist in a user store or
@@ -24,6 +25,18 @@ type User struct {
 	// Disabled is set when the user vanished from the directory.
 	Disabled bool
 	Meta
+}
+
+// DisabledUserEvent is a user the directory sync disabled, whose static
+// tokens are still to be revoked or whose user.disabled event is still to
+// be published.
+type DisabledUserEvent struct {
+	DirectoryID string
+	// At is when the user was disabled. It tells this event from a later
+	// one of the same user.
+	At time.Time
+	// Revoked is set once the user's static tokens here are revoked.
+	Revoked bool
 }
 
 // NormalizeUsername returns the canonical (lowercase) form of a username.

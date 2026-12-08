@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -17,9 +18,11 @@ import (
 	"nilswitt.dev/tmd-kit/logout"
 	"nilswitt.dev/tmd-kit/logoutbus"
 	"nilswitt.dev/tmd-kit/oidcauth"
+	"nilswitt.dev/tmd-kit/tokens"
 	"nilswitt.dev/tmd-kit/tokens/apitoken"
 	"nilswitt.dev/tmd-kit/tokens/mcptoken"
 	"nilswitt.dev/tmd-kit/tokens/tokenhttp"
+	"nilswitt.dev/tmd-kit/userbus"
 
 	"nilswitt.dev/tmd-api/internal/config"
 	httpdelivery "nilswitt.dev/tmd-api/internal/delivery/http"
@@ -148,10 +151,37 @@ func (w *wiring) runExclusive(name string, job func(context.Context)) {
 	})
 }
 
-// startUserSync keeps the users in sync with the directory.
+// startUserSync keeps the users in sync with the directory, and delivers
+// the events of the users it disables on the same instance.
 func (w *wiring) startUserSync() {
 	userSync := usecase.NewUserSync(w.repos.users, w.directory, w.cfg.LDAP.SyncInterval, w.log)
-	w.runExclusive(usecase.LeaseUserSync, userSync.Run)
+	relay := usecase.NewDisabledUserRelay(postgres.NewDisabledUserOutbox(w.pool), tokens.NewStore(w.pool), w.newUserBus(), w.log)
+	userSync.OnDisabled(relay.Wake)
+
+	w.runExclusive(usecase.LeaseUserSync, func(ctx context.Context) {
+		var wg sync.WaitGroup
+
+		wg.Go(func() { relay.Run(ctx) })
+		userSync.Run(ctx)
+		wg.Wait()
+	})
+}
+
+// newUserBus connects to the tmd.users exchange to publish disabled users,
+// with AMQP_URL; nil without.
+func (w *wiring) newUserBus() usecase.UserEventPublisher {
+	if w.cfg.Logout.AMQPURL == "" {
+		return nil
+	}
+
+	bus := userbus.New(userbus.Options{
+		URL: w.cfg.Logout.AMQPURL, Origin: discoveryServiceName, Name: "tmd-api users " + w.cfg.Cluster.InstanceID, Log: w.log,
+	})
+	// Publishing only: with no queue, Run keeps the connection and hands
+	// nothing to the handler.
+	w.start(func(ctx context.Context) { bus.Run(ctx, func(context.Context, userbus.Event) error { return nil }) })
+
+	return bus
 }
 
 // services are the use cases that other parts are wired with.
@@ -587,7 +617,7 @@ func newLogouts(in infra, sessions *postgres.SessionRepository) (*logout.Service
 		})
 		deps.Broadcast = bus
 	} else {
-		in.log.Warn("AMQP_URL is not set: back-channel logouts are not shared with the tile server and address-serv")
+		in.log.Warn("AMQP_URL is not set: back-channel logouts and disabled users are not shared with the other services")
 	}
 
 	logouts := logout.New(deps)

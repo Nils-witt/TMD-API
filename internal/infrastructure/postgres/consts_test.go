@@ -3,6 +3,7 @@ package postgres_test
 // Fixture values that several tests of this package share.
 const (
 	cityBonn       = "Bonn"
+	dirAlice       = "dir-a"
 	dnAdmins       = "cn=admins"
 	emailA         = "a@x"
 	emailNew       = "new@x"
