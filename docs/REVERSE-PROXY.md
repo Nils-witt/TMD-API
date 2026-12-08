@@ -45,8 +45,7 @@ instances.
   answers 503 for `SHUTDOWN_DRAIN_DELAY` after SIGTERM, while the instance
   still serves, so it can be taken out of rotation before it stops.
   `GET /health` is liveness only. Both are public, like `GET /api/status`
-  (build and instance). `GET /api/ready` and `GET /api/health` still answer
-  the same, but are deprecated.
+  (build and instance).
 - Retry idempotent requests on another instance on connection errors, 502
   and 503 (`proxy_next_upstream error timeout http_502 http_503`). No sticky
   sessions are needed.
