@@ -20,7 +20,7 @@ It is the backend of Universam ([TMD-SPA](https://github.com/Nils-witt/TMD-SPA))
 - **Units**: the FMS statuses, positions and status requests of the units of a [units server](https://github.com/Nils-witt/TMD-Units), and the assignment of units to missions and scopes.
 - **Permissions and sessions**: personal and functional permissions, user functions picked per session and mission scope, an admin group.
 - **Users from LDAP**: every caller must exist in LDAP; users and groups are mirrored into PostgreSQL and resynced periodically.
-- **Auth**: Authentik access tokens, client certificates through an mTLS proxy, static MCP tokens; OIDC back-channel logout shared with the other services over RabbitMQ.
+- **Auth**: Authentik access tokens, client certificates through an mTLS proxy, static API and MCP tokens (tmd-kit); OIDC back-channel logout shared with the other services over RabbitMQ.
 - **Audit log** of every change, **optimistic concurrency** with ETags, and **live change events** over a WebSocket (`/api/v1/events`).
 - **MCP server** (`/api/v1/mcp`) with read-only tools for AI agents.
 - **High availability**: any number of equal instances on one PostgreSQL, coordinated through Redis.
@@ -60,7 +60,7 @@ The token's `preferred_username` must also belong to a known, enabled LDAP user 
 Authentik gives every application its own issuer, so other applications' tokens are told apart by issuer (tmd-kit `oidcauth`, as in every TMD service):
 
 - **Trusted issuers** (`OIDC_TRUSTED_ISSUERS`): their tokens, issued for `OIDC_AUDIENCE`, get full access, like the SPA's.
-- **Read-only issuers** (`OIDC_READONLY_ISSUERS`): their tokens are accepted whatever their audience, but only for GET requests. Every other request, including starting or ending a session, and the MCP token routes answer 403. Such a caller reads with its user's personal permissions only: a session (`X-Session-ID`, the event stream's `session`) is ignored, so it never gets a user function's permissions. `/api/v1/whoami` marks it `"read_only": true`.
+- **Read-only issuers** (`OIDC_READONLY_ISSUERS`): their tokens are accepted whatever their audience, but only for GET requests. Every other request, including starting or ending a session, and the token routes answer 403. Such a caller reads with its user's personal permissions only: a session (`X-Session-ID`, the event stream's `session`) is ignored, so it never gets a user function's permissions. `/api/v1/whoami` marks it `"read_only": true`.
 
 An issuer listed twice, or as both trusted and read-only, stops the API at startup.
 
@@ -84,22 +84,24 @@ With `AMQP_URL` set, the API also shares logouts with the tile server and addres
 
 Errors are returned as RFC 9457 `application/problem+json`. A 401 for a bad token also sets `WWW-Authenticate: Bearer error="invalid_token"`. If the database or LDAP cannot be reached, the API answers 503.
 
-### Static MCP tokens
+### Static API and MCP tokens
 
-With `MCP_ENABLED=true`, users can create long-lived tokens for MCP clients such as Claude Desktop, which cannot run the Authentik login themselves. A token is sent as `Authorization: Bearer ugmcp_…` and is accepted on `POST /api/v1/mcp` **only**. Every other route answers 401, so a token cannot be used to manage tokens.
+Users issue long-lived tokens for scripts and for MCP clients such as Claude Desktop, which cannot run the Authentik login themselves. They are tmd-kit's `tokens`, the same in every TMD service; only the API's prefix differs.
 
-- **Managing tokens**: `GET/POST /api/v1/me/mcp-tokens` and `GET/DELETE /api/v1/me/mcp-tokens/{id}`, called with a regular login. `GET /api/v1/me/mcp-tokens/scopes` lists the selectable permissions. The admin group lists every user's tokens (`GET /api/v1/mcp-tokens?username=`) and can read or revoke any of them (`/api/v1/mcp-tokens/{id}`).
-- **Secret**: `ugmcp_` + 32 random bytes (base64url). The secret is returned once, by POST. Only its SHA-256 hash is stored, in `mcp_token_secrets`, which is kept out of the audit log.
-- **Identity**: a token acts as the user who created it. Each request loads that user like a client certificate login: they must still be a known, enabled LDAP user, and their groups come from the stored LDAP user, not from a token claim.
-- **Scopes**: a token has a `name`, optional `scopes` (grantable permissions such as `missions.history.search`), an optional user `function` and `scope` it works as (never the admin's All permissions) and an optional `expires_at` (null = never). On every request it gets the owner's *current* permissions intersected with its scopes. A token without scopes sees open missions only, and losing a group grant takes the permission away from the token as well.
-- **Changes**: tokens are immutable. To change one, revoke it (a soft delete, audited like any entity) and create a new one. `last_used_at` is updated at most every 5 minutes and is not audited.
+- **API tokens** (`Authorization: Bearer tmd_api_api_…`) act as their owner on every route except `POST /api/v1/mcp` and the token routes, exactly as a client certificate login of that user would: personal permissions, and a user function through a session (`X-Session-ID`).
+- **MCP tokens** (`Authorization: Bearer tmd_api_mcp_…`, only with `MCP_ENABLED=true`) are accepted on `POST /api/v1/mcp` **only**; every other route answers 401. A token's scopes are grantable permissions (such as `missions.history.search`) and at most one user function it works as, `function:{id}@{scope}` with a mission scope's ID or `global` (never the admin's All permissions). On every request it gets the owner's *current* permissions intersected with its scopes, so losing a group grant takes the permission away from the token as well, and a function the owner may no longer choose ends its requests with 403 (`session-ended`, reason `function_revoked`).
+- **Other prefixes**: any other `tmd_…` token, such as another service's, answers 401. The old `ugmcp_` tokens stopped working with the move to tmd-kit, and their tables were dropped: issue new ones.
+- **Identity**: a token's owner is the user's directory ID (the LDAP `entryUUID`). Each request loads that user from the database: they must still be a known, enabled user, and their groups come from the stored LDAP user.
+- **Managing tokens**: `GET/POST /api/tokens`, `DELETE /api/tokens/{id}`, `GET/POST /api/mcp-tokens`, `DELETE /api/mcp-tokens/{id}` and `GET /api/mcp-tokens/scopes`, for the caller's own tokens. They need a sign-in with Authentik with full access, not a token, a read-only issuer or a client certificate, so a leaked token can't mint more. Authentik must send the LDAP `entryUUID` as `sub` (the API's users are keyed by it): a sign-in whose `sub` is not the caller's directory ID gets 403, as its tokens would act as nobody. The API has no service accounts, so `/api/service-accounts/{name}/tokens` answers 404, and nobody manages other users' tokens.
+- **Secret**: returned once, by POST. Only its SHA-256 hash is stored, in tmd-kit's `api_tokens` and `mcp_tokens` (migrated by the API at startup, with goose version table `tmd_kit_tokens_goose_db_version`). Tokens are not in the audit log.
+- **Changes**: tokens are immutable. To change one, revoke it and issue a new one. An optional `expires_at` (null = never) ends it on its own.
 
 Example Claude Desktop / Claude Code config:
 
 ```json
 { "mcpServers": { "tmd-api": {
     "type": "http", "url": "https://api.example.com/api/v1/mcp",
-    "headers": { "Authorization": "Bearer ugmcp_…" } } } }
+    "headers": { "Authorization": "Bearer tmd_api_mcp_…" } } } }
 ```
 
 ### Client certificates via a reverse proxy
@@ -150,7 +152,7 @@ Authentik setup: create an **LDAP Provider** plus outpost, and a service account
 
 Permissions are **personal** or **functional** (catalog: `GET /api/v1/permissions`, with each one's `kind`, `implies` and `requires`):
 
-- Personal permissions (workflows, catalogs, scopes, maps, export templates, layouts, audit log, backups, cluster, MCP tokens of others, sessions, UHS (`uhs.manage`), and the historic `missions.history.*` / `patients.history.view`) are granted to users (`PUT /api/v1/users/{id}/permissions`) or groups (`PUT /api/v1/groups/{id}/permissions`) and always apply. The historic ones take effect only while the session's function grants the area's view permission.
+- Personal permissions (workflows, catalogs, scopes, maps, export templates, layouts, audit log, backups, cluster, sessions, UHS (`uhs.manage`), and the historic `missions.history.*` / `patients.history.view`) are granted to users (`PUT /api/v1/users/{id}/permissions`) or groups (`PUT /api/v1/groups/{id}/permissions`) and always apply. The historic ones take effect only while the session's function grants the area's view permission.
 - Functional permissions (`missions.*` with the logbook, tasks, mission units and reports, `patients.*`, `units.*`, `messages.*`) are held only through a **user function** (`/api/v1/user-functions`), which groups may choose. A function also names the frontend views its sessions may use (desktop, responsive) and the pages of the responsive view (missions, archive, map, reports, messages; `PUT /api/v1/user-functions/{id}/views`), reported by whoami as `views`; they only steer the frontend.
 - UHS (Unfallhilfsstellen, `/api/v1/uhs`) are places patients are cared for, each in one mission scope, changed with `uhs.manage`. A patient is in at most one UHS at a time (`PUT`/`DELETE /api/v1/patients/{id}/uhs`); every stay is kept (`GET …/uhs-history`). A patient assigned there is inbound (`uhs.arrived_at` null) until the UHS marks its arrival (`POST …/uhs/arrival`, kept as the stay's `arrived_at` / `arrived_by`); a walk-in arrives with its stay. An arrived patient that leaves is checked out (`POST …/uhs/checkout`, kept as the stay's `checked_out_by`); removing (`DELETE …/uhs` with a reason) is for one assigned in error or that never came. A patient needs a mission or a stay (a walk-in). Every UHS has its own user function, created, renamed and deleted with it: `patients.view`/`patients.edit` and `messages.view`/`messages.send` only, the responsive view with the page `uhs`, and its sessions work in the UHS's scope and see only the patients currently in it (they may create walk-ins there, edit them, check them out and remove them from the UHS). Deactivating an UHS ends its function's sessions.
 - Transport requests: an UHS function's session asks for an arrived patient in its UHS to be transported (`POST /api/v1/patients/{id}/transport` with a `mission_type` whose `transport_request` is set). This creates an open mission of the type (`occurred_event` its name, tags `transport` and the UHS's name, at the UHS's address (`address_*` of the UHS) and in its scope), links the patient, logs "Transport requested by UHS <name>" and records the request (`transport_requests`). A patient has at most one open request (its mission neither done nor closed). The UHS sees the newest request (`GET …/transport`, a reduced view of the mission) and fills in the destination (`PATCH /api/v1/missions/{id}/destination`, If-Match the mission's `updated_at`), while the patient is in its UHS; it needs no mission permissions.
@@ -250,7 +252,7 @@ Values come from environment variables. A `.env` file in the working directory i
 | `SERVICE_DISCOVERY_SECRET` | empty (off) | Secret shared by the TMD services, at least 32 bytes. With `AMQP_URL`, the API announces itself and, without `UNITS_URL`, finds the units server over [service discovery](#service-discovery) |
 | `SERVICE_URL` | — | URL the other services reach the API at, e.g. `http://api:8080`; required with `SERVICE_DISCOVERY_SECRET` |
 | `SERVICE_ANNOUNCE_INTERVAL` | `1m` | How often the API announces itself |
-| `MCP_ENABLED` | `false` | Serves the [Model Context Protocol](https://modelcontextprotocol.io) at `POST /api/v1/mcp` (Streamable HTTP, stateless) with read-only tools: `search_missions`, `get_mission`, `list_log_entries`, `list_tasks`, `list_mission_units` and, with `UNITS_URL`, `list_units`. Callers authenticate like the API, or with a [static MCP token](#static-mcp-tokens), and see what the API shows them; requests count against `RATE_LIMIT_EXPENSIVE_PER_MINUTE` |
+| `MCP_ENABLED` | `false` | Serves the [Model Context Protocol](https://modelcontextprotocol.io) at `POST /api/v1/mcp` (Streamable HTTP, stateless) with read-only tools: `search_missions`, `get_mission`, `list_log_entries`, `list_tasks`, `list_mission_units` and, with `UNITS_URL`, `list_units`. Callers authenticate like the API, or with a [static MCP token](#static-api-and-mcp-tokens), and see what the API shows them; requests count against `RATE_LIMIT_EXPENSIVE_PER_MINUTE` |
 | `TASK_WEBHOOK_TIMEOUT` | `10s` | Bounds a webhook sent by executing an action task |
 | `TASK_WEBHOOK_ALLOW_PRIVATE` | `false` | Lets action task webhooks reach loopback, private and link-local addresses (internal services). Off, they are refused whatever a host name resolves to; redirects are never followed |
 | `TASK_WEBHOOK_ALLOWED_HOSTS` | — | Comma-separated hosts action task webhooks may reach (`.example.com` for subdomains). Unset: any host |

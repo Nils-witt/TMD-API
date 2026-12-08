@@ -52,7 +52,7 @@ func newEngineWithHeader(v *fakeVerifier, header string, extra ...gin.HandlerFun
 		panic(err)
 	}
 
-	handlers := append([]gin.HandlerFunc{middleware.Authenticate(v, proxy)}, extra...)
+	handlers := append([]gin.HandlerFunc{middleware.Authenticate(v, proxy, nil)}, extra...)
 	handlers = append(handlers, func(c *gin.Context) {
 		p, _ := middleware.PrincipalFrom(c)
 		c.String(http.StatusOK, p.Subject)
@@ -140,9 +140,9 @@ func TestAuthenticate_ReadOnly(t *testing.T) {
 		v := &fakeVerifier{principal: p}
 		r := gin.New()
 		ok := func(c *gin.Context) { c.Status(http.StatusOK) }
-		authn := middleware.Authenticate(v, middleware.ProxyAuth{})
+		authn := middleware.Authenticate(v, middleware.ProxyAuth{}, nil)
 
-		for _, path := range []string{missions, "/api/v1/me/mcp-tokens/:id", "/api/v1/mcp-tokens"} {
+		for _, path := range []string{missions, "/api/tokens/:id", "/api/mcp-tokens", "/api/service-accounts/:name/tokens"} {
 			r.Handle(http.MethodGet, path, authn, ok)
 			r.Handle(http.MethodHead, path, authn, ok)
 			r.Handle(http.MethodPost, path, authn, ok)
@@ -161,10 +161,11 @@ func TestAuthenticate_ReadOnly(t *testing.T) {
 		{name: "read-only get", principal: readOnly, method: http.MethodGet, path: missions, want: http.StatusOK},
 		{name: "read-only head", principal: readOnly, method: http.MethodHead, path: missions, want: http.StatusOK},
 		{name: "read-only post", principal: readOnly, method: http.MethodPost, path: missions, want: http.StatusForbidden},
-		{name: "read-only own mcp token", principal: readOnly, method: http.MethodGet, path: "/api/v1/me/mcp-tokens/t1", want: http.StatusForbidden},
-		{name: "read-only mcp tokens", principal: readOnly, method: http.MethodGet, path: "/api/v1/mcp-tokens", want: http.StatusForbidden},
+		{name: "read-only api token", principal: readOnly, method: http.MethodGet, path: "/api/tokens/t1", want: http.StatusForbidden},
+		{name: "read-only mcp tokens", principal: readOnly, method: http.MethodGet, path: "/api/mcp-tokens", want: http.StatusForbidden},
+		{name: "read-only service account tokens", principal: readOnly, method: http.MethodGet, path: "/api/service-accounts/x/tokens", want: http.StatusForbidden},
 		{name: "full access post", principal: full, method: http.MethodPost, path: missions, want: http.StatusOK},
-		{name: "full access mcp tokens", principal: full, method: http.MethodGet, path: "/api/v1/mcp-tokens", want: http.StatusOK},
+		{name: "full access mcp tokens", principal: full, method: http.MethodGet, path: "/api/mcp-tokens", want: http.StatusOK},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

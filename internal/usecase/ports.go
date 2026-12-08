@@ -35,6 +35,9 @@ type UserRepository interface {
 	GetByUsername(ctx context.Context, username string) (domain.User, error)
 	// GetByID returns the user with the UUID id.
 	GetByID(ctx context.Context, id string) (domain.User, error)
+	// GetByDirectoryID returns the user with the directory ID id, the
+	// OIDC subject.
+	GetByDirectoryID(ctx context.Context, id string) (domain.User, error)
 	// Upsert inserts or updates u by DirectoryID, clears Disabled and returns
 	// the user's ID. A username held by another user is moved to u. Upserting
 	// a soft-deleted user fails with domain.ErrUserNotFound.

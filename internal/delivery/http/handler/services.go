@@ -292,7 +292,6 @@ var (
 	_ WorkerInboxService     = (*usecase.WorkerInboxService)(nil)
 	_ AuditService           = (*usecase.AuditService)(nil)
 	_ BackupInstanceService  = (*usecase.BackupInstanceService)(nil)
-	_ MCPTokenService        = (*usecase.MCPTokenService)(nil)
 	_ CatalogService         = (*usecase.CatalogService)(nil)
 	_ ExportTemplateService  = (*usecase.ExportTemplateService)(nil)
 	_ GroupService           = (*usecase.GroupService)(nil)

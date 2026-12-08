@@ -32,10 +32,6 @@ func (rt v1Routes) register() {
 	rt.sessions()
 	rt.userFunctions()
 
-	if rt.d.MCPEnabled && rt.d.MCPTokens != nil {
-		rt.mcpTokens()
-	}
-
 	rt.directory()
 	rt.permissions()
 	rt.missions()
@@ -78,23 +74,6 @@ func (rt v1Routes) userFunctions() {
 	rt.admin.PUT("/user-functions/:id/permissions", h.ReplacePermissions)
 	rt.admin.PUT("/user-functions/:id/groups", h.ReplaceGroups)
 	rt.admin.PUT("/user-functions/:id/views", h.ReplaceViews)
-}
-
-// mcpTokens: callers manage their own static MCP tokens, the admin group
-// every user's. Managing them needs a real login, as these routes do not
-// accept the tokens themselves.
-func (rt v1Routes) mcpTokens() {
-	h, ifMatch := handler.NewMCPTokensHandler(rt.d.MCPTokens), rt.mw.ifMatch
-	rt.v1.GET("/me/mcp-tokens", h.ListOwn)
-	rt.v1.POST("/me/mcp-tokens", h.Create)
-	rt.v1.GET("/me/mcp-tokens/scopes", h.Scopes)
-	rt.v1.GET("/me/mcp-tokens/:id", h.GetOwn)
-	rt.v1.DELETE("/me/mcp-tokens/:id", ifMatch, h.RevokeOwn)
-
-	manage := need(domain.PermissionMCPTokensManage)
-	rt.v1.GET("/mcp-tokens", manage, h.List)
-	rt.v1.GET("/mcp-tokens/:id", manage, h.Get)
-	rt.v1.DELETE("/mcp-tokens/:id", manage, ifMatch, h.Revoke)
 }
 
 // directory: the users, groups and audit log.

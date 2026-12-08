@@ -10,6 +10,8 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/lock"
+
+	"nilswitt.dev/tmd-kit/tokens"
 )
 
 //go:embed migrations/*.sql
@@ -30,15 +32,25 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	return pool, nil
 }
 
-// Migrate applies all pending embedded migrations.
+// Migrate applies all pending embedded migrations, then tmd-kit's token
+// migrations, which need the API's to have dropped its older token tables.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
-	return withProvider(pool, func(p *goose.Provider) error {
+	err := withProvider(pool, func(p *goose.Provider) error {
 		if _, err := p.Up(ctx); err != nil {
 			return fmt.Errorf("postgres: applying migrations: %w", err)
 		}
 
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+
+	if err := tokens.Migrate(ctx, pool); err != nil {
+		return fmt.Errorf("postgres: %w", err)
+	}
+
+	return nil
 }
 
 // withProvider runs fn with a goose provider for the embedded migrations.

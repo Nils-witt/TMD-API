@@ -11,6 +11,9 @@ import (
 	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
+// errDown is a backend failure.
+var errDown = errors.New("down")
+
 var alice = domain.User{ID: "uuid-a", DirectoryID: "a", Username: userAlice, Email: "a@example.com", Name: "Alice", Groups: []domain.Group{{DN: "cn=admins", Name: groupAdmins}}}
 
 func TestAuthenticateUsername(t *testing.T) {
@@ -70,6 +73,55 @@ func TestAuthenticateUsername(t *testing.T) {
 
 			if tc.wantInsert && !slices.Equal(tc.repo.writeActors(), []string{userAlice}) {
 				t.Errorf("import actors = %v, want the user logging in", tc.repo.writeActors())
+			}
+		})
+	}
+}
+
+func TestAuthenticateSubject(t *testing.T) {
+	t.Parallel()
+
+	disabled := alice
+	disabled.Disabled = true
+
+	tests := []struct {
+		name    string
+		repo    *fakeRepo
+		dir     *fakeDir
+		sub     string
+		wantErr error
+	}{
+		{name: "known user", repo: newFakeRepo(alice), sub: "a"},
+		{name: "not imported, even if in LDAP", repo: newFakeRepo(), dir: &fakeDir{users: []domain.User{alice}}, sub: "a", wantErr: domain.ErrUnauthenticated},
+		{name: "the API's own user ID is no subject", repo: newFakeRepo(alice), sub: "uuid-a", wantErr: domain.ErrUnauthenticated},
+		{name: "empty subject", repo: newFakeRepo(alice), wantErr: domain.ErrUnauthenticated},
+		{name: "disabled", repo: newFakeRepo(disabled), sub: "a", wantErr: domain.ErrUnauthenticated},
+		{name: "DB down", repo: &fakeRepo{byID: map[string]domain.User{}, err: errDown}, sub: "a", wantErr: errDown},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			dir := tc.dir
+			if dir == nil {
+				dir = &fakeDir{}
+			}
+
+			p, err := usecase.NewAuthService(fakeVerifier{}, tc.repo, dir).AuthenticateSubject(t.Context(), tc.sub)
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("err = %v, want %v", err, tc.wantErr)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if p.Subject != "a" || p.Username != userAlice || !slices.Equal(p.Groups, []string{groupAdmins}) || p.Claims != nil {
+				t.Errorf("principal %+v", p)
 			}
 		})
 	}

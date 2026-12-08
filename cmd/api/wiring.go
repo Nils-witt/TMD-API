@@ -17,6 +17,9 @@ import (
 	"nilswitt.dev/tmd-kit/logout"
 	"nilswitt.dev/tmd-kit/logoutbus"
 	"nilswitt.dev/tmd-kit/oidcauth"
+	"nilswitt.dev/tmd-kit/tokens/apitoken"
+	"nilswitt.dev/tmd-kit/tokens/mcptoken"
+	"nilswitt.dev/tmd-kit/tokens/tokenhttp"
 
 	"nilswitt.dev/tmd-api/internal/config"
 	httpdelivery "nilswitt.dev/tmd-api/internal/delivery/http"
@@ -27,6 +30,7 @@ import (
 	"nilswitt.dev/tmd-api/internal/infrastructure/backupstatus"
 	"nilswitt.dev/tmd-api/internal/infrastructure/blobfs"
 	"nilswitt.dev/tmd-api/internal/infrastructure/gotenberg"
+	"nilswitt.dev/tmd-api/internal/infrastructure/kittokens"
 	"nilswitt.dev/tmd-api/internal/infrastructure/ldap"
 	"nilswitt.dev/tmd-api/internal/infrastructure/oidc"
 	"nilswitt.dev/tmd-api/internal/infrastructure/pongo2tpl"
@@ -228,7 +232,7 @@ type access struct {
 	identity    *usecase.IdentityService
 	logouts     *logout.Service
 	revocations usecase.TokenRevocations
-	mcpTokens   httpdelivery.MCPTokens
+	tokens      *httpdelivery.Tokens
 }
 
 func (w *wiring) newAccess() (access, error) {
@@ -250,15 +254,39 @@ func (w *wiring) newAccess() (access, error) {
 	})
 	a := access{auth: auth, identity: identity, logouts: logouts, revocations: revocations}
 
-	if w.cfg.MCP.Enabled {
-		w.log.Info("MCP enabled", "path", "/api/v1/mcp")
-
-		tokens := usecase.NewMCPTokenService(r.mcpTokens, auth)
-		tokens.SetChoices(identity)
-		a.mcpTokens = tokens
+	if a.tokens, err = w.newTokens(auth, identity); err != nil {
+		return access{}, err
 	}
 
 	return a, nil
+}
+
+// newTokens sets up tmd-kit's static tokens: API tokens always, MCP tokens
+// with MCP enabled.
+func (w *wiring) newTokens(auth *usecase.AuthService, identity *usecase.IdentityService) (*httpdelivery.Tokens, error) {
+	apiTokens := apitoken.New(w.pool, domain.ServiceName, w.log)
+
+	var mcpTokens *mcptoken.Service
+
+	if w.cfg.MCP.Enabled {
+		w.log.Info("MCP enabled", "path", "/api/v1/mcp")
+
+		var err error
+
+		mcpTokens, err = mcptoken.New(w.pool, mcptoken.Options{
+			Service: domain.ServiceName, Scopes: kittokens.Scopes(),
+			Authorizer: kittokens.NewAuthorizer(auth, identity), Log: w.log,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("setting up MCP tokens: %w", err)
+		}
+	}
+
+	return &httpdelivery.Tokens{
+		Routes:        tokenhttp.Options{APITokens: apiTokens, MCPTokens: mcpTokens},
+		Authenticator: kittokens.NewAuthenticator(apiTokens, mcpTokens, auth),
+		Owners:        auth,
+	}, nil
 }
 
 // newApp builds the router and what serve needs besides it.
@@ -336,7 +364,7 @@ func (w *wiring) routerDeps() httpdelivery.Deps {
 	}
 	d.AllowedOrigins = cfg.CORS.AllowedOrigins
 	d.Build = w.build
-	d.MCPEnabled, d.MCPTokens = cfg.MCP.Enabled, a.mcpTokens
+	d.MCPEnabled, d.Tokens = cfg.MCP.Enabled, a.tokens
 	d.Logouts, d.Revocations = a.logouts, a.revocations
 	d.Changes = w.changes
 	d.Cluster = usecase.NewClusterService(cfg.Cluster.InstanceID, w.cluster.registry, w.cluster.leases)
