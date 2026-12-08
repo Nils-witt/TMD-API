@@ -37,15 +37,17 @@ func TestReady(t *testing.T) {
 	)
 	env := newEnvWithAdminGroup(t, adminGroup, func(d *httpdelivery.Deps) { d.Ready = ready })
 
-	for _, path := range []string{"/ready", "/api/ready"} {
-		if rec := env.get(path, ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"instance":"api-1"`) {
-			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
-		}
+	if rec := env.get("/ready", ""); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"instance":"api-1"`) {
+		t.Fatalf("ready: %d %s", rec.Code, rec.Body)
+	}
+
+	if rec := env.get("/api/ready", ""); rec.Code != http.StatusNotFound {
+		t.Fatalf("removed /api/ready: %d", rec.Code)
 	}
 
 	redisErr = errors.New("down")
 
-	if rec := env.get("/api/ready", ""); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "not ready: redis") {
+	if rec := env.get("/ready", ""); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "not ready: redis") {
 		t.Fatalf("redis down: %d %s", rec.Code, rec.Body)
 	}
 
@@ -53,14 +55,12 @@ func TestReady(t *testing.T) {
 
 	ready.Drain()
 
-	if rec := env.get("/api/ready", ""); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "shutting down") {
+	if rec := env.get("/ready", ""); rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), "shutting down") {
 		t.Fatalf("draining: %d %s", rec.Code, rec.Body)
 	}
 	// Liveness stays up while draining.
-	for _, path := range []string{"/health", "/api/health"} {
-		if rec := env.get(path, ""); rec.Code != http.StatusOK {
-			t.Fatalf("%s while draining: %d", path, rec.Code)
-		}
+	if rec := env.get("/health", ""); rec.Code != http.StatusOK {
+		t.Fatalf("health while draining: %d", rec.Code)
 	}
 }
 

@@ -135,7 +135,7 @@ type Deps struct {
 	// Shutdown is done when the server shuts down, ending the event streams,
 	// which http.Server.Shutdown does not wait for; required.
 	Shutdown context.Context //nolint:containedctx // lifetime of the event streams
-	// Ready answers GET /ready and GET /api/ready; required.
+	// Ready answers GET /ready; required.
 	Ready *health.Readiness
 	// Cluster reports the instances of the cluster on GET /api/v1/cluster
 	// (admin only). Nil leaves the route out.
@@ -312,12 +312,10 @@ func newRouteMiddleware(d Deps) routeMiddleware {
 	}
 }
 
-// registerPublic adds the unauthenticated /api routes. /api/health and
-// /api/ready predate tmd-kit's /health and /ready, which they answer like.
+// registerPublic adds the unauthenticated /api routes. The probes and
+// /api/status come from tmd-kit's health.Register.
 func registerPublic(api *gin.RouterGroup, d Deps) {
-	api.GET("/health", health.Live)
 	api.GET("/version", handler.NewVersion(d.Build))
-	api.GET("/ready", d.Ready.Serve)
 }
 
 // registerEvents adds the event stream, which authenticates itself: browsers

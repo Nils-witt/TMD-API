@@ -91,7 +91,7 @@ type Cluster struct {
 	// scanner) outlives an instance that stopped renewing it: the time until
 	// another instance takes the job over.
 	LeaseTTL time.Duration `env:"LEASE_TTL" envDefault:"15s"`
-	// DrainDelay is how long a stopping instance answers /api/ready with 503
+	// DrainDelay is how long a stopping instance answers /ready with 503
 	// while still serving, so load balancers stop sending it requests.
 	DrainDelay time.Duration `env:"SHUTDOWN_DRAIN_DELAY" envDefault:"5s"`
 }
