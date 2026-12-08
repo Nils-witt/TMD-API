@@ -13,6 +13,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pressly/goose/v3"
+
+	"nilswitt.dev/tmd-kit/tokens"
 )
 
 // Names the expected schema below refers to more than once.
@@ -39,16 +41,19 @@ var (
 		"missions", "log_entries", "log_files", "tasks", "map_styles",
 		"dashboard_layouts", "user_preferences", "export_templates", "reports",
 		"group_permissions", "map_settings", "service_urls", "workflows", "backup_instances",
-		"mission_units", "unit_scopes", "mcp_tokens",
+		"mission_units", "unit_scopes",
 		"patients", tablePatientMissions, "uhs", tablePatientUHS, "transport_requests", "medical_categories",
 		"user_functions", "user_function_permissions", "user_function_groups", "user_permissions",
 		"message_settings", "message_tags", "messages",
 	}
-	// plainTables are allowed without the entity convention.
+	// plainTables are allowed without the entity convention. The static
+	// token tables and their goose table belong to tmd-kit (tokens.Migrate),
+	// which defines them the same in every TMD service.
 	plainTables = []string{
-		"audit_log", "backup_instance_tokens", "goose_db_version", "mcp_token_secrets", "message_files",
+		"audit_log", "backup_instance_tokens", "goose_db_version", "message_files",
 		"message_receivers", "provider_logouts", "sessions", "task_action_secrets", "user_groups",
 		"worker_inbox", "worker_inbox_runs",
+		"api_tokens", "mcp_tokens", "mcp_token_scopes", tokens.VersionTable,
 	}
 
 	// functions lists each required function (all take no arguments) with

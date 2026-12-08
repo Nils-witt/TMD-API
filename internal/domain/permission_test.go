@@ -106,25 +106,6 @@ func TestPermissionSet_Intersect(t *testing.T) {
 	}
 }
 
-func TestMCPToken_Expired(t *testing.T) {
-	t.Parallel()
-
-	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-
-	past, future := now.Add(-time.Second), now.Add(time.Second)
-	if (domain.MCPToken{}).Expired(now) {
-		t.Error("a token without expiry expired")
-	}
-
-	if !(domain.MCPToken{ExpiresAt: &past}).Expired(now) || !(domain.MCPToken{ExpiresAt: &now}).Expired(now) {
-		t.Error("a token at or past its expiry is valid")
-	}
-
-	if (domain.MCPToken{ExpiresAt: &future}).Expired(now) {
-		t.Error("a token before its expiry expired")
-	}
-}
-
 // The catalog's implications stay within a kind and have no cycles, and
 // every name it refers to exists.
 func TestGrantablePermissions_Consistent(t *testing.T) {

@@ -94,13 +94,20 @@ tags:
     description: |
       The go-backup-tool instances, configured with `backups.manage`, and the
       job and target states of each one's shown jobs.
-  - name: mcp-tokens
+  - name: tokens
     description: |
-      Static tokens for MCP clients, only with `MCP_ENABLED=true`. A token
-      (`ugmcp_…`) is accepted on POST /api/v1/mcp only and acts as the user
-      who created it, with those of their current permissions that its
-      `scopes` list. Tokens are immutable: revoke one and create another
-      to change it. Managing tokens needs a regular login.
+      Static tokens, the same routes in every TMD service (tmd-kit `tokens`).
+      An API token (`tmd_api_api_…`) acts as its owner on every route but
+      POST /api/v1/mcp and these; an MCP token (`tmd_api_mcp_…`, only with
+      `MCP_ENABLED=true`) is accepted on POST /api/v1/mcp only, with those of
+      its owner's current permissions that its scopes grant. A token works
+      while its owner is a known, enabled user. Tokens are immutable: revoke
+      one and issue another to change it.
+
+      Managing tokens needs a sign-in with the identity provider with full
+      access, whose `sub` is the user's directory ID (the LDAP `entryUUID`):
+      not a token, a read-only sign-in or a client certificate. Everyone
+      manages their own tokens only.
   - name: units
     description: |
       The units of the go-unit-mangement server (UNITS_URL) with their FMS
@@ -313,7 +320,7 @@ paths:
 
         Results use the JSON shapes of the REST endpoints. A failing tool answers with `isError: true` and the problem's detail (e.g. `not found`). Requests count against the expensive rate limit.
 
-        Besides an access token (or client certificate), this endpoint accepts a static MCP token (`Authorization: Bearer ugmcp_…`, see /api/v1/me/mcp-tokens). It acts as its owner, who must still be a known, enabled user, with only those of the owner's current permissions that its `scopes` list.
+        Besides an access token (or client certificate), this endpoint accepts a static MCP token (`Authorization: Bearer tmd_api_mcp_…`, see /api/mcp-tokens), and only this one does. It acts as its owner, who must still be a known, enabled user, with only those of the owner's current permissions that its scopes grant; a `function:…` scope works as that user function. Static API tokens are refused here.
       security:
         - oauth2: []
         - mcpToken: []
@@ -346,12 +353,70 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
-  /api/v1/me/mcp-tokens:
+  /api/tokens:
     get:
-      tags: [mcp-tokens]
-      operationId: listOwnMCPTokens
+      tags: [tokens]
+      operationId: listAPITokens
+      summary: List your API tokens
+      description: The active (not revoked) tokens, newest first, unpaged. Secrets are never returned.
+      responses:
+        "200":
+          description: The tokens.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APITokenList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/TokenManagementForbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [tokens]
+      operationId: createAPIToken
+      summary: Issue yourself an API token
+      description: |
+        The response carries the secret in `token`, once: only its SHA-256
+        hash is stored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/APITokenInput" }
+      responses:
+        "201":
+          description: The new token with its secret.
+          headers:
+            Location:
+              description: URL of the new token.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APITokenCreated" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/TokenManagementForbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/tokens/{id}:
+    delete:
+      tags: [tokens]
+      operationId: revokeAPIToken
+      summary: Revoke one of your API tokens
+      description: The token stops working at once. Other owners' tokens answer 404.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "204": { description: Revoked. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/TokenManagementForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/mcp-tokens:
+    get:
+      tags: [tokens]
+      operationId: listMCPTokens
       summary: List your MCP tokens
-      description: The caller's active (not revoked) tokens, newest first, unpaged. Secrets are never returned.
+      description: The active (not revoked) tokens, newest first, unpaged. Secrets are never returned.
       responses:
         "200":
           description: The tokens.
@@ -359,17 +424,22 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/MCPTokenList" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/TokenManagementForbidden" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
     post:
-      tags: [mcp-tokens]
+      tags: [tokens]
       operationId: createMCPToken
-      summary: Create an MCP token
+      summary: Issue yourself an MCP token
       description: |
-        Issues a token for the caller. The response carries its secret in
-        `token`, once: only its SHA-256 hash is stored. `scopes` may name any
-        permission of /api/v1/me/mcp-tokens/scopes; the token only ever holds
-        those of them the caller holds at the time of a request.
+        The response carries the secret in `token`, once: only its SHA-256
+        hash is stored.
+
+        `scopes` names at least one scope of /api/mcp-tokens/scopes: grantable
+        permissions, and at most one user function the caller may choose (not
+        `all`) as `function:{id}@{scope}`, the scope being a mission scope's
+        ID or `global`. The token only ever holds those of them the caller
+        holds at the time of a request.
       requestBody:
         required: true
         content:
@@ -380,115 +450,117 @@ paths:
           description: The new token with its secret.
           headers:
             Location:
-              description: URL of the new entity.
+              description: URL of the new token.
               schema: { type: string }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MCPTokenCreated" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "422": { $ref: "#/components/responses/InvalidReference" }
+        "403": { $ref: "#/components/responses/TokenManagementForbidden" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
-  /api/v1/me/mcp-tokens/scopes:
+  /api/mcp-tokens/scopes:
     get:
-      tags: [mcp-tokens]
+      tags: [tokens]
       operationId: listMCPTokenScopes
-      summary: Permissions a token may be scoped to
+      summary: Scopes an MCP token may get
+      description: The grantable permissions, and `function:{id}@{scope}` for a user function.
       responses:
         "200":
-          description: The permissions.
+          description: The scopes.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/MCPTokenScopeList" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-  /api/v1/me/mcp-tokens/{id}:
-    get:
-      tags: [mcp-tokens]
-      operationId: getOwnMCPToken
-      summary: Get one of your MCP tokens
-      description: Other users' tokens answer 404.
-      parameters:
-        - { $ref: "#/components/parameters/ID" }
-      responses:
-        "200":
-          description: The token.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/MCPToken" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "404": { $ref: "#/components/responses/NotFound" }
+        "403": { $ref: "#/components/responses/TokenManagementForbidden" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/mcp-tokens/{id}:
     delete:
-      tags: [mcp-tokens]
-      operationId: revokeOwnMCPToken
+      tags: [tokens]
+      operationId: revokeMCPToken
       summary: Revoke one of your MCP tokens
-      description: The token stops working at once. Other users' tokens answer 404.
+      description: The token stops working at once. Other owners' tokens answer 404.
       parameters:
         - { $ref: "#/components/parameters/ID" }
-        - { $ref: "#/components/parameters/IfMatch" }
       responses:
         "204": { description: Revoked. }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/TokenManagementForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
-  /api/v1/mcp-tokens:
+  /api/service-accounts/{name}/tokens:
+    parameters:
+      - { $ref: "#/components/parameters/ServiceAccountName" }
     get:
-      tags: [mcp-tokens]
-      operationId: listMCPTokens
-      summary: List every user's MCP tokens
-      description: Requires `mcp-tokens.manage`. Every active token, or those of `username`, newest first, unpaged. Secrets are never returned.
-      parameters:
-        - name: username
-          in: query
-          schema: { type: string, maxLength: 256 }
+      tags: [tokens]
+      operationId: listServiceAccountTokens
+      summary: List a service account's tokens
+      description: |
+        The active (not revoked) tokens, newest first, unpaged. Secrets are
+        never returned. Requires the admin group.
+
+        The API has no service accounts: these routes answer 404 for every
+        name.
       responses:
         "200":
           description: The tokens.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/MCPTokenList" }
-        "400": { $ref: "#/components/responses/BadRequest" }
+              schema: { $ref: "#/components/schemas/APITokenList" }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
-        "500": { $ref: "#/components/responses/InternalError" }
-        "503": { $ref: "#/components/responses/Unavailable" }
-  /api/v1/mcp-tokens/{id}:
-    get:
-      tags: [mcp-tokens]
-      operationId: getMCPToken
-      summary: Get any user's MCP token
-      description: Requires `mcp-tokens.manage`.
-      parameters:
-        - { $ref: "#/components/parameters/ID" }
-      responses:
-        "200":
-          description: The token.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/MCPToken" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "403": { $ref: "#/components/responses/TokenManagementForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [tokens]
+      operationId: createServiceAccountToken
+      summary: Issue a token for a service account
+      description: |
+        The response carries the secret in `token`, once: only its SHA-256
+        hash is stored.
+
+        The API has no service accounts: these routes answer 404 for every
+        name.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/APITokenInput" }
+      responses:
+        "201":
+          description: The new token with its secret.
+          headers:
+            Location:
+              description: URL of the new token.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/APITokenCreated" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/TokenManagementForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/service-accounts/{name}/tokens/{id}:
+    parameters:
+      - { $ref: "#/components/parameters/ServiceAccountName" }
     delete:
-      tags: [mcp-tokens]
-      operationId: revokeMCPToken
-      summary: Revoke any user's MCP token
-      description: Requires `mcp-tokens.manage`. The token stops working at once.
+      tags: [tokens]
+      operationId: revokeServiceAccountToken
+      summary: Revoke one of a service account's tokens
+      description: The token stops working at once. Other owners' tokens answer 404.
       parameters:
         - { $ref: "#/components/parameters/ID" }
-        - { $ref: "#/components/parameters/IfMatch" }
       responses:
         "204": { description: Revoked. }
         "401": { $ref: "#/components/responses/Unauthorized" }
-        "403": { $ref: "#/components/responses/Forbidden" }
+        "403": { $ref: "#/components/responses/TokenManagementForbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
-        "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/users:
@@ -5256,6 +5328,7 @@ paths:
         "503": { $ref: "#/components/responses/Unavailable" }
 security:
   - oauth2: []
+  - apiToken: []
 {{- if .ProxyAuthHeader }}
   - proxyClientDN: []
 {{- end }}
@@ -5275,7 +5348,11 @@ components:
     mcpToken:
       type: http
       scheme: bearer
-      description: A static MCP token (`ugmcp_…`), accepted on POST /api/v1/mcp only.
+      description: A static MCP token (`tmd_api_mcp_…`), accepted on POST /api/v1/mcp only.
+    apiToken:
+      type: http
+      scheme: bearer
+      description: A static API token (`tmd_api_api_…`), acting as its owner everywhere but POST /api/v1/mcp and the token routes.
 {{- if .ProxyAuthHeader }}
     proxyClientDN:
       type: apiKey
@@ -5291,6 +5368,12 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    ServiceAccountName:
+      name: name
+      in: path
+      required: true
+      description: The service account, lowercase letters, digits and dashes.
+      schema: { type: string, pattern: "^[a-z0-9-]+$" }
     IfMatch:
       name: If-Match
       in: header
@@ -5361,6 +5444,15 @@ components:
           schema: { $ref: "#/components/schemas/Problem" }
     Forbidden:
       description: The caller is not in the admin group, or no admin group is configured.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    TokenManagementForbidden:
+      description: |
+        The caller did not sign in with the identity provider with full
+        access (a token, a read-only sign-in or a client certificate), the
+        sign-in's `sub` is not the caller's directory ID, or a service
+        account's tokens were asked for by someone outside the admin group.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
@@ -6621,47 +6713,74 @@ components:
         backup_instances:
           type: array
           items: { $ref: "#/components/schemas/BackupInstance" }
+    APIToken:
+      type: object
+      required: [id, name, owner, owner_kind, hint, created_by, created_at, expires_at, last_used_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, example: Backup script }
+        owner: { type: string, description: The user's directory ID, or `service:<name>` for a service account. }
+        owner_kind: { type: string, enum: [user, service] }
+        hint: { type: string, description: The secret's last characters, to tell tokens apart. }
+        created_by: { type: string, description: The subject who issued the token. }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: [string, "null"], format: date-time, description: Null for a token that never expires. }
+        last_used_at: { type: [string, "null"], format: date-time, description: When the token last authenticated a request; null if never. }
+    APITokenCreated:
+      allOf:
+        - $ref: "#/components/schemas/APIToken"
+        - type: object
+          required: [token]
+          properties:
+            token: { type: string, description: The secret to send as `Authorization: Bearer <token>`. Returned only here., example: tmd_api_api_3q2-7w... }
+    APITokenInput:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        expires_at: { type: [string, "null"], format: date-time, description: Must be in the future. Omitted or null never expires. }
+    APITokenList:
+      type: object
+      required: [tokens]
+      properties:
+        tokens:
+          type: array
+          items: { $ref: "#/components/schemas/APIToken" }
     MCPToken:
       allOf:
-        - $ref: "#/components/schemas/EntityMeta"
+        - $ref: "#/components/schemas/APIToken"
         - type: object
-          required: [id, name, username, scopes, function, scope, expires_at, last_used_at]
+          required: [scopes]
           properties:
-            id: { type: string, format: uuid }
-            name: { type: string, example: Claude Desktop }
-            function: { type: [string, "null"], format: uuid, description: The user function the token works as; null for none (personal permissions only). }
-            scope: { type: [string, "null"], format: uuid, description: The token's mission scope; null for Global. }
-            username: { type: string, description: The owner, whom the token acts as. }
             scopes:
               type: array
               items: { type: string, example: missions.history.search }
-              description: The permissions the token may use, as far as its owner holds them; empty for none.
-            expires_at: { type: [string, "null"], format: date-time, description: Null for a token that never expires. }
-            last_used_at: { type: [string, "null"], format: date-time, description: When the token last authenticated a request, updated at most every 5 minutes; null if never. }
+              description: What the token may use, as far as its owner holds it.
     MCPTokenCreated:
       allOf:
         - $ref: "#/components/schemas/MCPToken"
         - type: object
           required: [token]
           properties:
-            token: { type: string, description: The secret to send as `Authorization: Bearer <token>`. Returned only here., example: ugmcp_3q2-7w... }
+            token: { type: string, description: The secret to send as `Authorization: Bearer <token>`. Returned only here., example: tmd_api_mcp_3q2-7w... }
     MCPTokenInput:
       type: object
-      required: [name]
+      required: [name, scopes]
+      additionalProperties: false
       properties:
         name: { type: string, minLength: 1, maxLength: 200 }
         scopes:
           type: array
-          items: { type: string }
-          description: Grantable permission names (see /api/v1/me/mcp-tokens/scopes). Omitted or empty grants none.
-        function: { type: [string, "null"], format: uuid, description: A user function the owner may choose (not `all`); its functional permissions apply in `scope`. }
-        scope: { type: [string, "null"], format: uuid, description: The mission scope of `function`; null for Global. }
+          minItems: 1
+          items: { type: string, example: "function:0196f3a0-0000-7000-8000-0000000000f1@global" }
+          description: Scopes of /api/mcp-tokens/scopes; at most one `function:{id}@{scope}`.
         expires_at: { type: [string, "null"], format: date-time, description: Must be in the future. Omitted or null never expires. }
     MCPTokenList:
       type: object
-      required: [mcp_tokens]
+      required: [tokens]
       properties:
-        mcp_tokens:
+        tokens:
           type: array
           items: { $ref: "#/components/schemas/MCPToken" }
     MCPTokenScopeList:

@@ -75,6 +75,22 @@ func (r *UserRepository) GetByID(ctx context.Context, id string) (domain.User, e
 	return u, nil
 }
 
+// GetByDirectoryID returns the user with the directory ID id.
+func (r *UserRepository) GetByDirectoryID(ctx context.Context, id string) (domain.User, error) {
+	row := r.pool.QueryRow(ctx, selectUsers+` AND u.directory_id = $1`, id)
+
+	u, err := scanUser(row)
+	if notFound(err) {
+		return domain.User{}, fmt.Errorf("%w: directory id %q", domain.ErrUserNotFound, id)
+	}
+
+	if err != nil {
+		return domain.User{}, fmt.Errorf("selecting user %q: %w", id, err)
+	}
+
+	return u, nil
+}
+
 // Upsert inserts or updates u by DirectoryID, re-enables it and moves its
 // username away from any other row holding it. u's groups are upserted (by
 // DN, updating their names) and replace its previous memberships. It returns

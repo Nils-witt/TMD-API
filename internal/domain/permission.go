@@ -31,7 +31,6 @@ const (
 	AreaAudit           = "audit"
 	AreaBackups         = "backups"
 	AreaCluster         = "cluster"
-	AreaMCPTokens       = "mcp-tokens"
 	AreaSessions        = "sessions"
 	AreaUHS             = "uhs"
 	AreaMessages        = "messages"
@@ -89,7 +88,6 @@ const (
 	PermissionBackupsView           = "backups.view"
 	PermissionBackupsManage         = "backups.manage"
 	PermissionClusterView           = "cluster.view"
-	PermissionMCPTokensManage       = "mcp-tokens.manage" //nolint:gosec // a permission name, not a credential
 	PermissionSessionsView          = "sessions.view"
 	PermissionSessionsManage        = "sessions.manage"
 	PermissionUHSManage             = "uhs.manage"
@@ -230,10 +228,6 @@ var GrantablePermissions = []PermissionInfo{
 	{
 		Name: PermissionClusterView, Area: AreaCluster, Kind: PermissionPersonal,
 		Description: "Read the cluster status.",
-	},
-	{
-		Name: PermissionMCPTokensManage, Area: AreaMCPTokens, Kind: PermissionPersonal,
-		Description: "List and revoke other users' MCP tokens.",
 	},
 	{
 		Name: PermissionSessionsView, Area: AreaSessions, Kind: PermissionPersonal,

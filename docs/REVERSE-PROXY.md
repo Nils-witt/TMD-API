@@ -18,6 +18,9 @@ instances.
   the API must set that header itself (the mTLS proxy) or clear it
   (`proxy_set_header X-SSL-Client-DN "";`), even though the API only accepts
   it from `TRUSTED_PROXIES`.
+- **Route all of `/api/` to the API**, not only `/api/v1/`: the token routes
+  `/api/tokens`, `/api/mcp-tokens` and `/api/service-accounts/…` (tmd-kit's,
+  the same in every TMD service) sit outside `/api/v1`, like `/api/status`.
 - **Pass WebSocket upgrades on `/api/v1/events`** (`Upgrade` and `Connection`
   headers, HTTP/1.1 to the upstream) with a long idle timeout (e.g. 1 h). A
   client whose instance stops reconnects to another one.

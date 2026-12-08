@@ -70,6 +70,23 @@ func (r *fakeRepo) GetByID(_ context.Context, id string) (domain.User, error) {
 	return u, nil
 }
 
+func (r *fakeRepo) GetByDirectoryID(_ context.Context, id string) (domain.User, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.err != nil {
+		return domain.User{}, r.err
+	}
+
+	for _, u := range r.byID {
+		if u.DirectoryID == id {
+			return u, nil
+		}
+	}
+
+	return domain.User{}, fmt.Errorf("%w: directory id %s", domain.ErrUserNotFound, id)
+}
+
 // recordActor mimics the database: writes need an actor.
 func (r *fakeRepo) recordActor(ctx context.Context) error {
 	actor, ok := domain.ActorFrom(ctx)

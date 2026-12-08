@@ -182,7 +182,6 @@ type repositories struct {
 	reports         *postgres.ReportRepository
 	workflows       *postgres.WorkflowRepository
 	backupInstances *postgres.BackupInstanceRepository
-	mcpTokens       *postgres.MCPTokenRepository
 	mapStyles       *postgres.MapStyleRepository
 	mapSettings     *postgres.MapSettingsRepository
 	serviceURLs     *postgres.ServiceURLsRepository
@@ -216,7 +215,6 @@ func newRepositories(pool *pgxpool.Pool) repositories {
 		reports:         postgres.NewReportRepository(pool),
 		workflows:       postgres.NewWorkflowRepository(pool),
 		backupInstances: postgres.NewBackupInstanceRepository(pool),
-		mcpTokens:       postgres.NewMCPTokenRepository(pool),
 		mapStyles:       postgres.NewMapStyleRepository(pool),
 		mapSettings:     postgres.NewMapSettingsRepository(pool),
 		serviceURLs:     postgres.NewServiceURLsRepository(pool),

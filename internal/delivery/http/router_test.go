@@ -36,7 +36,7 @@ const (
 
 // directoryUsers are the users known to the fake LDAP directory.
 var directoryUsers = []domain.User{
-	{DirectoryID: "dir-jdoe", Username: userJDoe, Email: "jdoe@example.com", Groups: []domain.Group{{DN: "cn=users,ou=groups", Name: "users"}}},
+	{DirectoryID: dirJDoe, Username: userJDoe, Email: "jdoe@example.com", Groups: []domain.Group{{DN: "cn=users,ou=groups", Name: groupUsers}}},
 	{DirectoryID: "dir-svc", Username: userSvcBackup, Name: "Backup service", Groups: []domain.Group{{DN: "cn=services,ou=groups", Name: "services"}, {DN: "cn=backup,ou=groups", Name: "backup"}}},
 }
 
@@ -50,7 +50,7 @@ const (
 )
 
 var entityIDs = map[string]string{
-	"dir-jdoe": jdoeID, "dir-svc": svcID,
+	dirJDoe: jdoeID, "dir-svc": svcID,
 	"cn=users,ou=groups": usersID, "cn=services,ou=groups": servicesID, "cn=backup,ou=groups": backupID,
 }
 
@@ -95,6 +95,19 @@ func (r *memRepo) GetByUsername(_ context.Context, name string) (domain.User, er
 
 	for _, u := range r.users {
 		if u.Username == name {
+			return u, nil
+		}
+	}
+
+	return domain.User{}, domain.ErrUserNotFound
+}
+
+func (r *memRepo) GetByDirectoryID(_ context.Context, id string) (domain.User, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	for _, u := range r.users {
+		if u.DirectoryID == id {
 			return u, nil
 		}
 	}
@@ -320,10 +333,8 @@ func newEnvWithUsers(t *testing.T, admin string, users *memRepo, opts ...func(*h
 	audit := &memAudit{}
 	authSvc := usecase.NewAuthService(oidc.NewAccessTokens(v), users, memDir{})
 	deps := httpdelivery.Deps{
-		Logger: slog.New(slog.DiscardHandler),
-		Auth:   authSvc,
-		// Only routed with MCPEnabled.
-		MCPTokens:       usecase.NewMCPTokenService(newMemMCPTokens(users), authSvc),
+		Logger:          slog.New(slog.DiscardHandler),
+		Auth:            authSvc,
 		ProxyAuthHeader: proxyHeader,
 		// httptest requests come from 192.0.2.1, test servers' clients from
 		// the loopback address.
@@ -576,9 +587,7 @@ func TestReadOnlyIssuer(t *testing.T) {
 		{"full access whoami", http.MethodGet, pathWhoami, full, "", 200, `"username":"jdoe"`},
 		{"start a session", http.MethodPost, "/api/v1/sessions", readOnly, `{}`, 403, refused},
 		{"change preferences", http.MethodPut, "/api/v1/me/preferences", readOnly, `{}`, 403, refused},
-		{"list own mcp tokens", http.MethodGet, "/api/v1/me/mcp-tokens", readOnly, "", 403, refused},
 		{"mcp", http.MethodPost, "/api/v1/mcp", readOnly, `{}`, 403, refused},
-		{"full access mcp tokens", http.MethodGet, "/api/v1/me/mcp-tokens", full, "", 200, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -30,6 +30,9 @@ type Principal struct {
 	// Token is set when the caller authenticated with a static MCP token,
 	// whose scopes limit its permissions; nil otherwise.
 	Token *TokenAuth `json:"-"`
+	// APITokenID is set when the caller authenticated with a static API
+	// token (tmd-kit apitoken), which acts as its owner.
+	APITokenID string `json:"-"`
 	// ReadOnly is set for the access tokens of a read-only issuer
 	// (OIDC_READONLY_ISSUERS): the delivery layer lets them only read.
 	ReadOnly bool `json:"read_only,omitempty"`
@@ -38,4 +41,20 @@ type Principal struct {
 // InGroup reports whether the principal is a member of group.
 func (p Principal) InGroup(group string) bool {
 	return slices.Contains(p.Groups, group)
+}
+
+// ServiceName is the API's short name among the TMD services: its static
+// tokens start with "tmd_api_api_" and "tmd_api_mcp_" (tmd-kit tokens).
+const ServiceName = "api"
+
+// TokenAuth marks a principal authenticated by a static MCP token.
+type TokenAuth struct {
+	// ID is the token's ID.
+	ID string
+	// Scopes limit the principal's permissions (PermissionSet.Intersect).
+	Scopes []string
+	// FunctionID and ScopeID are the user function the token works as and
+	// its mission scope (empty for Global); FunctionID is empty for none.
+	FunctionID string
+	ScopeID    string
 }

@@ -29,7 +29,7 @@ func TestSpecMatchesRouter(t *testing.T) {
 		// Turn on the optional routes, so all documented ones exist.
 		d.Cluster = usecase.NewClusterService("test", nil, nil)
 		d.BackupInstances = usecase.NewBackupInstanceService(nil)
-		d.MCPEnabled = true
+		withTokenPool(t, nil)(d)
 		d.Logouts = logout.New(logout.Deps{})
 		spec = d.Docs.Spec()
 	})

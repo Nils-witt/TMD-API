@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"nilswitt.dev/tmd-api/internal/domain"
@@ -67,12 +66,6 @@ func NewAuthService(verifier TokenVerifier, users UserRepository, dir UserDirect
 // preferred_username to be a known, enabled user. The returned principal is
 // derived from the token.
 func (s *AuthService) AuthenticateBearer(ctx context.Context, rawToken string) (domain.Principal, error) {
-	if strings.HasPrefix(rawToken, domain.MCPTokenPrefix) {
-		// Static MCP tokens are no access tokens; only the MCP endpoint
-		// accepts them (MCPTokenService.Authenticate).
-		return domain.Principal{}, fmt.Errorf("%w: MCP tokens are only accepted on the MCP endpoint", domain.ErrUnauthenticated)
-	}
-
 	p, err := s.verifier.Verify(ctx, rawToken)
 	if err != nil {
 		return domain.Principal{}, err
@@ -108,6 +101,38 @@ func (s *AuthService) AuthenticateUsername(ctx context.Context, username string)
 
 	return domain.Principal{
 		Subject:  u.ID,
+		Username: u.Username,
+		Email:    u.Email,
+		Name:     u.Name,
+		Groups:   u.GroupNames(),
+	}, nil
+}
+
+// AuthenticateSubject authenticates the owner of a static token: the user
+// whose directory ID is sub, the OIDC subject (the IdP's sub is the LDAP
+// entryUUID). Unlike a sign-in it never imports a user from the directory:
+// a token's owner signed in to create it. Unknown and disabled users yield
+// an error wrapping domain.ErrUnauthenticated.
+func (s *AuthService) AuthenticateSubject(ctx context.Context, sub string) (domain.Principal, error) {
+	if sub == "" {
+		return domain.Principal{}, fmt.Errorf("%w: empty subject", domain.ErrUnauthenticated)
+	}
+
+	u, err := s.users.GetByDirectoryID(ctx, sub)
+	if errors.Is(err, domain.ErrUserNotFound) {
+		return domain.Principal{}, fmt.Errorf("%w: no user has the subject %q", domain.ErrUnauthenticated, sub)
+	}
+
+	if err != nil {
+		return domain.Principal{}, fmt.Errorf("loading the user of subject %q: %w", sub, err)
+	}
+
+	if u.Disabled {
+		return domain.Principal{}, fmt.Errorf("%w: user %q is disabled", domain.ErrUnauthenticated, u.Username)
+	}
+
+	return domain.Principal{
+		Subject:  u.DirectoryID,
 		Username: u.Username,
 		Email:    u.Email,
 		Name:     u.Name,

@@ -14,6 +14,8 @@ import (
 
 	"nilswitt.dev/tmd-kit/buildinfo"
 	"nilswitt.dev/tmd-kit/health"
+	"nilswitt.dev/tmd-kit/tokens"
+	"nilswitt.dev/tmd-kit/tokens/tokenhttp"
 
 	"nilswitt.dev/tmd-api/internal/delivery/http/docs"
 	"nilswitt.dev/tmd-api/internal/delivery/http/handler"
@@ -115,10 +117,9 @@ type Deps struct {
 	AllowedOrigins []string
 	// MCPEnabled serves the read-only MCP tools at POST /api/v1/mcp.
 	MCPEnabled bool
-	// MCPTokens manages the static MCP tokens and authenticates them on
-	// POST /api/v1/mcp. Used only with MCPEnabled; nil leaves out the token
+	// Tokens are the static API and MCP tokens. Nil leaves out the token
 	// routes and accepts no static tokens.
-	MCPTokens MCPTokens
+	Tokens *Tokens
 	// Logouts applies the provider's back-channel logout tokens at
 	// POST /auth/backchannel-logout; nil leaves the route out.
 	Logouts handler.BackchannelLogouts
@@ -155,10 +156,18 @@ type Deps struct {
 	Timeouts Timeouts
 }
 
-// MCPTokens manages and authenticates the static MCP tokens.
-type MCPTokens interface {
-	handler.MCPTokenService
-	middleware.MCPTokenAuthenticator
+// Tokens are tmd-kit's static API and MCP tokens.
+type Tokens struct {
+	// Routes configures the token routes (tokenhttp) served under /api.
+	// Routes.APITokens is required; Routes.MCPTokens is used only with
+	// MCPEnabled.
+	Routes tokenhttp.Options
+	// Authenticator authenticates the tokens on requests: API tokens
+	// anywhere but on the MCP endpoint, MCP tokens only there.
+	Authenticator middleware.TokenAuthenticator
+	// Owners resolves the subject of a caller managing tokens
+	// (middleware.RequireLinkedSubject).
+	Owners middleware.SubjectAuthenticator
 }
 
 // RateLimits are the per-caller request limits (see middleware.RateLimit).
@@ -202,7 +211,12 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 		return nil, fmt.Errorf("configuring proxy authentication: %w", err)
 	}
 
-	authn := middleware.Authenticate(d.Auth, proxyAuth)
+	var static middleware.TokenAuthenticator
+	if d.Tokens != nil {
+		static = d.Tokens.Authenticator
+	}
+
+	authn := middleware.Authenticate(d.Auth, proxyAuth, static)
 	mw := newRouteMiddleware(d)
 
 	health.Register(r, d.Ready, d.Status)
@@ -212,7 +226,11 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	registerEvents(api, d, proxyAuth)
 
 	if d.MCPEnabled {
-		registerMCP(api, d, mcpAuthentication(d, authn, proxyAuth), mw)
+		registerMCP(api, d, middleware.AuthenticateMCP(d.Auth, proxyAuth, static), mw)
+	}
+
+	if d.Tokens != nil {
+		registerTokens(r, d, authn)
 	}
 
 	v1 := api.Group("/v1", authn, middleware.Permissions(d.Identity),
@@ -242,6 +260,7 @@ func (d Deps) validate() error {
 		"status":                d.Status != nil,
 		"change feed":           d.Changes != nil,
 		"shutdown context":      d.Shutdown != nil,
+		"token services":        d.Tokens == nil || (d.Tokens.Routes.APITokens != nil && d.Tokens.Authenticator != nil && d.Tokens.Owners != nil),
 	} {
 		if !set {
 			missing = append(missing, fmt.Errorf("%s is required", name))
@@ -329,15 +348,22 @@ func registerEvents(api *gin.RouterGroup, d Deps, proxyAuth middleware.ProxyAuth
 	api.GET("/v1/events", events.LimitStreams(d.MaxEventStreams).CloseRevoked(d.Revocations).Serve)
 }
 
-// mcpAuthentication returns the authentication of the MCP route: authn,
-// and the static MCP tokens if there are any, which are accepted there and
-// nowhere else.
-func mcpAuthentication(d Deps, authn gin.HandlerFunc, proxyAuth middleware.ProxyAuth) gin.HandlerFunc {
-	if d.MCPTokens == nil {
-		return authn
+// registerTokens adds tmd-kit's token routes: /api/tokens,
+// /api/mcp-tokens (with MCP) and /api/service-accounts. The API has no
+// service accounts, so their routes answer 404 to the admin group.
+func registerTokens(r *gin.Engine, d Deps, authn gin.HandlerFunc) {
+	opts := d.Tokens.Routes
+	if !d.MCPEnabled {
+		opts.MCPTokens = nil
 	}
 
-	return middleware.AuthenticateMCP(d.Auth, proxyAuth, d.MCPTokens)
+	opts.AdminGroup, opts.Log = d.AdminGroup, d.Logger
+	opts.ServiceAccount = func(context.Context, string) error {
+		return fmt.Errorf("%w: the API has no service accounts", tokens.ErrNotFound)
+	}
+
+	tokenhttp.Register(r.Group("", authn, middleware.OnlyWrites(middleware.RateLimiter(d.RateLimits.Writes)),
+		middleware.RequireLinkedSubject(d.Tokens.Owners)), opts)
 }
 
 // registerMCP adds the MCP tools. MCP requests are all POSTs, reads
