@@ -335,7 +335,7 @@ query or fragment, trimmed and without trailing slashes, ≤ 2048 characters.
 |---|---|---|---|
 | AddressURL | `address_url` | string | address-serv for OIDC sessions. |
 | MTLSAddressURL | `mtls_address_url` | string | address-serv behind the mTLS proxy; empty is AddressURL. |
-| TilesURL | `tiles_url` | string | The tile server (tileserve-go) for OIDC sessions. |
+| TilesURL | `tiles_url` | string | The tile server (TMD-Tiles) for OIDC sessions. |
 | MTLSTilesURL | `mtls_tiles_url` | string | The tile server behind the mTLS proxy; empty is TilesURL. |
 
 ### MessageSettings (`message_settings`, `message.go`)

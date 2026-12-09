@@ -1,4 +1,4 @@
-// Command worker runs the workflows of the worker inbox: the API writes an
+// Command api-worker runs the workflows of the worker inbox: the API writes an
 // inbox row for every change that may start workflows and hands its id over
 // Redis; the workers claim, run and delete the rows (see
 // usecase.InboxWorker). Any number of workers may run side by side. The API

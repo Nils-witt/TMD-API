@@ -169,4 +169,4 @@ Set `PROXY_AUTH_HEADER=X-SSL-Client-DN` and include this proxy's address in
 reaches this host as `mtlsApiBaseUrl`; add the SPA's origin to
 `CORS_ALLOWED_ORIGINS`, since the browser sends the certificate with
 credentialed CORS requests. See [Client certificates via a reverse
-proxy](../README.md#client-certificates-via-a-reverse-proxy).
+proxy](AUTH.md#client-certificates-via-a-reverse-proxy).

@@ -48,6 +48,7 @@ Each directory is its own Git repository with its own `main`. The TMD root does 
 - Architecture: clean architecture with manual constructor injection. Wiring lives only in `cmd/api` (the API) and `cmd/api-worker` (the workflow worker, see `docs/plans/worker-inbox.md`).
 - Keep `/api`, `/auth`, `/docs` route groups in `internal/delivery/http/router.go`.
 - When adding or changing endpoints, update `internal/delivery/http/docs/openapi.yaml.tmpl`.
+- Docs: the README keeps the standard TMD sections (Features, Dependencies, Quick start, Configuration, Development, Releasing, License). Auth and users are in `docs/AUTH.md`, missions, permissions and reports in `docs/DOMAIN.md`, the reverse proxy in `docs/REVERSE-PROXY.md`, upgrade notes in `docs/UPGRADING.md`. `internal/config/example_test.go` fails when the README's configuration tables or `.env.example` miss a variable of `Config` or `WorkerConfig`, or show another default.
 - Before finishing: `make lint test` (`make check` adds govulncheck). Lint uses the shared strict TMD config in `.golangci.yaml`; don't change it here alone. The pre-commit hook (`.githooks/pre-commit`, enabled via `make hooks`) runs hygiene, secret, tidy, format, lint and test checks.
 
 ## Data Entities

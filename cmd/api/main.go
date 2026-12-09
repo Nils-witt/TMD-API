@@ -1,4 +1,4 @@
-// Command server runs the Universal Go API.
+// Command api runs TMD-API, the API of Universam.
 package main
 
 import (

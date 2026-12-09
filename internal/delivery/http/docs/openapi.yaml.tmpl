@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: Universal Go API
+  title: TMD-API
   version: 0.1.0
   description: |
     API endpoints live under `/api`, auth helpers under `/auth`.
@@ -110,7 +110,7 @@ tags:
       manages their own tokens only.
   - name: units
     description: |
-      The units of the go-unit-mangement server (UNITS_URL) with their FMS
+      The units of the units server (TMD-Units) (UNITS_URL) with their FMS
       status, and its latest status changes, followed live over its event
       stream.
   - name: connections
@@ -4659,7 +4659,7 @@ paths:
       operationId: listUnits
       summary: Units and their FMS status
       description: |
-        The units of the go-unit-mangement server (`UNITS_URL`), ordered by
+        The units of the units server (TMD-Units) (`UNITS_URL`), ordered by
         call sign, with their FMS status. Each API instance follows the units
         server's event stream itself and keeps them in memory; `connected`
         is false while that stream is down, and the units may then be out of
@@ -6328,7 +6328,7 @@ components:
       properties:
         address_url: { type: string, description: address-serv for OIDC sessions; empty without one. }
         mtls_address_url: { type: string, description: address-serv behind the mTLS proxy; empty is address_url. }
-        tiles_url: { type: string, description: The tile server (tileserve-go) for OIDC sessions; empty without one. }
+        tiles_url: { type: string, description: The tile server (TMD-Tiles) for OIDC sessions; empty without one. }
         mtls_tiles_url: { type: string, description: The tile server behind the mTLS proxy; empty is tiles_url. }
         created_at: { $ref: "#/components/schemas/Timestamp" }
         created_by: { type: string }
