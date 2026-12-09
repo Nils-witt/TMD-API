@@ -1,0 +1,48 @@
+# Upgrading
+
+No release of TMD-API has been tagged yet. These notes take a deployment of `main` from before the TMD unification to the first release after it. They are grouped by what you have to do; each item names the pull request that made the change.
+
+## Before you start
+
+- Release the API together with the SPA version that has the new token pages (Settings → API tokens and MCP tokens). The SPA before it calls the removed token routes.
+- Back up the database and `BLOB_DIR` (see the TMD root's `Backup.md`). Migrations run on startup and cannot be rolled back.
+
+## Image and binaries
+
+- The Go module is `nilswitt.dev/tmd-api` (#23). This only matters if you import its packages.
+- The image is still `ghcr.io/nils-witt/tmd-api`. It holds two binaries: `/api` (the entrypoint) and `/api-worker`. Start the workflow workers with `--entrypoint /api-worker` (`entrypoint: ["/api-worker"]` in compose) (#23).
+- The container health check is the `healthcheck` subcommand: `api healthcheck` probes `GET /health` on `HTTP_ADDR`, and `api-worker healthcheck` probes `WORKER_HTTP_ADDR` (#24).
+
+## Health and status endpoints
+
+- `GET /health` (liveness), `GET /ready` (readiness) and `GET /api/status` (build and instance) are the endpoints every TMD service serves (#24). `GET /api/version` stays.
+- `GET /api/health` and `GET /api/ready` are gone (#28). Point load balancer checks, monitoring and the reverse proxy at `/ready` and `/health`.
+
+## Configuration
+
+- New: `LOG_FORMAT` (`json`, the default, or `text`) (#24).
+- New: `OIDC_TRUSTED_ISSUERS` and `OIDC_READONLY_ISSUERS`, for tokens of other applications. Read-only callers may only make GET and HEAD requests (#27). Both are empty by default, which changes nothing.
+- Removed earlier: `ADDRESS_URL`, `ADDRESS_TOKEN`, `TILESERVER_URL` and `TILESERVER_TOKEN`. The SPA calls TMD-Address and TMD-Tiles itself (Admin → Service URLs, or its `config.json`). A leftover setting only logs a warning; remove it, and revoke the `asv_` token and the tile server token the API used.
+
+The full list is in the README's [Configuration](../README.md#configuration).
+
+## Static tokens
+
+The static tokens now come from tmd-kit, like in every TMD service (#29).
+
+- Tokens look like `tmd_api_api_…` (API tokens) and `tmd_api_mcp_…` (MCP tokens). The old `ugmcp_` tokens stop working, and their tables are dropped: issue new tokens and replace them in every client.
+- The routes are `/api/tokens`, `/api/mcp-tokens` (with `/api/mcp-tokens/scopes`) and `/api/service-accounts/{name}/tokens`. `/api/v1/me/mcp-tokens` and `/api/v1/mcp-tokens` are gone (404). Update scripts that managed tokens.
+- Only a full-access OIDC sign-in manages tokens: not a token, a client certificate or a read-only issuer. The functional permission `mcp-tokens.manage` is removed.
+- Tokens belong to the token's `sub`, and token management refuses a sign-in whose `sub` is not the caller's directory ID. Set the Authentik provider's subject mode so that `sub` is the LDAP `entryUUID` (see [Setting up Authentik](../README.md#setting-up-authentik)).
+
+## Disabled users
+
+When the LDAP sync disables a user, the API publishes `user.disabled` on the RabbitMQ fanout exchange `tmd.users`, and the other services revoke that user's tokens (#30). The events go through an outbox table (`disabled_user_events`), so none is lost while RabbitMQ is down. Without `AMQP_URL` nothing is published, and the other services keep the tokens of disabled users.
+
+## Order of the rollout
+
+1. Deploy the new image for the API instances. The first instance migrates the database; old instances keep running but cannot restart on the new schema.
+2. Start the workers with `--entrypoint /api-worker` after the API.
+3. Deploy the SPA with the new token pages.
+4. Issue new static tokens and remove the old `ugmcp_` tokens from clients.
+5. Remove the leftover `ADDRESS_*` and `TILESERVER_*` settings and switch health checks to `/health` and `/ready`.
