@@ -44,8 +44,8 @@ func scanKeys(ctx context.Context, client *redis.Client, pattern string) ([]stri
 	var keys []string
 
 	iter := client.Scan(ctx, 0, pattern, scanBatchSize).Iterator()
-	for iter.Next(ctx) {
-		keys = append(keys, iter.Val())
+	for key := range iter.Vals(ctx) {
+		keys = append(keys, key)
 	}
 
 	if err := iter.Err(); err != nil {
