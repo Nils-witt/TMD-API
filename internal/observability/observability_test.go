@@ -48,10 +48,10 @@ func TestServerExportsMetrics(t *testing.T) {
 
 	body := scrape(t, s)
 	for _, want := range []string{
-		"universalgoapi_change_listener_connected 1",
-		`universalgoapi_cluster_lease_held{lease="workflow-engine"} 1`,
-		`universalgoapi_cluster_lease_held{lease="user-sync"} 0`,
-		"universalgoapi_cluster_lease_scrape_error 0",
+		"tmd_api_change_listener_connected 1",
+		`tmd_api_cluster_lease_held{lease="workflow-engine"} 1`,
+		`tmd_api_cluster_lease_held{lease="user-sync"} 0`,
+		"tmd_api_cluster_lease_scrape_error 0",
 		"go_goroutines",
 	} {
 		if !strings.Contains(body, want) {
@@ -61,7 +61,7 @@ func TestServerExportsMetrics(t *testing.T) {
 
 	up = false
 
-	if body := scrape(t, s); !strings.Contains(body, "universalgoapi_change_listener_connected 0") {
+	if body := scrape(t, s); !strings.Contains(body, "tmd_api_change_listener_connected 0") {
 		t.Error("gauge does not follow the listener")
 	}
 
@@ -84,7 +84,7 @@ func TestLeaseScrapeError(t *testing.T) {
 	}
 
 	body := scrape(t, observability.NewServer(":0", reg, slog.New(slog.DiscardHandler)))
-	if !strings.Contains(body, "universalgoapi_cluster_lease_scrape_error 1") || strings.Contains(body, "lease_held{") {
+	if !strings.Contains(body, "tmd_api_cluster_lease_scrape_error 1") || strings.Contains(body, "lease_held{") {
 		t.Errorf("metrics on scrape error:\n%s", body)
 	}
 }
@@ -126,13 +126,13 @@ func TestInboxMetrics(t *testing.T) {
 
 	body := scrape(t, s)
 	for _, want := range []string{
-		`universalgoapi_worker_inbox_rows{status="pending"} 3`,
-		`universalgoapi_worker_inbox_rows{status="failed"} 2`,
-		`universalgoapi_worker_inbox_handled_total{result="completed"} 5`,
-		`universalgoapi_worker_inbox_handled_total{result="claim_lost"} 1`,
-		`universalgoapi_workflow_runs_total{result="failed"} 3`,
-		`universalgoapi_worker_inbox_scrape_error 0`,
-		`universalgoapi_worker_inbox_oldest_seconds 9`,
+		`tmd_api_worker_inbox_rows{status="pending"} 3`,
+		`tmd_api_worker_inbox_rows{status="failed"} 2`,
+		`tmd_api_worker_inbox_handled_total{result="completed"} 5`,
+		`tmd_api_worker_inbox_handled_total{result="claim_lost"} 1`,
+		`tmd_api_workflow_runs_total{result="failed"} 3`,
+		`tmd_api_worker_inbox_scrape_error 0`,
+		`tmd_api_worker_inbox_oldest_seconds 9`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("metrics lack %q", want)
@@ -142,8 +142,8 @@ func TestInboxMetrics(t *testing.T) {
 	statsErr = errors.New("down")
 
 	body = scrape(t, s)
-	if !strings.Contains(body, `universalgoapi_worker_inbox_scrape_error 1`) || strings.Contains(body, "worker_inbox_rows{") ||
-		!strings.Contains(body, `universalgoapi_workflow_runs_total{result="succeeded"} 7`) {
+	if !strings.Contains(body, `tmd_api_worker_inbox_scrape_error 1`) || strings.Contains(body, "worker_inbox_rows{") ||
+		!strings.Contains(body, `tmd_api_workflow_runs_total{result="succeeded"} 7`) {
 		t.Errorf("metrics with the inbox down:\n%s", body)
 	}
 }

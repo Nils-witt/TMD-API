@@ -24,7 +24,13 @@ No release of TMD-API has been tagged yet. These notes take a deployment of `mai
 - New: `OIDC_TRUSTED_ISSUERS` and `OIDC_READONLY_ISSUERS`, for tokens of other applications. Read-only callers may only make GET and HEAD requests (#27). Both are empty by default, which changes nothing.
 - Removed earlier: `ADDRESS_URL`, `ADDRESS_TOKEN`, `TILESERVER_URL` and `TILESERVER_TOKEN`. The SPA calls TMD-Address and TMD-Tiles itself (Admin → Service URLs, or its `config.json`). A leftover setting only logs a warning; remove it, and revoke the `asv_` token and the tile server token the API used.
 
+- Changed default: `REDIS_KEY_PREFIX` is `tmd-api:` instead of `universalgoapi:`. Redis holds only coordination state (leases, the instance registry, the inbox stream and the due-check time), so nothing is lost. But old and new instances on different prefixes don't see each other's leases, so during a rolling upgrade both could run the LDAP sync and the due scanner. To upgrade one instance at a time, set `REDIS_KEY_PREFIX=universalgoapi:` first and keep it; dropping it later changes the prefix again, so do that only in a restart that stops every instance and worker at once. If you stop every instance and worker before starting the new image, there is nothing to do.
+
 The full list is in the README's [Configuration](../README.md#configuration).
+
+## Metrics
+
+- The Prometheus metrics are named `tmd_api_*` instead of `universalgoapi_*`, for example `tmd_api_http_request_duration_seconds` and `tmd_api_worker_inbox_rows`. Labels and meanings are unchanged. Rename them in dashboards, recording rules and alerts; queries on the old names find no new samples.
 
 ## Static tokens
 
@@ -46,3 +52,4 @@ When the LDAP sync disables a user, the API publishes `user.disabled` on the Rab
 3. Deploy the SPA with the new token pages.
 4. Issue new static tokens and remove the old `ugmcp_` tokens from clients.
 5. Remove the leftover `ADDRESS_*` and `TILESERVER_*` settings and switch health checks to `/health` and `/ready`.
+6. Switch dashboards and alerts to the `tmd_api_*` metrics, and keep or drop `REDIS_KEY_PREFIX=universalgoapi:` as described under [Configuration](#configuration).

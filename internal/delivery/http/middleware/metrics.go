@@ -13,14 +13,14 @@ import (
 // template (not per path, so ids do not create series) in reg.
 func Metrics(reg prometheus.Registerer) (gin.HandlerFunc, error) {
 	duration := prometheus.NewHistogramVec(prometheus.HistogramOpts{
-		Namespace: "universalgoapi",
+		Namespace: "tmd_api",
 		Name:      "http_request_duration_seconds",
 		Help:      "Duration of HTTP requests by method, route template and status code.",
 		Buckets:   []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10, 30, 60},
 	}, []string{"method", "route", "status"})
 
 	inFlight := prometheus.NewGauge(prometheus.GaugeOpts{
-		Namespace: "universalgoapi",
+		Namespace: "tmd_api",
 		Name:      "http_requests_in_flight",
 		Help:      "HTTP requests being served.",
 	})
