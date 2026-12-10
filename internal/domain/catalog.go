@@ -16,6 +16,28 @@ const (
 	CatalogTransmissionWays CatalogKind = "transmission_ways"
 )
 
+// ScopeType is what a mission scope is used for.
+type ScopeType string
+
+const (
+	// ScopeTypeTesting scopes are for trying the system out.
+	ScopeTypeTesting ScopeType = "testing"
+	// ScopeTypeTraining scopes are for exercises.
+	ScopeTypeTraining ScopeType = "training"
+	// ScopeTypeProduction scopes are for real deployments; the default.
+	ScopeTypeProduction ScopeType = "production"
+)
+
+// Valid reports whether t is one of the scope types.
+func (t ScopeType) Valid() bool {
+	switch t {
+	case ScopeTypeTesting, ScopeTypeTraining, ScopeTypeProduction:
+		return true
+	default:
+		return false
+	}
+}
+
 // CatalogEntry is an entry of a name-only catalog: a MissionTypeGroup (e.g.
 // "Fire"), a LogbookType (e.g. "Radio") or a FileType (e.g. "Image"). Names
 // are unique case-insensitively among the active entries of a catalog.
@@ -24,6 +46,9 @@ type CatalogEntry struct {
 	Name string
 	// ChatEnabled turns the chat on in a scope (CatalogScopes only).
 	ChatEnabled bool
+	// Type is what a scope is used for (CatalogScopes only); empty for the
+	// other catalogs.
+	Type ScopeType
 	Meta
 }
 

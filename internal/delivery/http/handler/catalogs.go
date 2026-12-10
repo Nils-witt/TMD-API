@@ -16,6 +16,8 @@ type CatalogEntryResponse struct {
 	Name string `json:"name"`
 	// ChatEnabled is set for scopes only.
 	ChatEnabled *bool `json:"chat_enabled,omitempty"`
+	// Type is set for scopes only: testing, training or production.
+	Type string `json:"type,omitempty"`
 	MetaResponse
 }
 
@@ -64,13 +66,14 @@ func (h *CatalogHandler) Get(c *gin.Context) {
 }
 
 // scopes reports whether the handler serves the mission scopes, which have
-// the chat flag.
+// the chat flag and a type.
 func (h *CatalogHandler) scopes() bool { return h.catalog.Kind() == domain.CatalogScopes }
 
 func (h *CatalogHandler) response(e domain.CatalogEntry) CatalogEntryResponse {
 	r := toCatalogEntryResponse(e)
 	if h.scopes() {
 		r.ChatEnabled = &e.ChatEnabled
+		r.Type = string(e.Type)
 	}
 
 	return r
@@ -86,6 +89,16 @@ func (h *CatalogHandler) chatField(d *bodyDecoder) usecase.Field[bool] {
 	return decodeField[bool](d, "chat_enabled", false)
 }
 
+// typeField decodes the type of scopes; like chat_enabled it is optional
+// even in PUT, where a missing type keeps the stored one.
+func (h *CatalogHandler) typeField(d *bodyDecoder) usecase.Field[domain.ScopeType] {
+	if !h.scopes() {
+		return usecase.Field[domain.ScopeType]{}
+	}
+
+	return decodeField[domain.ScopeType](d, "type", false)
+}
+
 // Create adds an entry.
 func (h *CatalogHandler) Create(c *gin.Context) {
 	d := readBody(c, modeCreate)
@@ -96,11 +109,13 @@ func (h *CatalogHandler) Create(c *gin.Context) {
 	name := requiredField[string](d, "name")
 
 	chat := h.chatField(d)
+	typ := h.typeField(d)
+
 	if !d.finish(c) {
 		return
 	}
 
-	e, err := h.catalog.CreateEntry(c.Request.Context(), domain.CatalogEntry{Name: name.Value, ChatEnabled: chat.Value})
+	e, err := h.catalog.CreateEntry(c.Request.Context(), domain.CatalogEntry{Name: name.Value, ChatEnabled: chat.Value, Type: typ.Value})
 	if err != nil {
 		writeError(c, err)
 		return
@@ -121,7 +136,7 @@ func (h *CatalogHandler) update(c *gin.Context, mode decodeMode) {
 		return
 	}
 
-	p := usecase.CatalogPatch{Name: field[string](d, "name"), ChatEnabled: h.chatField(d)}
+	p := usecase.CatalogPatch{Name: field[string](d, "name"), ChatEnabled: h.chatField(d), Type: h.typeField(d)}
 	if !d.finish(c) {
 		return
 	}

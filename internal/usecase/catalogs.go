@@ -54,25 +54,41 @@ func (s *CatalogService) Get(ctx context.Context, id string) (domain.CatalogEntr
 	return e, nil
 }
 
-// CatalogPatch is a change of a catalog entry; ChatEnabled applies to
-// scopes only.
+// CatalogPatch is a change of a catalog entry; ChatEnabled and Type apply
+// to scopes only.
 type CatalogPatch struct {
 	Name        Field[string]
 	ChatEnabled Field[bool]
+	Type        Field[domain.ScopeType]
 }
+
+var errScopeType = fmt.Errorf("%w: type must be testing, training or production", domain.ErrInvalid)
 
 // Create adds an entry with the given name.
 func (s *CatalogService) Create(ctx context.Context, name string) (domain.CatalogEntry, error) {
 	return s.CreateEntry(ctx, domain.CatalogEntry{Name: name})
 }
 
-// CreateEntry adds the entry e; its ChatEnabled is kept for scopes only.
+// CreateEntry adds the entry e; its ChatEnabled and Type are kept for scopes
+// only, where an empty Type means production.
 func (s *CatalogService) CreateEntry(ctx context.Context, e domain.CatalogEntry) (domain.CatalogEntry, error) {
 	if err := checkNotBlank("name", e.Name); err != nil {
 		return domain.CatalogEntry{}, err
 	}
 
-	e = domain.CatalogEntry{Name: e.Name, ChatEnabled: e.ChatEnabled && s.kind == domain.CatalogScopes}
+	if s.kind == domain.CatalogScopes {
+		if e.Type == "" {
+			e.Type = domain.ScopeTypeProduction
+		}
+
+		if !e.Type.Valid() {
+			return domain.CatalogEntry{}, errScopeType
+		}
+
+		e = domain.CatalogEntry{Name: e.Name, ChatEnabled: e.ChatEnabled, Type: e.Type}
+	} else {
+		e = domain.CatalogEntry{Name: e.Name}
+	}
 
 	e, err := s.repo.Create(ctx, s.kind, e)
 	if err != nil {
@@ -103,9 +119,20 @@ func (s *CatalogService) UpdateEntry(ctx context.Context, id string, p CatalogPa
 		return domain.CatalogEntry{}, fmt.Errorf("%w: only scopes have chat_enabled", domain.ErrInvalid)
 	}
 
+	if p.Type.Set {
+		if s.kind != domain.CatalogScopes {
+			return domain.CatalogEntry{}, fmt.Errorf("%w: only scopes have a type", domain.ErrInvalid)
+		}
+
+		if !p.Type.Value.Valid() {
+			return domain.CatalogEntry{}, errScopeType
+		}
+	}
+
 	e, err := s.repo.Update(ctx, s.kind, id, func(e *domain.CatalogEntry) error {
 		p.Name.apply(&e.Name)
 		p.ChatEnabled.apply(&e.ChatEnabled)
+		p.Type.apply(&e.Type)
 
 		return nil
 	})
