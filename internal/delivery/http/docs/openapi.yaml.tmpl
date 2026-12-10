@@ -5883,13 +5883,13 @@ components:
       properties:
         name: { type: string, minLength: 1 }
         chat_enabled: { type: boolean, description: Mission scopes only (optional, also in PUT); other catalogs reject it. }
-        type: { type: string, enum: [testing, training, production], description: "Mission scopes only (optional, also in PUT, where a missing type keeps the stored one); production when a scope is created without one. Other catalogs reject it." }
+        type: { type: string, enum: [testing, training, production], description: "Mission scopes only; production when a scope is created without one. The type is set on create and cannot change: in PUT it is optional and must repeat the stored one (400 otherwise). Other catalogs reject it." }
     CatalogEntryPatch:
       type: object
       properties:
         name: { type: string, minLength: 1 }
         chat_enabled: { type: boolean, description: Mission scopes only. }
-        type: { type: string, enum: [testing, training, production], description: Mission scopes only. }
+        type: { type: string, enum: [testing, training, production], description: "Mission scopes only. The type is set on create and cannot change: it must repeat the stored one (400 otherwise)." }
     MissionTypeGroupList:
       type: object
       required: [mission_type_groups]

@@ -9,6 +9,7 @@ const (
 	groupUsers     = "users"
 	pathWhoami     = "/api/v1/whoami"
 	scopeGlobal    = "global"
+	scopeProd      = "production"
 	stateFailed    = "failed"
 	unitRK1        = "RK 1"
 	userJDoe       = "jdoe"

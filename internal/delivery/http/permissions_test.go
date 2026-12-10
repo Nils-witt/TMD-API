@@ -122,7 +122,7 @@ func TestUserFunctionEndpoints(t *testing.T) {
 		t.Errorf("choices %v", choices)
 	}
 
-	if scopes := testutil.As[[]any](t, choices["scopes"]); len(scopes) != 1 || testutil.As[map[string]any](t, scopes[0])[fieldName] != "Global" || testutil.As[map[string]any](t, scopes[0])["type"] != "production" {
+	if scopes := testutil.As[[]any](t, choices["scopes"]); len(scopes) != 1 || testutil.As[map[string]any](t, scopes[0])[fieldName] != "Global" || testutil.As[map[string]any](t, scopes[0])["type"] != scopeProd {
 		t.Errorf("scopes %v", choices)
 	}
 

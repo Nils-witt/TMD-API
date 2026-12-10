@@ -52,6 +52,16 @@ type CatalogEntry struct {
 	Meta
 }
 
+// ScopeType is the type of the scope e; rows stored before scopes had one
+// count as production, as on create.
+func (e CatalogEntry) ScopeType() ScopeType {
+	if e.Type.Valid() {
+		return e.Type
+	}
+
+	return ScopeTypeProduction
+}
+
 // MissionType is a type of mission (e.g. "Traffic Accident") within a
 // MissionTypeGroup. Names are unique case-insensitively among the active types
 // of a group.

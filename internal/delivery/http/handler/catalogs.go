@@ -90,7 +90,8 @@ func (h *CatalogHandler) chatField(d *bodyDecoder) usecase.Field[bool] {
 }
 
 // typeField decodes the type of scopes; like chat_enabled it is optional
-// even in PUT, where a missing type keeps the stored one.
+// even in PUT, where a missing type keeps the stored one. Updates may only
+// repeat the stored type (see usecase.CatalogPatch).
 func (h *CatalogHandler) typeField(d *bodyDecoder) usecase.Field[domain.ScopeType] {
 	if !h.scopes() {
 		return usecase.Field[domain.ScopeType]{}
