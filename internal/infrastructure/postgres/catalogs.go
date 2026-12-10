@@ -36,18 +36,18 @@ func catalogTable(kind domain.CatalogKind) (string, error) {
 }
 
 func selectCatalog(table string) string {
-	// Only scopes have the chat flag.
-	chat := "false"
+	// Only scopes have the chat flag and a type.
+	extra := "false, ''"
 	if table == string(domain.CatalogScopes) {
-		chat = "c.chat_enabled"
+		extra = "c.chat_enabled, c.type"
 	}
 
-	return `SELECT c.id::text, c.name, ` + chat + `, ` + metaColumns("c") + ` FROM ` + table + ` c WHERE c.deleted_at IS NULL`
+	return `SELECT c.id::text, c.name, ` + extra + `, ` + metaColumns("c") + ` FROM ` + table + ` c WHERE c.deleted_at IS NULL`
 }
 
 func scanCatalogEntry(row pgx.Row) (domain.CatalogEntry, error) {
 	var e domain.CatalogEntry
-	if err := row.Scan(append([]any{&e.ID, &e.Name, &e.ChatEnabled}, metaDest(&e.Meta)...)...); err != nil {
+	if err := row.Scan(append([]any{&e.ID, &e.Name, &e.ChatEnabled, &e.Type}, metaDest(&e.Meta)...)...); err != nil {
 		return domain.CatalogEntry{}, fmt.Errorf("scanning catalog entry: %w", err)
 	}
 
@@ -93,7 +93,8 @@ func (r *CatalogRepository) Create(ctx context.Context, kind domain.CatalogKind,
 			err error
 		)
 		if kind == domain.CatalogScopes {
-			err = tx.QueryRow(ctx, `INSERT INTO scopes (name, chat_enabled) VALUES ($1, $2) RETURNING id::text`, e.Name, e.ChatEnabled).Scan(&id)
+			err = tx.QueryRow(ctx, `INSERT INTO scopes (name, chat_enabled, type) VALUES ($1, $2, $3) RETURNING id::text`,
+				e.Name, e.ChatEnabled, e.Type).Scan(&id)
 		} else {
 			err = tx.QueryRow(ctx, `INSERT INTO `+table+` (name) VALUES ($1) RETURNING id::text`, e.Name).Scan(&id)
 		}
@@ -130,7 +131,8 @@ func (r *CatalogRepository) Update(ctx context.Context, kind domain.CatalogKind,
 		}
 
 		if kind == domain.CatalogScopes {
-			_, err = tx.Exec(ctx, `UPDATE scopes SET name = $2, chat_enabled = $3 WHERE id = $1::uuid`, id, e.Name, e.ChatEnabled)
+			_, err = tx.Exec(ctx, `UPDATE scopes SET name = $2, chat_enabled = $3, type = $4 WHERE id = $1::uuid`,
+				id, e.Name, e.ChatEnabled, e.Type)
 		} else {
 			_, err = tx.Exec(ctx, `UPDATE `+table+` SET name = $2 WHERE id = $1::uuid`, id, e.Name)
 		}

@@ -409,6 +409,33 @@ func TestCatalogEndpoints(t *testing.T) {
 		e.json(false, http.MethodGet, path+"/"+testutil.As[string](t, v["id"]), "", 404)
 	}
 
+	// A scope has a type, production unless given; the other catalogs have none.
+	scope := e.json(true, http.MethodPost, "/api/v1/scopes", `{"name":"Drill"}`, 201)
+	if scope["type"] != "production" {
+		t.Errorf("default scope type %v", scope)
+	}
+
+	scopePath := "/api/v1/scopes/" + testutil.As[string](t, scope["id"])
+	if v := e.json(true, http.MethodPatch, scopePath, `{"type":"training"}`, 200); v["type"] != "training" {
+		t.Errorf("patched scope type %v", v)
+	}
+
+	if v := e.json(true, http.MethodPut, scopePath, `{"name":"Drill 2"}`, 200); v["type"] != "training" {
+		t.Errorf("PUT without type changed it %v", v)
+	}
+
+	if v := e.json(true, http.MethodPost, "/api/v1/scopes", `{"name":"Sandbox","type":"testing"}`, 201); v["type"] != "testing" {
+		t.Errorf("created scope type %v", v)
+	}
+
+	e.json(true, http.MethodPost, "/api/v1/scopes", `{"name":"Bad","type":"staging"}`, 400)
+	e.json(true, http.MethodPatch, scopePath, `{"type":""}`, 400)
+	e.json(true, http.MethodPost, "/api/v1/file-types", `{"name":"y","type":"testing"}`, 400)
+
+	if v := e.json(true, http.MethodPost, "/api/v1/file-types", `{"name":"z"}`, 201); v["type"] != nil {
+		t.Errorf("file type has a type %v", v)
+	}
+
 	e.json(true, http.MethodDelete, "/api/v1/mission-type-groups/"+id, "", 204)
 	e.json(false, http.MethodGet, "/api/v1/mission-type-groups/"+id, "", 404)
 	e.json(false, http.MethodGet, "/api/v1/mission-type-groups/not-a-uuid", "", 404)

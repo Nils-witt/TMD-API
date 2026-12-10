@@ -5844,6 +5844,7 @@ components:
             id: { type: string, format: uuid }
             name: { type: string, example: Fire }
             chat_enabled: { type: boolean, description: Mission scopes only; the chat is on in the scope. }
+            type: { type: string, enum: [testing, training, production], description: "Mission scopes only: what the scope is used for." }
     MedicalCategory:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
@@ -5881,11 +5882,13 @@ components:
       properties:
         name: { type: string, minLength: 1 }
         chat_enabled: { type: boolean, description: Mission scopes only (optional, also in PUT); other catalogs reject it. }
+        type: { type: string, enum: [testing, training, production], description: "Mission scopes only (optional, also in PUT, where a missing type keeps the stored one); production when a scope is created without one. Other catalogs reject it." }
     CatalogEntryPatch:
       type: object
       properties:
         name: { type: string, minLength: 1 }
         chat_enabled: { type: boolean, description: Mission scopes only. }
+        type: { type: string, enum: [testing, training, production], description: Mission scopes only. }
     MissionTypeGroupList:
       type: object
       required: [mission_type_groups]

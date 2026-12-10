@@ -43,6 +43,7 @@ by the admin group.
 | ID | entity ID | UUIDv7 | |
 | Name | `name` | string | Unique case-insensitively among active scopes. |
 | ChatEnabled | `chat_enabled` | bool | The chat is on in the scope (default false; Global's flag is in MessageSettings). |
+| Type | `type` | enum | What the scope is used for: `testing`, `training` or `production` (default `production`, migration `00050`). |
 
 **Relations:**
 - ← Mission (via `ScopeID`).
