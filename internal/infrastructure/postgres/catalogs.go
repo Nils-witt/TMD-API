@@ -17,7 +17,10 @@ type CatalogRepository struct {
 	pool *pgxpool.Pool
 }
 
-var _ usecase.CatalogRepository = (*CatalogRepository)(nil)
+var (
+	_ usecase.CatalogRepository = (*CatalogRepository)(nil)
+	_ usecase.ScopeTypeReader   = (*CatalogRepository)(nil)
+)
 
 // NewCatalogRepository creates a CatalogRepository.
 func NewCatalogRepository(pool *pgxpool.Pool) *CatalogRepository {
@@ -76,6 +79,19 @@ func (r *CatalogRepository) Get(ctx context.Context, kind domain.CatalogKind, id
 	}
 
 	return scanOne(r.pool.QueryRow(ctx, selectCatalog(table)+` AND c.id = $1::uuid`, id), scanCatalogEntry, table, id)
+}
+
+// ScopeType returns the type of the scope id, deleted or not.
+func (r *CatalogRepository) ScopeType(ctx context.Context, id string) (domain.ScopeType, error) {
+	return scanOne(r.pool.QueryRow(ctx, `SELECT type FROM scopes WHERE id = $1::uuid`, id),
+		func(row pgx.Row) (domain.ScopeType, error) {
+			var t domain.ScopeType
+			if err := row.Scan(&t); err != nil {
+				return "", fmt.Errorf("scanning scope type: %w", err)
+			}
+
+			return t, nil
+		}, "scope", id)
 }
 
 // Create inserts e and returns the stored entry.

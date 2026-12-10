@@ -27,7 +27,7 @@ After signing in, a user starts a **session** (`POST /api/v1/sessions` with a fu
 
 ## Missions
 
-The entities of `entities.md` live in migration `00004`. Each table is named after its entity in plural form (`missions`, `mission_type_groups`, `mission_types`, `logbook_types`, `file_types`, `scopes` (migration `00020`), `log_entries`, `log_files`, `tasks`). Using them needs the functional `missions.*` permissions of a session and is limited to the session's scope. Changes to the catalogs need `catalogs.manage` (`scopes.manage` for the mission scopes). A mission scope has a `type` (`testing`, `training` or `production`, the default; migration `00050`) that says what it is used for; it is set on create and cannot change afterwards (an update may only repeat it), and the API only stores it.
+The entities of `entities.md` live in migration `00004`. Each table is named after its entity in plural form (`missions`, `mission_type_groups`, `mission_types`, `logbook_types`, `file_types`, `scopes` (migration `00020`), `log_entries`, `log_files`, `tasks`). Using them needs the functional `missions.*` permissions of a session and is limited to the session's scope. Changes to the catalogs need `catalogs.manage` (`scopes.manage` for the mission scopes). A mission scope has a `type` (`testing`, `training` or `production`, the default; migration `00050`) that says what it is used for; it is set on create and cannot change afterwards (an update may only repeat it). A mission moves only to a scope of the same type (the Global scope counts as `production`), so an exercise never ends up among real deployments; another type answers 409.
 
 | Resource | Routes |
 |---|---|

@@ -2,6 +2,7 @@ package usecase
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -13,14 +14,17 @@ import (
 // MissionService manages missions. Callers need domain.PermissionMissionsView
 // to read, domain.PermissionMissionsEdit to create and change and
 // domain.PermissionMissionsManage to close, delete or move missions to
-// another scope, and see only the missions of their session's scope.
+// another scope, and see only the missions of their session's scope. A
+// mission moves only between scopes of the same type, so an exercise never
+// ends up among real deployments.
 type MissionService struct {
-	repo MissionRepository
+	repo       MissionRepository
+	scopeTypes ScopeTypeReader
 }
 
 // NewMissionService creates a MissionService.
-func NewMissionService(repo MissionRepository) *MissionService {
-	return &MissionService{repo: repo}
+func NewMissionService(repo MissionRepository, scopeTypes ScopeTypeReader) *MissionService {
+	return &MissionService{repo: repo, scopeTypes: scopeTypes}
 }
 
 // MissionPatch is a change of a mission. Tags replaces all tags; TagsAdd and
@@ -314,12 +318,9 @@ func (s *MissionService) Update(ctx context.Context, id string, p MissionPatch) 
 		if err := guard(*m); err != nil {
 			return err
 		}
-		// Closing and moving to another scope need missions.manage.
-		if (p.Status.Set && p.Status.Value == domain.MissionClosed && m.Status != domain.MissionClosed) ||
-			(p.ScopeID.Set && p.ScopeID.Value != m.ScopeID) {
-			if err := requirePermission(ctx, domain.PermissionMissionsManage); err != nil {
-				return err
-			}
+
+		if err := s.checkManagedChanges(ctx, *m, p); err != nil {
+			return err
 		}
 
 		if p.Status.Set {
@@ -381,6 +382,72 @@ func (s *MissionService) Delete(ctx context.Context, id string) error {
 	}
 
 	return nil
+}
+
+// checkManagedChanges checks the parts of p that go beyond editing: closing
+// the mission and moving it to another scope need missions.manage, and a move
+// must keep the scope's type.
+func (s *MissionService) checkManagedChanges(ctx context.Context, m domain.Mission, p MissionPatch) error {
+	closing := p.Status.Set && p.Status.Value == domain.MissionClosed && m.Status != domain.MissionClosed
+	moving := p.ScopeID.Set && p.ScopeID.Value != m.ScopeID
+
+	if !closing && !moving {
+		return nil
+	}
+
+	if err := requirePermission(ctx, domain.PermissionMissionsManage); err != nil {
+		return err
+	}
+
+	if moving {
+		return s.checkScopeMove(ctx, m.ScopeID, p.ScopeID.Value)
+	}
+
+	return nil
+}
+
+// checkScopeMove allows a mission to move from the scope from to the scope to
+// (either empty for Global) only when both have the same type.
+func (s *MissionService) checkScopeMove(ctx context.Context, from, to string) error {
+	if err := checkRef("scope", to); err != nil {
+		return err
+	}
+
+	fromType, err := s.scopeType(ctx, from)
+	if err != nil {
+		return err
+	}
+
+	toType, err := s.scopeType(ctx, to)
+	if errors.Is(err, domain.ErrNotFound) {
+		return fmt.Errorf("%w: scope %q does not exist", domain.ErrInvalidReference, to)
+	}
+
+	if err != nil {
+		return err
+	}
+
+	if fromType != toType {
+		return fmt.Errorf("%w: a %s mission can only move to another %s scope, not to a %s one",
+			domain.ErrConflict, fromType, fromType, toType)
+	}
+
+	return nil
+}
+
+// scopeType returns the type of the scope id: production for Global and for
+// scopes stored without a valid type, as on create.
+func (s *MissionService) scopeType(ctx context.Context, id string) (domain.ScopeType, error) {
+	if id == "" {
+		return domain.ScopeTypeProduction, nil
+	}
+
+	t, err := s.scopeTypes.ScopeType(ctx, id)
+	if err != nil {
+		return "", fmt.Errorf("loading the type of scope %q: %w", id, err)
+	}
+
+	return domain.CatalogEntry{Type: t}.ScopeType(), nil
 }
 
 func validateMission(m domain.Mission) error {

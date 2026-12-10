@@ -212,7 +212,7 @@ func (w *wiring) newServices() (services, error) {
 			Templates: r.templates, Renderer: renderer, PDF: w.integrations.pdf, Audit: r.audit,
 			Location: w.cfg.Reports.Location,
 		}),
-		missions:     usecase.NewMissionService(r.missions),
+		missions:     usecase.NewMissionService(r.missions, r.catalogs),
 		logbook:      usecase.NewLogbookService(r.logbook, r.missions, w.blobs),
 		tasks:        usecase.NewTaskService(r.tasks, r.missions),
 		missionUnits: usecase.NewMissionUnitService(r.missionUnits, r.missions, w.integrations.unitLookup),
