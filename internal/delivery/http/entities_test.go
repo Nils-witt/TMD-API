@@ -411,17 +411,25 @@ func TestCatalogEndpoints(t *testing.T) {
 
 	// A scope has a type, production unless given; the other catalogs have none.
 	scope := e.json(true, http.MethodPost, "/api/v1/scopes", `{"name":"Drill"}`, 201)
-	if scope["type"] != "production" {
+	if scope["type"] != scopeProd {
 		t.Errorf("default scope type %v", scope)
 	}
 
+	// The type is fixed on create: updates may only repeat it.
 	scopePath := "/api/v1/scopes/" + testutil.As[string](t, scope["id"])
-	if v := e.json(true, http.MethodPatch, scopePath, `{"type":"training"}`, 200); v["type"] != "training" {
-		t.Errorf("patched scope type %v", v)
+	wantDetail(t, e.json(true, http.MethodPatch, scopePath, `{"type":"training"}`, 400), "cannot change")
+	wantDetail(t, e.json(true, http.MethodPut, scopePath, `{"name":"Drill 2","type":"testing"}`, 400), "cannot change")
+
+	if v := e.json(true, http.MethodPut, scopePath, `{"name":"Drill 2","type":"production"}`, 200); v["type"] != scopeProd || v["name"] != "Drill 2" {
+		t.Errorf("PUT repeating the type %v", v)
 	}
 
-	if v := e.json(true, http.MethodPut, scopePath, `{"name":"Drill 2"}`, 200); v["type"] != "training" {
+	if v := e.json(true, http.MethodPut, scopePath, `{"name":"Drill 3"}`, 200); v["type"] != scopeProd {
 		t.Errorf("PUT without type changed it %v", v)
+	}
+
+	if v := e.json(true, http.MethodPatch, scopePath, `{"type":"production"}`, 200); v["type"] != scopeProd {
+		t.Errorf("PATCH repeating the type %v", v)
 	}
 
 	if v := e.json(true, http.MethodPost, "/api/v1/scopes", `{"name":"Sandbox","type":"testing"}`, 201); v["type"] != "testing" {

@@ -162,7 +162,7 @@ func (h *SessionsHandler) Choices(c *gin.Context) {
 			}
 
 			for _, e := range list {
-				resp.Scopes = append(resp.Scopes, ScopeChoiceResponse{ID: e.ID, Name: e.Name, Type: string(scopeTypeOf(e))})
+				resp.Scopes = append(resp.Scopes, ScopeChoiceResponse{ID: e.ID, Name: e.Name, Type: string(e.ScopeType())})
 			}
 
 			if next == "" {
@@ -495,14 +495,4 @@ func readStringList(c *gin.Context, key string) ([]string, bool) {
 	}
 
 	return v.Value, true
-}
-
-// scopeTypeOf reads a scope's type; rows stored before scopes had one count
-// as production, as on create.
-func scopeTypeOf(e domain.CatalogEntry) domain.ScopeType {
-	if e.Type.Valid() {
-		return e.Type
-	}
-
-	return domain.ScopeTypeProduction
 }

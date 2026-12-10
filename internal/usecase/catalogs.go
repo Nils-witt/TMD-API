@@ -55,14 +55,18 @@ func (s *CatalogService) Get(ctx context.Context, id string) (domain.CatalogEntr
 }
 
 // CatalogPatch is a change of a catalog entry; ChatEnabled and Type apply
-// to scopes only.
+// to scopes only. A scope's type is fixed on create: Type may only repeat it,
+// so clients can PUT back what they read.
 type CatalogPatch struct {
 	Name        Field[string]
 	ChatEnabled Field[bool]
 	Type        Field[domain.ScopeType]
 }
 
-var errScopeType = fmt.Errorf("%w: type must be testing, training or production", domain.ErrInvalid)
+var (
+	errScopeType      = fmt.Errorf("%w: type must be testing, training or production", domain.ErrInvalid)
+	errScopeTypeFixed = fmt.Errorf("%w: a scope's type is set on create and cannot change", domain.ErrInvalid)
+)
 
 // Create adds an entry with the given name.
 func (s *CatalogService) Create(ctx context.Context, name string) (domain.CatalogEntry, error) {
@@ -132,7 +136,10 @@ func (s *CatalogService) UpdateEntry(ctx context.Context, id string, p CatalogPa
 	e, err := s.repo.Update(ctx, s.kind, id, func(e *domain.CatalogEntry) error {
 		p.Name.apply(&e.Name)
 		p.ChatEnabled.apply(&e.ChatEnabled)
-		p.Type.apply(&e.Type)
+
+		if p.Type.Set && p.Type.Value != e.ScopeType() {
+			return errScopeTypeFixed
+		}
 
 		return nil
 	})
