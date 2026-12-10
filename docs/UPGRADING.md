@@ -1,10 +1,10 @@
 # Upgrading
 
-No release of TMD-API has been tagged yet. These notes take a deployment of `main` from before the TMD unification to the first release after it. They are grouped by what you have to do; each item names the pull request that made the change.
+v1.0.0 is the first tagged release of TMD-API. These notes take a deployment of `main` from before the TMD unification to v1.0.0. They are grouped by what you have to do; each item names the pull request that made the change.
 
 ## Before you start
 
-- Release the API together with the SPA version that has the new token pages (Settings → API tokens and MCP tokens). The SPA before it calls the removed token routes.
+- Deploy the API together with TMD-SPA v1.0.0 (`ghcr.io/nils-witt/tmd-spa:1.0.0`), the first SPA release with the new token pages (Settings → API tokens and MCP tokens). The SPA before it calls the removed token routes.
 - Back up the database and `BLOB_DIR` (see the TMD root's `Backup.md`). Migrations run on startup and cannot be rolled back.
 
 ## Image and binaries
