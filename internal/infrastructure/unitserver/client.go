@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/google/uuid"
 
 	"nilswitt.dev/tmd-api/internal/domain"
 	"nilswitt.dev/tmd-api/internal/infrastructure/httpx"
@@ -368,7 +369,8 @@ func (c *Client) List(ctx context.Context) ([]domain.Unit, error) {
 // server under the API's own account. 202 means it forwarded it to the
 // instance it mirrors the unit from.
 func (c *Client) Acknowledge(ctx context.Context, id string, code int) error {
-	if !validUnitID(id) {
+	unitID, ok := unitPathID(id)
+	if !ok {
 		return fmt.Errorf("%w: invalid unit id %q", domain.ErrNotFound, id)
 	}
 
@@ -377,7 +379,7 @@ func (c *Client) Acknowledge(ctx context.Context, id string, code int) error {
 		return err
 	}
 
-	u := base.JoinPath("api", "units", url.PathEscape(id), "status-requests", strconv.Itoa(code), "acknowledge")
+	u := base.JoinPath("api", "units", url.PathEscape(unitID), "status-requests", url.PathEscape(strconv.Itoa(code)), "acknowledge")
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), nil)
 	if err != nil {
@@ -407,10 +409,16 @@ func (c *Client) Acknowledge(ctx context.Context, id string, code int) error {
 	return statusErr
 }
 
-// validUnitID reports whether id is safe as one path segment: JoinPath would
-// resolve "/" and "..".
-func validUnitID(id string) bool {
-	return id != "" && id != "." && id != ".." && !strings.ContainsAny(id, `/\`)
+// unitPathID returns id as a path segment of the units server's API. Unit
+// IDs there are UUIDs, so anything that doesn't parse as one, such as ".." or
+// a value with a slash, can't name a unit and must not reach the upstream URL.
+func unitPathID(id string) (string, bool) {
+	u, err := uuid.Parse(id)
+	if err != nil {
+		return "", false
+	}
+
+	return u.String(), true
 }
 
 // alarmJSON is an alarm as the units server takes and serves it.
@@ -446,7 +454,8 @@ func deref(s *string) string {
 // recorded at the units server under the API's own account. The units
 // server answers 201 for a new alarm, 200 when the reference ID updated one.
 func (c *Client) SendAlarm(ctx context.Context, a domain.UnitAlarm) (domain.UnitAlarm, error) {
-	if !validUnitID(a.UnitID) {
+	unitID, ok := unitPathID(a.UnitID)
+	if !ok {
 		return domain.UnitAlarm{}, fmt.Errorf("%w: invalid unit id %q", domain.ErrNotFound, a.UnitID)
 	}
 
@@ -463,7 +472,7 @@ func (c *Client) SendAlarm(ctx context.Context, a domain.UnitAlarm) (domain.Unit
 		return domain.UnitAlarm{}, fmt.Errorf("encode alarm: %w", err)
 	}
 
-	u := base.JoinPath("api", "units", url.PathEscape(a.UnitID), "alarms")
+	u := base.JoinPath("api", "units", url.PathEscape(unitID), "alarms")
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
 	if err != nil {

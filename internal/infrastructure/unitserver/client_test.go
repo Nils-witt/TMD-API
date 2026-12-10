@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/coder/websocket"
@@ -16,7 +17,7 @@ import (
 
 const token = "secret-token"
 
-const unitJSON = `{"id":"u1","name":"RTW 1","status":{"code":3,"timestamp":"2026-11-13T12:00:00Z"},
+const unitJSON = `{"id":"01900000-0000-7000-8000-000000000001","name":"RTW 1","status":{"code":3,"timestamp":"2026-11-13T12:00:00Z"},
 	"tacticalName":{"organisation":"Rotkreuz","regionalAssociation":"Musterstadt","localAssociation":"12","function":"83","number":"1"},
 	"requests":[{"code":5,"timestamp":"2026-11-13T12:00:02Z","acknowledgedAt":null,"acknowledgedBy":null},
 		{"code":9,"timestamp":"2026-11-13T12:00:03Z","acknowledgedAt":"2026-11-13T12:01:00Z","acknowledgedBy":"universam"}],
@@ -38,15 +39,15 @@ func newServer(t *testing.T) *httptest.Server {
 		}
 	}
 	mux.HandleFunc("GET /api/units", authed(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`[` + unitJSON + `,{"id":"u2","name":"Old","updatedAt":"2026-11-13T11:00:00Z"}]`))
+		_, _ = w.Write([]byte(`[` + unitJSON + `,{"id":"01900000-0000-7000-8000-000000000002","name":"Old","updatedAt":"2026-11-13T11:00:00Z"}]`))
 	}))
 	mux.HandleFunc("POST /api/units/{id}/status-requests/{code}/acknowledge", authed(func(w http.ResponseWriter, r *http.Request) {
 		switch r.PathValue("id") + "/" + r.PathValue("code") {
-		case "u1/5":
+		case "01900000-0000-7000-8000-000000000001/5":
 			_, _ = w.Write([]byte(unitJSON))
-		case "mirrored/5":
+		case "01900000-0000-7000-8000-000000000003/5":
 			w.WriteHeader(http.StatusAccepted)
-		case "u1/9":
+		case "01900000-0000-7000-8000-000000000001/9":
 			http.Error(w, `{"error":"the unit has no status request of this code"}`, http.StatusNotFound)
 		default:
 			http.Error(w, "boom", http.StatusInternalServerError)
@@ -54,7 +55,7 @@ func newServer(t *testing.T) *httptest.Server {
 	}))
 	mux.HandleFunc("POST /api/units/{id}/alarms", authed(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
-		if r.PathValue("id") != "u1" || json.NewDecoder(r.Body).Decode(&body) != nil {
+		if r.PathValue("id") != "01900000-0000-7000-8000-000000000001" || json.NewDecoder(r.Body).Decode(&body) != nil {
 			http.Error(w, `{"error":"unit not found"}`, http.StatusNotFound)
 			return
 		}
@@ -65,7 +66,7 @@ func newServer(t *testing.T) *httptest.Server {
 		}
 
 		w.WriteHeader(http.StatusCreated)
-		_, _ = w.Write([]byte(`{"id":"a1","unitId":"u1","lat":50.7,"lon":7.1,"title":"Fire","address":null,` +
+		_, _ = w.Write([]byte(`{"id":"a1","unitId":"01900000-0000-7000-8000-000000000001","lat":50.7,"lon":7.1,"title":"Fire","address":null,` +
 			`"details":"Floor 3","referenceId":"m1","timestamp":"2026-11-13T12:00:00Z"}`))
 	}))
 	mux.HandleFunc("GET /api/units/events", authed(func(w http.ResponseWriter, r *http.Request) {
@@ -78,9 +79,9 @@ func newServer(t *testing.T) *httptest.Server {
 		ctx := r.Context()
 		for _, msg := range []string{
 			`not json`,
-			`{"type":"renamed","id":"u1"}`,
-			`{"type":"updated","id":"u1","unit":` + unitJSON + `}`,
-			`{"type":"deleted","id":"u2"}`,
+			`{"type":"renamed","id":"01900000-0000-7000-8000-000000000001"}`,
+			`{"type":"updated","id":"01900000-0000-7000-8000-000000000001","unit":` + unitJSON + `}`,
+			`{"type":"deleted","id":"01900000-0000-7000-8000-000000000002"}`,
 		} {
 			if err := conn.Write(ctx, websocket.MessageText, []byte(msg)); err != nil {
 				return
@@ -134,35 +135,39 @@ func TestClient(t *testing.T) {
 		t.Errorf("requests = %+v", r)
 	}
 
-	for _, id := range []string{"u1", "mirrored"} {
+	for _, id := range []string{"01900000-0000-7000-8000-000000000001", "01900000-0000-7000-8000-000000000003"} {
 		if err := c.Acknowledge(t.Context(), id, 5); err != nil {
 			t.Errorf("acknowledge %s: %v", id, err)
 		}
 	}
 
-	if err := c.Acknowledge(t.Context(), "u1", 9); !errors.Is(err, domain.ErrNotFound) {
+	if err := c.Acknowledge(t.Context(), "01900000-0000-7000-8000-000000000001", 9); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("acknowledge without request: %v, want ErrNotFound", err)
 	}
-	// An id is a single path segment; it must not reach other upstream paths.
-	for _, id := range []string{"", ".", "..", "../../admin", "u1/../u2", `a\b`} {
+	// The units server's unit IDs are UUIDs, sent in canonical form.
+	if err := c.Acknowledge(t.Context(), strings.ToUpper("01900000-0000-7000-8000-000000000001"), 5); err != nil {
+		t.Errorf("acknowledge with an upper-case id: %v", err)
+	}
+	// Anything else must not reach other upstream paths.
+	for _, id := range []string{"", ".", "..", "u1", "../../admin", "01900000-0000-7000-8000-000000000001/../01900000-0000-7000-8000-000000000002", `a\b`} {
 		if err := c.Acknowledge(t.Context(), id, 5); !errors.Is(err, domain.ErrNotFound) {
 			t.Errorf("acknowledge %q: %v, want ErrNotFound", id, err)
 		}
 	}
 
 	var statusErr *unitserver.StatusError
-	if err := c.Acknowledge(t.Context(), "u1", 0); !errors.As(err, &statusErr) || statusErr.Status != 500 || errors.Is(err, domain.ErrNotFound) {
+	if err := c.Acknowledge(t.Context(), "01900000-0000-7000-8000-000000000001", 0); !errors.As(err, &statusErr) || statusErr.Status != 500 || errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("failed acknowledgement: %v", err)
 	}
 
-	alarm := domain.UnitAlarm{UnitID: "u1", Lat: 50.7, Lon: 7.1, Title: "Fire", Details: "Floor 3", ReferenceID: "m1"}
+	alarm := domain.UnitAlarm{UnitID: "01900000-0000-7000-8000-000000000001", Lat: 50.7, Lon: 7.1, Title: "Fire", Details: "Floor 3", ReferenceID: "m1"}
 
 	got, err := c.SendAlarm(t.Context(), alarm)
 	if err != nil || got.ID != "a1" || got.Details != "Floor 3" || got.Address != "" || got.ReferenceID != "m1" {
 		t.Errorf("alarm = %+v, %v", got, err)
 	}
 
-	for _, id := range []string{"u2", "../../admin"} {
+	for _, id := range []string{"01900000-0000-7000-8000-000000000002", "../../admin"} {
 		alarm.UnitID = id
 		if _, err := c.SendAlarm(t.Context(), alarm); !errors.Is(err, domain.ErrNotFound) {
 			t.Errorf("alarm %q: %v, want ErrNotFound", id, err)
@@ -181,7 +186,7 @@ func TestClient(t *testing.T) {
 	}
 
 	ev, err = stream.Next(t.Context())
-	if err != nil || ev.Type != domain.UnitDeleted || ev.ID != "u2" {
+	if err != nil || ev.Type != domain.UnitDeleted || ev.ID != "01900000-0000-7000-8000-000000000002" {
 		t.Fatalf("second event = %+v, %v", ev, err)
 	}
 

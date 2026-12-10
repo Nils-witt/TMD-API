@@ -25,7 +25,7 @@ func TestClient_Unconfigured(t *testing.T) {
 		t.Errorf("subscribe: %v, want ErrNotConfigured", err)
 	}
 
-	if err := c.Acknowledge(t.Context(), "u1", 5); !errors.Is(err, unitserver.ErrNotConfigured) {
+	if err := c.Acknowledge(t.Context(), "01900000-0000-7000-8000-000000000001", 5); !errors.Is(err, unitserver.ErrNotConfigured) {
 		t.Errorf("acknowledge: %v, want ErrNotConfigured", err)
 	}
 
