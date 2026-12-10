@@ -105,6 +105,8 @@ type ScopeChoiceResponse struct {
 	// ID is empty for the Global scope.
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// Type is production for the Global scope, which has none of its own.
+	Type string `json:"type"`
 }
 
 // SessionChoicesResponse is returned by GET /api/v1/me/functions.
@@ -144,7 +146,7 @@ func (h *SessionsHandler) Choices(c *gin.Context) {
 
 	resp := SessionChoicesResponse{
 		Functions: make([]UserFunctionResponse, 0, len(fns)),
-		Scopes:    []ScopeChoiceResponse{{ID: "", Name: domain.GlobalScopeName}},
+		Scopes:    []ScopeChoiceResponse{{ID: "", Name: domain.GlobalScopeName, Type: string(domain.ScopeTypeProduction)}},
 	}
 	for _, f := range fns {
 		resp.Functions = append(resp.Functions, toUserFunctionResponse(f))
@@ -160,7 +162,7 @@ func (h *SessionsHandler) Choices(c *gin.Context) {
 			}
 
 			for _, e := range list {
-				resp.Scopes = append(resp.Scopes, ScopeChoiceResponse{ID: e.ID, Name: e.Name})
+				resp.Scopes = append(resp.Scopes, ScopeChoiceResponse{ID: e.ID, Name: e.Name, Type: string(scopeTypeOf(e))})
 			}
 
 			if next == "" {
@@ -493,4 +495,14 @@ func readStringList(c *gin.Context, key string) ([]string, bool) {
 	}
 
 	return v.Value, true
+}
+
+// scopeTypeOf reads a scope's type; rows stored before scopes had one count
+// as production, as on create.
+func scopeTypeOf(e domain.CatalogEntry) domain.ScopeType {
+	if e.Type.Valid() {
+		return e.Type
+	}
+
+	return domain.ScopeTypeProduction
 }
