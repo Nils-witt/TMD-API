@@ -38,7 +38,7 @@ func TestMetrics_RecordsRouteTemplate(t *testing.T) {
 	counts := map[string]uint64{}
 
 	for _, f := range families {
-		if f.GetName() != "universalgoapi_http_request_duration_seconds" {
+		if f.GetName() != "tmd_api_http_request_duration_seconds" {
 			continue
 		}
 
@@ -89,7 +89,7 @@ func TestMetrics_BoundsMethodLabel(t *testing.T) {
 	methods := map[string]uint64{}
 
 	for _, f := range families {
-		if f.GetName() != "universalgoapi_http_request_duration_seconds" {
+		if f.GetName() != "tmd_api_http_request_duration_seconds" {
 			continue
 		}
 

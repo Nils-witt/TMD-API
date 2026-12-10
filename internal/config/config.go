@@ -83,7 +83,7 @@ type Cluster struct {
 	// RedisURL is redis://[user:pass@]host:port[/db] or rediss://… for TLS.
 	RedisURL string `env:"REDIS_URL,required,notEmpty"`
 	// KeyPrefix starts every Redis key, so clusters can share a server.
-	KeyPrefix string `env:"REDIS_KEY_PREFIX" envDefault:"universalgoapi:"`
+	KeyPrefix string `env:"REDIS_KEY_PREFIX" envDefault:"tmd-api:"`
 	// InstanceID names this instance in the cluster. Defaults to the host
 	// name and a random suffix.
 	InstanceID string `env:"INSTANCE_ID"`

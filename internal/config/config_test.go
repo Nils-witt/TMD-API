@@ -289,7 +289,7 @@ func TestLoad_ClusterDefaults(t *testing.T) {
 	}
 
 	c := cfg.Cluster
-	if c.KeyPrefix != "universalgoapi:" || c.LeaseTTL != 15*time.Second || c.DrainDelay != 5*time.Second || c.InstanceID == "" {
+	if c.KeyPrefix != "tmd-api:" || c.LeaseTTL != 15*time.Second || c.DrainDelay != 5*time.Second || c.InstanceID == "" {
 		t.Errorf("cluster defaults: %+v", c)
 	}
 

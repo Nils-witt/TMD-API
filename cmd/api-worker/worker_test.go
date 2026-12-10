@@ -160,21 +160,21 @@ func TestWorkerRunsWorkflows(t *testing.T) {
 	}
 
 	if err := promtest.GatherAndCompare(reg, strings.NewReader(`
-# HELP universalgoapi_worker_inbox_handled_total Rows this worker handled, by result: completed, failed, claim_lost.
-# TYPE universalgoapi_worker_inbox_handled_total counter
-universalgoapi_worker_inbox_handled_total{result="claim_lost"} 0
-universalgoapi_worker_inbox_handled_total{result="completed"} 1
-universalgoapi_worker_inbox_handled_total{result="failed"} 0
-# HELP universalgoapi_worker_inbox_rows Rows of the worker inbox by status (the same on every worker).
-# TYPE universalgoapi_worker_inbox_rows gauge
-universalgoapi_worker_inbox_rows{status="claimed"} 0
-universalgoapi_worker_inbox_rows{status="failed"} 0
-universalgoapi_worker_inbox_rows{status="pending"} 0
-# HELP universalgoapi_workflow_runs_total Workflow runs of this worker, by result: succeeded, failed.
-# TYPE universalgoapi_workflow_runs_total counter
-universalgoapi_workflow_runs_total{result="failed"} 0
-universalgoapi_workflow_runs_total{result="succeeded"} 1
-`), "universalgoapi_worker_inbox_handled_total", "universalgoapi_worker_inbox_rows", "universalgoapi_workflow_runs_total"); err != nil {
+# HELP tmd_api_worker_inbox_handled_total Rows this worker handled, by result: completed, failed, claim_lost.
+# TYPE tmd_api_worker_inbox_handled_total counter
+tmd_api_worker_inbox_handled_total{result="claim_lost"} 0
+tmd_api_worker_inbox_handled_total{result="completed"} 1
+tmd_api_worker_inbox_handled_total{result="failed"} 0
+# HELP tmd_api_worker_inbox_rows Rows of the worker inbox by status (the same on every worker).
+# TYPE tmd_api_worker_inbox_rows gauge
+tmd_api_worker_inbox_rows{status="claimed"} 0
+tmd_api_worker_inbox_rows{status="failed"} 0
+tmd_api_worker_inbox_rows{status="pending"} 0
+# HELP tmd_api_workflow_runs_total Workflow runs of this worker, by result: succeeded, failed.
+# TYPE tmd_api_workflow_runs_total counter
+tmd_api_workflow_runs_total{result="failed"} 0
+tmd_api_workflow_runs_total{result="succeeded"} 1
+`), "tmd_api_worker_inbox_handled_total", "tmd_api_worker_inbox_rows", "tmd_api_workflow_runs_total"); err != nil {
 		t.Error(err)
 	}
 }

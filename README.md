@@ -102,7 +102,7 @@ Migrations run on startup, under a PostgreSQL advisory lock, so instances can st
 | `pool_max_conn_idle_time` | `30m` | Idle connections are closed after this time |
 | `pool_health_check_period` | `1m` | How often idle connections are checked |
 
-Example: `postgres://app:secret@db:5432/app?sslmode=require&pool_max_conns=20&pool_max_conn_lifetime=30m`. The `universalgoapi_db_pool_*` metrics show whether requests wait for connections.
+Example: `postgres://app:secret@db:5432/app?sslmode=require&pool_max_conns=20&pool_max_conn_lifetime=30m`. The `tmd_api_db_pool_*` metrics show whether requests wait for connections.
 
 #### High availability
 
@@ -129,15 +129,15 @@ Logs go to stdout, one JSON object per line by default (`LOG_FORMAT`). Every lin
 
 With `METRICS_ADDR` set, a separate internal listener serves Prometheus metrics at `/metrics` and Go profiles at `/debug/pprof/`:
 
-- `universalgoapi_http_request_duration_seconds{method,route,status}`: rate, errors and latency per route template. `universalgoapi_http_requests_in_flight` is the number of requests being served.
-- `universalgoapi_db_pool_*`: connections by state, acquires, waits for a connection.
-- `universalgoapi_change_listener_connected`, `universalgoapi_cluster_lease_held{lease}`: whether this instance follows the change feed and which cluster jobs it runs.
+- `tmd_api_http_request_duration_seconds{method,route,status}`: rate, errors and latency per route template. `tmd_api_http_requests_in_flight` is the number of requests being served.
+- `tmd_api_db_pool_*`: connections by state, acquires, waits for a connection.
+- `tmd_api_change_listener_connected`, `tmd_api_cluster_lease_held{lease}`: whether this instance follows the change feed and which cluster jobs it runs.
 - The Go runtime and process metrics.
 
 The workers serve, with their own `METRICS_ADDR`, the pool and runtime metrics and:
 
-- `universalgoapi_worker_inbox_rows{status}` and `universalgoapi_worker_inbox_oldest_seconds`: the rows waiting, being run and failed, and how long the oldest unhandled one has waited. They read the shared table, so every worker reports the same values; alert on failed rows and on a growing age. `universalgoapi_worker_inbox_scrape_error` is 1 if the table could not be read.
-- `universalgoapi_worker_inbox_handled_total{result}` (`completed`, `failed`, `claim_lost`) and `universalgoapi_workflow_runs_total{result}` (`succeeded`, `failed`): what this worker did since it started.
+- `tmd_api_worker_inbox_rows{status}` and `tmd_api_worker_inbox_oldest_seconds`: the rows waiting, being run and failed, and how long the oldest unhandled one has waited. They read the shared table, so every worker reports the same values; alert on failed rows and on a growing age. `tmd_api_worker_inbox_scrape_error` is 1 if the table could not be read.
+- `tmd_api_worker_inbox_handled_total{result}` (`completed`, `failed`, `claim_lost`) and `tmd_api_workflow_runs_total{result}` (`succeeded`, `failed`): what this worker did since it started.
 
 #### Backup and restore
 
@@ -195,7 +195,7 @@ The API reads its configuration from environment variables only. The `Config` st
 | `AMQP_LOGOUT_QUEUE` | `oidc.logout.api` | This service's durable queue on the exchange, shared by its instances |
 | `OIDC_LOGOUT_RETENTION` | `24h` | How long a logout is remembered; longer than the access tokens live |
 | `REDIS_URL` | required | `redis://[user:pass@]host:port[/db]` or `rediss://…`. Coordinates the instances, see [High availability](#high-availability) |
-| `REDIS_KEY_PREFIX` | `universalgoapi:` | Prefix of every Redis key, so clusters can share one Redis |
+| `REDIS_KEY_PREFIX` | `tmd-api:` | Prefix of every Redis key, so clusters can share one Redis |
 | `INSTANCE_ID` | host name + random suffix | Name of this instance in the cluster (logs, `GET /api/v1/cluster`) |
 | `LEASE_TTL` | `15s` | Time until another instance takes over a cluster job (LDAP sync; the due task scanner on the workers) from an instance that died. At least `3s` |
 | `SHUTDOWN_DRAIN_DELAY` | `5s` | How long a stopping instance answers `GET /ready` with 503 while still serving, before it closes its listener |
