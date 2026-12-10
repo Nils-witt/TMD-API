@@ -143,6 +143,14 @@ type AuditRecorder interface {
 // MissionGuard checks whether a mission permits a write to something it owns.
 type MissionGuard func(m domain.Mission) error
 
+// ScopeTypeReader reads what mission scopes are used for.
+type ScopeTypeReader interface {
+	// ScopeType returns the type of the scope id, deleted scopes included so
+	// a mission still in one can be judged; an unknown id is
+	// domain.ErrNotFound.
+	ScopeType(ctx context.Context, id string) (domain.ScopeType, error)
+}
+
 // CatalogRepository persists the name-only catalogs.
 type CatalogRepository interface {
 	List(ctx context.Context, kind domain.CatalogKind, p domain.Page) ([]domain.CatalogEntry, error)

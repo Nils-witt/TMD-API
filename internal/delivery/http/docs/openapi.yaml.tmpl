@@ -2279,6 +2279,9 @@ paths:
         (`id`, `mission_type_group`, metadata) may be sent and are ignored.
         A closed mission cannot be changed (409), and a mission that left
         `draft` cannot return to it (409). A new mission type must be active.
+        Moving the mission to another `scope` needs `missions.manage` and
+        a scope of the same type as its current one (the Global scope
+        counts as `production`); another type answers 409.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }

@@ -59,7 +59,7 @@ func buildWorker(in infra) (observability.InboxSources, error) {
 	var lookup usecase.UnitLookup
 
 	services := usecase.WorkflowServices{
-		Missions: usecase.NewMissionService(missions), Logbook: logbookSvc, Tasks: tasksSvc,
+		Missions: usecase.NewMissionService(missions, postgres.NewCatalogRepository(pool)), Logbook: logbookSvc, Tasks: tasksSvc,
 		Patients: usecase.NewPatientService(patients),
 	}
 	if units != nil {

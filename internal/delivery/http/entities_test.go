@@ -174,7 +174,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.ExportTemplates = usecase.NewExportTemplateService(templates, renderer)
 		d.MissionExport = export
 		d.Reports = usecase.NewReportService(postgres.NewReportRepository(pool), blobs, export, users, missions)
-		missionsSvc := usecase.NewMissionService(missions)
+		missionsSvc := usecase.NewMissionService(missions, catalogs)
 		logbookSvc := usecase.NewLogbookService(postgres.NewLogbookRepository(pool), missions, blobs)
 		tasksSvc := usecase.NewTaskService(postgres.NewTaskRepository(pool), missions)
 		tasksSvc.SetActions(usecase.TaskActions{
@@ -488,6 +488,22 @@ func TestMissionEndpoints(t *testing.T) {
 	if tags := testutil.As[[]any](t, m["tags"]); len(tags) != 2 || tags[0] != "b" || tags[1] != "c" || m["mission_type"] != nil ||
 		m["mission_type_group"] != nil || m["address_coordinates"] != nil {
 		t.Errorf("patched %v", m)
+	}
+
+	// A mission moves only between scopes of the same type: Global and
+	// Festival are production, Drill is training.
+	drill := testutil.As[string](t, e.json(true, http.MethodPost, "/api/v1/scopes", `{"name":"Drill","type":"training"}`, 201)["id"])
+	wantDetail(t, e.json(false, http.MethodPatch, "/api/v1/missions/"+id, `{"scope":"`+drill+`"}`, 409), "not to a training one")
+	e.json(false, http.MethodPatch, "/api/v1/missions/"+id, `{"scope":"`+missingID+`"}`, 422)
+
+	if v := e.json(false, http.MethodPatch, "/api/v1/missions/"+id, `{"scope":"`+scope+`"}`, 200); v["scope"] != scope {
+		t.Errorf("moved to Festival %v", v)
+	}
+
+	// Only the Festival session sees it there.
+
+	if v := e.json(false, http.MethodPatch, "/api/v1/missions/"+id, `{"scope":null}`, 200, sessionHeader, festival); v["scope"] != nil {
+		t.Errorf("moved back to Global %v", v)
 	}
 
 	// PUT accepts the GET representation (read-only fields are ignored).
