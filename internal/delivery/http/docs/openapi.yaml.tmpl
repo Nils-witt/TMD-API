@@ -5647,10 +5647,11 @@ components:
           type: array
           items:
             type: object
-            required: [id, name]
+            required: [id, name, type]
             properties:
               id: { type: string, description: Empty for Global. }
               name: { type: string }
+              type: { type: string, enum: [testing, training, production], description: What the scope is used for; production for Global. }
     UserFunction:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
