@@ -27,14 +27,20 @@ func NewUnitScopesHandler(scopes UnitScopeService) *UnitScopesHandler {
 }
 
 // List returns a page of the units' scopes (before, limit); units in the
-// Global scope are not listed.
+// Global scope are not listed. Only the rows of the session's scope are,
+// unless ?all=true (with units.manage) asks for every row.
 func (h *UnitScopesHandler) List(c *gin.Context) {
 	p, ok := parsePage(c)
 	if !ok {
 		return
 	}
 
-	list, next, err := h.scopes.List(c.Request.Context(), p)
+	all, ok := parseBool(c, "all")
+	if !ok {
+		return
+	}
+
+	list, next, err := h.scopes.List(c.Request.Context(), p, all)
 	if err != nil {
 		writeError(c, err)
 		return

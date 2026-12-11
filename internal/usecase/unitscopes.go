@@ -15,8 +15,10 @@ const maxUnitIDLength = 200
 
 // UnitScopeService puts the units of the units server into mission scopes,
 // one per unit; a unit without one is in the Global scope. Callers see the
-// units of their session's scope with domain.PermissionUnitsView and move
-// them to another scope with domain.PermissionUnitsManage.
+// units of their session's scope with domain.PermissionUnitsView. With
+// domain.PermissionUnitsManage they may see every unit and move any of them
+// to another scope: putting units into scopes means seeing those outside
+// one's own.
 type UnitScopeService struct {
 	repo UnitScopeRepository
 	// units is nil without a units server: then any unit ID is accepted.
@@ -30,9 +32,15 @@ func NewUnitScopeService(repo UnitScopeRepository, units UnitLookup) *UnitScopeS
 
 // List returns a page of the units' scopes, newest first, and the cursor of
 // the next page (empty on the last one). Units in the Global scope are not
-// listed.
-func (s *UnitScopeService) List(ctx context.Context, p domain.Page) ([]domain.UnitScope, string, error) {
-	if err := requirePermission(ctx, domain.PermissionUnitsView); err != nil {
+// listed. Without all only the rows of the session's scope are; all needs
+// domain.PermissionUnitsManage.
+func (s *UnitScopeService) List(ctx context.Context, p domain.Page, all bool) ([]domain.UnitScope, string, error) {
+	perm := domain.PermissionUnitsView
+	if all {
+		perm = domain.PermissionUnitsManage
+	}
+
+	if err := requirePermission(ctx, perm); err != nil {
 		return nil, "", err
 	}
 
@@ -47,6 +55,9 @@ func (s *UnitScopeService) List(ctx context.Context, p domain.Page) ([]domain.Un
 	}
 
 	list, next := pageOf(list, want, func(u domain.UnitScope) string { return u.ID })
+	if all {
+		return list, next, nil
+	}
 	// Filtered after paging, so the cursor stays valid; a page may be short.
 	list = slices.DeleteFunc(list, func(u domain.UnitScope) bool { return !domain.InScope(ctx, u.ScopeID) })
 
@@ -54,7 +65,8 @@ func (s *UnitScopeService) List(ctx context.Context, p domain.Page) ([]domain.Un
 }
 
 // Visible returns which units the caller of ctx may see holding the units
-// permission perm: those of its session's scope. Without perm it is
+// permission perm: those of its session's scope, or every unit for
+// domain.PermissionUnitsManage (see UnitScopeService). Without perm it is
 // domain.ErrForbidden.
 func (s *UnitScopeService) Visible(ctx context.Context, perm string) (func(unitID string) bool, error) {
 	if err := requirePermission(ctx, perm); err != nil {
@@ -62,7 +74,7 @@ func (s *UnitScopeService) Visible(ctx context.Context, perm string) (func(unitI
 	}
 
 	scope, restricted := domain.ScopeFrom(ctx)
-	if !restricted {
+	if !restricted || perm == domain.PermissionUnitsManage {
 		return func(string) bool { return true }, nil
 	}
 
@@ -75,7 +87,8 @@ func (s *UnitScopeService) Visible(ctx context.Context, perm string) (func(unitI
 }
 
 // Set puts the unit unitID into the scope scopeID, or with an empty scopeID
-// into the Global scope, and returns its row (the zero value for Global).
+// into the Global scope, and returns its row (the zero value for Global). It
+// needs domain.PermissionUnitsManage.
 func (s *UnitScopeService) Set(ctx context.Context, unitID, scopeID string) (domain.UnitScope, error) {
 	if strings.TrimSpace(unitID) == "" || len(unitID) > maxUnitIDLength {
 		return domain.UnitScope{}, fmt.Errorf("%w: invalid unit id %q", domain.ErrNotFound, unitID)
@@ -85,13 +98,9 @@ func (s *UnitScopeService) Set(ctx context.Context, unitID, scopeID string) (dom
 		return domain.UnitScope{}, err
 	}
 
-	visible, err := s.Visible(ctx, domain.PermissionUnitsManage)
-	if err != nil {
+	// Any unit, whichever scope it and the session are in.
+	if err := requirePermission(ctx, domain.PermissionUnitsManage); err != nil {
 		return domain.UnitScope{}, err
-	}
-
-	if !visible(unitID) {
-		return domain.UnitScope{}, fmt.Errorf("%w: unit %q is not in your scope", domain.ErrNotFound, unitID)
 	}
 
 	if scopeID == "" {

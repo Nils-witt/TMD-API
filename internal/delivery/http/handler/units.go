@@ -146,9 +146,20 @@ func (h *UnitsHandler) visible(c *gin.Context, perm string) func(string) bool {
 	return v
 }
 
-// List returns every unit with its status.
+// List returns the units of the session's scope with their status, or with
+// ?all=true (which needs units.manage) every unit.
 func (h *UnitsHandler) List(c *gin.Context) {
-	visible := h.visible(c, domain.PermissionUnitsView)
+	all, ok := parseBool(c, "all")
+	if !ok {
+		return
+	}
+
+	perm := domain.PermissionUnitsView
+	if all {
+		perm = domain.PermissionUnitsManage
+	}
+
+	visible := h.visible(c, perm)
 	if visible == nil {
 		return
 	}
