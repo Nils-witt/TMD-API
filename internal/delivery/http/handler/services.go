@@ -263,7 +263,7 @@ type UHSService interface {
 
 // UnitScopeService puts units into mission scopes.
 type UnitScopeService interface {
-	List(ctx context.Context, p domain.Page) ([]domain.UnitScope, string, error)
+	List(ctx context.Context, p domain.Page, all bool) ([]domain.UnitScope, string, error)
 	Set(ctx context.Context, unitID, scopeID string) (domain.UnitScope, error)
 	UnitAccess
 }

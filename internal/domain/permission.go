@@ -167,7 +167,7 @@ var GrantablePermissions = []PermissionInfo{
 	},
 	{
 		Name: PermissionUnitsManage, Area: AreaUnits, Kind: PermissionFunctional, Implies: []string{PermissionUnitsEdit},
-		Description: "Move units to another scope.",
+		Description: "See every unit, whichever scope it is in, and move units to another scope.",
 	},
 	{
 		Name: PermissionMessagesView, Area: AreaMessages, Kind: PermissionFunctional,

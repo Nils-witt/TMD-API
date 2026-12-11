@@ -36,7 +36,7 @@ func TestUnitScopes(t *testing.T) {
 
 	must[domain.UnitScope](t)(svc.Set(ctx, "u2", a.ID))
 
-	list, next := mustList[domain.UnitScope](t)(svc.List(ctx, domain.Page{}))
+	list, next := mustList[domain.UnitScope](t)(svc.List(ctx, domain.Page{}, false))
 	if len(list) != 2 || next != "" {
 		t.Fatalf("list %+v %q", list, next)
 	}
@@ -56,7 +56,7 @@ func TestUnitScopes(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	list, _ = mustList[domain.UnitScope](t)(svc.List(ctx, domain.Page{}))
+	list, _ = mustList[domain.UnitScope](t)(svc.List(ctx, domain.Page{}, false))
 	if len(list) != 0 {
 		t.Errorf("after deleting the scope %+v", list)
 	}

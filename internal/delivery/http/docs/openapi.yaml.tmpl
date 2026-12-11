@@ -3710,10 +3710,17 @@ paths:
       tags: [unit-scopes]
       operationId: listUnitScopes
       summary: List the units' scopes
-      description: Newest first. Units in the Global scope, and those whose scope was deleted, are not listed.
+      description: >-
+        Newest first. Units in the Global scope, and those whose scope was deleted, are not listed. Needs
+        `units.view` and lists the rows of the session's scope only, so a page may be short; with `all=true`
+        (which needs `units.manage`) every row.
       parameters:
         - { $ref: "#/components/parameters/Before" }
         - { $ref: "#/components/parameters/Limit" }
+        - name: all
+          in: query
+          description: Every unit's scope, whichever scope the session is in. Needs `units.manage`.
+          schema: { type: boolean, default: false }
       responses:
         "200":
           description: A page of unit scopes.
@@ -3722,6 +3729,7 @@ paths:
               schema: { $ref: "#/components/schemas/UnitScopeList" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/unit-scopes/{unit_id}:
@@ -3731,8 +3739,9 @@ paths:
       summary: Set a unit's scope
       description: >-
         Puts the unit into the scope, replacing the one it had, or with `scope: null` into the Global scope (204,
-        also if it was there already). With a units server, setting a scope needs a unit it knows (404); the scope
-        must exist (422).
+        also if it was there already). Needs `units.manage`, and then works for any unit, whichever scope it and
+        the session are in. With a units server, setting a scope needs a unit it knows (404); the scope must
+        exist (422).
       parameters:
         - name: unit_id
           in: path
@@ -4801,14 +4810,23 @@ paths:
         server's event stream itself and keeps them in memory; `connected`
         is false while that stream is down, and the units may then be out of
         date. Without a units server `enabled` is false and the list empty.
+        Needs `units.view` and lists the units of the session's scope only;
+        with `all=true` (which needs `units.manage`) every unit.
         Changes are announced as `units` on /api/v1/events.
+      parameters:
+        - name: all
+          in: query
+          description: Every unit, whichever scope the session is in. Needs `units.manage`.
+          schema: { type: boolean, default: false }
       responses:
         "200":
           description: The units.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/UnitList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/v1/units/status-changes:
     get:
       tags: [units]

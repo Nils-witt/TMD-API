@@ -801,12 +801,19 @@ func TestUnitScopeEndpoints(t *testing.T) {
 
 	e.json(false, http.MethodPut, "/api/v1/unit-scopes/nope", `{"scope":"`+scope+`"}`, 404)
 	e.json(false, http.MethodPut, "/api/v1/unit-scopes/u1", `{}`, 400)
-	// u1 left the Global scope of svc-backup's session.
-	e.json(false, http.MethodPut, "/api/v1/unit-scopes/u1", `{"scope":null}`, 404)
 
 	if v := e.json(false, http.MethodGet, "/api/v1/unit-scopes", "", 200); len(testutil.As[[]any](t, v["unit_scopes"])) != 0 {
 		t.Errorf("global list %v", v)
 	}
+
+	// units.manage sees and moves u1, though it left the Global scope of svc-backup's session.
+	if v := e.json(false, http.MethodGet, "/api/v1/unit-scopes?all=true", "", 200); len(testutil.As[[]any](t, v["unit_scopes"])) != 1 {
+		t.Errorf("all list %v", v)
+	}
+
+	e.json(false, http.MethodGet, "/api/v1/unit-scopes?all=maybe", "", 400)
+	e.json(false, http.MethodPut, "/api/v1/unit-scopes/u1", `{"scope":null}`, 204)
+	e.json(false, http.MethodPut, "/api/v1/unit-scopes/u1", `{"scope":"`+scope+`"}`, 200)
 
 	festival := e.startSession(false, operatorFunctionID, scope)
 	if v := e.json(false, http.MethodGet, "/api/v1/unit-scopes", "", 200, sessionHeader, festival); len(testutil.As[[]any](t, v["unit_scopes"])) != 1 {

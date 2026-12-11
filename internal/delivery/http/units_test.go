@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -100,6 +101,14 @@ func TestUnits(t *testing.T) {
 	rec := getAs(env, "/api/v1/units")
 	if want := `{"enabled":true,"connected":true,"units":[{"id":"u1","name":"RTW 1","call_sign":"RK 1","function":"83","tactical_name":null,"symbol":{"grundzeichen":"fahrzeug"},"status":{"code":3,"at":"2026-11-13T12:00:00.000Z"},"requests":[{"code":0,"at":"2026-11-13T12:00:00.000Z","acknowledged_at":null,"acknowledged_by":null},{"code":5,"at":"2026-11-13T12:00:00.000Z","acknowledged_at":"2026-11-13T12:01:00.000Z","acknowledged_by":"universam"}],"position":{"lat":50.7,"lon":7.1,"accuracy":null,"course":null,"at":"2026-11-13T12:00:00.000Z"},"updated_at":"2026-11-13T12:00:00.000Z"}]}`; rec.Code != 200 || rec.Body.String() != want {
 		t.Errorf("units = %d %s", rec.Code, rec.Body)
+	}
+
+	if rec := getAs(env, "/api/v1/units?all=true"); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"id":"u1"`) {
+		t.Errorf("all = %d %s", rec.Code, rec.Body)
+	}
+
+	if rec := getAs(env, "/api/v1/units?all=x"); rec.Code != 400 {
+		t.Errorf("all=x: %d %s", rec.Code, rec.Body)
 	}
 
 	rec = getAs(env, "/api/v1/units/status-changes?limit=1")
