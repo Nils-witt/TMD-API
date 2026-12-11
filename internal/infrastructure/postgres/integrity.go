@@ -42,7 +42,7 @@ var (
 		"dashboard_layouts", "user_preferences", "export_templates", "reports",
 		"group_permissions", "map_settings", "service_urls", "workflows", "backup_instances",
 		"mission_units", "unit_scopes",
-		"patients", tablePatientMissions, "uhs", tablePatientUHS, "transport_requests", "medical_categories",
+		"patients", tablePatientMissions, "uhs", tablePatientUHS, "transport_requests", "medical_categories", "text_blocks",
 		"user_functions", "user_function_permissions", "user_function_groups", "user_permissions",
 		"message_settings", "message_tags", "messages",
 	}

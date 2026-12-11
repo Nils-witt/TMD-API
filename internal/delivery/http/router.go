@@ -57,6 +57,8 @@ type Deps struct {
 	MissionTypes handler.MissionTypeService
 	// MedicalCategories manages the medical categories of patients; required.
 	MedicalCategories handler.MedicalCategoryService
+	// TextBlocks are the texts the logbook's /block command inserts.
+	TextBlocks handler.TextBlockService
 	// MissionTypeGroups, LogbookTypes, FileTypes and Scopes (mission scopes)
 	// manage the catalogs of these kinds.
 	MissionTypeGroups handler.CatalogService

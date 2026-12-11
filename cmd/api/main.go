@@ -173,6 +173,7 @@ type repositories struct {
 	catalogs        *postgres.CatalogRepository
 	missionTypes    *postgres.MissionTypeRepository
 	medical         *postgres.MedicalCategoryRepository
+	textBlocks      *postgres.TextBlockRepository
 	missions        *postgres.MissionRepository
 	logbook         *postgres.LogbookRepository
 	tasks           *postgres.TaskRepository
@@ -206,6 +207,7 @@ func newRepositories(pool *pgxpool.Pool) repositories {
 		catalogs:        postgres.NewCatalogRepository(pool),
 		missionTypes:    postgres.NewMissionTypeRepository(pool),
 		medical:         postgres.NewMedicalCategoryRepository(pool),
+		textBlocks:      postgres.NewTextBlockRepository(pool),
 		missions:        postgres.NewMissionRepository(pool),
 		logbook:         postgres.NewLogbookRepository(pool),
 		tasks:           postgres.NewTaskRepository(pool),

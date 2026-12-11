@@ -27,7 +27,7 @@ After signing in, a user starts a **session** (`POST /api/v1/sessions` with a fu
 
 ## Missions
 
-The entities of `entities.md` live in migration `00004`. Each table is named after its entity in plural form (`missions`, `mission_type_groups`, `mission_types`, `logbook_types`, `file_types`, `scopes` (migration `00020`), `log_entries`, `log_files`, `tasks`). Using them needs the functional `missions.*` permissions of a session and is limited to the session's scope. Changes to the catalogs need `catalogs.manage` (`scopes.manage` for the mission scopes). A mission scope has a `type` (`testing`, `training` or `production`, the default; migration `00050`) that says what it is used for; it is set on create and cannot change afterwards (an update may only repeat it). A mission moves only to a scope of the same type (the Global scope counts as `production`), so an exercise never ends up among real deployments; another type answers 409.
+The entities of `entities.md` live in migration `00004`. Each table is named after its entity in plural form (`missions`, `mission_type_groups`, `mission_types`, `logbook_types`, `file_types`, `scopes` (migration `00020`), `text_blocks` (migration `00051`), `log_entries`, `log_files`, `tasks`). Using them needs the functional `missions.*` permissions of a session and is limited to the session's scope. Changes to the catalogs need `catalogs.manage` (`scopes.manage` for the mission scopes). A mission scope has a `type` (`testing`, `training` or `production`, the default; migration `00050`) that says what it is used for; it is set on create and cannot change afterwards (an update may only repeat it). A mission moves only to a scope of the same type (the Global scope counts as `production`), so an exercise never ends up among real deployments; another type answers 409.
 
 | Resource | Routes |
 |---|---|
@@ -36,7 +36,7 @@ The entities of `entities.md` live in migration `00004`. Each table is named aft
 | Log files | `GET /api/v1/log-files?mission=` (`entry`, `include_revoked`), `GET /api/v1/log-files/{id}`, `GET /api/v1/log-files/{id}/content`, `POST /api/v1/log-files/{id}/revoke`, `PUT`/`DELETE /api/v1/log-files/{id}/pin` (pin to the mission for every user) |
 | Tasks | `GET /api/v1/tasks?mission=`, `POST /api/v1/tasks`, `GET/PUT/PATCH /api/v1/tasks/{id}`, `POST/DELETE /api/v1/tasks/{id}/done`, `POST/DELETE /api/v1/tasks/{id}/archive` |
 | Unit scopes | `GET /api/v1/unit-scopes`, `PUT /api/v1/unit-scopes/{unit_id}` (`{"scope": id}`, or `null` for Global: 204) |
-| Catalogs | `GET/POST /api/v1/{mission-type-groups,mission-types,logbook-types,file-types,scopes,medical-categories}`, `GET/PUT/PATCH/DELETE …/{id}` (a medical category has an optional `parent_id`; no cycles, and one with subcategories cannot be deleted) |
+| Catalogs | `GET/POST /api/v1/{mission-type-groups,mission-types,logbook-types,file-types,scopes,medical-categories,text-blocks}`, `GET/PUT/PATCH/DELETE …/{id}` (a medical category has an optional `parent_id`; no cycles, and one with subcategories cannot be deleted; a text block has a `text` and an optional `logbook_type_id`, the texts the SPA's logbook `/block` command inserts) |
 
 The rules:
 

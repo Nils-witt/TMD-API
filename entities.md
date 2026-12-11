@@ -97,6 +97,20 @@ A type of logbook entry, e.g. "Radio", "Dispatch", "Status Update"
 | ID | entity ID | UUIDv7 | |
 | Name | `name` | string | The name of the logbook type. unique.
 
+### TextBlock (`text_blocks`, `textblock.go`)
+An admin defined text the logbook's `/block` command inserts into an entry,
+e.g. "Arrived on scene" (migration `00051`).
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| Name | `name` | string | Shown in the picker; unique (case-insensitive), at most 200 characters. |
+| Text | `text` | string | Inserted as is; may span lines; at most 10000 characters. |
+| LogbookTypeID | `logbook_type` | UUID | Optional → LogbookType the entry form selects with the block. |
+
+**Relations:**
+- → LogbookType (via `LogbookTypeID`).
+
 ### LogFile (`log_files`, `logbook.go`)
 
 A file attached to a log entry. It is written together with its entry, it

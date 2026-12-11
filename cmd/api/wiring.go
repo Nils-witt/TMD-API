@@ -434,6 +434,7 @@ func (w *wiring) serviceDeps() httpdelivery.Deps {
 		UnitScopes:        usecase.NewUnitScopeService(r.unitScopes, in.unitLookup),
 		MissionTypes:      usecase.NewMissionTypeService(r.missionTypes),
 		MedicalCategories: usecase.NewMedicalCategoryService(r.medical),
+		TextBlocks:        usecase.NewTextBlockService(r.textBlocks),
 		MissionTypeGroups: usecase.NewCatalogService(r.catalogs, domain.CatalogMissionTypeGroups),
 		LogbookTypes:      usecase.NewCatalogService(r.catalogs, domain.CatalogLogbookTypes),
 		FileTypes:         usecase.NewCatalogService(r.catalogs, domain.CatalogFileTypes),
