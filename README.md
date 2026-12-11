@@ -10,7 +10,7 @@ The API of Universam, built with gin and organized as clean architecture. It acc
 | `/auth/...` | Auth helpers for the SPA: `GET /auth/config` (public OIDC client settings), `GET /auth/me` (claims of the validated token) and `POST /auth/backchannel-logout` |
 | `/docs/openapi.yaml` | The OpenAPI spec (`/docs` and `/docs/` redirect to it). Open it in any OpenAPI viewer |
 
-It is the backend of Universam ([TMD-SPA](https://github.com/Nils-witt/TMD-SPA)) and part of the TMD stack. To run it behind a reverse proxy (TLS, forwarded headers, WebSockets, body sizes, rate limiting, mTLS), see [docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md). To upgrade a deployment from before the TMD unification, see [docs/UPGRADING.md](docs/UPGRADING.md).
+It is the backend of Universam ([TMD-SPA](https://github.com/Nils-witt/TMD-SPA)) and part of the TMD stack. To run it behind a reverse proxy (TLS, forwarded headers, WebSockets, body sizes, rate limiting, mTLS), see [docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md). To upgrade a deployment from before the TMD unification, see [docs/UPGRADING.md](docs/UPGRADING.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Features
 
