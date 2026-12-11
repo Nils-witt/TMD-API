@@ -175,6 +175,11 @@ type MedicalCategoryService interface {
 	EntityService[domain.MedicalCategory, usecase.MedicalCategoryPatch]
 }
 
+// TextBlockService manages the text blocks of the logbook.
+type TextBlockService interface {
+	EntityService[domain.TextBlock, usecase.TextBlockPatch]
+}
+
 // MissionTypeService manages the mission types.
 type MissionTypeService interface {
 	EntityService[domain.MissionType, usecase.MissionTypePatch]
@@ -311,6 +316,7 @@ var (
 	_ PermissionService      = (*usecase.PermissionService)(nil)
 	_ ReportService          = (*usecase.ReportService)(nil)
 	_ TaskService            = (*usecase.TaskService)(nil)
+	_ TextBlockService       = (*usecase.TextBlockService)(nil)
 	_ UnitScopeService       = (*usecase.UnitScopeService)(nil)
 	_ UserService            = (*usecase.UserService)(nil)
 	_ WorkflowService        = (*usecase.WorkflowService)(nil)

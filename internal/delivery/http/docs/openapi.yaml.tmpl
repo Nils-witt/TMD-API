@@ -1532,6 +1532,140 @@ paths:
         "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/text-blocks:
+    get:
+      tags: [catalogs]
+      operationId: listTextBlocks
+      summary: List text blocks
+      description: Active text blocks, newest first, the admin defined texts the logbook's `/block` command inserts into an entry. A block may name a logbook type (`logbook_type_id`) the entry form then selects; names are unique (case-insensitive) among the active blocks.
+      parameters:
+        - { $ref: "#/components/parameters/Before" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: A page of text blocks.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TextBlockList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [catalogs]
+      operationId: createTextBlock
+      summary: Create a text block
+      description: Requires `catalogs.manage`. The logbook type must be active.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TextBlockInput" }
+      responses:
+        "201":
+          description: The new text block.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TextBlock" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/text-blocks/{id}:
+    get:
+      tags: [catalogs]
+      operationId: getTextBlock
+      summary: Get a text block
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The text block.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TextBlock" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      tags: [catalogs]
+      operationId: replaceTextBlock
+      summary: Replace a text block
+      description: Requires `catalogs.manage`. A new logbook type must be active.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TextBlockInput" }
+      responses:
+        "200":
+          description: The updated text block.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TextBlock" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [catalogs]
+      operationId: patchTextBlock
+      summary: Update a text block (JSON merge patch)
+      description: Requires `catalogs.manage`. A new logbook type must be active; `logbook_type_id` null removes it.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/TextBlockPatch" }
+      responses:
+        "200":
+          description: The updated text block.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TextBlock" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [catalogs]
+      operationId: deleteTextBlock
+      summary: Delete a text block
+      description: Soft-deletes the text block (requires `catalogs.manage`). Entries written with it keep their text.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "204":
+          description: Deleted.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/file-types:
     get:
       tags: [catalogs]
@@ -5876,6 +6010,40 @@ components:
         medical_categories:
           type: array
           items: { $ref: "#/components/schemas/MedicalCategory" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.
+    TextBlock:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, name, text, logbook_type_id]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string, example: Arrived }
+            text: { type: string, example: Arrived on scene, description: Inserted into the entry as is; may span several lines. }
+            logbook_type_id: { type: [string, "null"], format: uuid, description: The logbook type the entry form selects with the block (may have been deleted since); null without one. }
+    TextBlockInput:
+      type: object
+      required: [name, text]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        text: { type: string, minLength: 1, maxLength: 10000 }
+        logbook_type_id: { type: [string, "null"], format: uuid }
+    TextBlockPatch:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        text: { type: string, minLength: 1, maxLength: 10000 }
+        logbook_type_id: { type: [string, "null"], format: uuid }
+    TextBlockList:
+      type: object
+      required: [text_blocks]
+      properties:
+        text_blocks:
+          type: array
+          items: { $ref: "#/components/schemas/TextBlock" }
         next_before:
           type: string
           format: uuid

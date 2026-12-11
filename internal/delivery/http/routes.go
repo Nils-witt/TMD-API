@@ -214,6 +214,13 @@ func (rt v1Routes) catalogs() {
 	rt.v1.PUT("/medical-categories/:id", catalogs, ifMatch, medicalH.Replace)
 	rt.v1.PATCH("/medical-categories/:id", catalogs, ifMatch, medicalH.Patch)
 	rt.v1.DELETE("/medical-categories/:id", catalogs, ifMatch, medicalH.Delete)
+	blocksH := handler.NewTextBlocksHandler(rt.d.TextBlocks)
+	rt.v1.GET("/text-blocks", blocksH.List)
+	rt.v1.GET("/text-blocks/:id", blocksH.Get)
+	rt.v1.POST("/text-blocks", catalogs, blocksH.Create)
+	rt.v1.PUT("/text-blocks/:id", catalogs, ifMatch, blocksH.Replace)
+	rt.v1.PATCH("/text-blocks/:id", catalogs, ifMatch, blocksH.Patch)
+	rt.v1.DELETE("/text-blocks/:id", catalogs, ifMatch, blocksH.Delete)
 
 	for _, cat := range []struct {
 		path   string

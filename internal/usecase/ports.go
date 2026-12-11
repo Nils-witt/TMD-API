@@ -168,6 +168,13 @@ type MedicalCategoryRepository interface {
 	EntityRepository[domain.MedicalCategory]
 }
 
+// TextBlockRepository persists text blocks. Create fails with
+// domain.ErrInvalidReference for an inactive logbook type, Update for a new
+// one.
+type TextBlockRepository interface {
+	EntityRepository[domain.TextBlock]
+}
+
 // MessageRepository persists messages with their receivers.
 type MessageRepository interface {
 	// List returns a page of the messages matching f, newest first.
