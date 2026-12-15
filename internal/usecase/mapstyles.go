@@ -78,6 +78,8 @@ func (s *MapStyleService) Create(ctx context.Context, st domain.MapStyle) (domai
 
 // Update changes the map style with the UUID id. Making it the default
 // replaces the previous one.
+//
+//nolint:dupl // the same update flow as UnitTypeService.Update, for another entity
 func (s *MapStyleService) Update(ctx context.Context, id string, p MapStylePatch) (domain.MapStyle, error) {
 	if err := requireID(id); err != nil {
 		return domain.MapStyle{}, err

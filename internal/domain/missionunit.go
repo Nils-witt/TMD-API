@@ -15,6 +15,11 @@ type MissionUnit struct {
 	UnitName     string
 	UnitCallSign string
 	UnitFunction string
+	// AaoAssigned marks an assignment made through the AAO proposal.
+	// AaoSubstitutes is the unit type it stood in for there, empty when it
+	// filled its own type or was assigned by hand.
+	AaoAssigned    bool
+	AaoSubstitutes string
 	// ReleasedAt and ReleasedBy are nil and empty while the unit is assigned.
 	ReleasedAt *time.Time
 	ReleasedBy string

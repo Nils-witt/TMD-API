@@ -25,7 +25,9 @@ type MCPDeps struct {
 	MissionUnits MissionUnitService
 	Units        Units
 	Patients     PatientService
-	Build        buildinfo.Info
+	// Aao may be nil; aao_proposal is then not offered.
+	Aao   AaoService
+	Build buildinfo.Info
 }
 
 // NewMCPHandler serves the Model Context Protocol (Streamable HTTP, stateless,
@@ -39,7 +41,7 @@ func NewMCPHandler(d MCPDeps) http.Handler {
 	}
 
 	s := mcp.NewServer(&mcp.Implementation{Name: "tmd-api", Version: version}, &mcp.ServerOptions{
-		Instructions: "Read-only access to missions, their logbook, tasks, assigned units and patients. " +
+		Instructions: "Read-only access to missions, their logbook, tasks, assigned units, patients and AAO proposals. " +
 			"Timestamps are RFC 3339 in UTC. Lists are paged: pass next_before as before to get the next page.",
 	})
 	t := mcpToolSet{d: d}
@@ -53,6 +55,12 @@ func NewMCPHandler(d MCPDeps) http.Handler {
 		addReadTool(s, "list_patients", "List patients, newest first. Needs the permission patients.view; "+
 			"patients whose missions all closed more than 24 hours ago also need patients.archive.view.", t.listPatients)
 		addReadTool(s, "get_patient", "Get one patient by its ID.", t.getPatient)
+	}
+
+	if d.Aao != nil {
+		addReadTool(s, "aao_proposal", "Propose units for a mission by its AAO rule (Alarm- und Ausrückeordnung): "+
+			"per required unit type, the nearest free units and substitutes, and what is still missing. "+
+			"status says why there is no proposal: not_dispatchable, no_rule, no_location or units_unavailable.", t.aaoProposal)
 	}
 
 	if d.Units != nil {
@@ -259,6 +267,22 @@ func (t mcpToolSet) listMissionUnits(ctx context.Context, in MCPMissionUnitsInpu
 	}
 
 	return out, nil
+}
+
+// MCPAaoProposalInput are the aao_proposal arguments.
+type MCPAaoProposalInput struct {
+	MissionID string `json:"mission_id" jsonschema:"the mission ID"`
+}
+
+// aaoProposal answers what GET /api/v1/missions/{id}/aao-proposal does, with
+// the same permission and scope checks (in the use case).
+func (t mcpToolSet) aaoProposal(ctx context.Context, in MCPAaoProposalInput) (ProposalResponse, error) {
+	p, err := t.d.Aao.Proposal(ctx, in.MissionID)
+	if err != nil {
+		return ProposalResponse{}, err
+	}
+
+	return toProposalResponse(p), nil
 }
 
 // MCPPatientsInput are the list_patients arguments.

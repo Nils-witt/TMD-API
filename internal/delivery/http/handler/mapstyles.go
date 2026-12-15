@@ -87,6 +87,7 @@ func (h *MapStylesHandler) Replace(c *gin.Context) { h.update(c, modePut) }
 // Patch (PATCH) applies a JSON merge patch to the map style.
 func (h *MapStylesHandler) Patch(c *gin.Context) { h.update(c, modePatch) }
 
+//nolint:dupl // the same update flow as UnitTypesHandler.update, for another entity
 func (h *MapStylesHandler) update(c *gin.Context, mode decodeMode) {
 	d := readBody(c, mode)
 	if d == nil {

@@ -187,6 +187,8 @@ history. Closing a mission releases its units (trigger
 | UnitID | `unit_id` | string | The unit's ID on the units server. |
 | UnitName / UnitCallSign / UnitFunction | `unit_name`, `unit_call_sign`, `unit_function` | string | Snapshot from the assignment; the function is the tactical name's function code. |
 | ReleasedAt / ReleasedBy | `released_at`, `released_by` | timestamp \| null, string | Null and empty while assigned. |
+| AaoAssigned | `aao_assigned` | bool | Assigned through the AAO (`POST /api/v1/missions/{id}/aao-assign`). Default false. |
+| AaoSubstitutes | `aao_substitutes` | UUID \| null | → UnitType the unit stood in for when the AAO assigned it as a substitute; the proposal counts the unit for that type. |
 
 ### UnitScope (`unit_scopes`, `unitscope.go`)
 
@@ -261,6 +263,57 @@ the admin group uploads the signed PDF once and changes the shares.
 **Relations:**
 - → Mission, ExportTemplate. Reports stay visible after either is deleted.
 - → User (via `report_signatures.user_id` and `report_shared_users.user_id`).
+
+## AAO
+
+### UnitType (`unit_types`, `aao.go`)
+A kind of unit the AAO asks for, e.g. "RTW".
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| Name | `name` | string | ≤ 200 characters; unique (case-insensitive) among active types. |
+| Description | `description` | string | ≤ 2000 characters. |
+| FunctionCode | `function_code` | string | ≤ 200 characters; unique among active types. A unit has the type whose code equals the function code of its tactical name. |
+
+### AaoRule (`aao_rules`, `aao.go`)
+The unit types a mission of one mission type needs.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| MissionTypeID | `mission_type` | UUID | → MissionType; at most one active rule per type. Deleting the type deletes the rule. |
+| MaxDistanceM | `max_distance_m` | int \| null | Meters; bounds every proposed unit. Null for no limit. |
+| Description | `description` | string | ≤ 2000 characters. |
+| Items | `aao_rule_items` | AaoRuleItem[] | ≤ 100, replaced as a whole on update. |
+
+### AaoRuleItem (`aao_rule_items`, `aao.go`)
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| RuleID | `rule` | UUID | → AaoRule. |
+| UnitTypeID | `unit_type` | UUID | → UnitType; once per rule. |
+| Count | `count` | int | 1-999. |
+| Position | `position` | int | The order the proposal fills the items in. |
+
+### AaoSubstitution (`aao_substitutions`, `aao.go`)
+One unit of type SubstituteID may stand in for one unit of type UnitTypeID.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | |
+| RuleID | `rule` | UUID \| null | → AaoRule; null for a global substitution, used after the rule's own. |
+| UnitTypeID | `unit_type` | UUID | → UnitType that is missing. |
+| SubstituteID | `substitute` | UUID | → UnitType that stands in; not UnitTypeID. The pair is unique per rule (and globally). |
+| Priority | `priority` | int | 0-9999; lower first. |
+
+### AaoSettings (`aao_settings`, `aao.go`)
+A singleton.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ProposableStatuses | `proposable_statuses` | int[] | FMS statuses a unit must have to be proposed: 1-4 and 6-8. `[1, 2]` before the first change. |
 
 ## Maps
 

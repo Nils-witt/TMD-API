@@ -18,6 +18,7 @@ It is the backend of Universam ([TMD-SPA](https://github.com/Nils-witt/TMD-SPA))
 - **Tasks**, also created and executed by **workflows** (webhooks, run by the separate worker).
 - **Patients** and **UHS** (Unfallhilfsstellen): patient stays, arrivals, check-outs and transport requests; patient data is never deleted.
 - **Reports**: intermediate and final mission reports rendered from Jinja-like export templates to PDF (via Gotenberg), shared with users and groups, and signed PDFs uploaded back ([Reports](docs/DOMAIN.md#reports)).
+- **AAO** (Alarm- und Ausrückeordnung): unit types, rules per mission type and substitutions; proposes the nearest free units for a mission, then assigns and alarms them ([AAO](docs/DOMAIN.md#aao)).
 - **Messages**: an in-application chat between user functions, with priorities, tags, transmission ways and acknowledgements.
 - **Units**: the FMS statuses, positions and status requests of the units of a [units server](https://github.com/Nils-witt/TMD-Units), and the assignment of units to missions and scopes.
 - **Permissions and sessions**: personal and functional permissions, user functions picked per session and mission scope, an admin group ([Permissions and sessions](docs/DOMAIN.md#permissions-and-sessions)).
@@ -184,7 +185,7 @@ The API reads its configuration from environment variables only. The `Config` st
 | `SERVICE_DISCOVERY_SECRET` | – | Secret shared by the TMD services, at least 32 bytes; empty turns discovery off. With `AMQP_URL`, the API announces itself and, without `UNITS_URL`, finds the units server over [service discovery](#service-discovery) |
 | `SERVICE_URL` | – | URL the other services reach the API at, e.g. `http://api:8080`; required with `SERVICE_DISCOVERY_SECRET` |
 | `SERVICE_ANNOUNCE_INTERVAL` | `1m` | How often the API announces itself |
-| `MCP_ENABLED` | `false` | Serves the [Model Context Protocol](https://modelcontextprotocol.io) at `POST /api/v1/mcp` (Streamable HTTP, stateless) with read-only tools: `search_missions`, `get_mission`, `list_log_entries`, `list_tasks`, `list_mission_units` and, with a units server, `list_units`. Callers authenticate like the API, or with a [static MCP token](docs/AUTH.md#static-api-and-mcp-tokens), and see what the API shows them; requests count against `RATE_LIMIT_EXPENSIVE_PER_MINUTE` |
+| `MCP_ENABLED` | `false` | Serves the [Model Context Protocol](https://modelcontextprotocol.io) at `POST /api/v1/mcp` (Streamable HTTP, stateless) with read-only tools: `search_missions`, `get_mission`, `list_log_entries`, `list_tasks`, `list_mission_units`, `aao_proposal` and, with a units server, `list_units`. Callers authenticate like the API, or with a [static MCP token](docs/AUTH.md#static-api-and-mcp-tokens), and see what the API shows them; requests count against `RATE_LIMIT_EXPENSIVE_PER_MINUTE` |
 | `TASK_WEBHOOK_TIMEOUT` | `10s` | Bounds a webhook sent by executing an action task |
 | `TASK_WEBHOOK_ALLOW_PRIVATE` | `false` | Lets action task webhooks reach loopback, private and link-local addresses (internal services). Off, they are refused whatever a host name resolves to; redirects are never followed |
 | `TASK_WEBHOOK_ALLOWED_HOSTS` | – | Comma-separated hosts action task webhooks may reach (`.example.com` for subdomains). Unset: any host |

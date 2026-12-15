@@ -41,6 +41,7 @@ func (rt v1Routes) register() {
 	rt.patients()
 	rt.uhs()
 	rt.catalogs()
+	rt.aao()
 	rt.maps()
 	rt.serviceURLs()
 	rt.messages()
@@ -235,6 +236,42 @@ func (rt v1Routes) catalogs() {
 	} {
 		rt.catalog(cat.path, cat.svc, cat.manage)
 	}
+}
+
+// aao: the AAO's catalogs are readable by every caller, changeable with
+// aao.manage. The proposal and assignment of a mission check missions.view,
+// missions.edit, units.alarm and the scope themselves (in the use case).
+func (rt v1Routes) aao() {
+	manage, ifMatch := need(domain.PermissionAaoManage), rt.mw.ifMatch
+	typesH := handler.NewUnitTypesHandler(rt.d.UnitTypes)
+	rt.v1.GET("/unit-types", typesH.List)
+	rt.v1.GET("/unit-types/:id", typesH.Get)
+	rt.v1.GET("/unit-types/:id/units", typesH.Units)
+	rt.v1.POST("/unit-types", manage, typesH.Create)
+	rt.v1.PUT("/unit-types/:id", manage, ifMatch, typesH.Replace)
+	rt.v1.PATCH("/unit-types/:id", manage, ifMatch, typesH.Patch)
+	rt.v1.DELETE("/unit-types/:id", manage, ifMatch, typesH.Delete)
+	rulesH := handler.NewAaoRulesHandler(rt.d.AaoRules)
+	rt.v1.GET("/aao-rules", rulesH.List)
+	rt.v1.GET("/aao-rules/:id", rulesH.Get)
+	rt.v1.POST("/aao-rules", manage, rulesH.Create)
+	rt.v1.PUT("/aao-rules/:id", manage, ifMatch, rulesH.Replace)
+	rt.v1.PATCH("/aao-rules/:id", manage, ifMatch, rulesH.Patch)
+	rt.v1.DELETE("/aao-rules/:id", manage, ifMatch, rulesH.Delete)
+	subsH := handler.NewAaoSubstitutionsHandler(rt.d.AaoSubstitutions)
+	rt.v1.GET("/aao-substitutions", subsH.List)
+	rt.v1.GET("/aao-substitutions/:id", subsH.Get)
+	rt.v1.POST("/aao-substitutions", manage, subsH.Create)
+	rt.v1.PUT("/aao-substitutions/:id", manage, ifMatch, subsH.Replace)
+	rt.v1.DELETE("/aao-substitutions/:id", manage, ifMatch, subsH.Delete)
+	settingsH := handler.NewAaoSettingsHandler(rt.d.AaoSettings)
+	rt.v1.GET("/aao-settings", settingsH.Get)
+	rt.v1.PUT("/aao-settings", manage, settingsH.Replace)
+
+	h := handler.NewAaoHandler(rt.d.Aao)
+	rt.v1.GET("/missions/:id/aao-proposal", h.Proposal)
+	rt.v1.GET("/missions/:id/aao-proposal/candidates", h.Candidates)
+	rt.v1.POST("/missions/:id/aao-assign", h.Assign)
 }
 
 // catalog adds the routes of one generic catalog at path, changeable with

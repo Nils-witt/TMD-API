@@ -196,6 +196,10 @@ type repositories struct {
 	userFunctions   *postgres.UserFunctionRepository
 	userGrants      *postgres.UserPermissionRepository
 	sessions        *postgres.SessionRepository
+	unitTypes       *postgres.UnitTypeRepository
+	aaoRules        *postgres.AaoRuleRepository
+	aaoSubs         *postgres.AaoSubstitutionRepository
+	aaoSettings     *postgres.AaoSettingsRepository
 }
 
 func newRepositories(pool *pgxpool.Pool) repositories {
@@ -230,6 +234,10 @@ func newRepositories(pool *pgxpool.Pool) repositories {
 		userFunctions:   postgres.NewUserFunctionRepository(pool),
 		userGrants:      postgres.NewUserPermissionRepository(pool),
 		sessions:        postgres.NewSessionRepository(pool),
+		unitTypes:       postgres.NewUnitTypeRepository(pool),
+		aaoRules:        postgres.NewAaoRuleRepository(pool),
+		aaoSubs:         postgres.NewAaoSubstitutionRepository(pool),
+		aaoSettings:     postgres.NewAaoSettingsRepository(pool),
 	}
 }
 

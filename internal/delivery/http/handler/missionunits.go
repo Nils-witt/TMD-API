@@ -19,6 +19,10 @@ type MissionUnitResponse struct {
 	UnitFunction string  `json:"unit_function"`
 	ReleasedAt   *string `json:"released_at"`
 	ReleasedBy   string  `json:"released_by"`
+	// AaoAssigned is true when the unit was assigned through the AAO, and
+	// AaoSubstitutes the unit type it stands in for there (null otherwise).
+	AaoAssigned    bool    `json:"aao_assigned"`
+	AaoSubstitutes *string `json:"aao_substitutes"`
 	MetaResponse
 }
 
@@ -109,6 +113,7 @@ func toMissionUnitResponse(u domain.MissionUnit) MissionUnitResponse {
 	return MissionUnitResponse{
 		ID: u.ID, Mission: u.MissionID, UnitID: u.UnitID, UnitName: u.UnitName, UnitCallSign: u.UnitCallSign,
 		UnitFunction: u.UnitFunction,
-		ReleasedAt:   optionalTime(u.ReleasedAt), ReleasedBy: u.ReleasedBy, MetaResponse: toMetaResponse(u.Meta),
+		ReleasedAt:   optionalTime(u.ReleasedAt), ReleasedBy: u.ReleasedBy,
+		AaoAssigned: u.AaoAssigned, AaoSubstitutes: optionalID(u.AaoSubstitutes), MetaResponse: toMetaResponse(u.Meta),
 	}
 }
