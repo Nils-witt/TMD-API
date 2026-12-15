@@ -32,7 +32,9 @@ func NewAuditLogRepository(pool *pgxpool.Pool) *AuditLogRepository {
 // List returns the entries matching f, newest first (by UUIDv7 id).
 func (r *AuditLogRepository) List(ctx context.Context, f domain.AuditFilter) ([]domain.AuditEntry, error) {
 	rows, err := r.pool.Query(ctx, `
-SELECT id::text, occurred_at, actor, entity_type, entity_id::text, action, changes, function_id, function, scope_id, scope
+SELECT id::text, occurred_at, actor, entity_type, entity_id::text, action, changes,
+       `+placeholderID("function_id", "function", domain.AllPermissionsFunctionID)+`, function,
+       `+placeholderID("scope_id", "scope", "")+`, scope
 FROM audit_log
 WHERE ($1::text IS NULL OR entity_type = $1)
   AND ($2::uuid IS NULL OR entity_id = $2)
@@ -61,6 +63,15 @@ LIMIT $5`,
 	return entries, nil
 }
 
+// placeholderID selects the function or scope ID column idCol of an audit
+// entry, stored as NULL where it is no row (see attributionOf): "system" for
+// the application, "" for a caller without a session, and otherwise session
+// as the ID of the implicit function or the Global scope.
+func placeholderID(idCol, nameCol, session string) string {
+	return `coalesce(` + idCol + `::text, CASE ` + nameCol + ` WHEN '` + domain.SystemActor + `' THEN '` + domain.SystemActor +
+		`' WHEN '' THEN '' ELSE '` + session + `' END)`
+}
+
 // Record adds e, attributed to the actor of ctx.
 func (r *AuditLogRepository) Record(ctx context.Context, e domain.AuditEntry) error {
 	changes, err := json.Marshal(e.Changes)
@@ -70,9 +81,9 @@ func (r *AuditLogRepository) Record(ctx context.Context, e domain.AuditEntry) er
 
 	return writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `
-INSERT INTO audit_log (actor, entity_type, entity_id, action, changes, function_id, function, scope_id, scope)
-VALUES (audit_actor(), $1, $2, $3, $4, audit_attribution('function_id'), audit_attribution('function'),
-        audit_attribution('scope_id'), audit_attribution('scope'))`, string(e.EntityType), e.EntityID, e.Action, changes); err != nil {
+INSERT INTO audit_log (actor, actor_id, entity_type, entity_id, action, changes, function_id, function, scope_id, scope)
+VALUES (audit_actor(), user_id_of(audit_actor()), $1, $2, $3, $4, audit_attribution_id('function_id'), audit_attribution('function'),
+        audit_attribution_id('scope_id'), audit_attribution('scope'))`, string(e.EntityType), e.EntityID, e.Action, changes); err != nil {
 			return fmt.Errorf("recording audit entry: %w", err)
 		}
 

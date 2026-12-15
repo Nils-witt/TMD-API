@@ -9,6 +9,8 @@ const (
 	emailNew       = "new@x"
 	entityMissions = "missions"
 	eventFire      = "Fire"
+	fnMedic        = "Medic"
+	fnOperator     = "Operator"
 	firstNameJane  = "Jane"
 	groupAdmins    = "admins"
 	lastNameDoe    = "Doe"

@@ -24,7 +24,7 @@ func NewLayoutRepository(pool *pgxpool.Pool) *LayoutRepository {
 	return &LayoutRepository{pool: pool}
 }
 
-var selectLayouts = `SELECT l.id::text, l.name, l.scope, coalesce(l.owner, ''), l.groups, l.monitors, l.channels, ` + metaColumns("l") +
+var selectLayouts = `SELECT l.id::text, l.name, l.scope, coalesce((SELECT u.username FROM users u WHERE u.id = l.owner_id), ''), l.groups, l.monitors, l.channels, ` + metaColumns("l") +
 	` FROM dashboard_layouts l WHERE l.deleted_at IS NULL`
 
 func scanLayout(row pgx.Row) (domain.Layout, error) {
@@ -44,7 +44,7 @@ func scanLayout(row pgx.Row) (domain.Layout, error) {
 
 // visibleTo is the condition that the layout l is visible to the username $1
 // with the group names $2 (see domain.Layout.VisibleTo).
-const visibleTo = `(l.scope = 'global' OR l.owner = $1 OR (l.scope = 'group' AND l.groups && $2::text[]))`
+var visibleTo = `(l.scope = 'global' OR l.owner_id = ` + userIDOf("$1") + ` OR (l.scope = 'group' AND l.groups && $2::text[]))`
 
 // List returns a page of the active layouts v sees (every one if all),
 // newest first.
@@ -68,8 +68,8 @@ func (r *LayoutRepository) Create(ctx context.Context, l domain.Layout) (domain.
 
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		var id string
-		if err := tx.QueryRow(ctx, `INSERT INTO dashboard_layouts (name, scope, owner, groups, monitors, channels)
-VALUES ($1, $2, $3, $4, $5, $6) RETURNING id::text`,
+		if err := tx.QueryRow(ctx, `INSERT INTO dashboard_layouts (name, scope, owner_id, groups, monitors, channels)
+VALUES ($1, $2, `+userIDOf("$3")+`, $4, $5, $6) RETURNING id::text`,
 			l.Name, string(l.Scope), nullIfEmpty(l.Owner), groupsArg(l.Groups), []byte(l.Monitors), []byte(l.Channels)).Scan(&id); err != nil {
 			return mapWriteErr(err)
 		}
@@ -98,7 +98,7 @@ func (r *LayoutRepository) Update(ctx context.Context, id string, fn func(*domai
 			return err
 		}
 
-		if _, err := tx.Exec(ctx, `UPDATE dashboard_layouts SET name = $2, scope = $3, owner = $4, groups = $5, monitors = $6, channels = $7 WHERE id = $1::uuid`,
+		if _, err := tx.Exec(ctx, `UPDATE dashboard_layouts SET name = $2, scope = $3, owner_id = `+userIDOf("$4")+`, groups = $5, monitors = $6, channels = $7 WHERE id = $1::uuid`,
 			id, l.Name, string(l.Scope), nullIfEmpty(l.Owner), groupsArg(l.Groups), []byte(l.Monitors), []byte(l.Channels)); err != nil {
 			return mapWriteErr(err)
 		}
@@ -125,7 +125,7 @@ func (r *LayoutRepository) Preferences(ctx context.Context, v domain.Viewer) (do
 FROM user_preferences p
 LEFT JOIN dashboard_layouts l ON l.id = p.default_layout_id AND l.deleted_at IS NULL
   AND `+visibleTo+`
-WHERE p.username = $1 AND p.deleted_at IS NULL`, v.Username, groupsArg(v.Groups)).Scan(&p.DefaultLayoutID)
+WHERE p.user_id = `+userIDOf("$1")+` AND p.deleted_at IS NULL`, v.Username, groupsArg(v.Groups)).Scan(&p.DefaultLayoutID)
 	if notFound(err) {
 		return domain.Preferences{}, nil
 	}
@@ -156,8 +156,8 @@ func (r *LayoutRepository) SetPreferences(ctx context.Context, username string, 
 			}
 		}
 
-		if _, err := tx.Exec(ctx, `INSERT INTO user_preferences (username, default_layout_id) VALUES ($1, $2::uuid)
-ON CONFLICT (username) WHERE deleted_at IS NULL DO UPDATE SET default_layout_id = EXCLUDED.default_layout_id`,
+		if _, err := tx.Exec(ctx, `INSERT INTO user_preferences (user_id, default_layout_id) VALUES (`+userIDOf("$1")+`, $2::uuid)
+ON CONFLICT (user_id) WHERE deleted_at IS NULL DO UPDATE SET default_layout_id = EXCLUDED.default_layout_id`,
 			username, nullIfEmpty(p.DefaultLayoutID)); err != nil {
 			return mapWriteErr(err)
 		}
@@ -172,6 +172,12 @@ ON CONFLICT (username) WHERE deleted_at IS NULL DO UPDATE SET default_layout_id 
 }
 
 // groupsArg passes group names as a text[], never NULL.
+// userIDOf is the ID of the user whose username is the text parameter param
+// (any case); NULL for none.
+func userIDOf(param string) string {
+	return `(SELECT u.id FROM users u WHERE u.username = lower(` + param + `::text))`
+}
+
 func groupsArg(groups []string) []string {
 	if groups == nil {
 		return []string{}

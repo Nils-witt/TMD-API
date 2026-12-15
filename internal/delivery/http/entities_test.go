@@ -16,6 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	httpdelivery "nilswitt.dev/tmd-api/internal/delivery/http"
 	"nilswitt.dev/tmd-api/internal/domain"
 	"nilswitt.dev/tmd-api/internal/infrastructure/blobfs"
@@ -143,6 +146,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 
 	catalogs := postgres.NewCatalogRepository(pool)
 	users := newMemRepo()
+	users.upserted = func(u domain.User) { storeUser(t, pool, u) }
 	pdf := &fakePDF{}
 	audit := postgres.NewAuditLogRepository(pool)
 
@@ -159,6 +163,9 @@ func newEntityEnv(t *testing.T) entityEnv {
 
 	hooks := newHookServer(t)
 	functions := newMemFunctions(memGroups{users: users})
+	functions.created = func(fn domain.UserFunction) { storeFunction(t, pool, fn) }
+	storeFunction(t, pool, functions.byID[operatorFunctionID])
+
 	env := newEnvWithUsers(t, adminGroup, users, func(d *httpdelivery.Deps) {
 		accessDepsWith(adminGroup, users, catalogs, functions)(d)
 
@@ -239,6 +246,38 @@ func newEntityEnv(t *testing.T) entityEnv {
 	e.sessions[false] = e.startSession(false, operatorFunctionID, "")
 
 	return e
+}
+
+// storeFunction writes fn, kept by memFunctions, to pool too: what the
+// sessions of fn write refers to it there.
+func storeFunction(t *testing.T, pool *pgxpool.Pool, fn domain.UserFunction) {
+	t.Helper()
+	store(t, pool, `INSERT INTO user_functions (id, name) VALUES ($1, $2)`, fn.ID, fn.Name)
+}
+
+// storeUser writes u, kept by memRepo, to pool too: layouts, sessions and
+// report shares refer to it there.
+func storeUser(t *testing.T, pool *pgxpool.Pool, u domain.User) {
+	t.Helper()
+	store(t, pool, `INSERT INTO users (id, directory_id, username, email, name, disabled) VALUES ($1, $2, $3, $4, $5, false)
+ON CONFLICT (id) DO NOTHING`, u.ID, u.DirectoryID, u.Username, u.Email, u.Name)
+}
+
+// store runs a write of a test fixture as the system. It reports with Errorf:
+// the repositories of the test server call it from request goroutines.
+func store(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) {
+	t.Helper()
+
+	if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		_, err := tx.Exec(t.Context(), `SELECT set_config('app.actor', $1, true)`, domain.SystemActor)
+		if err == nil {
+			_, err = tx.Exec(t.Context(), sql, args...)
+		}
+
+		return err
+	}); err != nil {
+		t.Errorf("storing a fixture: %v", err)
+	}
 }
 
 // in returns e reporting to t, for the subtests of a scenario sharing one

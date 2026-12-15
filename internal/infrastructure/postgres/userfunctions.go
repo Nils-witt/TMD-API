@@ -310,7 +310,7 @@ func NewSessionRepository(pool *pgxpool.Pool) *SessionRepository {
 }
 
 const selectSessions = `
-SELECT id::text, username, coalesce(function::text, '` + domain.AllPermissionsFunctionID + `'), function_name,
+SELECT id::text, (SELECT u.username FROM users u WHERE u.id = sessions.user_id), coalesce(function::text, '` + domain.AllPermissionsFunctionID + `'), function_name,
        coalesce(scope::text, ''), scope_name, user_agent, created_at, last_seen, ended_at, coalesce(end_reason, ''),
        coalesce(uhs::text, ''), subject, oidc_sid
 FROM sessions`
@@ -338,11 +338,18 @@ func (r *SessionRepository) Create(ctx context.Context, s domain.Session) (domai
 	}
 
 	var id string
-	if err := r.pool.QueryRow(ctx, `
-INSERT INTO sessions (username, function, function_name, scope, scope_name, user_agent, uhs, subject, oidc_sid)
-VALUES ($1, $2::uuid, $3, $4::uuid, $5, $6, $7::uuid, $8, $9) RETURNING id::text`,
+
+	err := r.pool.QueryRow(ctx, `
+INSERT INTO sessions (user_id, function, function_name, scope, scope_name, user_agent, uhs, subject, oidc_sid)
+SELECT u.id, $2::uuid, $3, $4::uuid, $5, $6, $7::uuid, $8, $9 FROM users u WHERE u.username = lower($1)
+RETURNING id::text`,
 		s.Username, function, s.FunctionName, nullIfEmpty(s.ScopeID), s.ScopeName, s.UserAgent, nullIfEmpty(s.UHSID),
-		s.Subject, s.ProviderSID).Scan(&id); err != nil {
+		s.Subject, s.ProviderSID).Scan(&id)
+	if notFound(err) {
+		return domain.Session{}, fmt.Errorf("creating session: %w: user %q does not exist", domain.ErrInvalidReference, s.Username)
+	}
+
+	if err != nil {
 		return domain.Session{}, fmt.Errorf("creating session: %w", mapWriteErr(err))
 	}
 
@@ -404,7 +411,7 @@ END`, now, string(domain.SessionLogout), l.RevokesSessionsBefore(now), l.Subject
 // ListActive returns the active sessions of username ("" for every user),
 // newest first.
 func (r *SessionRepository) ListActive(ctx context.Context, username string) ([]domain.Session, error) {
-	rows, err := r.pool.Query(ctx, selectSessions+` WHERE ended_at IS NULL AND ($1 = '' OR username = $1)
+	rows, err := r.pool.Query(ctx, selectSessions+` WHERE ended_at IS NULL AND ($1::text = '' OR user_id = `+userIDOf("$1")+`)
 ORDER BY id DESC`, username)
 
 	return collect(rows, err, scanSession, "sessions")

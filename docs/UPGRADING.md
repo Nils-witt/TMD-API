@@ -45,6 +45,16 @@ The static tokens now come from tmd-kit, like in every TMD service (#29).
 
 When the LDAP sync disables a user, the API publishes `user.disabled` on the RabbitMQ fanout exchange `tmd.users`, and the other services revoke that user's tokens (#30). The events go through an outbox table (`disabled_user_events`), so none is lost while RabbitMQ is down. Without `AMQP_URL` nothing is published, and the other services keep the tokens of disabled users.
 
+## Foreign keys (migration 00052)
+
+Every reference to a row of the API's database is now a foreign key. The migration converts the data on the first start of the new version:
+
+- Entity tables get `created_by_id` and `updated_by_id`; their function and scope IDs become UUID columns (null for `all` and Global). The audit log gets `actor_id`.
+- The tags of messages move to `message_tag_links`, the shared users and signatures of reports to `report_shared_users` and `report_signatures`. Tags and shared users that no longer exist are dropped.
+- Sessions, dashboard layouts and user preferences refer to users by ID. Sessions of users that no longer exist are deleted, and so are layouts they owned; a preference that named such a layout falls back to none.
+
+The API's responses don't change. Direct SQL readers of `messages.tags`, `reports.shared_users`, `reports.signatures`, `sessions.username` or `dashboard_layouts.owner` must read the new tables and columns.
+
 ## Order of the rollout
 
 1. Deploy the new image for the API instances. The first instance migrates the database; old instances keep running but cannot restart on the new schema.

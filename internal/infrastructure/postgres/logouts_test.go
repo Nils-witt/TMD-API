@@ -64,6 +64,7 @@ func TestSessionRepositoryEndForLogout(t *testing.T) {
 	pool := newPool(t)
 	ctx := t.Context()
 	repo := postgres.NewSessionRepository(pool)
+	addUsers(t, pool, userAlice, userBob)
 
 	create := func(username, subject, sid string) string {
 		t.Helper()
