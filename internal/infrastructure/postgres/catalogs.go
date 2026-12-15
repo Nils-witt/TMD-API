@@ -275,7 +275,14 @@ UPDATE mission_types SET name = $2, group_id = $3::uuid, description = $4, trans
 	return out, err
 }
 
-// Delete soft-deletes the active mission type with the UUID id.
+// Delete soft-deletes the active mission type with the UUID id, and its AAO
+// rule with the rule's items and own substitutions.
 func (r *MissionTypeRepository) Delete(ctx context.Context, id string) error {
-	return writeTx(ctx, r.pool, func(tx pgx.Tx) error { return softDelete(ctx, tx, "mission_types", id) })
+	return writeTx(ctx, r.pool, func(tx pgx.Tx) error {
+		if err := softDelete(ctx, tx, "mission_types", id); err != nil {
+			return err
+		}
+
+		return deleteRuleOfMissionType(ctx, tx, id)
+	})
 }

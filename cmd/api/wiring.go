@@ -417,22 +417,43 @@ func (w *wiring) routerDeps() httpdelivery.Deps {
 // serviceDeps returns the router's dependencies with the use cases only.
 func (w *wiring) serviceDeps() httpdelivery.Deps {
 	r, s, in := w.repos, w.services, w.integrations
+	unitScopes := usecase.NewUnitScopeService(r.unitScopes, in.unitLookup)
+
+	// Without a units server the interfaces stay nil, not typed nil
+	// pointers, so the AAO answers units_unavailable.
+	var (
+		aaoUnits usecase.AaoUnits
+		snapshot usecase.UnitSnapshot
+	)
+
+	if in.unitFeed != nil {
+		aaoUnits, snapshot = in.unitFeed, in.unitFeed
+	}
 
 	return httpdelivery.Deps{
-		Groups:            usecase.NewGroupService(r.groups),
-		Permissions:       usecase.NewPermissionService(r.groups, r.grants, r.users, r.userGrants),
-		UserFunctions:     usecase.NewUserFunctionService(r.userFunctions, r.groups, r.sessions),
-		Users:             usecase.NewUserService(r.users),
-		Audit:             usecase.NewAuditService(r.audit),
-		Missions:          s.missions,
-		Logbook:           s.logbook,
-		Tasks:             s.tasks,
-		MissionUnits:      s.missionUnits,
-		Patients:          s.patients,
-		UHS:               usecase.NewUHSService(r.uhs, r.sessions),
-		Transports:        usecase.NewTransportService(r.transports, s.patients),
-		UnitScopes:        usecase.NewUnitScopeService(r.unitScopes, in.unitLookup),
-		MissionTypes:      usecase.NewMissionTypeService(r.missionTypes),
+		Groups:           usecase.NewGroupService(r.groups),
+		Permissions:      usecase.NewPermissionService(r.groups, r.grants, r.users, r.userGrants),
+		UserFunctions:    usecase.NewUserFunctionService(r.userFunctions, r.groups, r.sessions),
+		Users:            usecase.NewUserService(r.users),
+		Audit:            usecase.NewAuditService(r.audit),
+		Missions:         s.missions,
+		Logbook:          s.logbook,
+		Tasks:            s.tasks,
+		MissionUnits:     s.missionUnits,
+		Patients:         s.patients,
+		UHS:              usecase.NewUHSService(r.uhs, r.sessions),
+		Transports:       usecase.NewTransportService(r.transports, s.patients),
+		UnitScopes:       unitScopes,
+		MissionTypes:     usecase.NewMissionTypeService(r.missionTypes),
+		UnitTypes:        usecase.NewUnitTypeService(r.unitTypes, snapshot, unitScopes),
+		AaoRules:         usecase.NewAaoRuleService(r.aaoRules),
+		AaoSubstitutions: usecase.NewAaoSubstitutionService(r.aaoSubs),
+		AaoSettings:      usecase.NewAaoSettingsService(r.aaoSettings),
+		Aao: usecase.NewAaoService(usecase.AaoServiceDeps{
+			Missions: r.missions, MissionTypes: r.missionTypes, MissionUnits: r.missionUnits,
+			UnitTypes: r.unitTypes, Rules: r.aaoRules, Substitutions: r.aaoSubs, Settings: r.aaoSettings,
+			Assigner: s.missionUnits, UnitScopes: r.unitScopes, Units: aaoUnits,
+		}),
 		MedicalCategories: usecase.NewMedicalCategoryService(r.medical),
 		TextBlocks:        usecase.NewTextBlockService(r.textBlocks),
 		MissionTypeGroups: usecase.NewCatalogService(r.catalogs, domain.CatalogMissionTypeGroups),

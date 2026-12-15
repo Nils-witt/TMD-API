@@ -146,6 +146,22 @@ func (s *MissionUnitService) Get(ctx context.Context, id string) (domain.Mission
 // closed) mission. A unit on a mission, this one or another, must be
 // released first (domain.ErrConflict).
 func (s *MissionUnitService) Assign(ctx context.Context, missionID, unitID string) (domain.MissionUnit, error) {
+	return s.assign(ctx, missionID, unitID, domain.MissionUnit{})
+}
+
+// AssignAao assigns like Assign and marks the assignment as made through
+// the AAO, standing in for the unit type substituteFor (empty when the unit
+// fills its own type).
+func (s *MissionUnitService) AssignAao(ctx context.Context, missionID, unitID, substituteFor string) (domain.MissionUnit, error) {
+	if err := checkRef("substitute_for", substituteFor); err != nil {
+		return domain.MissionUnit{}, err
+	}
+
+	return s.assign(ctx, missionID, unitID, domain.MissionUnit{AaoAssigned: true, AaoSubstitutes: substituteFor})
+}
+
+// assign assigns the unit with the AAO marks of mark.
+func (s *MissionUnitService) assign(ctx context.Context, missionID, unitID string, mark domain.MissionUnit) (domain.MissionUnit, error) {
 	if err := checkRequiredRef("mission", missionID); err != nil {
 		return domain.MissionUnit{}, err
 	}
@@ -173,7 +189,7 @@ func (s *MissionUnitService) Assign(ctx context.Context, missionID, unitID strin
 
 	mu, err := s.repo.Create(ctx, domain.MissionUnit{
 		MissionID: missionID, UnitID: unit.ID, UnitName: unit.Name, UnitCallSign: unit.CallSign,
-		UnitFunction: unit.Function,
+		UnitFunction: unit.Function, AaoAssigned: mark.AaoAssigned, AaoSubstitutes: mark.AaoSubstitutes,
 	}, openAndAccessible(ctx))
 	if err != nil {
 		return domain.MissionUnit{}, fmt.Errorf("assigning unit %q: %w", unitID, err)

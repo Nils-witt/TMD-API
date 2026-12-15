@@ -85,6 +85,12 @@ tags:
     description: The in-application chat. Messages are written within the session's mission scope from its user function to one or more functions that can receive messages (To) plus any number of CC functions; functions with `always_cc` are added as CC to every message. Each To function acknowledges a message once. Text, sender, receivers and priority never change, only the tags. The admin turns the chat on per scope (`chat_enabled`, `global_chat_enabled` for Global). Needs messages.view (what the function sent or receives), messages.send and messages.view_all (every message of the scope). Messages are never deleted. The event stream announces `messages`, `message_receivers`, `message_tags` and `message_settings` by type only.
   - name: catalogs
     description: Mission type groups, mission types, logbook types, file types and transmission ways. Changes require `catalogs.manage` (transmission ways, the admin group).
+  - name: aao
+    description: |
+      The AAO (Alarm- und Ausrückeordnung): unit types, rules per mission
+      type, substitutions and settings, readable by every caller and changed
+      with `aao.manage`; and the proposal of units for a mission and their
+      assignment.
   - name: maps
     description: |
       Map styles (MapLibre basemaps) and map settings for the SPA's map
@@ -284,6 +290,7 @@ paths:
         - `list_log_entries`, `list_tasks`: a page of a mission's entries or tasks (`mission`, `before`, `limit`).
         - `list_mission_units`: unit assignments (`mission` or `active`, `before`, `limit`).
         - `list_units`: the units with their status (only with `UNITS_URL`).
+        - `aao_proposal`: the AAO's proposal of units for a mission (`mission_id`), as GET /api/v1/missions/{id}/aao-proposal.
 
         Results use the JSON shapes of the REST endpoints. A failing tool answers with `isError: true` and the problem's detail (e.g. `not found`). Requests count against the expensive rate limit.
 
@@ -1100,7 +1107,7 @@ paths:
         - name: entity_type
           in: query
           description: Only entries for this entity type (table name).
-          schema: { type: string, enum: [users, groups, user_groups, missions, mission_type_groups, mission_types, logbook_types, file_types, scopes, log_entries, log_files, tasks] }
+          schema: { type: string, enum: [users, groups, user_groups, missions, mission_type_groups, mission_types, logbook_types, file_types, scopes, log_entries, log_files, tasks, mission_units, unit_types, aao_rules, aao_rule_items, aao_substitutions, aao_settings] }
         - name: entity_id
           in: query
           description: Only entries for this entity.
@@ -2199,6 +2206,540 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
         "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/unit-types:
+    get:
+      tags: [aao]
+      operationId: listUnitTypes
+      summary: List unit types
+      description: Active unit types, newest first. A unit has the type whose `function_code` equals the function code of its tactical name exactly.
+      parameters:
+        - { $ref: "#/components/parameters/Before" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: A page of unit types.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UnitTypeList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [aao]
+      operationId: createUnitType
+      summary: Create a unit type
+      description: Requires `aao.manage`. Names and function codes are unique (names case-insensitively) among the active types.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UnitTypeInput" }
+      responses:
+        "201":
+          description: The new unit type.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UnitType" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/unit-types/{id}:
+    get:
+      tags: [aao]
+      operationId: getUnitType
+      summary: Get a unit type
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The unit type.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UnitType" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      tags: [aao]
+      operationId: replaceUnitType
+      summary: Replace a unit type
+      description: Requires `aao.manage`.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UnitTypeInput" }
+      responses:
+        "200":
+          description: The updated unit type.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UnitType" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [aao]
+      operationId: patchUnitType
+      summary: Update a unit type (JSON merge patch)
+      description: Requires `aao.manage`.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/UnitTypePatch" }
+      responses:
+        "200":
+          description: The updated unit type.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UnitType" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [aao]
+      operationId: deleteUnitType
+      summary: Delete a unit type
+      description: Soft-deletes the unit type (requires `aao.manage`); 409 while a rule item or substitution uses it.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "204":
+          description: Deleted.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/unit-types/{id}/units:
+    get:
+      tags: [aao]
+      operationId: listUnitTypeUnits
+      summary: Units that have the unit type
+      description: The units of the units server that have the type now, whatever their scope or status, so that whoever edits the type sees what it matches. 503 without a units server or while the API is not connected to it.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The units.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [units]
+                properties:
+                  units:
+                    type: array
+                    items: { $ref: "#/components/schemas/Unit" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/aao-rules:
+    get:
+      tags: [aao]
+      operationId: listAaoRules
+      summary: List AAO rules
+      description: Active rules with their items, newest first.
+      parameters:
+        - { $ref: "#/components/parameters/Before" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: A page of rules.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AaoRuleList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [aao]
+      operationId: createAaoRule
+      summary: Create an AAO rule
+      description: Requires `aao.manage`. A mission type has one active rule at most (409 otherwise); the mission type and the unit types must be active.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AaoRuleInput" }
+      responses:
+        "201":
+          description: The new rule.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AaoRule" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/aao-rules/{id}:
+    get:
+      tags: [aao]
+      operationId: getAaoRule
+      summary: Get an AAO rule
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The rule.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AaoRule" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      tags: [aao]
+      operationId: replaceAaoRule
+      summary: Replace an AAO rule
+      description: Requires `aao.manage`. `items` replaces the rule's items; their order is the order the proposal fills them in.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AaoRuleInput" }
+      responses:
+        "200":
+          description: The updated rule.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AaoRule" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [aao]
+      operationId: patchAaoRule
+      summary: Update an AAO rule (JSON merge patch)
+      description: Requires `aao.manage`. `items`, if present, replaces the rule's items.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/AaoRulePatch" }
+      responses:
+        "200":
+          description: The updated rule.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AaoRule" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [aao]
+      operationId: deleteAaoRule
+      summary: Delete an AAO rule
+      description: Soft-deletes the rule (requires `aao.manage`) with its items and own substitutions. Deleting its mission type deletes it too.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "204":
+          description: Deleted.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/aao-substitutions:
+    get:
+      tags: [aao]
+      operationId: listAaoSubstitutions
+      summary: List substitutions
+      description: Active substitutions, by priority. They are few, so there are no pages.
+      parameters:
+        - name: rule
+          in: query
+          description: Only the substitutions of this rule, or with `global` only the global ones. Absent lists all.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The substitutions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AaoSubstitutionList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [aao]
+      operationId: createAaoSubstitution
+      summary: Create a substitution
+      description: Requires `aao.manage`. A type cannot substitute itself; the same pair is allowed once per rule (and once globally).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AaoSubstitutionInput" }
+      responses:
+        "201":
+          description: The new substitution.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AaoSubstitution" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/aao-substitutions/{id}:
+    get:
+      tags: [aao]
+      operationId: getAaoSubstitution
+      summary: Get a substitution
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The substitution.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AaoSubstitution" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      tags: [aao]
+      operationId: replaceAaoSubstitution
+      summary: Replace a substitution
+      description: Requires `aao.manage`.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AaoSubstitutionInput" }
+      responses:
+        "200":
+          description: The updated substitution.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AaoSubstitution" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [aao]
+      operationId: deleteAaoSubstitution
+      summary: Delete a substitution
+      description: Soft-deletes the substitution (requires `aao.manage`).
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "204":
+          description: Deleted.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/aao-settings:
+    get:
+      tags: [aao]
+      operationId: getAaoSettings
+      summary: Get the AAO settings
+      description: Before the first change the proposable statuses are 1 and 2 and the metadata absent.
+      responses:
+        "200":
+          description: The AAO settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AaoSettings" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      tags: [aao]
+      operationId: replaceAaoSettings
+      summary: Replace the AAO settings
+      description: Requires `aao.manage`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AaoSettingsReplace" }
+      responses:
+        "200":
+          description: The updated AAO settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AaoSettings" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/missions/{id}/aao-proposal:
+    get:
+      tags: [aao]
+      operationId: getAaoProposal
+      summary: Propose units for a mission
+      description: |
+        Proposes units by the AAO rule of the mission's type: per rule item
+        the nearest free units of its type (free: one of the proposable
+        statuses, not assigned to an active mission), then substitutes,
+        and what is still missing. Units already assigned to the mission
+        count against the items. Only units of the session's scope are
+        proposed. Needs `missions.view` and read access to the mission.
+
+        A mission that cannot get a proposal answers 200 with a `status`
+        saying why and no items: `not_dispatchable` (not open or in
+        progress), `no_rule`, `no_location` or `units_unavailable`.
+        The same proposal is the MCP tool `aao_proposal`.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The proposal.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AaoProposal" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/missions/{id}/aao-proposal/candidates:
+    get:
+      tags: [aao]
+      operationId: listAaoCandidates
+      summary: Further candidates for a rule item
+      description: The candidates of a rule item the proposal does not use, those of its type by distance, then those of its substitutes in chain order. Same permissions as the proposal.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - name: item
+          in: query
+          required: true
+          description: The rule item (`item_id` of the proposal).
+          schema: { type: string, format: uuid }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          description: Absent means 20.
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        "200":
+          description: A page of candidates.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AaoCandidates" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/missions/{id}/aao-assign:
+    post:
+      tags: [aao]
+      operationId: aaoAssign
+      summary: Assign (and alarm) units through the AAO
+      description: |
+        Assigns the units to the mission, marked `aao_assigned` (and
+        `aao_substitutes` where a unit stands in for another type), and
+        with `alarm` alarms each one assigned. Needs `missions.edit`;
+        alarming also needs `units.alarm`, without which units are assigned
+        and not alarmed. The units are independent: one failing does not
+        undo the others, so the answer is 200 with an outcome per unit.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AaoAssignRequest" }
+      responses:
+        "200":
+          description: The outcome per unit, in the order of the request.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AaoAssignResults" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/missions:
@@ -6992,6 +7533,238 @@ components:
           type: string
           format: uuid
           description: Cursor for the next page (`before`); absent on the last page.
+    UnitType:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, name, description, function_code]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string, example: RTW }
+            description: { type: string }
+            function_code: { type: string, description: The function code of a tactical name (e.g. `83`); a unit has the type whose code equals its own exactly. }
+    UnitTypeInput:
+      type: object
+      required: [name, function_code]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, maxLength: 2000, description: Required by PUT; empty if omitted on create. }
+        function_code: { type: string, minLength: 1, maxLength: 200 }
+    UnitTypePatch:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, maxLength: 2000 }
+        function_code: { type: string, minLength: 1, maxLength: 200 }
+    UnitTypeList:
+      type: object
+      required: [unit_types]
+      properties:
+        unit_types:
+          type: array
+          items: { $ref: "#/components/schemas/UnitType" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.
+    UnitTypeRef:
+      type: object
+      required: [id, name, function_code]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        function_code: { type: string }
+    AaoRuleItem:
+      type: object
+      required: [id, unit_type_id, count]
+      properties:
+        id: { type: string, format: uuid }
+        unit_type_id: { type: string, format: uuid }
+        count: { type: integer, minimum: 1, maximum: 999 }
+    AaoRuleItemInput:
+      type: object
+      required: [unit_type_id, count]
+      properties:
+        id: { type: string, description: Ignored; items are replaced as a whole. }
+        unit_type_id: { type: string, format: uuid }
+        count: { type: integer, minimum: 1, maximum: 999 }
+    AaoRule:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, mission_type_id, max_distance_m, description, items]
+          properties:
+            id: { type: string, format: uuid }
+            mission_type_id: { type: string, format: uuid }
+            max_distance_m: { type: [integer, "null"], description: Bounds the distance of every proposed unit, substitutes included; null for no limit. }
+            description: { type: string }
+            items:
+              type: array
+              description: In the order the proposal fills them in. Each unit type is in one item at most.
+              items: { $ref: "#/components/schemas/AaoRuleItem" }
+    AaoRuleInput:
+      type: object
+      required: [mission_type_id, items]
+      properties:
+        mission_type_id: { type: string, format: uuid }
+        max_distance_m: { type: [integer, "null"], minimum: 1 }
+        description: { type: string, maxLength: 2000 }
+        items:
+          type: array
+          maxItems: 100
+          items: { $ref: "#/components/schemas/AaoRuleItemInput" }
+    AaoRulePatch:
+      type: object
+      properties:
+        mission_type_id: { type: string, format: uuid }
+        max_distance_m: { type: [integer, "null"], minimum: 1 }
+        description: { type: string, maxLength: 2000 }
+        items:
+          type: array
+          maxItems: 100
+          items: { $ref: "#/components/schemas/AaoRuleItemInput" }
+    AaoRuleList:
+      type: object
+      required: [aao_rules]
+      properties:
+        aao_rules:
+          type: array
+          items: { $ref: "#/components/schemas/AaoRule" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.
+    AaoSubstitution:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, rule_id, unit_type_id, substitute_id, priority]
+          properties:
+            id: { type: string, format: uuid }
+            rule_id: { type: [string, "null"], format: uuid, description: The rule; null for a global substitution, which every rule uses after its own. }
+            unit_type_id: { type: string, format: uuid, description: The type that is missing. }
+            substitute_id: { type: string, format: uuid, description: The type that stands in for it. }
+            priority: { type: integer, description: Lower priorities are tried first. }
+    AaoSubstitutionInput:
+      type: object
+      required: [unit_type_id, substitute_id]
+      properties:
+        rule_id: { type: [string, "null"], format: uuid }
+        unit_type_id: { type: string, format: uuid }
+        substitute_id: { type: string, format: uuid }
+        priority: { type: integer, minimum: 0, maximum: 9999 }
+    AaoSubstitutionList:
+      type: object
+      required: [aao_substitutions]
+      properties:
+        aao_substitutions:
+          type: array
+          items: { $ref: "#/components/schemas/AaoSubstitution" }
+    AaoSettings:
+      type: object
+      required: [proposable_statuses]
+      properties:
+        proposable_statuses:
+          type: array
+          description: The FMS statuses a unit must have to be proposed, sorted.
+          items: { type: integer }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        created_by: { type: string }
+        updated_at: { $ref: "#/components/schemas/Timestamp" }
+        updated_by: { type: string }
+    AaoSettingsReplace:
+      type: object
+      required: [proposable_statuses]
+      properties:
+        proposable_statuses:
+          type: array
+          description: 1 to 4 and 6 to 8; 0, 5 and 9 are requests, not statuses.
+          items: { type: integer, enum: [1, 2, 3, 4, 6, 7, 8] }
+    AaoProposalStatus:
+      type: string
+      enum: [ok, not_dispatchable, no_rule, no_location, units_unavailable]
+    AaoProposedUnit:
+      type: object
+      required: [unit_id, name, call_sign, unit_type, status, distance_m, substitute_for, level]
+      properties:
+        unit_id: { type: string }
+        name: { type: string }
+        call_sign: { type: string }
+        unit_type: { $ref: "#/components/schemas/UnitTypeRef" }
+        status: { type: [integer, "null"], description: The FMS status. }
+        distance_m: { type: [number, "null"], description: Distance to the mission; null when the unit's position is unknown. }
+        substitute_for: { type: [string, "null"], format: uuid, description: The required unit type the unit stands in for; null when it is of that type. }
+        level: { type: integer, description: 0 for the required type, 1 for its substitutes, 2 for theirs and so on. }
+    AaoProposalItem:
+      type: object
+      required: [item_id, unit_type, required, assigned, missing, proposed, substitutes, more_available]
+      properties:
+        item_id: { type: string, format: uuid }
+        unit_type: { $ref: "#/components/schemas/UnitTypeRef" }
+        required: { type: integer }
+        assigned: { type: integer, description: Active assignments of the mission that count for the item. }
+        missing: { type: integer, description: What neither the assignments nor the proposal fill. }
+        proposed:
+          type: array
+          items: { $ref: "#/components/schemas/AaoProposedUnit" }
+        substitutes:
+          type: array
+          items: { $ref: "#/components/schemas/AaoProposedUnit" }
+        more_available: { type: integer, description: Further candidates (see /candidates). }
+    AaoProposal:
+      type: object
+      required: [status, rule_id, items]
+      properties:
+        status: { $ref: "#/components/schemas/AaoProposalStatus" }
+        rule_id: { type: [string, "null"], format: uuid }
+        items:
+          type: array
+          description: Empty unless `status` is `ok`.
+          items: { $ref: "#/components/schemas/AaoProposalItem" }
+    AaoCandidates:
+      type: object
+      required: [status, units, more_available]
+      properties:
+        status: { $ref: "#/components/schemas/AaoProposalStatus" }
+        units:
+          type: array
+          items: { $ref: "#/components/schemas/AaoProposedUnit" }
+        more_available: { type: integer, description: Candidates after this page. }
+    AaoAssignRequest:
+      type: object
+      required: [units]
+      properties:
+        units:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items:
+            type: object
+            required: [unit_id]
+            properties:
+              unit_id: { type: string, minLength: 1 }
+              substitute_for: { type: [string, "null"], format: uuid, description: The unit type the unit stands in for. }
+        alarm: { type: boolean, default: false }
+    AaoAssignResults:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            required: [unit_id, outcome, mission_unit, error]
+            properties:
+              unit_id: { type: string }
+              outcome:
+                type: string
+                enum: [assigned, assigned_alarm_failed, assigned_alarm_not_permitted, failed]
+                description: "`assigned_alarm_not_permitted`: alarm was asked without `units.alarm`."
+              mission_unit:
+                oneOf:
+                  - $ref: "#/components/schemas/MissionUnit"
+                  - type: "null"
+              error: { type: [string, "null"], description: Why the assignment or the alarm failed. }
     MissionStatus:
       type: string
       enum: [draft, open, in-progress, done, closed]
@@ -7562,7 +8335,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [id, mission, unit_id, unit_name, unit_call_sign, unit_function, released_at, released_by]
+          required: [id, mission, unit_id, unit_name, unit_call_sign, unit_function, released_at, released_by, aao_assigned, aao_substitutes]
           properties:
             id: { type: string, format: uuid }
             mission: { type: string, format: uuid }
@@ -7575,6 +8348,8 @@ components:
                 - $ref: "#/components/schemas/Timestamp"
                 - type: "null"
             released_by: { type: string, description: Empty while the unit is assigned. }
+            aao_assigned: { type: boolean, description: "Assigned through the AAO (POST /api/v1/missions/{id}/aao-assign)." }
+            aao_substitutes: { type: [string, "null"], format: uuid, description: The unit type the unit stands in for when the AAO assigned it as a substitute. }
     MissionUnitCreate:
       type: object
       required: [mission, unit_id]

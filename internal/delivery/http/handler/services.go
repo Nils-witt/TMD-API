@@ -149,6 +149,40 @@ type MapSettingsService interface {
 	Update(ctx context.Context, p usecase.MapSettingsPatch) (domain.MapSettings, error)
 }
 
+// UnitTypeService manages the unit types of the AAO.
+type UnitTypeService interface {
+	EntityService[domain.UnitType, usecase.UnitTypePatch]
+	Units(ctx context.Context, id string) ([]domain.Unit, error)
+}
+
+// AaoRuleService manages the AAO rules.
+type AaoRuleService interface {
+	EntityService[domain.AaoRule, usecase.AaoRulePatch]
+}
+
+// AaoSubstitutionService manages the AAO substitutions, which are few and
+// not paged.
+type AaoSubstitutionService interface {
+	List(ctx context.Context, f domain.AaoSubstitutionFilter) ([]domain.AaoSubstitution, error)
+	Get(ctx context.Context, id string) (domain.AaoSubstitution, error)
+	Create(ctx context.Context, s domain.AaoSubstitution) (domain.AaoSubstitution, error)
+	Update(ctx context.Context, id string, p usecase.AaoSubstitutionPatch) (domain.AaoSubstitution, error)
+	Delete(ctx context.Context, id string) error
+}
+
+// AaoSettingsService manages the AAO settings.
+type AaoSettingsService interface {
+	Get(ctx context.Context) (domain.AaoSettings, error)
+	Update(ctx context.Context, p usecase.AaoSettingsPatch) (domain.AaoSettings, error)
+}
+
+// AaoService proposes units for missions and assigns them.
+type AaoService interface {
+	Proposal(ctx context.Context, missionID string) (domain.Proposal, error)
+	Candidates(ctx context.Context, missionID, itemID string, offset, limit int) (domain.ProposalCandidates, error)
+	Assign(ctx context.Context, missionID string, units []domain.AaoAssignment, alarm bool) ([]domain.AaoAssignResult, error)
+}
+
 // MapStyleService manages the map styles.
 type MapStyleService interface {
 	EntityService[domain.MapStyle, usecase.MapStylePatch]
@@ -304,6 +338,11 @@ var (
 	_ LayoutService          = (*usecase.LayoutService)(nil)
 	_ LogbookService         = (*usecase.LogbookService)(nil)
 	_ MapSettingsService     = (*usecase.MapSettingsService)(nil)
+	_ UnitTypeService        = (*usecase.UnitTypeService)(nil)
+	_ AaoRuleService         = (*usecase.AaoRuleService)(nil)
+	_ AaoSubstitutionService = (*usecase.AaoSubstitutionService)(nil)
+	_ AaoSettingsService     = (*usecase.AaoSettingsService)(nil)
+	_ AaoService             = (*usecase.AaoService)(nil)
 	_ ServiceURLsService     = (*usecase.ServiceURLsService)(nil)
 	_ MessageService         = (*usecase.MessageService)(nil)
 	_ MessageTagService      = (*usecase.MessageTagService)(nil)

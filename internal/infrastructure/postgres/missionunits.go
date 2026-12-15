@@ -28,7 +28,7 @@ func NewMissionUnitRepository(pool *pgxpool.Pool) *MissionUnitRepository {
 
 const selectMissionUnits = `
 SELECT u.id::text, u.mission::text, u.unit_id, u.unit_name, u.unit_call_sign, u.unit_function,
-       u.released_at, u.released_by,
+       u.aao_assigned, coalesce(u.aao_substitutes::text, ''), u.released_at, u.released_by,
        u.created_at, u.created_by, u.updated_at, u.updated_by
 FROM mission_units u JOIN missions m ON m.id = u.mission AND m.deleted_at IS NULL
 WHERE u.deleted_at IS NULL`
@@ -39,7 +39,7 @@ const activeUnitIndex = "mission_units_active_unit"
 func scanMissionUnit(row pgx.Row) (domain.MissionUnit, error) {
 	var u domain.MissionUnit
 
-	dest := []any{&u.ID, &u.MissionID, &u.UnitID, &u.UnitName, &u.UnitCallSign, &u.UnitFunction, &u.ReleasedAt, &u.ReleasedBy}
+	dest := []any{&u.ID, &u.MissionID, &u.UnitID, &u.UnitName, &u.UnitCallSign, &u.UnitFunction, &u.AaoAssigned, &u.AaoSubstitutes, &u.ReleasedAt, &u.ReleasedBy}
 	if err := row.Scan(append(dest, metaDest(&u.Meta)...)...); err != nil {
 		return domain.MissionUnit{}, fmt.Errorf("scanning mission unit: %w", err)
 	}
@@ -70,7 +70,32 @@ func (r *MissionUnitRepository) ActiveForUnit(ctx context.Context, unitID string
 		scanMissionUnit, "assignment of unit", unitID)
 }
 
-// Create inserts mu after guard approved its mission.
+// ActiveOfMission returns the mission's current assignments.
+func (r *MissionUnitRepository) ActiveOfMission(ctx context.Context, missionID string) ([]domain.MissionUnit, error) {
+	rows, err := r.pool.Query(ctx, selectMissionUnits+` AND u.mission = $1::uuid AND u.released_at IS NULL ORDER BY u.id`, missionID)
+
+	return collect(rows, err, scanMissionUnit, "mission units")
+}
+
+// AssignedUnitIDs returns the units with a current assignment. It selects
+// what the unique index that keeps a unit on one mission covers, so it
+// counts the assignments of deleted missions too.
+func (r *MissionUnitRepository) AssignedUnitIDs(ctx context.Context) ([]string, error) {
+	rows, err := r.pool.Query(ctx, `SELECT unit_id FROM mission_units WHERE released_at IS NULL`)
+	if err != nil {
+		return nil, fmt.Errorf("listing assigned units: %w", err)
+	}
+
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return nil, fmt.Errorf("scanning assigned units: %w", err)
+	}
+
+	return ids, nil
+}
+
+// Create inserts mu after guard approved its mission. An AaoSubstitutes
+// type must exist; it may be deleted, since the assignment only records it.
 func (r *MissionUnitRepository) Create(ctx context.Context, mu domain.MissionUnit, guard usecase.MissionGuard) (domain.MissionUnit, error) {
 	var out domain.MissionUnit
 
@@ -81,9 +106,10 @@ func (r *MissionUnitRepository) Create(ctx context.Context, mu domain.MissionUni
 
 		var id string
 		if err := tx.QueryRow(ctx, `
-INSERT INTO mission_units (mission, unit_id, unit_name, unit_call_sign, unit_function)
-VALUES ($1::uuid, $2, $3, $4, $5) RETURNING id::text`,
-			mu.MissionID, mu.UnitID, mu.UnitName, mu.UnitCallSign, mu.UnitFunction).Scan(&id); err != nil {
+INSERT INTO mission_units (mission, unit_id, unit_name, unit_call_sign, unit_function, aao_assigned, aao_substitutes)
+VALUES ($1::uuid, $2, $3, $4, $5, $6, $7::uuid) RETURNING id::text`,
+			mu.MissionID, mu.UnitID, mu.UnitName, mu.UnitCallSign, mu.UnitFunction,
+			mu.AaoAssigned, nullIfEmpty(mu.AaoSubstitutes)).Scan(&id); err != nil {
 			return mapMissionUnitErr(err)
 		}
 

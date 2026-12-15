@@ -57,6 +57,8 @@ func (r *MapSettingsRepository) Get(ctx context.Context) (domain.MapSettings, er
 
 // Update changes the map settings as fn decides, inserting the row on the
 // first change.
+//
+//nolint:dupl // the same singleton upsert as AaoSettingsRepository.Update, for another table
 func (r *MapSettingsRepository) Update(ctx context.Context, fn func(*domain.MapSettings) error) (domain.MapSettings, error) {
 	var out domain.MapSettings
 

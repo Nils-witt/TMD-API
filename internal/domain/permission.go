@@ -34,6 +34,7 @@ const (
 	AreaSessions        = "sessions"
 	AreaUHS             = "uhs"
 	AreaMessages        = "messages"
+	AreaAao             = "aao"
 )
 
 // Functional permissions. The missions ones cover their logbook, tasks,
@@ -55,6 +56,9 @@ const (
 	PermissionMessagesSend = "messages.send"
 	// PermissionMessagesViewAll reads every message of the session's scope.
 	PermissionMessagesViewAll = "messages.view_all"
+	// PermissionUnitsAlarm sends alarms to the units of the session's scope.
+	// No other permission implies it.
+	PermissionUnitsAlarm = "units.alarm"
 )
 
 // Personal permissions. The historic ones (data of missions closed longer
@@ -91,6 +95,7 @@ const (
 	PermissionSessionsView          = "sessions.view"
 	PermissionSessionsManage        = "sessions.manage"
 	PermissionUHSManage             = "uhs.manage"
+	PermissionAaoManage             = "aao.manage"
 )
 
 // PermissionInfo describes a grantable permission.
@@ -170,6 +175,10 @@ var GrantablePermissions = []PermissionInfo{
 		Description: "See every unit, whichever scope it is in, and move units to another scope.",
 	},
 	{
+		Name: PermissionUnitsAlarm, Area: AreaUnits, Kind: PermissionFunctional, Requires: []string{PermissionUnitsView},
+		Description: "Alarm the units of the scope, as the AAO proposal does when it assigns them.",
+	},
+	{
 		Name: PermissionMessagesView, Area: AreaMessages, Kind: PermissionFunctional,
 		Description: "Read the messages the function sent or receives, acknowledge them, change their tags and the scope's tags.",
 	},
@@ -196,6 +205,10 @@ var GrantablePermissions = []PermissionInfo{
 	{
 		Name: PermissionCatalogsManage, Area: AreaCatalogs, Kind: PermissionPersonal,
 		Description: "Create, change and delete mission type groups, mission types, logbook types and file types.",
+	},
+	{
+		Name: PermissionAaoManage, Area: AreaAao, Kind: PermissionPersonal,
+		Description: "Create, change and delete the unit types, AAO rules and substitutions, change the AAO settings.",
 	},
 	{
 		Name: PermissionScopesManage, Area: AreaScopes, Kind: PermissionPersonal,

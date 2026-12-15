@@ -212,9 +212,55 @@ type MessageSettingsRepository interface {
 	Update(ctx context.Context, fn func(*domain.MessageSettings) error) (domain.MessageSettings, error)
 }
 
-// MissionTypeRepository persists mission types.
+// MissionTypeRepository persists mission types. Delete also deletes the
+// type's AAO rule with its items and own substitutions.
 type MissionTypeRepository interface {
 	EntityRepository[domain.MissionType]
+}
+
+// UnitTypeRepository persists the unit types of the AAO. Create and Update
+// fail with domain.ErrDuplicate for a name or function code another active
+// type has; Delete fails with domain.ErrConflict while an active rule item
+// or substitution uses the type.
+type UnitTypeRepository interface {
+	EntityRepository[domain.UnitType]
+	// All returns every active unit type.
+	All(ctx context.Context) ([]domain.UnitType, error)
+}
+
+// AaoRuleRepository persists the AAO rules with their items. Create and
+// Update fail with domain.ErrInvalidReference for an inactive mission type
+// or a new item's inactive unit type, and with domain.ErrDuplicate for a
+// mission type that has a rule already. Update keeps the IDs of items whose
+// unit type stays. Delete also deletes the rule's items and own
+// substitutions.
+type AaoRuleRepository interface {
+	EntityRepository[domain.AaoRule]
+	// ForMissionType returns the active rule of the mission type, or
+	// domain.ErrNotFound.
+	ForMissionType(ctx context.Context, missionTypeID string) (domain.AaoRule, error)
+}
+
+// AaoSubstitutionRepository persists the AAO substitutions. Create and
+// Update fail with domain.ErrInvalidReference for an inactive rule or unit
+// type, and with domain.ErrDuplicate for a substitution that exists.
+type AaoSubstitutionRepository interface {
+	// List returns the active substitutions f selects, by rule (global
+	// last), unit type, priority and ID.
+	List(ctx context.Context, f domain.AaoSubstitutionFilter) ([]domain.AaoSubstitution, error)
+	Get(ctx context.Context, id string) (domain.AaoSubstitution, error)
+	Create(ctx context.Context, s domain.AaoSubstitution) (domain.AaoSubstitution, error)
+	Update(ctx context.Context, id string, fn func(*domain.AaoSubstitution) error) (domain.AaoSubstitution, error)
+	Delete(ctx context.Context, id string) error
+}
+
+// AaoSettingsRepository persists the AAO settings, a single record.
+type AaoSettingsRepository interface {
+	// Get returns the settings, the defaults if none are stored.
+	Get(ctx context.Context) (domain.AaoSettings, error)
+	// Update changes the settings as fn decides, creating the record on the
+	// first change.
+	Update(ctx context.Context, fn func(*domain.AaoSettings) error) (domain.AaoSettings, error)
 }
 
 // MissionRepository persists missions.
@@ -257,6 +303,11 @@ type MissionUnitRepository interface {
 	// ActiveForUnit returns the unit's current assignment, or
 	// domain.ErrNotFound.
 	ActiveForUnit(ctx context.Context, unitID string) (domain.MissionUnit, error)
+	// ActiveOfMission returns the mission's current assignments.
+	ActiveOfMission(ctx context.Context, missionID string) ([]domain.MissionUnit, error)
+	// AssignedUnitIDs returns the units with a current assignment to any
+	// mission.
+	AssignedUnitIDs(ctx context.Context) ([]string, error)
 	// Create inserts the assignment after guard approved its mission; it
 	// fails with domain.ErrConflict while the unit is on a mission.
 	Create(ctx context.Context, mu domain.MissionUnit, guard MissionGuard) (domain.MissionUnit, error)

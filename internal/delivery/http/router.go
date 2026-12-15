@@ -55,6 +55,13 @@ type Deps struct {
 	// Transports handles the transport requests of UHS functions; required.
 	Transports   handler.TransportService
 	MissionTypes handler.MissionTypeService
+	// UnitTypes, AaoRules, AaoSubstitutions and AaoSettings are the AAO's
+	// catalogs; Aao proposes units for missions and assigns them. Required.
+	UnitTypes        handler.UnitTypeService
+	AaoRules         handler.AaoRuleService
+	AaoSubstitutions handler.AaoSubstitutionService
+	AaoSettings      handler.AaoSettingsService
+	Aao              handler.AaoService
 	// MedicalCategories manages the medical categories of patients; required.
 	MedicalCategories handler.MedicalCategoryService
 	// TextBlocks are the texts the logbook's /block command inserts.
@@ -372,7 +379,7 @@ func registerTokens(r *gin.Engine, d Deps, authn gin.HandlerFunc) {
 func registerMCP(api *gin.RouterGroup, d Deps, authn gin.HandlerFunc, mw routeMiddleware) {
 	mcpH := handler.NewMCPHandler(handler.MCPDeps{
 		Missions: d.Missions, Logbook: d.Logbook, Tasks: d.Tasks,
-		MissionUnits: d.MissionUnits, Units: d.Units, Patients: d.Patients, Build: d.Build,
+		MissionUnits: d.MissionUnits, Units: d.Units, Patients: d.Patients, Aao: d.Aao, Build: d.Build,
 	})
 	api.POST("/v1/mcp", authn, middleware.Permissions(d.Identity), mw.expensive, gin.WrapH(mcpH))
 }

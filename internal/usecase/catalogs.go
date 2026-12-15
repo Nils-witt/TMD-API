@@ -231,6 +231,8 @@ func (s *MissionTypeService) Create(ctx context.Context, t domain.MissionType) (
 }
 
 // Update changes the mission type with the UUID id.
+//
+//nolint:dupl // the same update flow as AaoSubstitutionService.Update, for another entity
 func (s *MissionTypeService) Update(ctx context.Context, id string, p MissionTypePatch) (domain.MissionType, error) {
 	if err := requireID(id); err != nil {
 		return domain.MissionType{}, err

@@ -198,8 +198,20 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.Patients = patientsSvc
 		d.Transports = usecase.NewTransportService(postgres.NewTransportRepository(pool), patientsSvc)
 		d.UHS = usecase.NewUHSService(postgres.NewUHSRepository(pool), postgres.NewSessionRepository(pool))
-		d.UnitScopes = usecase.NewUnitScopeService(postgres.NewUnitScopeRepository(pool), fakeUnits{})
+		unitScopes := usecase.NewUnitScopeService(postgres.NewUnitScopeRepository(pool), fakeUnits{})
+		d.UnitScopes = unitScopes
 		d.MissionTypes = usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool))
+		unitTypes, aaoRules := postgres.NewUnitTypeRepository(pool), postgres.NewAaoRuleRepository(pool)
+		aaoSubs, aaoSettings := postgres.NewAaoSubstitutionRepository(pool), postgres.NewAaoSettingsRepository(pool)
+		d.UnitTypes = usecase.NewUnitTypeService(unitTypes, fakeUnits{}, unitScopes)
+		d.AaoRules = usecase.NewAaoRuleService(aaoRules)
+		d.AaoSubstitutions = usecase.NewAaoSubstitutionService(aaoSubs)
+		d.AaoSettings = usecase.NewAaoSettingsService(aaoSettings)
+		d.Aao = usecase.NewAaoService(usecase.AaoServiceDeps{
+			Missions: missions, MissionTypes: postgres.NewMissionTypeRepository(pool), MissionUnits: missionUnits,
+			UnitTypes: unitTypes, Rules: aaoRules, Substitutions: aaoSubs, Settings: aaoSettings,
+			Assigner: missionUnitsSvc, UnitScopes: postgres.NewUnitScopeRepository(pool), Units: alarmingUnits{},
+		})
 		d.MedicalCategories = usecase.NewMedicalCategoryService(postgres.NewMedicalCategoryRepository(pool))
 		d.TextBlocks = usecase.NewTextBlockService(postgres.NewTextBlockRepository(pool))
 		d.MissionTypeGroups = usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups)

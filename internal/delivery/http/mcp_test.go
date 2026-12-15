@@ -155,6 +155,11 @@ func TestMCPTools_EndToEnd(t *testing.T) {
 		t.Errorf("patient: %v", p)
 	}
 
+	// The mission has no type, so the AAO has no rule for it.
+	if p, isErr := call("aao_proposal", map[string]any{"mission_id": id}); isErr || p["status"] != "no_rule" {
+		t.Errorf("aao_proposal: %v", p)
+	}
+
 	// Reads change nothing: no audit entries beyond the two creations.
 	if got := len(e.auditOf(entityMissions, id)); got != 2 {
 		t.Errorf("mission audit entries = %d, want 2", got)
