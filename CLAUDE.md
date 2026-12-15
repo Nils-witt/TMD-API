@@ -52,7 +52,8 @@ Each directory is its own Git repository with its own `main`. The TMD root does 
 - Before finishing: `make lint test` (`make check` adds govulncheck). Lint uses the shared strict TMD config in `.golangci.yaml`; don't change it here alone. The pre-commit hook (`.githooks/pre-commit`, enabled via `make hooks`) runs hygiene, secret, tidy, format, lint and test checks.
 
 ## Data Entities
-- Each one has an uuid v7 primary key, a `created_by`field for the username, a `updated_by` field for the username, a `created_at` timestamp, and an `updated_at` timestamp. The API returns them in RFC 3339 format with millisecond precision and UTC timezone.
+- Each one has an uuid v7 primary key, a `created_by`field for the username, a `updated_by` field for the username (with `created_by_id`/`updated_by_id`, foreign keys to `users`, set by the `entity_meta` trigger), a `created_at` timestamp, and an `updated_at` timestamp. The API returns them in RFC 3339 format with millisecond precision and UTC timezone.
 - Each one has a `deleted_at` timestamp, which is null for active entities. The API returns 404 for deleted entities.
 - Wire them to the audit-log table, where each change is recorded with the username, timestamp, and the changed fields.
+- Every column that refers to a row of this database is a foreign key: lists of IDs become join tables, usernames of actors get a `<column>_id` next to them (the `actor_user_ids` trigger). IDs of other services' data (units, maps) stay plain.
 - Register every new table, function and trigger in `internal/infrastructure/postgres/integrity.go`; the server verifies the schema against it on startup and refuses to start on drift.

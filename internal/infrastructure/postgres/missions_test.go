@@ -28,6 +28,19 @@ type services struct {
 	pool                                    *pgxpool.Pool
 }
 
+// addUsers imports a user for each username: the users rows that sessions,
+// layouts and shares reference.
+func addUsers(t *testing.T, pool *pgxpool.Pool, usernames ...string) {
+	t.Helper()
+
+	users := postgres.NewUserRepository(pool)
+	for _, name := range usernames {
+		must[string](t)(users.Upsert(domain.WithActor(t.Context(), domain.SystemActor), domain.User{
+			DirectoryID: "dir-" + name, Username: name,
+		}))
+	}
+}
+
 func newServices(t *testing.T) services {
 	t.Helper()
 	pool := newPool(t)

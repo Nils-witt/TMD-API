@@ -90,6 +90,9 @@ type memFunctions struct {
 	mu     sync.Mutex
 	byID   map[string]domain.UserFunction
 	next   int
+	// created, when set, is told of each function made, so that a database
+	// the other repositories use can hold the rows its foreign keys need.
+	created func(domain.UserFunction)
 }
 
 func newMemFunctions(groups memGroups) *memFunctions {
@@ -150,6 +153,10 @@ func (f *memFunctions) Create(ctx context.Context, fn domain.UserFunction) (doma
 	fn.Views, fn.ResponsivePages = slices.Clone(domain.Views), slices.Clone(domain.ResponsivePages)
 	fn.Meta = domain.Meta{CreatedAt: storedAt, CreatedBy: actor, UpdatedAt: storedAt, UpdatedBy: actor}
 	f.byID[fn.ID] = fn
+
+	if f.created != nil {
+		f.created(fn)
+	}
 
 	return fn, nil
 }

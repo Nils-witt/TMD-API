@@ -26,7 +26,7 @@ func NewReportRepository(pool *pgxpool.Pool) *ReportRepository {
 	return &ReportRepository{pool: pool}
 }
 
-// signatureJSON is a stored signature (reports.signatures).
+// signatureJSON is a stored signature (a report_signatures row).
 type signatureJSON struct {
 	UserID   *string   `json:"user_id"`
 	Name     string    `json:"name"`
@@ -34,8 +34,12 @@ type signatureJSON struct {
 }
 
 var selectReports = `SELECT r.id::text, r.mission::text, r.template::text, r.pdf_digest, r.pdf_size, r.data,
-       r.signed_digest, r.signed_size, r.signatures, r.signed_note, r.signed_by, r.signed_at,
-       r.shared_users::text[], r.shared_groups, ` + metaColumns("r") + `
+       r.signed_digest, r.signed_size,
+       (SELECT jsonb_agg(jsonb_build_object('user_id', s.user_id, 'name', s.name, 'signed_at', s.signed_at) ORDER BY s.position)
+          FROM report_signatures s WHERE s.report = r.id),
+       r.signed_note, r.signed_by, r.signed_at,
+       coalesce((SELECT array_agg(u.user_id::text ORDER BY u.user_id) FROM report_shared_users u WHERE u.report = r.id), '{}'),
+       r.shared_groups, ` + metaColumns("r") + `
 FROM reports r WHERE r.deleted_at IS NULL`
 
 func scanReport(row pgx.Row) (domain.Report, error) {
@@ -60,7 +64,12 @@ func scanReport(row pgx.Row) (domain.Report, error) {
 		return r, nil
 	}
 
+	if signatures == nil {
+		signatures = []byte("[]") // signed without signatures
+	}
+
 	var sigs []signatureJSON
+
 	if err := json.Unmarshal(signatures, &sigs); err != nil {
 		return domain.Report{}, fmt.Errorf("decoding signatures of report %s: %w", r.ID, err)
 	}
@@ -90,26 +99,16 @@ func deref[T any](p *T) T {
 // admin sees the reports they created, sign as a user, or that are shared with
 // them or one of their groups.
 func (r *ReportRepository) List(ctx context.Context, f domain.ReportFilter) ([]domain.Report, error) {
-	var signedBy *string
-
-	if f.Viewer.UserID != "" {
-		b, err := json.Marshal([]map[string]string{{"user_id": f.Viewer.UserID}})
-		if err != nil {
-			return nil, fmt.Errorf("encoding signer filter: %w", err)
-		}
-
-		s := string(b)
-		signedBy = &s
-	}
-
 	rows, err := r.pool.Query(ctx, selectReports+`
   AND ($1::uuid IS NULL OR r.mission = $1)
   AND ($2::boolean IS NULL OR (r.signed_digest IS NOT NULL) = $2)
-  AND ($3 OR r.created_by = $4 OR ($5::jsonb IS NOT NULL AND r.signatures @> $5::jsonb)
-       OR ($8::uuid IS NOT NULL AND r.shared_users @> ARRAY[$8::uuid]) OR r.shared_groups && $9::text[])
-  AND ($6::uuid IS NULL OR r.id < $6)
-ORDER BY r.id DESC LIMIT $7`,
-		nullIfEmpty(f.MissionID), f.Signed, f.Viewer.IsAdmin, f.Viewer.Username, signedBy, nullIfEmpty(f.Before), f.Limit,
+  AND ($3 OR r.created_by = $4 OR r.shared_groups && $8::text[]
+       OR ($7::uuid IS NOT NULL AND (
+           EXISTS (SELECT 1 FROM report_signatures s WHERE s.report = r.id AND s.user_id = $7::uuid)
+           OR EXISTS (SELECT 1 FROM report_shared_users u WHERE u.report = r.id AND u.user_id = $7::uuid))))
+  AND ($5::uuid IS NULL OR r.id < $5)
+ORDER BY r.id DESC LIMIT $6`,
+		nullIfEmpty(f.MissionID), f.Signed, f.Viewer.IsAdmin, f.Viewer.Username, nullIfEmpty(f.Before), f.Limit,
 		nullIfEmpty(f.Viewer.UserID), groupsArg(f.Viewer.Groups))
 
 	return collect(rows, err, scanReport, "reports")
@@ -153,19 +152,9 @@ VALUES ($1::uuid, $2::uuid, $3, $4, $5) RETURNING id::text`,
 // Sign stores s as the signed report of the report with the UUID id once check
 // approved it.
 func (r *ReportRepository) Sign(ctx context.Context, id string, s domain.ReportSigning, check func(domain.Report) error) (domain.Report, error) {
-	sigs := make([]signatureJSON, len(s.Signatures))
-	for i, x := range s.Signatures {
-		sigs[i] = signatureJSON{UserID: nullIfEmpty(x.UserID), Name: x.Name, SignedAt: x.SignedAt}
-	}
-
-	signatures, err := json.Marshal(sigs)
-	if err != nil {
-		return domain.Report{}, fmt.Errorf("encoding signatures: %w", err)
-	}
-
 	var out domain.Report
 
-	err = writeTx(ctx, r.pool, func(tx pgx.Tx) error {
+	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		rep, err := scanOne(tx.QueryRow(ctx, selectReports+` AND r.id = $1::uuid FOR UPDATE`, id), scanReport, "report", id)
 		if err != nil {
 			return err
@@ -175,15 +164,23 @@ func (r *ReportRepository) Sign(ctx context.Context, id string, s domain.ReportS
 			return err
 		}
 
-		tag, err := tx.Exec(ctx, `UPDATE reports SET signed_digest = $2, signed_size = $3, signatures = $4,
-    signed_note = $5, signed_by = $6, signed_at = now()
-WHERE id = $1::uuid AND signed_digest IS NULL`, id, s.Digest, s.Size, signatures, s.Note, s.UploadedBy)
+		tag, err := tx.Exec(ctx, `UPDATE reports SET signed_digest = $2, signed_size = $3,
+    signed_note = $4, signed_by = $5, signed_at = now()
+WHERE id = $1::uuid AND signed_digest IS NULL`, id, s.Digest, s.Size, s.Note, s.UploadedBy)
 		if err != nil {
 			return mapWriteErr(err)
 		}
 
 		if tag.RowsAffected() == 0 {
 			return fmt.Errorf("%w: report is already signed", domain.ErrConflict)
+		}
+
+		for i, x := range s.Signatures {
+			if _, err := tx.Exec(ctx, `
+INSERT INTO report_signatures (report, position, user_id, name, signed_at) VALUES ($1::uuid, $2, $3::uuid, $4, $5)`,
+				id, i, nullIfEmpty(x.UserID), x.Name, x.SignedAt); err != nil {
+				return mapWriteErr(err)
+			}
 		}
 
 		out, err = scanOne(tx.QueryRow(ctx, selectReports+` AND r.id = $1::uuid`, id), scanReport, "report", id)
@@ -200,14 +197,25 @@ func (r *ReportRepository) Share(ctx context.Context, id string, users, groups [
 	var out domain.Report
 
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `UPDATE reports SET shared_users = $2::uuid[], shared_groups = $3::text[]
-WHERE id = $1::uuid AND deleted_at IS NULL`, id, groupsArg(users), groupsArg(groups))
+		tag, err := tx.Exec(ctx, `UPDATE reports SET shared_groups = $2::text[]
+WHERE id = $1::uuid AND deleted_at IS NULL`, id, groupsArg(groups))
 		if err != nil {
 			return mapWriteErr(err)
 		}
 
 		if tag.RowsAffected() == 0 {
 			return fmt.Errorf("%w: report %q", domain.ErrNotFound, id)
+		}
+
+		if _, err := tx.Exec(ctx, `
+DELETE FROM report_shared_users WHERE report = $1::uuid AND user_id <> ALL ($2::uuid[])`, id, groupsArg(users)); err != nil {
+			return mapWriteErr(err)
+		}
+
+		if _, err := tx.Exec(ctx, `
+INSERT INTO report_shared_users (report, user_id) SELECT $1::uuid, unnest($2::uuid[]) ON CONFLICT DO NOTHING`,
+			id, groupsArg(users)); err != nil {
+			return mapWriteErr(err)
 		}
 
 		out, err = scanOne(tx.QueryRow(ctx, selectReports+` AND r.id = $1::uuid`, id), scanReport, "report", id)

@@ -252,15 +252,15 @@ the admin group uploads the signed PDF once and changes the shares.
 | PDFDigest / PDFSize | `pdf_digest`, `pdf_size` | Digest / int64 | → blob (`BLOB_DIR`). |
 | Data | `data` | JSON | The template variables, without image content. |
 | Signed.Digest / Size | `signed_digest`, `signed_size` | Digest / int64 \| null | → blob of the signed PDF. |
-| Signed.Signatures | `signatures` | `[{"user_id","name","signed_at"}]` \| null | 1–32; each names a user (`users.id`, enabled) or an external signer (`name`, ≤ 255 characters), signed between the report's creation and now. |
+| Signed.Signatures | `report_signatures` | `[{"user_id","name","signed_at"}]` \| null | 1–32; each names a user (`users.id`, enabled) or an external signer (`name`, ≤ 255 characters), signed between the report's creation and now. |
 | Signed.Note | `signed_note` | string \| null | ≤ 4000 characters. |
 | Signed.UploadedBy / UploadedAt | `signed_by`, `signed_at` | string / time \| null | Username of the uploader. |
-| SharedUsers | `shared_users` | UUID[] | ≤ 64; users who may read it (enabled when added). |
+| SharedUsers | `report_shared_users` | UUID[] | ≤ 64; users who may read it (enabled when added). |
 | SharedGroups | `shared_groups` | string[] | ≤ 32 group names (≤ 200 characters), matched against `Principal.Groups`. |
 
 **Relations:**
 - → Mission, ExportTemplate. Reports stay visible after either is deleted.
-- → User (via `signatures[].user_id` and `shared_users`).
+- → User (via `report_signatures.user_id` and `report_shared_users.user_id`).
 
 ## Maps
 
@@ -291,11 +291,11 @@ deleted; kept until its scope is.
 |---|---|---|---|
 | ID | entity ID | UUIDv7 | |
 | ScopeID | `scope` | UUID | The sender's session scope; null for Global. |
-| SenderFunctionID | `sender_function_id` | string | The session's function: a UUID or `all`. The sending user is `created_by`. |
+| SenderFunctionID | `sender_function_id` | string | The session's function: → UserFunction, or `all` (stored as null). The sending user is `created_by`. |
 | SenderFunctionName | `sender_function_name` | string | The function's name when sent. |
 | Priority | `priority` | int | 1 (I, highest) to 4 (IV); labels in MessageSettings. |
 | Text | `text` | string | Not blank, ≤ 4000 characters. |
-| TagIDs | `tags` | UUID[] | ≤ 20 MessageTags, global or of the scope; a deleted one may stay. |
+| TagIDs | `message_tag_links` | UUID[] | ≤ 20 MessageTags, global or of the scope, in order (`position`); a deleted one may stay. |
 | TransmissionWayID | `transmission_way` | UUID | Optional; an active TransmissionWay when sent. Never changes. |
 | Origin | `origin` | string | Optional free text (migration `00040`), trimmed, ≤ 200 characters; '' for none. Never changes. |
 | Receivers | `message_receivers` | MessageReceiver[] | At least one To; see below. |

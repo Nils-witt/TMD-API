@@ -21,11 +21,15 @@ import (
 const (
 	typeText             = "text"
 	typeTrigger          = "trigger"
+	typeUUID             = "uuid"
 	fnAuditRowChange     = "audit_row_change"
+	fnActorUserIDs       = "actor_user_ids"
 	fnPatientHasPlace    = "patient_has_place"
 	fnPatientNoDelete    = "patient_no_delete"
 	tablePatientMissions = "patient_missions"
 	tablePatientUHS      = "patient_uhs"
+	tableTasks           = "tasks"
+	tableMsgReceivers    = "message_receivers"
 )
 
 // Expected schema, kept in sync with the migrations. Every table in the
@@ -38,7 +42,7 @@ var (
 	entityTables = []string{
 		"users", "groups",
 		"mission_type_groups", "mission_types", "logbook_types", "file_types", "scopes", "transmission_ways",
-		"missions", "log_entries", "log_files", "tasks", "map_styles",
+		"missions", "log_entries", "log_files", tableTasks, "map_styles",
 		"dashboard_layouts", "user_preferences", "export_templates", "reports",
 		"group_permissions", "map_settings", "service_urls", "workflows", "backup_instances",
 		"mission_units", "unit_scopes",
@@ -51,7 +55,8 @@ var (
 	// which defines them the same in every TMD service.
 	plainTables = []string{
 		"audit_log", "backup_instance_tokens", "goose_db_version", "message_files",
-		"message_receivers", "provider_logouts", "disabled_user_events", "sessions", "task_action_secrets", "user_groups",
+		tableMsgReceivers, "message_tag_links", "provider_logouts",
+		"report_shared_users", "report_signatures", "disabled_user_events", "sessions", "task_action_secrets", "user_groups",
 		"worker_inbox", "worker_inbox_runs",
 		"api_tokens", "mcp_tokens", "mcp_token_scopes", tokens.VersionTable,
 	}
@@ -61,11 +66,11 @@ var (
 	// migration changes a function, update its hash; the integrity test
 	// prints the new value.
 	functions = map[string]function{
-		"gen_uuid_v7":            {Result: "uuid", Hash: "b36d41d58118a319ad37b0a76f47b4dcb04a1384637b83839e0adf93824c3e00"},
+		"gen_uuid_v7":            {Result: typeUUID, Hash: "b36d41d58118a319ad37b0a76f47b4dcb04a1384637b83839e0adf93824c3e00"},
 		"audit_actor":            {Result: typeText, Hash: "0f063ac304170c6c1c24462250371d3fc73fe8d5889f96cf16fde1a78696866d"},
-		"entity_meta":            {Result: typeTrigger, Hash: "b736737e32f3d521fc7afa8327880c8a61eaeca6323fdbd3cd8e2e7699eb7d8e"},
-		fnAuditRowChange:         {Result: typeTrigger, Hash: "79ee4863183cf757081f7e8ce2eb75a2c531350c2d538430cfc6914d64b997a2"},
-		"log_immutable":          {Result: typeTrigger, Hash: "826b4bf8b55a6f84966dbb83515c8d1c0266366d77a27f873a8372d120060f90"},
+		"entity_meta":            {Result: typeTrigger, Hash: "8efadf796c8b562650443cfff22f8979e922ed1bfb87f70fc2a3cf6d8dd15317"},
+		fnAuditRowChange:         {Result: typeTrigger, Hash: "46cf33a445a871f12234acc883da8792a056f1fcc08386883a58a37cf727fa06"},
+		"log_immutable":          {Result: typeTrigger, Hash: "12dac679a7c55415acebc8ab1472661d9c06736c32ae5446a29ee9473814fd4e"},
 		"audit_notify":           {Result: typeTrigger, Hash: "4dcfd85a6cc4c737fb1be0d182cb1ad9879de18cc2837bd469de77cea605742e"},
 		"release_mission_units":  {Result: typeTrigger, Hash: "40b1091c976f6fb9e940902b52a544719a6d09e7c94dca8f33bd499644f50f5d"},
 		fnPatientHasPlace:        {Result: typeTrigger, Hash: "af7cab929af20ffbbfdca29329d432a200e2d038bbbee2210d4bd567d996ac5c"},
@@ -73,8 +78,9 @@ var (
 		"patient_uhs_guard":      {Result: typeTrigger, Hash: "01a2bdf8f80ca170a0a222fbc92c73000c98cd9a0e9f9acc7fcb2bd9910cb93b"},
 		"patient_mission_frozen": {Result: typeTrigger, Hash: "53d93e87d52e7796b2376a99f28bd5f81b9ba5f438004e0e03ef6097155d3094"},
 		fnPatientNoDelete:        {Result: typeTrigger, Hash: "3dff88882c3dcf91c7273eede1a2bf8cb6d97988893d845f1247f3c5edaf06a8"},
-		"message_immutable":      {Result: typeTrigger, Hash: "625d8045ef7a8bc32a4387ed9c2571a08d0b73b723a6acf3f120bdada65b9ff8"},
-		"message_receiver_guard": {Result: typeTrigger, Hash: "b4d5d0a1c1ce0148584a511fa29cff1127227e111ac94b985a5ac3183ad4532c"},
+		"message_immutable":      {Result: typeTrigger, Hash: "568c4097976faba6b94a5b08802e3e7cb1022884adc98aca74d3da48f4782c0f"},
+		"message_receiver_guard": {Result: typeTrigger, Hash: "98d7b2464b72eacf62377d2bc794a782a9e8c91c4af4325e413f84adf2517400"},
+		fnActorUserIDs:           {Result: typeTrigger, Hash: "74d787aecbaf7287d63b0f39ff98e6646203c6934cdfb2313bb9536dbe7b0b66"},
 		"task_action_final":      {Result: typeTrigger, Hash: "6868208a3549522d23c12dc2586d5660060454457ba0a3f294be840812c16d24"},
 	}
 
@@ -95,9 +101,20 @@ var (
 		{Name: "patient_missions_no_delete", Table: tablePatientMissions, Function: fnPatientNoDelete, Type: beforeDeleteRow},
 		{Name: "patient_uhs_no_delete", Table: tablePatientUHS, Function: fnPatientNoDelete, Type: beforeDeleteRow},
 		{Name: "messages_immutable", Table: "messages", Function: "message_immutable", Type: beforeUpdateRow},
-		{Name: "message_receivers_audit", Table: "message_receivers", Function: fnAuditRowChange, Type: afterAllRow, Args: []string{"message"}},
-		{Name: "message_receivers_guard", Table: "message_receivers", Function: "message_receiver_guard", Type: beforeUpdateDeleteRow},
-		{Name: "tasks_action_final", Table: "tasks", Function: "task_action_final", Type: beforeUpdateRow},
+		{Name: "message_receivers_audit", Table: tableMsgReceivers, Function: fnAuditRowChange, Type: afterAllRow, Args: []string{"message"}},
+		{Name: "message_receivers_guard", Table: tableMsgReceivers, Function: "message_receiver_guard", Type: beforeUpdateDeleteRow},
+		{Name: "message_tag_links_audit", Table: "message_tag_links", Function: fnAuditRowChange, Type: afterAllRow, Args: []string{"message"}},
+		{Name: "report_shared_users_audit", Table: "report_shared_users", Function: fnAuditRowChange, Type: afterAllRow, Args: []string{"report"}},
+		{Name: "report_signatures_audit", Table: "report_signatures", Function: fnAuditRowChange, Type: afterAllRow, Args: []string{"report"}},
+		// Migration 00052: the user IDs of the actor columns.
+		{Name: "log_entries_actor_ids", Table: "log_entries", Function: fnActorUserIDs, Type: beforeInsertUpdateRow, Args: []string{"revoked_by"}},
+		{Name: "log_files_actor_ids", Table: "log_files", Function: fnActorUserIDs, Type: beforeInsertUpdateRow, Args: []string{"revoked_by", "pinned_by"}},
+		{Name: "message_receivers_actor_ids", Table: tableMsgReceivers, Function: fnActorUserIDs, Type: beforeInsertUpdateRow, Args: []string{"acknowledged_by"}},
+		{Name: "mission_units_actor_ids", Table: "mission_units", Function: fnActorUserIDs, Type: beforeInsertUpdateRow, Args: []string{"released_by"}},
+		{Name: "patient_uhs_actor_ids", Table: tablePatientUHS, Function: fnActorUserIDs, Type: beforeInsertUpdateRow, Args: []string{"arrived_by", "checked_out_by"}},
+		{Name: "reports_actor_ids", Table: "reports", Function: fnActorUserIDs, Type: beforeInsertUpdateRow, Args: []string{"signed_by"}},
+		{Name: "tasks_actor_ids", Table: tableTasks, Function: fnActorUserIDs, Type: beforeInsertUpdateRow, Args: []string{"done_by", "archived_by"}},
+		{Name: "tasks_action_final", Table: tableTasks, Function: "task_action_final", Type: beforeUpdateRow},
 	}
 )
 
@@ -140,20 +157,25 @@ type column struct {
 }
 
 var entityColumns = []column{
-	{Name: "id", Type: "uuid", Default: "gen_uuid_v7()"},
+	{Name: "id", Type: typeUUID, Default: "gen_uuid_v7()"},
 	{Name: "created_by", Type: typeText},
 	{Name: "updated_by", Type: typeText},
+	// The users behind created_by and updated_by; NULL for a service actor
+	// (migration 00052).
+	{Name: "created_by_id", Type: typeUUID, Nullable: true},
+	{Name: "updated_by_id", Type: typeUUID, Nullable: true},
 	{Name: "created_at", Type: "timestamp with time zone"},
 	{Name: "updated_at", Type: "timestamp with time zone"},
 	{Name: "deleted_at", Type: "timestamp with time zone", Nullable: true},
-	// The session's function and scope of the change (migration 00027).
-	{Name: "created_function_id", Type: typeText},
+	// The session's function and scope of the change (migration 00027); the
+	// IDs are NULL where they are no row (migration 00052).
+	{Name: "created_function_id", Type: typeUUID, Nullable: true},
 	{Name: "created_function", Type: typeText},
-	{Name: "created_scope_id", Type: typeText},
+	{Name: "created_scope_id", Type: typeUUID, Nullable: true},
 	{Name: "created_scope", Type: typeText},
-	{Name: "updated_function_id", Type: typeText},
+	{Name: "updated_function_id", Type: typeUUID, Nullable: true},
 	{Name: "updated_function", Type: typeText},
-	{Name: "updated_scope_id", Type: typeText},
+	{Name: "updated_scope_id", Type: typeUUID, Nullable: true},
 	{Name: "updated_scope", Type: typeText},
 }
 

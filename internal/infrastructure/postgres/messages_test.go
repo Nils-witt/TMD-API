@@ -1,6 +1,7 @@
 package postgres_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -17,11 +18,12 @@ func TestMessageRepository(t *testing.T) {
 	settings := postgres.NewMessageSettingsRepository(s.pool)
 	ctx := asActor(t, userAlice)
 
-	const (
-		lead  = "0196f3a0-0000-7000-8000-00000000a001"
-		medic = "0196f3a0-0000-7000-8000-00000000a002"
-		log   = "0196f3a0-0000-7000-8000-00000000a003"
-	)
+	functions := postgres.NewUserFunctionRepository(s.pool)
+	lead := must[domain.UserFunction](t)(functions.Create(ctx, domain.UserFunction{Name: "Lead"})).ID
+	medic := must[domain.UserFunction](t)(functions.Create(ctx, domain.UserFunction{Name: fnMedic})).ID
+	log := must[domain.UserFunction](t)(functions.Create(ctx, domain.UserFunction{Name: "Log"})).ID
+
+	addUsers(t, s.pool, userBob)
 
 	// The migration creates the default settings.
 	set := must[domain.MessageSettings](t)(settings.Get(ctx))
@@ -58,7 +60,7 @@ func TestMessageRepository(t *testing.T) {
 		Priority: 2, Text: "Need water", TagIDs: []string{scoped.ID},
 		Receivers: []domain.MessageReceiver{
 			{FunctionID: lead, FunctionName: "Lead", Kind: domain.MessageTo},
-			{FunctionID: medic, FunctionName: "Medic", Kind: domain.MessageTo},
+			{FunctionID: medic, FunctionName: fnMedic, Kind: domain.MessageTo},
 			{FunctionID: log, FunctionName: "Log", Kind: domain.MessageCC},
 		},
 	}))
@@ -93,6 +95,12 @@ func TestMessageRepository(t *testing.T) {
 		t.Fatalf("acknowledged %+v", rc)
 	}
 
+	var byBob bool
+	if err := s.pool.QueryRow(t.Context(), `SELECT r.acknowledged_by_id = u.id FROM message_receivers r, users u
+WHERE r.message = $1::uuid AND r.function = $2::uuid AND u.username = $3`, m.ID, lead, userBob).Scan(&byBob); err != nil || !byBob {
+		t.Errorf("acknowledged_by_id is not bob's: %v", err)
+	}
+
 	if a, n := m.Acknowledgements(); a != 1 || n != 2 {
 		t.Fatalf("acknowledgements %d/%d", a, n)
 	}
@@ -124,6 +132,8 @@ func TestMessageRepository(t *testing.T) {
 	}
 	for _, sql := range []string{
 		`UPDATE messages SET text = 'changed' WHERE id = $1::uuid`,
+		`UPDATE messages SET sender_function_id = gen_uuid_v7() WHERE id = $1::uuid`,
+		`INSERT INTO message_tag_links (message, tag, position) VALUES ($1::uuid, gen_uuid_v7(), 9)`,
 		`UPDATE messages SET priority = 1 WHERE id = $1::uuid`,
 		`UPDATE messages SET deleted_at = now() WHERE id = $1::uuid`,
 		`UPDATE message_receivers SET acknowledged_at = NULL, acknowledged_by = NULL WHERE message = $1::uuid AND kind = 'to' AND acknowledged_at IS NOT NULL`,
@@ -136,8 +146,34 @@ func TestMessageRepository(t *testing.T) {
 		}
 	}
 
-	if err := write(`UPDATE messages SET tags = '{}' WHERE id = $1::uuid`, m.ID); err != nil {
-		t.Errorf("changing the tags: %v", err)
+	// Tags keep their order, and the audit log records them under the message.
+	m = must[domain.Message](t)(repo.UpdateTags(ctx, m.ID, func(m *domain.Message) error {
+		m.TagIDs = []string{scoped.ID}
+		return nil
+	}))
+	if len(m.TagIDs) != 1 || m.TagIDs[0] != scoped.ID {
+		t.Fatalf("tags after removing one %v", m.TagIDs)
+	}
+
+	m = must[domain.Message](t)(repo.UpdateTags(ctx, m.ID, func(m *domain.Message) error {
+		m.TagIDs = []string{global.ID, scoped.ID}
+		return nil
+	}))
+	if len(m.TagIDs) != 2 || m.TagIDs[0] != global.ID || m.TagIDs[1] != scoped.ID {
+		t.Fatalf("tags after adding one in front %v", m.TagIDs)
+	}
+
+	var tagChanges int
+	if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM audit_log WHERE entity_type = 'message_tag_links' AND entity_id = $1::uuid`,
+		m.ID).Scan(&tagChanges); err != nil || tagChanges == 0 {
+		t.Errorf("tag changes in the audit log: %d, %v", tagChanges, err)
+	}
+
+	if _, err := repo.UpdateTags(ctx, m.ID, func(m *domain.Message) error {
+		m.TagIDs = []string{"0196f3a0-0000-7000-8000-0000000000ff"}
+		return nil
+	}); !errors.Is(err, domain.ErrInvalidReference) {
+		t.Errorf("unknown tag: %v", err)
 	}
 
 	// Deleted tags are listed on request only.

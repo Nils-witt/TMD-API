@@ -85,6 +85,9 @@ func (memDir) FindByID(_ context.Context, id string) (domain.User, error) {
 type memRepo struct {
 	mu    sync.Mutex
 	users map[string]domain.User
+	// upserted, when set, is told of each user stored, so that a database
+	// the other repositories use can hold the rows its foreign keys need.
+	upserted func(domain.User)
 }
 
 func newMemRepo() *memRepo { return &memRepo{users: map[string]domain.User{}} }
@@ -132,9 +135,12 @@ func (r *memRepo) Upsert(ctx context.Context, u domain.User) (string, error) {
 	}
 
 	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	r.users[u.ID] = u
+	r.mu.Unlock()
+
+	if r.upserted != nil {
+		r.upserted(u)
+	}
 
 	return u.ID, nil
 }

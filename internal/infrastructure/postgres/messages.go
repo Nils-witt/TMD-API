@@ -26,10 +26,16 @@ func NewMessageRepository(pool *pgxpool.Pool) *MessageRepository {
 	return &MessageRepository{pool: pool}
 }
 
+// senderFunctionID is the sender function of message m, stored as NULL for
+// the implicit "All permissions" function.
+const senderFunctionID = `coalesce(m.sender_function_id::text, '` + domain.AllPermissionsFunctionID + `')`
+
 // selectMessages selects the active messages with their receivers as JSON
 // (To before CC, each by name) and their files in order.
-var selectMessages = `SELECT m.id::text, coalesce(m.scope::text, ''), m.sender_function_id, m.sender_function_name,
-       m.priority, m.text, m.tags::text[], coalesce(m.transmission_way::text, ''),
+var selectMessages = `SELECT m.id::text, coalesce(m.scope::text, ''), ` + senderFunctionID + `, m.sender_function_name,
+       m.priority, m.text,
+       coalesce((SELECT array_agg(t.tag::text ORDER BY t.position) FROM message_tag_links t WHERE t.message = m.id), '{}'),
+       coalesce(m.transmission_way::text, ''),
        coalesce((SELECT w.name FROM transmission_ways w WHERE w.id = m.transmission_way), ''), m.origin,
        coalesce((SELECT jsonb_agg(jsonb_build_object(
                    'function', r.function, 'function_name', r.function_name, 'kind', r.kind,
@@ -109,9 +115,9 @@ func (r *MessageRepository) List(ctx context.Context, f domain.MessageFilter) ([
   AND (($1 = '`+domain.MissionScopeGlobal+`' AND m.scope IS NULL) OR m.scope::text = $1)
   AND CASE $2
       WHEN 'inbox' THEN EXISTS (SELECT 1 FROM message_receivers r WHERE r.message = m.id AND r.function::text = $3)
-      WHEN 'sent' THEN m.sender_function_id = $3
+      WHEN 'sent' THEN `+senderFunctionID+` = $3
       ELSE true END
-  AND ($4::uuid IS NULL OR $4::uuid = ANY (m.tags))
+  AND ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM message_tag_links t WHERE t.message = m.id AND t.tag = $4::uuid))
   AND (NOT $5 OR EXISTS (SELECT 1 FROM message_receivers r
        WHERE r.message = m.id AND r.function::text = $3 AND r.kind = 'to' AND r.acknowledged_at IS NULL))
   AND ($6::uuid IS NULL OR m.id < $6)
@@ -150,11 +156,15 @@ func (r *MessageRepository) Create(ctx context.Context, m domain.Message) (domai
 
 		var id string
 		if err := tx.QueryRow(ctx, `
-INSERT INTO messages (scope, sender_function_id, sender_function_name, priority, text, tags, transmission_way, origin)
-VALUES ($1::uuid, $2, $3, $4, $5, $6::uuid[], $7::uuid, $8) RETURNING id::text`,
-			nullIfEmpty(m.ScopeID), m.SenderFunctionID, m.SenderFunctionName, m.Priority, m.Text, m.TagIDs,
+INSERT INTO messages (scope, sender_function_id, sender_function_name, priority, text, transmission_way, origin)
+VALUES ($1::uuid, nullif($2, '`+domain.AllPermissionsFunctionID+`')::uuid, $3, $4, $5, $6::uuid, $7) RETURNING id::text`,
+			nullIfEmpty(m.ScopeID), m.SenderFunctionID, m.SenderFunctionName, m.Priority, m.Text,
 			nullIfEmpty(m.TransmissionWayID), m.Origin).Scan(&id); err != nil {
 			return mapWriteErr(err)
+		}
+
+		if err := setMessageTags(ctx, tx, id, m.TagIDs); err != nil {
+			return err
 		}
 
 		for i, f := range m.Files {
@@ -197,8 +207,8 @@ func (r *MessageRepository) UpdateTags(ctx context.Context, id string, fn func(*
 			return err
 		}
 
-		if _, err := tx.Exec(ctx, `UPDATE messages SET tags = $2::uuid[] WHERE id = $1::uuid`, id, m.TagIDs); err != nil {
-			return mapWriteErr(err)
+		if err := setMessageTags(ctx, tx, id, m.TagIDs); err != nil {
+			return err
 		}
 
 		out, err = r.get(ctx, tx, id, "")
@@ -207,6 +217,28 @@ func (r *MessageRepository) UpdateTags(ctx context.Context, id string, fn func(*
 	})
 
 	return out, err
+}
+
+// setMessageTags makes tagIDs, which must be distinct, the tags of message
+// id in this order. Links that stay keep their rows, so the audit log records
+// only the tags added, removed or moved.
+func setMessageTags(ctx context.Context, tx pgx.Tx, id string, tagIDs []string) error {
+	tagIDs = slicesx.NonNil(tagIDs) // NULL would keep every tag
+
+	if _, err := tx.Exec(ctx, `
+DELETE FROM message_tag_links WHERE message = $1::uuid AND tag <> ALL ($2::uuid[])`, id, tagIDs); err != nil {
+		return mapWriteErr(err)
+	}
+
+	if _, err := tx.Exec(ctx, `
+INSERT INTO message_tag_links (message, tag, position)
+SELECT $1::uuid, t.tag, t.ord - 1 FROM unnest($2::uuid[]) WITH ORDINALITY AS t (tag, ord)
+ON CONFLICT (message, tag) DO UPDATE SET position = excluded.position
+WHERE message_tag_links.position <> excluded.position`, id, tagIDs); err != nil {
+		return mapWriteErr(err)
+	}
+
+	return nil
 }
 
 // Acknowledge records that username acknowledged the active message id for

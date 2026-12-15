@@ -24,6 +24,8 @@ func TestUserFunctionsAndGrants(t *testing.T) {
 	}))
 	groups := must[[]domain.Group](t)(postgres.NewGroupRepository(pool).List(t.Context()))
 	medics := groups[0].ID
+
+	addUsers(t, pool, userBob)
 	repo := postgres.NewUserFunctionRepository(pool)
 	sessions := postgres.NewSessionRepository(pool)
 	// The function and sessions the subtests share.
@@ -33,8 +35,8 @@ func TestUserFunctionsAndGrants(t *testing.T) {
 	)
 
 	t.Run("a function is created with every view and unique name", func(t *testing.T) {
-		fn = must[domain.UserFunction](t)(repo.Create(ctx, domain.UserFunction{Name: "Medic", Description: "d"}))
-		if fn.Name != "Medic" || len(fn.Permissions) != 0 || len(fn.GroupIDs) != 0 || fn.CreatedBy != userAdmin {
+		fn = must[domain.UserFunction](t)(repo.Create(ctx, domain.UserFunction{Name: fnMedic, Description: "d"}))
+		if fn.Name != fnMedic || len(fn.Permissions) != 0 || len(fn.GroupIDs) != 0 || fn.CreatedBy != userAdmin {
 			t.Fatalf("created %+v", fn)
 		}
 
@@ -182,23 +184,29 @@ func TestUserFunctionsAndGrants(t *testing.T) {
 func TestChangeAttribution(t *testing.T) {
 	t.Parallel()
 	s := newServices(t)
+	addUsers(t, s.pool, userAlice)
+	operator := must[domain.UserFunction](t)(postgres.NewUserFunctionRepository(s.pool).Create(
+		asActor(t, userAdmin), domain.UserFunction{Name: fnOperator}))
 	ctx := domain.WithSession(asActor(t, userAlice), domain.Session{
-		Username: userAlice, FunctionID: "0196f3a0-0000-7000-8000-0000000000f1", FunctionName: "Operator",
+		Username: userAlice, FunctionID: operator.ID, FunctionName: fnOperator,
 	})
 	m := must[domain.Mission](t)(s.missions.Create(ctx, domain.Mission{OccurredEvent: eventFire}))
 
-	var fnID, fn, scopeID, scope string
-	if err := s.pool.QueryRow(t.Context(), `SELECT created_function_id, created_function, created_scope_id, created_scope
-FROM missions WHERE id = $1`, m.ID).Scan(&fnID, &fn, &scopeID, &scope); err != nil {
+	var fnID, fn, scopeID, scope, byID, aliceID string
+	if err := s.pool.QueryRow(t.Context(), `
+SELECT m.created_function_id::text, m.created_function, coalesce(m.created_scope_id::text, ''), m.created_scope,
+       m.created_by_id::text, u.id::text
+FROM missions m, users u WHERE m.id = $1 AND u.username = $2`, m.ID, userAlice).Scan(&fnID, &fn, &scopeID, &scope, &byID, &aliceID); err != nil {
 		t.Fatal(err)
 	}
 
-	if fnID != "0196f3a0-0000-7000-8000-0000000000f1" || fn != "Operator" || scopeID != "" || scope != domain.GlobalScopeName {
-		t.Errorf("mission attribution %q %q %q %q", fnID, fn, scopeID, scope)
+	if fnID != operator.ID || fn != fnOperator || scopeID != "" || scope != domain.GlobalScopeName || byID != aliceID {
+		t.Errorf("mission attribution %q %q %q %q by %q", fnID, fn, scopeID, scope, byID)
 	}
 
 	entries := must[[]domain.AuditEntry](t)(s.audit.List(t.Context(), domain.AuditFilter{EntityType: entityMissions, EntityID: m.ID, Limit: 5}))
-	if len(entries) != 1 || entries[0].Function != "Operator" || entries[0].Scope != domain.GlobalScopeName {
+	if len(entries) != 1 || entries[0].FunctionID != operator.ID || entries[0].Function != fnOperator ||
+		entries[0].ScopeID != "" || entries[0].Scope != domain.GlobalScopeName {
 		t.Errorf("audit %+v", entries)
 	}
 	// Without a session the attribution stays empty; the application's own
