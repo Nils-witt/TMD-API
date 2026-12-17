@@ -5,9 +5,8 @@ COMMIT        ?= $(shell git rev-parse HEAD 2>/dev/null)
 BUILD_TIME    ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS       := -s -w -X $(BUILDINFO).Version=$(VERSION) -X $(BUILDINFO).Commit=$(COMMIT) -X $(BUILDINFO).BuildTime=$(BUILD_TIME)
 
-# Tool versions, pinned so local runs and CI agree. GOLANGCI_LINT_VERSION
-# must match .github/workflows/ci.yaml.
-GOLANGCI_LINT_VERSION := 2.16.0
+# Tool versions, pinned so local runs and CI agree. golangci-lint is the
+# exception: CI runs its latest release, so keep the local one up to date.
 GOVULNCHECK_VERSION   := v1.11.0
 
 .DEFAULT_GOAL := help
@@ -33,8 +32,6 @@ cover: ## Write a coverage profile to coverage.out and print the total
 	go tool cover -func=coverage.out | tail -1
 
 lint: ## Run golangci-lint
-	@golangci-lint --version | grep -q "version $(GOLANGCI_LINT_VERSION) " || \
-		echo "warning: golangci-lint is not v$(GOLANGCI_LINT_VERSION) (the version CI uses)" >&2
 	golangci-lint run
 
 fmt: ## Format the Go code
