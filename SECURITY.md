@@ -42,7 +42,7 @@ In scope is this repository: the API (`cmd/api`), the workflow worker (`cmd/api-
 
 Out of scope:
 
-- Issues that need a misconfigured deployment. For example, a reverse proxy that passes the client's own `PROXY_AUTH_HEADER` through, or `TRUSTED_PROXIES` set too wide. See [docs/REVERSE-PROXY.md](docs/REVERSE-PROXY.md) for the required setup.
+- Issues that need a misconfigured deployment. For example, a reverse proxy that passes the client's own `PROXY_AUTH_HEADER` through, or `TRUSTED_PROXIES` set too wide. See [the reverse proxy docs](docs/external/reverse-proxy.md) for the required setup.
 - Vulnerabilities in dependencies without a way to reach them through the API. Dependabot and `govulncheck` (`make check`) cover those.
 - Denial of service by volume. Rate limiting is the reverse proxy's job.
 - The other TMD services, which have their own repositories: the SPA (TMD-SPA), tmd-kit, the tile server, address-serv and the units server. Report to the repository concerned. If you are unsure which one, report here.
