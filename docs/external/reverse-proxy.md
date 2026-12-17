@@ -2,7 +2,7 @@
 
 The API speaks plain HTTP. In production it runs behind a reverse proxy or
 load balancer that terminates TLS. This document lists what that proxy must
-do. [`deploy/nginx.conf`](../deploy/nginx.conf) is a working example for two
+do. [`deploy/nginx.conf`](https://github.com/Nils-witt/TMD-API/blob/main/deploy/nginx.conf) is a working example for two
 instances.
 
 ## Must
@@ -169,4 +169,4 @@ Set `PROXY_AUTH_HEADER=X-SSL-Client-DN` and include this proxy's address in
 reaches this host as `mtlsApiBaseUrl`; add the SPA's origin to
 `CORS_ALLOWED_ORIGINS`, since the browser sends the certificate with
 credentialed CORS requests. See [Client certificates via a reverse
-proxy](AUTH.md#client-certificates-via-a-reverse-proxy).
+proxy](../configuration/authentication.md#client-certificates-via-a-reverse-proxy).

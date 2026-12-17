@@ -1,6 +1,6 @@
 # Authentication and users
 
-How the API authenticates callers, the static API and MCP tokens, client certificates, and how users come from LDAP. Setting up the provider is in the README's [Setting up Authentik](../README.md#setting-up-authentik), the settings in its [Configuration](../README.md#configuration).
+How the API authenticates callers, the static API and MCP tokens, client certificates, and how users come from LDAP. Setting up the provider is in [Authentik and LDAP](../external/authentik.md), the settings in [Environment variables](environment.md).
 
 ## How auth works
 
@@ -44,23 +44,7 @@ With `AMQP_URL` set, the API also shares logouts with the other TMD services ove
 
 ### Static API and MCP tokens
 
-Users issue long-lived tokens for scripts and for MCP clients such as Claude Desktop, which cannot run the Authentik login themselves. They are tmd-kit's `tokens`, the same in every TMD service; only the API's prefix differs.
-
-- **API tokens** (`Authorization: Bearer tmd_api_api_…`) act as their owner on every route except `POST /api/v1/mcp` and the token routes, exactly as a client certificate login of that user would: personal permissions, and a user function through a session (`X-Session-ID`).
-- **MCP tokens** (`Authorization: Bearer tmd_api_mcp_…`, only with `MCP_ENABLED=true`) are accepted on `POST /api/v1/mcp` **only**; every other route answers 401. A token's scopes are grantable permissions (such as `missions.history.search`) and at most one user function it works as, `function:{id}@{scope}` with a mission scope's ID or `global` (never the admin's All permissions). On every request it gets the owner's *current* permissions intersected with its scopes, so losing a group grant takes the permission away from the token as well, and a function the owner may no longer choose ends its requests with 403 (`session-ended`, reason `function_revoked`).
-- **Other prefixes**: any other `tmd_…` token, such as another service's, answers 401, and so does an old `ugmcp_` token (see [UPGRADING.md](UPGRADING.md#static-tokens)).
-- **Identity**: a token's owner is the user's directory ID (the LDAP `entryUUID`). Each request loads that user from the database: they must still be a known, enabled user, and their groups come from the stored LDAP user.
-- **Managing tokens**: `GET/POST /api/tokens`, `DELETE /api/tokens/{id}`, `GET/POST /api/mcp-tokens`, `DELETE /api/mcp-tokens/{id}` and `GET /api/mcp-tokens/scopes`, for the caller's own tokens. They need a sign-in with Authentik with full access, not a token, a read-only issuer or a client certificate, so a leaked token can't mint more. Authentik must send the LDAP `entryUUID` as `sub` (the API's users are keyed by it): a sign-in whose `sub` is not the caller's directory ID gets 403, as its tokens would act as nobody. The API has no service accounts, so `/api/service-accounts/{name}/tokens` answers 404, and nobody manages other users' tokens.
-- **Secret**: returned once, by POST. Only its SHA-256 hash is stored, in tmd-kit's `api_tokens` and `mcp_tokens` (migrated by the API at startup, with goose version table `tmd_kit_tokens_goose_db_version`). Tokens are not in the audit log.
-- **Changes**: tokens are immutable. To change one, revoke it and issue a new one. An optional `expires_at` (null = never) ends it on its own.
-
-Example Claude Desktop / Claude Code config:
-
-```json
-{ "mcpServers": { "tmd-api": {
-    "type": "http", "url": "https://api.example.com/api/v1/mcp",
-    "headers": { "Authorization": "Bearer tmd_api_mcp_…" } } } }
-```
+Users issue long-lived API and MCP tokens (tmd-kit `tokens`). How they work and are managed is in [Static API and MCP tokens](../user/tokens.md). Each request with a token loads its owner from the database, so a disabled user's tokens stop working at once.
 
 ### Disabled users
 
@@ -80,7 +64,7 @@ When `PROXY_AUTH_HEADER` is set (e.g. `X-SSL-Client-DN`), a reverse proxy that t
 - When the header is present it **takes precedence** over `Authorization`. If the DN is invalid or the user is unknown or disabled, the request gets 401, and the Bearer token is **not** tried as a fallback.
 - The principal's profile and groups come from the stored LDAP user. `expires_at` is absent, and `/auth/me` returns empty `claims`.
 
-> **Security:** the header is only accepted when the request's direct peer is listed in `TRUSTED_PROXIES`, and the server refuses to start when `PROXY_AUTH_HEADER` is set without `TRUSTED_PROXIES`. A header from any other peer is ignored (and logged), so the Bearer token is used instead. The proxy must still **overwrite** the header on every request so that clients cannot pass their own value through it. See [docs/REVERSE-PROXY.md](REVERSE-PROXY.md).
+> **Security:** the header is only accepted when the request's direct peer is listed in `TRUSTED_PROXIES`, and the server refuses to start when `PROXY_AUTH_HEADER` is set without `TRUSTED_PROXIES`. A header from any other peer is ignored (and logged), so the Bearer token is used instead. The proxy must still **overwrite** the header on every request so that clients cannot pass their own value through it. See [Reverse proxy](../external/reverse-proxy.md).
 
 nginx example:
 
@@ -99,6 +83,6 @@ location / {
 Users live in the PostgreSQL table `users`. Migrations run automatically at startup. The table is filled **only from LDAP**, never from token claims:
 
 1. **First login.** If the username (Bearer: `preferred_username`; proxy: certificate CN) is not in the DB yet, the API searches LDAP for `(&LDAP_USER_FILTER(LDAP_USERNAME_ATTR=<name>))` below `LDAP_BASE_DN`. A match is stored. No match → 401.
-2. **Right after startup, then every `LDAP_SYNC_INTERVAL`.** Each stored user is looked up again by `LDAP_ID_ATTR` (default `entryUUID`), and its username, `mail`, `displayName` and groups are updated. A user that no longer exists in LDAP is marked **disabled** and gets 401 until it shows up in LDAP again. Their [static tokens](#static-api-and-mcp-tokens) are revoked for good, in the API and, over RabbitMQ, in the other services (see [Disabled users](#disabled-users)).
+2. **Right after startup, then every `LDAP_SYNC_INTERVAL`.** Each stored user is looked up again by `LDAP_ID_ATTR` (default `entryUUID`), and its username, `mail`, `displayName` and groups are updated. A user that no longer exists in LDAP is marked **disabled** and gets 401 until it shows up in LDAP again. Their [static tokens](../user/tokens.md) are revoked for good, in the API and, over RabbitMQ, in the other services (see [Disabled users](#disabled-users)).
 
 Usernames are always stored and compared **lowercase**: the certificate CN, `preferred_username` and the LDAP value are all lowercased first, and a DB constraint enforces this. Groups are stored as their own entity (`groups` table, linked through `user_groups`): each `memberOf` DN becomes a group whose ID is the canonical lowercase DN and whose name is its `CN`. A user's memberships are replaced on every login import and sync. Group names (not IDs) are what appears in `Principal.Groups` and what `RequireGroup` matches. Users are matched to LDAP entries by their LDAP ID (`directory_id`), and groups by their DN, so renames are picked up by the sync. If a username moves to a different LDAP entry, the newer entry takes it over.

@@ -5,7 +5,7 @@ v1.0.0 is the first tagged release of TMD-API. These notes take a deployment of 
 ## Before you start
 
 - Deploy the API together with TMD-SPA v1.0.0 (`ghcr.io/nils-witt/tmd-spa:1.0.0`), the first SPA release with the new token pages (Settings → API tokens and MCP tokens). The SPA before it calls the removed token routes.
-- Back up the database and `BLOB_DIR` (see the TMD root's `Backup.md`). Migrations run on startup and cannot be rolled back.
+- Back up the database and `BLOB_DIR` (see [Backup and restore](backup.md)). Migrations run on startup and cannot be rolled back.
 
 ## Image and binaries
 
@@ -26,7 +26,7 @@ v1.0.0 is the first tagged release of TMD-API. These notes take a deployment of 
 
 - Changed default: `REDIS_KEY_PREFIX` is `tmd-api:` instead of `universalgoapi:`. Redis holds only coordination state (leases, the instance registry, the inbox stream and the due-check time), so nothing is lost. But old and new instances on different prefixes don't see each other's leases, so during a rolling upgrade both could run the LDAP sync and the due scanner. To upgrade one instance at a time, set `REDIS_KEY_PREFIX=universalgoapi:` first and keep it; dropping it later changes the prefix again, so do that only in a restart that stops every instance and worker at once. If you stop every instance and worker before starting the new image, there is nothing to do.
 
-The full list is in the README's [Configuration](../README.md#configuration).
+The full list is in [Environment variables](../configuration/environment.md).
 
 ## Metrics
 
@@ -39,7 +39,7 @@ The static tokens now come from tmd-kit, like in every TMD service (#29).
 - Tokens look like `tmd_api_api_…` (API tokens) and `tmd_api_mcp_…` (MCP tokens). The old `ugmcp_` tokens stop working, and their tables are dropped: issue new tokens and replace them in every client.
 - The routes are `/api/tokens`, `/api/mcp-tokens` (with `/api/mcp-tokens/scopes`) and `/api/service-accounts/{name}/tokens`. `/api/v1/me/mcp-tokens` and `/api/v1/mcp-tokens` are gone (404). Update scripts that managed tokens.
 - Only a full-access OIDC sign-in manages tokens: not a token, a client certificate or a read-only issuer. The functional permission `mcp-tokens.manage` is removed.
-- Tokens belong to the token's `sub`, and token management refuses a sign-in whose `sub` is not the caller's directory ID. Set the Authentik provider's subject mode so that `sub` is the LDAP `entryUUID` (see [Setting up Authentik](../README.md#setting-up-authentik)).
+- Tokens belong to the token's `sub`, and token management refuses a sign-in whose `sub` is not the caller's directory ID. Set the Authentik provider's subject mode so that `sub` is the LDAP `entryUUID` (see [Authentik and LDAP](../external/authentik.md)).
 
 ## Disabled users
 

@@ -1,0 +1,25 @@
+# Catalogs and scopes
+
+The lists the SPA offers while handling missions. They are readable by every caller and changed at runtime, in the SPA's admin pages or through the API.
+
+| Catalog | Routes | Changed with |
+|---|---|---|
+| Mission type groups, mission types, logbook types, file types, medical categories, text blocks | `GET/POST /api/v1/{mission-type-groups,mission-types,logbook-types,file-types,medical-categories,text-blocks}`, `GET/PUT/PATCH/DELETE …/{id}` | `catalogs.manage` |
+| Mission scopes | `GET/POST /api/v1/scopes`, `GET/PUT/PATCH/DELETE …/{id}` | `scopes.manage` |
+| Unit scopes | `GET /api/v1/unit-scopes` (`all=true`), `PUT /api/v1/unit-scopes/{unit_id}` | `units.manage` (functional) |
+| UHS | `/api/v1/uhs` | `uhs.manage` |
+| Transmission ways | `/api/v1/transmission-ways` | admin group |
+| Message tags | `/api/v1/message-tags` | global ones: admin group; a scope's: its sessions |
+| Message settings (chat on or off, priority labels) | `GET/PUT /api/v1/message-settings` | admin group |
+
+The rules:
+
+- **Catalog** names are unique among active entries, ignoring case (mission types: unique within their group). Deleting an entry is a soft delete. Existing references to it are kept, but new references to deleted entries are rejected with 422.
+- A mission type with `transport_request` set is offered to the UHS for [transport requests](../user/missions.md#patients-and-uhs).
+- A medical category has an optional `parent_id`; there are no cycles, and one with subcategories cannot be deleted.
+- A text block has a `text` and an optional `logbook_type_id`: the texts the SPA's logbook `/block` command inserts.
+- A mission scope has a `type` (`testing`, `training` or `production`, the default) set on create, which cannot change afterwards. Missions move only between scopes of the same type.
+- The chat is off until the admin turns it on: `chat_enabled` of a scope, `global_chat_enabled` of the message settings for Global.
+- Unit scopes put units of the units server into mission scopes, see [Missions](../user/missions.md#missions).
+
+The AAO's catalogs are on their own page: [AAO](aao.md).

@@ -15,9 +15,9 @@ import (
 // value.
 var exampleVar = regexp.MustCompile(`^(#?)([A-Z][A-Z0-9_]*)=(.*)$`)
 
-// readmeRow matches a row of the README's configuration table: the variable
+// docsRow matches a row of a configuration table of the docs: the variable
 // and its default.
-var readmeRow = regexp.MustCompile("^\\| `([A-Z][A-Z0-9_]*)` \\| ([^|]+) \\|")
+var docsRow = regexp.MustCompile("^\\| `([A-Z][A-Z0-9_]*)` \\| ([^|]+) \\|")
 
 // TestEnvExampleListsEveryVariable keeps .env.example in step with Config and
 // WorkerConfig. A commented-out line shows the default where there is one.
@@ -67,37 +67,40 @@ func TestEnvExampleListsEveryVariable(t *testing.T) {
 	}
 }
 
-// TestReadmeDocumentsEveryVariable keeps the README's configuration tables in
+// envDocs is the docs page that documents every variable.
+const envDocs = "../../docs/configuration/environment.md"
+
+// TestDocsDocumentEveryVariable keeps the configuration tables of the docs in
 // step with Config and WorkerConfig: one row per variable, with its default,
 // "required" for a required one, and no other default in code formatting.
-func TestReadmeDocumentsEveryVariable(t *testing.T) {
+func TestDocsDocumentEveryVariable(t *testing.T) {
 	t.Parallel()
 
 	params := fieldParams(t)
-	defaults := readmeDefaults(t)
+	defaults := docsDefaults(t)
 
 	for key, p := range params {
 		got, ok := defaults[key]
 
 		switch {
 		case !ok:
-			t.Errorf("README's configuration table lacks %s", key)
+			t.Errorf("%s lacks %s", envDocs, key)
 		case p.HasDefaultValue:
 			if want := "`" + p.DefaultValue + "`"; got != want {
-				t.Errorf("README gives %s the default %s, want %s", key, got, want)
+				t.Errorf("%s gives %s the default %s, want %s", envDocs, key, got, want)
 			}
 		case p.Required:
 			if got != "required" {
-				t.Errorf("README gives %s the default %s, want required", key, got)
+				t.Errorf("%s gives %s the default %s, want required", envDocs, key, got)
 			}
 		case strings.HasPrefix(got, "`"):
-			t.Errorf("README gives %s the default %s, which the configuration doesn't have", key, got)
+			t.Errorf("%s gives %s the default %s, which the configuration doesn't have", envDocs, key, got)
 		}
 	}
 
 	for key := range defaults {
 		if _, ok := params[key]; !ok {
-			t.Errorf("README documents %s, which neither Config nor WorkerConfig reads", key)
+			t.Errorf("%s documents %s, which neither Config nor WorkerConfig reads", envDocs, key)
 		}
 	}
 }
@@ -129,51 +132,42 @@ func fieldParams(t *testing.T) map[string]env.FieldParams {
 	return params
 }
 
-// readmeDefaults reads the default column of the tables in the README's
-// "## Configuration" section, its subsections included, by variable.
-func readmeDefaults(t *testing.T) map[string]string {
+// docsDefaults reads the default column of the tables of envDocs, by
+// variable.
+func docsDefaults(t *testing.T) map[string]string {
 	t.Helper()
 
-	f, err := os.Open("../../README.md")
+	f, err := os.Open(envDocs)
 	if err != nil {
-		t.Fatalf("open README.md: %v", err)
+		t.Fatalf("open %s: %v", envDocs, err)
 	}
 
 	defer func() { _ = f.Close() }()
 
 	defaults := map[string]string{}
-	inSection := false
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(nil, 1<<20)
 
 	for scanner.Scan() {
-		line := scanner.Text()
-
-		if strings.HasPrefix(line, "## ") {
-			inSection = line == "## Configuration"
-
-			continue
-		}
-
-		m := readmeRow.FindStringSubmatch(line)
-		if !inSection || m == nil {
+		m := docsRow.FindStringSubmatch(scanner.Text())
+		if m == nil {
 			continue
 		}
 
 		if _, dup := defaults[m[1]]; dup {
-			t.Errorf("README documents %s twice", m[1])
+			t.Errorf("%s documents %s twice", envDocs, m[1])
 		}
 
 		defaults[m[1]] = strings.TrimSpace(m[2])
 	}
 
 	if err := scanner.Err(); err != nil {
-		t.Fatalf("read README.md: %v", err)
+		t.Fatalf("read %s: %v", envDocs, err)
 	}
 
 	if len(defaults) == 0 {
-		t.Fatal("README.md has no configuration table under ## Configuration")
+		t.Fatalf("%s has no configuration table", envDocs)
 	}
 
 	return defaults
