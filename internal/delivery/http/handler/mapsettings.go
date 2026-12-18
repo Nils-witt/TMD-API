@@ -13,7 +13,8 @@ import (
 // MapSettingsResponse is the JSON representation of the map settings.
 // The metadata is absent before the first change.
 type MapSettingsResponse struct {
-	DefaultOverlays []string `json:"default_overlays"`
+	DefaultOverlays   []string `json:"default_overlays"`
+	ProposedDownloads []string `json:"proposed_downloads"`
 	*MetaResponse
 }
 
@@ -59,17 +60,21 @@ func (h *MapSettingsHandler) update(c *gin.Context, mode decodeMode) {
 		return
 	}
 
-	p := usecase.MapSettingsPatch{DefaultOverlays: field[[]string](d, "default_overlays")}
+	p := usecase.MapSettingsPatch{
+		DefaultOverlays:   field[[]string](d, "default_overlays"),
+		ProposedDownloads: field[[]string](d, "proposed_downloads"),
+	}
 	if !d.finish(c) {
 		return
 	}
-	// A patch without the field changes nothing.
-	if !p.DefaultOverlays.Set {
+	// A patch without either field changes nothing.
+	if !p.DefaultOverlays.Set && !p.ProposedDownloads.Set {
 		h.Get(c)
 		return
 	}
 	// null is no overlays.
 	p.DefaultOverlays.Value = slicesx.NonNil(p.DefaultOverlays.Value)
+	p.ProposedDownloads.Value = slicesx.NonNil(p.ProposedDownloads.Value)
 
 	m, err := h.settings.Update(c.Request.Context(), p)
 	if err != nil {
@@ -81,8 +86,10 @@ func (h *MapSettingsHandler) update(c *gin.Context, mode decodeMode) {
 }
 
 func toMapSettingsResponse(m domain.MapSettings) MapSettingsResponse {
-	out := MapSettingsResponse{DefaultOverlays: m.DefaultOverlays}
-	out.DefaultOverlays = slicesx.NonNil(out.DefaultOverlays)
+	out := MapSettingsResponse{
+		DefaultOverlays:   slicesx.NonNil(m.DefaultOverlays),
+		ProposedDownloads: slicesx.NonNil(m.ProposedDownloads),
+	}
 
 	if !m.CreatedAt.IsZero() {
 		meta := toMetaResponse(m.Meta)

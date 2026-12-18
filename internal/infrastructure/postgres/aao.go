@@ -640,8 +640,6 @@ func (r *AaoSettingsRepository) Get(ctx context.Context) (domain.AaoSettings, er
 
 // Update changes the AAO settings as fn decides, inserting the row on the
 // first change.
-//
-//nolint:dupl // the same singleton upsert as MapSettingsRepository.Update, for another table
 func (r *AaoSettingsRepository) Update(ctx context.Context, fn func(*domain.AaoSettings) error) (domain.AaoSettings, error) {
 	var out domain.AaoSettings
 
