@@ -50,6 +50,8 @@ func (r *MessageSettingsRepository) Get(ctx context.Context) (domain.MessageSett
 }
 
 // Update changes the message settings as fn decides.
+//
+//nolint:dupl // the same singleton upsert as MapSettingsRepository.Update, for another table
 func (r *MessageSettingsRepository) Update(ctx context.Context, fn func(*domain.MessageSettings) error) (domain.MessageSettings, error) {
 	var out domain.MessageSettings
 

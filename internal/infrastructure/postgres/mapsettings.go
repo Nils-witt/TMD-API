@@ -24,7 +24,7 @@ func NewMapSettingsRepository(pool *pgxpool.Pool) *MapSettingsRepository {
 	return &MapSettingsRepository{pool: pool}
 }
 
-var selectMapSettings = `SELECT s.default_overlays, ` + metaColumns("s") +
+var selectMapSettings = `SELECT s.default_overlays, s.proposed_downloads, ` + metaColumns("s") +
 	` FROM map_settings s WHERE s.deleted_at IS NULL`
 
 // rowQuerier is a pool or a transaction.
@@ -36,9 +36,9 @@ type rowQuerier interface {
 func getMapSettings(ctx context.Context, q rowQuerier, suffix string) (domain.MapSettings, error) {
 	var m domain.MapSettings
 
-	err := q.QueryRow(ctx, selectMapSettings+suffix).Scan(append([]any{&m.DefaultOverlays}, metaDest(&m.Meta)...)...)
+	err := q.QueryRow(ctx, selectMapSettings+suffix).Scan(append([]any{&m.DefaultOverlays, &m.ProposedDownloads}, metaDest(&m.Meta)...)...)
 	if notFound(err) {
-		return domain.MapSettings{DefaultOverlays: []string{}}, nil
+		return domain.MapSettings{DefaultOverlays: []string{}, ProposedDownloads: []string{}}, nil
 	}
 
 	if err != nil {
@@ -46,6 +46,7 @@ func getMapSettings(ctx context.Context, q rowQuerier, suffix string) (domain.Ma
 	}
 
 	m.DefaultOverlays = slicesx.NonNil(m.DefaultOverlays)
+	m.ProposedDownloads = slicesx.NonNil(m.ProposedDownloads)
 
 	return m, nil
 }
@@ -58,7 +59,7 @@ func (r *MapSettingsRepository) Get(ctx context.Context) (domain.MapSettings, er
 // Update changes the map settings as fn decides, inserting the row on the
 // first change.
 //
-//nolint:dupl // the same singleton upsert as AaoSettingsRepository.Update, for another table
+//nolint:dupl // the same singleton upsert as MessageSettingsRepository.Update, for another table
 func (r *MapSettingsRepository) Update(ctx context.Context, fn func(*domain.MapSettings) error) (domain.MapSettings, error) {
 	var out domain.MapSettings
 
@@ -73,9 +74,10 @@ func (r *MapSettingsRepository) Update(ctx context.Context, fn func(*domain.MapS
 		}
 		// Two first changes at once: the later one updates the row the
 		// earlier inserted.
-		if _, err := tx.Exec(ctx, `INSERT INTO map_settings (default_overlays) VALUES ($1)
-ON CONFLICT ((true)) WHERE deleted_at IS NULL DO UPDATE SET default_overlays = EXCLUDED.default_overlays`,
-			m.DefaultOverlays); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO map_settings (default_overlays, proposed_downloads) VALUES ($1, $2)
+ON CONFLICT ((true)) WHERE deleted_at IS NULL
+DO UPDATE SET default_overlays = EXCLUDED.default_overlays, proposed_downloads = EXCLUDED.proposed_downloads`,
+			m.DefaultOverlays, m.ProposedDownloads); err != nil {
 			return mapWriteErr(err)
 		}
 

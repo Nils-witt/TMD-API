@@ -4680,7 +4680,7 @@ paths:
       tags: [maps]
       operationId: getMapSettings
       summary: Get the map settings
-      description: The defaults every map of the SPA starts with. Before the first change the list is empty and the metadata absent. The default basemap is the map style with `is_default`.
+      description: The defaults every map of the SPA starts with, and the overlays it proposes to download for offline use. Before the first change the lists are empty and the metadata absent. The default basemap is the map style with `is_default`.
       responses:
         "200":
           description: The map settings.
@@ -7046,11 +7046,15 @@ components:
         global_chat_enabled: { type: boolean }
     MapSettings:
       type: object
-      required: [default_overlays]
+      required: [default_overlays, proposed_downloads]
       properties:
         default_overlays:
           type: array
           description: IDs of the overlays (the tile server's map UUIDs) switched on by default. IDs the tile server no longer has are kept; the SPA skips them.
+          items: { type: string }
+        proposed_downloads:
+          type: array
+          description: IDs of the overlays every client is asked to download for offline use after choosing its user function, while it lacks their current version. IDs the tile server no longer has, or does not show the user, are kept; the SPA skips them.
           items: { type: string }
         created_at: { $ref: "#/components/schemas/Timestamp" }
         created_by: { type: string }
@@ -7085,9 +7089,13 @@ components:
         mtls_tiles_url: { type: [string, "null"], maxLength: 2048 }
     MapSettingsReplace:
       type: object
-      required: [default_overlays]
+      required: [default_overlays, proposed_downloads]
       properties:
         default_overlays:
+          type: array
+          maxItems: 64
+          items: { type: string, minLength: 1, maxLength: 256 }
+        proposed_downloads:
           type: array
           maxItems: 64
           items: { type: string, minLength: 1, maxLength: 256 }
@@ -7095,7 +7103,11 @@ components:
       type: object
       properties:
         default_overlays:
-          type: array
+          type: [array, "null"]
+          maxItems: 64
+          items: { type: string, minLength: 1, maxLength: 256 }
+        proposed_downloads:
+          type: [array, "null"]
           maxItems: 64
           items: { type: string, minLength: 1, maxLength: 256 }
     Layout:
