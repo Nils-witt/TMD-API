@@ -22,13 +22,14 @@ const maxChangesetBody = 16 << 20
 
 // SketchShapeResponse is the JSON representation of a sketch shape.
 type SketchShapeResponse struct {
-	ID       string          `json:"id"`
-	GroupID  *string         `json:"group_id"`
-	Name     string          `json:"name"`
-	Kind     string          `json:"kind"`
-	Geometry json.RawMessage `json:"geometry"`
-	Color    string          `json:"color"`
-	Fill     bool            `json:"fill"`
+	ID          string          `json:"id"`
+	GroupID     *string         `json:"group_id"`
+	Name        string          `json:"name"`
+	Kind        string          `json:"kind"`
+	Geometry    json.RawMessage `json:"geometry"`
+	Color       string          `json:"color"`
+	Fill        bool            `json:"fill"`
+	FillOpacity float64         `json:"fill_opacity"`
 	// Radius is a circle's radius in metres, null for other kinds.
 	Radius *float64 `json:"radius"`
 	// Sign holds a sign's parts, null for other kinds.
@@ -355,6 +356,12 @@ func decodeSketchShape(d *bodyDecoder) domain.SketchShape {
 		s.Radius = *r
 	}
 
+	// Optional even in a PUT, so clients from before it keep working.
+	s.FillOpacity = domain.DefaultSketchFillOpacity
+	if o := decodeField[*float64](d, "fill_opacity", false).Value; o != nil {
+		s.FillOpacity = *o
+	}
+
 	return s
 }
 
@@ -454,7 +461,7 @@ func toSketchChanges(cs []domain.SketchChange) []SketchChangeResponse {
 func toSketchShapeResponse(s domain.SketchShape) SketchShapeResponse {
 	r := SketchShapeResponse{
 		ID: s.ID, GroupID: optionalID(s.GroupID), Name: s.Name, Kind: s.Kind, Geometry: s.Geometry,
-		Color: s.Color, Fill: s.Fill, MetaResponse: toMetaResponse(s.Meta),
+		Color: s.Color, Fill: s.Fill, FillOpacity: s.FillOpacity, MetaResponse: toMetaResponse(s.Meta),
 	}
 
 	if s.Kind == domain.SketchKindCircle {

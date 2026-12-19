@@ -37,7 +37,7 @@ const (
 const scopeMatch = ` IS NOT DISTINCT FROM $1::uuid`
 
 var selectSketchShapes = `SELECT s.id::text, coalesce(s.scope::text, ''), coalesce(s.group_id::text, ''), s.name, s.kind,
-       s.geometry, s.color, s.fill, coalesce(s.radius, 0), s.sign, ` + metaColumns("s") + `
+       s.geometry, s.color, s.fill, s.fill_opacity, coalesce(s.radius, 0), s.sign, ` + metaColumns("s") + `
 FROM sketch_shapes s WHERE s.deleted_at IS NULL AND s.scope` + scopeMatch
 
 var selectSketchGroups = `SELECT g.id::text, coalesce(g.scope::text, ''), coalesce(g.parent_id::text, ''), g.name, ` + metaColumns("g") + `
@@ -50,7 +50,7 @@ func scanSketchShape(row pgx.Row) (domain.SketchShape, error) {
 		sign     []byte
 	)
 
-	if err := row.Scan(append([]any{&s.ID, &s.ScopeID, &s.GroupID, &s.Name, &s.Kind, &geometry, &s.Color, &s.Fill, &s.Radius, &sign},
+	if err := row.Scan(append([]any{&s.ID, &s.ScopeID, &s.GroupID, &s.Name, &s.Kind, &geometry, &s.Color, &s.Fill, &s.FillOpacity, &s.Radius, &sign},
 		metaDest(&s.Meta)...)...); err != nil {
 		return domain.SketchShape{}, fmt.Errorf("scanning sketch shape: %w", err)
 	}
@@ -283,13 +283,14 @@ func upsertSketchShape(ctx context.Context, tx pgx.Tx, scopeID string, s domain.
 	}
 
 	tag, err := tx.Exec(ctx, `
-INSERT INTO sketch_shapes (id, scope, group_id, name, kind, geometry, color, fill, radius, sign)
-VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8, $9, $10)
+INSERT INTO sketch_shapes (id, scope, group_id, name, kind, geometry, color, fill, fill_opacity, radius, sign)
+VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8, $9, $10, $11)
 ON CONFLICT (id) DO UPDATE SET group_id = EXCLUDED.group_id, name = EXCLUDED.name, kind = EXCLUDED.kind,
-    geometry = EXCLUDED.geometry, color = EXCLUDED.color, fill = EXCLUDED.fill, radius = EXCLUDED.radius,
+    geometry = EXCLUDED.geometry, color = EXCLUDED.color, fill = EXCLUDED.fill,
+    fill_opacity = EXCLUDED.fill_opacity, radius = EXCLUDED.radius,
     sign = EXCLUDED.sign, deleted_at = NULL
 WHERE sketch_shapes.scope IS NOT DISTINCT FROM EXCLUDED.scope`,
-		s.ID, nullIfEmpty(scopeID), nullIfEmpty(s.GroupID), s.Name, s.Kind, []byte(s.Geometry), s.Color, s.Fill, radius, sign)
+		s.ID, nullIfEmpty(scopeID), nullIfEmpty(s.GroupID), s.Name, s.Kind, []byte(s.Geometry), s.Color, s.Fill, s.FillOpacity, radius, sign)
 	if err != nil {
 		return mapWriteErr(err)
 	}

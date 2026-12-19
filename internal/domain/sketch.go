@@ -57,6 +57,9 @@ type SketchShape struct {
 	Geometry json.RawMessage
 	Color    string // #rrggbb
 	Fill     bool
+	// FillOpacity is how opaque an area's fill is drawn, 0 to 1; other kinds
+	// keep DefaultSketchFillOpacity.
+	FillOpacity float64
 	// Radius is a circle's radius in metres, 0 for other kinds.
 	Radius float64
 	// Sign describes a sign's parts (SketchSignParts), nil for other kinds.
@@ -99,6 +102,9 @@ var SketchSignParts = map[string]int{
 // sketchSignText is the sign part with the text inside the sign.
 const sketchSignText = "text"
 
+// DefaultSketchFillOpacity is the fill opacity of a shape that names none.
+const DefaultSketchFillOpacity = 0.25
+
 var sketchColor = regexp.MustCompile(`^#[0-9a-f]{6}$`)
 
 // IsSketchArea reports whether kind is an area, which may be filled.
@@ -126,7 +132,7 @@ func geometryTypeOf(kind string) (string, bool) {
 
 // Normalize validates s and brings it into its stored form: the colour in
 // lower case, the geometry compacted, unknown and empty sign parts dropped,
-// the fill only for areas and the radius only for circles. It does not check
+// the fill and its opacity only for areas and the radius only for circles. It does not check
 // the group, which needs the sketch (CheckSketch).
 func (s *SketchShape) Normalize() error {
 	s.Name = strings.TrimSpace(s.Name)
@@ -155,8 +161,8 @@ func (s *SketchShape) Normalize() error {
 
 	s.Geometry = geometry
 
-	if !IsSketchArea(s.Kind) {
-		s.Fill = false
+	if err := s.normalizeFill(); err != nil {
+		return err
 	}
 
 	if s.Kind != SketchKindCircle {
@@ -171,6 +177,21 @@ func (s *SketchShape) Normalize() error {
 	}
 
 	s.Sign = normalizeSign(s.Sign)
+
+	return nil
+}
+
+func (s *SketchShape) normalizeFill() error {
+	if !IsSketchArea(s.Kind) {
+		s.Fill = false
+		s.FillOpacity = DefaultSketchFillOpacity
+
+		return nil
+	}
+
+	if !(s.FillOpacity >= 0 && s.FillOpacity <= 1) { // also NaN
+		return fmt.Errorf("%w: fill_opacity must be between 0 and 1", ErrInvalid)
+	}
 
 	return nil
 }
@@ -460,23 +481,24 @@ func (s *Sketch) deleteGroup(id string) error {
 
 // Actions of a sketch change, as the history lists them.
 const (
-	SketchActionCreated       = "created"
-	SketchActionMoved         = "moved"
-	SketchActionReshaped      = "reshaped"
-	SketchActionRecoloured    = "recoloured"
-	SketchActionFilled        = "filled"
-	SketchActionUnfilled      = "unfilled"
-	SketchActionRenamed       = "renamed"
-	SketchActionSignChanged   = "sign_changed"
-	SketchActionGrouped       = "grouped"
-	SketchActionDeleted       = "deleted"
-	SketchActionGroupCreated  = "group_created"
-	SketchActionGroupRenamed  = "group_renamed"
-	SketchActionGroupMoved    = "group_moved"
-	SketchActionGroupDeleted  = "group_deleted"
-	SketchActionCleared       = "cleared"
-	SketchActionChangeset     = "changeset"
-	SketchActionChangesetItem = "changes"
+	SketchActionCreated        = "created"
+	SketchActionMoved          = "moved"
+	SketchActionReshaped       = "reshaped"
+	SketchActionRecoloured     = "recoloured"
+	SketchActionFilled         = "filled"
+	SketchActionUnfilled       = "unfilled"
+	SketchActionOpacityChanged = "opacity_changed"
+	SketchActionRenamed        = "renamed"
+	SketchActionSignChanged    = "sign_changed"
+	SketchActionGrouped        = "grouped"
+	SketchActionDeleted        = "deleted"
+	SketchActionGroupCreated   = "group_created"
+	SketchActionGroupRenamed   = "group_renamed"
+	SketchActionGroupMoved     = "group_moved"
+	SketchActionGroupDeleted   = "group_deleted"
+	SketchActionCleared        = "cleared"
+	SketchActionChangeset      = "changeset"
+	SketchActionChangesetItem  = "changes"
 )
 
 // SketchChange is one change of a shape or group.
@@ -585,6 +607,10 @@ func shapeChanges(o, s SketchShape) []SketchChange {
 		} else {
 			add(SketchActionUnfilled)
 		}
+	}
+
+	if o.FillOpacity != s.FillOpacity {
+		add(SketchActionOpacityChanged)
 	}
 
 	if o.Name != s.Name {
@@ -815,15 +841,16 @@ func MergeChanges(prev, next []SketchChange) []SketchChange {
 }
 
 type snapshotShape struct {
-	ID       string            `json:"id"`
-	GroupID  *string           `json:"group_id"`
-	Name     string            `json:"name"`
-	Kind     string            `json:"kind"`
-	Geometry json.RawMessage   `json:"geometry"`
-	Color    string            `json:"color"`
-	Fill     bool              `json:"fill"`
-	Radius   *float64          `json:"radius"`
-	Sign     map[string]string `json:"sign"`
+	ID          string            `json:"id"`
+	GroupID     *string           `json:"group_id"`
+	Name        string            `json:"name"`
+	Kind        string            `json:"kind"`
+	Geometry    json.RawMessage   `json:"geometry"`
+	Color       string            `json:"color"`
+	Fill        bool              `json:"fill"`
+	FillOpacity float64           `json:"fill_opacity"`
+	Radius      *float64          `json:"radius"`
+	Sign        map[string]string `json:"sign"`
 }
 
 type snapshotGroup struct {
@@ -857,7 +884,7 @@ func SketchSnapshot(s Sketch) (json.RawMessage, error) {
 
 		snap.Shapes = append(snap.Shapes, snapshotShape{
 			ID: sh.ID, GroupID: optional(sh.GroupID), Name: sh.Name, Kind: sh.Kind,
-			Geometry: sh.Geometry, Color: sh.Color, Fill: sh.Fill, Radius: radius, Sign: sh.Sign,
+			Geometry: sh.Geometry, Color: sh.Color, Fill: sh.Fill, FillOpacity: sh.FillOpacity, Radius: radius, Sign: sh.Sign,
 		})
 	}
 
