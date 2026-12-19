@@ -214,6 +214,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 		})
 		d.MedicalCategories = usecase.NewMedicalCategoryService(postgres.NewMedicalCategoryRepository(pool))
 		d.TextBlocks = usecase.NewTextBlockService(postgres.NewTextBlockRepository(pool))
+		d.Sketches = usecase.NewSketchService(postgres.NewSketchRepository(pool))
 		d.MissionTypeGroups = usecase.NewCatalogService(catalogs, domain.CatalogMissionTypeGroups)
 		d.LogbookTypes = usecase.NewCatalogService(catalogs, domain.CatalogLogbookTypes)
 		d.FileTypes = usecase.NewCatalogService(catalogs, domain.CatalogFileTypes)

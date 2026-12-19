@@ -13,7 +13,7 @@ A client working in a [session](../runtime/permissions.md#sessions) names it wit
 JSON text frames:
 
 - `{"type":"ready"}` once authenticated.
-- `{"type":"changed","types":["missions","tasks"]}`: entities of these types changed. Changes are coalesced while the client reads slowly. `units` is not a table: the units of `/api/v1/units`, their status changes, or the connection to the units server changed. `connections` is not a table either: the state of a service of `/api/v1/connections` changed.
+- `{"type":"changed","types":["missions","tasks"]}`: entities of these types changed. Changes are coalesced while the client reads slowly. `units` is not a table: the units of `/api/v1/units`, their status changes, or the connection to the units server changed. `connections` is not a table either: the state of a service of `/api/v1/connections` changed. `sketch_history` and `sketch_timeline` are announced although they stay out of the audit log: the [sketch](sketches.md)'s history or timeline changed.
 - `{"type":"resync"}`: changes may have been missed (the API lost its database connection); reload everything.
 
 The server pings every 30 seconds, which keeps proxies from closing an idle connection.

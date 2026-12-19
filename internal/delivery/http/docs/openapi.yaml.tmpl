@@ -77,6 +77,18 @@ tags:
     description: Units of the units server assigned to missions, at most one mission per unit at a time. Never deleted; released instead, and closing a mission releases its units.
   - name: uhs
     description: UHS (Unfallhilfsstellen), places patients are cared for, each in one mission scope. Every UHS has its own user function, whose sessions see only the patients currently in it. Changing them needs uhs.manage. Soft-deleted.
+  - name: sketches
+    description: |
+      The tactical sketch of the session's mission scope (Global without a
+      scope): shapes (points, lines, areas, rectangles, circles, freehand
+      areas and tactical signs) in groups, drawn on the SPA's map. Reading
+      needs `sketches.view`, drawing `sketches.edit`; both are functional
+      permissions, so a caller without a session gets 403. Shape and group
+      IDs are chosen by the client (UUIDs), so a shape exists offline before
+      it is stored. Every write records a history entry and a point of the
+      timeline; the event stream announces `sketch_shapes`, `sketch_groups`,
+      `sketch_history` and `sketch_timeline`. Shapes and groups are
+      soft-deleted and audited; history and timeline are not.
   - name: patients
     description: Patients cared for in missions, each linked to at least one mission or in an UHS (a walk-in); the links to a closed mission are frozen. Needs the permissions patients.view / patients.edit; patients whose missions all closed more than 24 hours ago need patients.archive.view. Soft-deleted.
   - name: unit-scopes
@@ -4077,6 +4089,277 @@ paths:
         "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/sketch-shapes:
+    get:
+      tags: [sketches]
+      operationId: listSketchShapes
+      summary: List sketch shapes
+      description: "The shapes of the session scope's sketch, newest first. Requires `sketches.view`."
+      parameters:
+        - { $ref: "#/components/parameters/Before" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: A page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SketchShapeList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/sketch-shapes/{id}:
+    put:
+      tags: [sketches]
+      operationId: putSketchShape
+      summary: Create or replace a sketch shape
+      description: "Requires `sketches.edit`. The ID is the client's; a deleted shape comes back under it. The ID of a shape of another scope fails with 409. The geometry is GeoJSON (WGS 84) of the kind's type: Point for `point` and `sign`, LineString for `line`, Polygon for the others; a circle's polygon approximates it and `radius` gives its radius."
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SketchShapeInput" }
+      responses:
+        "200":
+          description: The replaced shape.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SketchShape" }
+        "201":
+          description: The new shape.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SketchShape" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [sketches]
+      operationId: deleteSketchShape
+      summary: Delete a sketch shape
+      description: Requires `sketches.edit`.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "204":
+          description: Deleted.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/sketch-groups:
+    get:
+      tags: [sketches]
+      operationId: listSketchGroups
+      summary: List sketch groups
+      description: "The groups of the session scope's sketch, newest first. Requires `sketches.view`."
+      parameters:
+        - { $ref: "#/components/parameters/Before" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: A page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SketchGroupList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/sketch-groups/{id}:
+    put:
+      tags: [sketches]
+      operationId: putSketchGroup
+      summary: Create or replace a sketch group
+      description: "Requires `sketches.edit`. The ID is the client's. A group cannot be inside itself or one of its subgroups (409)."
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SketchGroupInput" }
+      responses:
+        "200":
+          description: The replaced group.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SketchGroup" }
+        "201":
+          description: The new group.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SketchGroup" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [sketches]
+      operationId: deleteSketchGroup
+      summary: Delete a sketch group
+      description: Requires `sketches.edit`. Its shapes and groups move into its parent group.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "204":
+          description: Deleted.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/sketch-clear:
+    post:
+      tags: [sketches]
+      operationId: clearSketch
+      summary: Clear the sketch
+      description: Deletes every shape and group of the session scope's sketch, as one history entry. Requires `sketches.edit`.
+      responses:
+        "204":
+          description: Cleared.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/sketch-changesets:
+    post:
+      tags: [sketches]
+      operationId: commitSketchChangeset
+      summary: Apply a change group
+      description: |
+        Applies the operations in order, all or none, as one history entry
+        and a sealed timeline point with the description. Requires
+        `sketches.edit`. A group may be created and used in the same change
+        group. At most 2000 operations; the body may be up to 16 MiB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SketchChangeset" }
+      responses:
+        "200":
+          description: The whole sketch after the change group.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sketch_shapes, sketch_groups]
+                properties:
+                  sketch_shapes:
+                    type: array
+                    items: { $ref: "#/components/schemas/SketchShape" }
+                  sketch_groups:
+                    type: array
+                    items: { $ref: "#/components/schemas/SketchGroup" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/sketch-history:
+    get:
+      tags: [sketches]
+      operationId: listSketchHistory
+      summary: List the drawing history
+      description: "The last 200 changes of the session scope's sketch, newest first. A user's changes to the same shapes within two minutes merge into one entry. Requires `sketches.view`."
+      parameters:
+        - { $ref: "#/components/parameters/Before" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: A page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SketchHistoryList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [sketches]
+      operationId: clearSketchHistory
+      summary: Clear the drawing history
+      description: Requires `sketches.edit`. The timeline stays.
+      responses:
+        "204":
+          description: Cleared.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/sketch-timeline:
+    get:
+      tags: [sketches]
+      operationId: listSketchTimeline
+      summary: List the timeline
+      description: "The last 100 states of the session scope's sketch, newest first, without their snapshots. Writes within a minute of the newest point update it; a change group always starts a new, sealed point. Requires `sketches.view`."
+      parameters:
+        - { $ref: "#/components/parameters/Before" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: A page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SketchTimelineList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/sketch-timeline/{id}:
+    get:
+      tags: [sketches]
+      operationId: getSketchTimelinePoint
+      summary: Get a point of the timeline
+      description: The point with the snapshot of the sketch at that time. Requires `sketches.view`.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The point.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SketchTimelinePoint" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/uhs:
     get:
       tags: [uhs]
@@ -6603,6 +6886,184 @@ components:
         text_blocks:
           type: array
           items: { $ref: "#/components/schemas/TextBlock" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.
+    SketchShape:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, group_id, name, kind, geometry, color, fill, radius, sign]
+          properties:
+            id: { type: string, format: uuid }
+            group_id: { type: [string, "null"], format: uuid }
+            name: { type: string, minLength: 1, maxLength: 200 }
+            kind: { type: string, enum: [point, line, polygon, rectangle, circle, freehand, sign] }
+            geometry:
+              type: object
+              description: GeoJSON geometry in WGS 84, at most 10000 positions and 256 KiB. Members other than `type` and `coordinates` are dropped.
+              example: { type: Point, coordinates: [7.1, 50.7] }
+            color: { type: string, pattern: "^#[0-9a-fA-F]{6}$", description: Stored in lower case. }
+            fill: { type: boolean, description: Areas only; false for other kinds. }
+            radius: { type: [number, "null"], minimum: 0, description: A circle's radius in metres; null for other kinds. }
+            sign:
+              type: [object, "null"]
+              description: |
+                A sign's parts, the fields of the taktische-zeichen library:
+                grundzeichen, organisation, fachaufgabe, einheit,
+                verwaltungsstufe, funktion, symbol, farbe (up to 64/32
+                characters), text (12), name, typ and organisationName (24).
+                Other and empty parts are dropped, long ones cut. Null for
+                other kinds.
+              additionalProperties: { type: string }
+    SketchShapeInput:
+      type: object
+      required: [name, kind, geometry, color]
+      properties:
+        group_id: { type: [string, "null"], format: uuid }
+        name: { type: string, minLength: 1, maxLength: 200 }
+        kind: { type: string, enum: [point, line, polygon, rectangle, circle, freehand, sign] }
+        geometry:
+          type: object
+          description: GeoJSON geometry in WGS 84, at most 10000 positions and 256 KiB. Members other than `type` and `coordinates` are dropped.
+          example: { type: Point, coordinates: [7.1, 50.7] }
+        color: { type: string, pattern: "^#[0-9a-fA-F]{6}$", description: Stored in lower case. }
+        fill: { type: boolean, description: Areas only; false for other kinds. }
+        radius: { type: [number, "null"], minimum: 0, description: A circle's radius in metres; null for other kinds. }
+        sign:
+          type: [object, "null"]
+          description: |
+            A sign's parts, the fields of the taktische-zeichen library:
+            grundzeichen, organisation, fachaufgabe, einheit,
+            verwaltungsstufe, funktion, symbol, farbe (up to 64/32
+            characters), text (12), name, typ and organisationName (24).
+            Other and empty parts are dropped, long ones cut. Null for
+            other kinds.
+          additionalProperties: { type: string }
+    SketchGroup:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, parent_id, name]
+          properties:
+            id: { type: string, format: uuid }
+            parent_id: { type: [string, "null"], format: uuid }
+            name: { type: string, minLength: 1, maxLength: 80 }
+    SketchGroupInput:
+      type: object
+      required: [name]
+      properties:
+        parent_id: { type: [string, "null"], format: uuid }
+        name: { type: string, minLength: 1, maxLength: 80 }
+    SketchChangeset:
+      type: object
+      required: [ops]
+      properties:
+        description: { type: string, maxLength: 500 }
+        ops:
+          type: array
+          maxItems: 2000
+          items:
+            type: object
+            required: [op]
+            properties:
+              op: { type: string, enum: [put_shape, delete_shape, put_group, delete_group] }
+              id: { type: string, format: uuid, description: The shape or group a delete removes. }
+              shape:
+                description: "put_shape: the shape, with its `id`."
+                allOf: [{ $ref: "#/components/schemas/SketchShapeInput" }]
+              group:
+                description: "put_group: the group, with its `id`."
+                allOf: [{ $ref: "#/components/schemas/SketchGroupInput" }]
+    SketchChanges:
+      type: array
+      description: The changed shapes and groups, at most 100.
+      items:
+        type: object
+        required: [action, id, name]
+        properties:
+          action:
+            type: string
+            enum: [created, moved, reshaped, recoloured, filled, unfilled, renamed, sign_changed, grouped, deleted, group_created, group_renamed, group_moved, group_deleted, cleared]
+          id: { type: string, format: uuid, description: The shape's or group's. }
+          name: { type: string }
+    SketchHistoryEntry:
+      type: object
+      required: [id, action, description, changes, created_at, created_by, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        action:
+          type: string
+          description: The single change's action; `changes` for several, `changeset` for a change group.
+        description: { type: string, description: A change group's description; empty otherwise. }
+        changes: { $ref: "#/components/schemas/SketchChanges" }
+        created_at: { type: string, format: date-time }
+        created_by: { type: string }
+        updated_at: { type: string, format: date-time, description: The last change merged into the entry. }
+    SketchTimelinePoint:
+      type: object
+      required: [id, description, changes, sealed, shape_count, group_count, created_at, created_by, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        description: { type: string }
+        changes: { $ref: "#/components/schemas/SketchChanges" }
+        sealed: { type: boolean, description: A change group's point, which later writes do not update. }
+        shape_count: { type: integer }
+        group_count: { type: integer }
+        created_at: { type: string, format: date-time }
+        created_by: { type: string }
+        updated_at: { type: string, format: date-time }
+        snapshot:
+          type: object
+          description: The sketch at this point (GET /api/v1/sketch-timeline/{id} only).
+          properties:
+            shapes:
+              type: array
+              items: { $ref: "#/components/schemas/SketchShapeInput" }
+            groups:
+              type: array
+              items: { $ref: "#/components/schemas/SketchGroupInput" }
+    SketchShapeList:
+      type: object
+      required: [sketch_shapes]
+      properties:
+        sketch_shapes:
+          type: array
+          items: { $ref: "#/components/schemas/SketchShape" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.
+    SketchGroupList:
+      type: object
+      required: [sketch_groups]
+      properties:
+        sketch_groups:
+          type: array
+          items: { $ref: "#/components/schemas/SketchGroup" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.
+    SketchHistoryList:
+      type: object
+      required: [sketch_history]
+      properties:
+        sketch_history:
+          type: array
+          items: { $ref: "#/components/schemas/SketchHistoryEntry" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.
+    SketchTimelineList:
+      type: object
+      required: [sketch_timeline]
+      properties:
+        sketch_timeline:
+          type: array
+          items: { $ref: "#/components/schemas/SketchTimelinePoint" }
         next_before:
           type: string
           format: uuid

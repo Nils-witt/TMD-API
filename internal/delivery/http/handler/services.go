@@ -209,6 +209,22 @@ type MedicalCategoryService interface {
 	EntityService[domain.MedicalCategory, usecase.MedicalCategoryPatch]
 }
 
+// SketchService manages the tactical sketch of the caller's session scope.
+type SketchService interface {
+	ListShapes(ctx context.Context, p domain.Page) ([]domain.SketchShape, string, error)
+	PutShape(ctx context.Context, s domain.SketchShape) (domain.SketchShape, bool, error)
+	DeleteShape(ctx context.Context, id string) error
+	ListGroups(ctx context.Context, p domain.Page) ([]domain.SketchGroup, string, error)
+	PutGroup(ctx context.Context, g domain.SketchGroup) (domain.SketchGroup, bool, error)
+	DeleteGroup(ctx context.Context, id string) error
+	Clear(ctx context.Context) error
+	Commit(ctx context.Context, description string, ops []domain.SketchOp) (domain.Sketch, error)
+	History(ctx context.Context, p domain.Page) ([]domain.SketchHistoryEntry, string, error)
+	ClearHistory(ctx context.Context) error
+	Timeline(ctx context.Context, p domain.Page) ([]domain.SketchTimelinePoint, string, error)
+	TimelinePoint(ctx context.Context, id string) (domain.SketchTimelinePoint, error)
+}
+
 // TextBlockService manages the text blocks of the logbook.
 type TextBlockService interface {
 	EntityService[domain.TextBlock, usecase.TextBlockPatch]
@@ -355,6 +371,7 @@ var (
 	_ PermissionService      = (*usecase.PermissionService)(nil)
 	_ ReportService          = (*usecase.ReportService)(nil)
 	_ TaskService            = (*usecase.TaskService)(nil)
+	_ SketchService          = (*usecase.SketchService)(nil)
 	_ TextBlockService       = (*usecase.TextBlockService)(nil)
 	_ UnitScopeService       = (*usecase.UnitScopeService)(nil)
 	_ UserService            = (*usecase.UserService)(nil)

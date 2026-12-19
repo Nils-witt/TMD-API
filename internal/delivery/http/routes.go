@@ -40,6 +40,7 @@ func (rt v1Routes) register() {
 	rt.missionUnits()
 	rt.patients()
 	rt.uhs()
+	rt.sketches()
 	rt.catalogs()
 	rt.aao()
 	rt.maps()
@@ -178,6 +179,25 @@ func (rt v1Routes) patients() {
 	rt.v1.POST("/patients/:id/transport", transportsH.Request)
 	rt.v1.GET("/patients/:id/transport", transportsH.Latest)
 	rt.v1.PATCH("/missions/:id/destination", ifMatch, transportsH.PatchDestination)
+}
+
+// sketches: the session scope's sketch, readable with sketches.view and
+// drawn on with sketches.edit (both checked by the use case).
+func (rt v1Routes) sketches() {
+	ifMatch := rt.mw.ifMatch
+	h := handler.NewSketchesHandler(rt.d.Sketches)
+	rt.v1.GET("/sketch-shapes", h.ListShapes)
+	rt.v1.PUT("/sketch-shapes/:id", ifMatch, h.PutShape)
+	rt.v1.DELETE("/sketch-shapes/:id", ifMatch, h.DeleteShape)
+	rt.v1.GET("/sketch-groups", h.ListGroups)
+	rt.v1.PUT("/sketch-groups/:id", ifMatch, h.PutGroup)
+	rt.v1.DELETE("/sketch-groups/:id", ifMatch, h.DeleteGroup)
+	rt.v1.POST("/sketch-clear", h.Clear)
+	rt.v1.POST("/sketch-changesets", h.Commit)
+	rt.v1.GET("/sketch-history", h.History)
+	rt.v1.DELETE("/sketch-history", h.ClearHistory)
+	rt.v1.GET("/sketch-timeline", h.Timeline)
+	rt.v1.GET("/sketch-timeline/:id", h.TimelinePoint)
 }
 
 // uhs: the session scope's readable by every caller, all and changes with
