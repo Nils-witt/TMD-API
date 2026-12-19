@@ -199,9 +199,9 @@ func (s *MissionUnitService) assign(ctx context.Context, missionID, unitID strin
 }
 
 // requireUnitInScope fails with domain.ErrInvalidReference unless the unit
-// is in the caller's session scope.
+// is in the caller's session scope or one of its sub scopes.
 func (s *MissionUnitService) requireUnitInScope(ctx context.Context, unitID string) error {
-	scope, restricted := domain.ScopeFrom(ctx)
+	_, restricted := domain.ScopeFrom(ctx)
 	if !restricted || s.scopes == nil {
 		return nil
 	}
@@ -211,7 +211,7 @@ func (s *MissionUnitService) requireUnitInScope(ctx context.Context, unitID stri
 		return fmt.Errorf("loading unit scopes: %w", err)
 	}
 
-	if scopes[unitID] != scope {
+	if !domain.InScope(ctx, scopes[unitID]) {
 		return fmt.Errorf("%w: unit %q is not in your scope", domain.ErrInvalidReference, unitID)
 	}
 

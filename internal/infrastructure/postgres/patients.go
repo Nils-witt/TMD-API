@@ -124,8 +124,8 @@ func (r *PatientRepository) List(ctx context.Context, f domain.PatientFilter) ([
   AND ($2::text IS NULL OR EXISTS (SELECT 1 FROM patient_missions pm
         JOIN missions m ON m.id = pm.mission AND m.deleted_at IS NULL
         WHERE pm.patient = p.id AND pm.deleted_at IS NULL
-          AND (($2 = '`+domain.MissionScopeGlobal+`' AND m.scope IS NULL) OR m.scope::text = $2))
-        OR (s.stay_id IS NOT NULL AND (($2 = '`+domain.MissionScopeGlobal+`' AND s.uhs_scope = '') OR s.uhs_scope = $2)))
+          AND (($2 = '`+domain.MissionScopeGlobal+`' AND m.scope IS NULL) OR m.scope::text IN (SELECT scope_subtree($2))))
+        OR (s.stay_id IS NOT NULL AND (($2 = '`+domain.MissionScopeGlobal+`' AND s.uhs_scope = '') OR s.uhs_scope IN (SELECT scope_subtree($2)))))
   AND ($3::text[] IS NULL OR NOT EXISTS (SELECT 1 FROM unnest($3::text[]) w
         WHERE NOT coalesce(p.first_name ILIKE w OR p.last_name ILIKE w, false)))
   AND ($4::text IS NULL OR p.event ILIKE $4)

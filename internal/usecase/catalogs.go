@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"nilswitt.dev/tmd-api/internal/domain"
 )
@@ -54,13 +55,15 @@ func (s *CatalogService) Get(ctx context.Context, id string) (domain.CatalogEntr
 	return e, nil
 }
 
-// CatalogPatch is a change of a catalog entry; ChatEnabled and Type apply
-// to scopes only. A scope's type is fixed on create: Type may only repeat it,
-// so clients can PUT back what they read.
+// CatalogPatch is a change of a catalog entry; ChatEnabled, Type and
+// ParentID apply to scopes only. A scope's type is fixed on create: Type may
+// only repeat it, so clients can PUT back what they read. ParentID moves a
+// scope with its sub scopes; empty makes it a top-level scope.
 type CatalogPatch struct {
 	Name        Field[string]
 	ChatEnabled Field[bool]
 	Type        Field[domain.ScopeType]
+	ParentID    Field[string]
 }
 
 var (
@@ -73,23 +76,30 @@ func (s *CatalogService) Create(ctx context.Context, name string) (domain.Catalo
 	return s.CreateEntry(ctx, domain.CatalogEntry{Name: name})
 }
 
-// CreateEntry adds the entry e; its ChatEnabled and Type are kept for scopes
-// only, where an empty Type means production.
+// CreateEntry adds the entry e; its ChatEnabled, Type and ParentID are kept
+// for scopes only. An empty Type means the parent's type, or production for
+// a top-level scope; the repository checks the parent (see
+// CatalogRepository).
 func (s *CatalogService) CreateEntry(ctx context.Context, e domain.CatalogEntry) (domain.CatalogEntry, error) {
 	if err := checkNotBlank("name", e.Name); err != nil {
 		return domain.CatalogEntry{}, err
 	}
 
 	if s.kind == domain.CatalogScopes {
-		if e.Type == "" {
+		e.ParentID = strings.ToLower(strings.TrimSpace(e.ParentID))
+		if err := checkRef("parent_id", e.ParentID); err != nil {
+			return domain.CatalogEntry{}, err
+		}
+
+		if e.Type == "" && e.ParentID == "" {
 			e.Type = domain.ScopeTypeProduction
 		}
 
-		if !e.Type.Valid() {
+		if e.Type != "" && !e.Type.Valid() {
 			return domain.CatalogEntry{}, errScopeType
 		}
 
-		e = domain.CatalogEntry{Name: e.Name, ChatEnabled: e.ChatEnabled, Type: e.Type}
+		e = domain.CatalogEntry{Name: e.Name, ChatEnabled: e.ChatEnabled, Type: e.Type, ParentID: e.ParentID}
 	} else {
 		e = domain.CatalogEntry{Name: e.Name}
 	}
@@ -113,29 +123,14 @@ func (s *CatalogService) UpdateEntry(ctx context.Context, id string, p CatalogPa
 		return domain.CatalogEntry{}, err
 	}
 
-	if p.Name.Set {
-		if err := checkNotBlank("name", p.Name.Value); err != nil {
-			return domain.CatalogEntry{}, err
-		}
-	}
-
-	if p.ChatEnabled.Set && s.kind != domain.CatalogScopes {
-		return domain.CatalogEntry{}, fmt.Errorf("%w: only scopes have chat_enabled", domain.ErrInvalid)
-	}
-
-	if p.Type.Set {
-		if s.kind != domain.CatalogScopes {
-			return domain.CatalogEntry{}, fmt.Errorf("%w: only scopes have a type", domain.ErrInvalid)
-		}
-
-		if !p.Type.Value.Valid() {
-			return domain.CatalogEntry{}, errScopeType
-		}
+	if err := s.checkPatch(&p); err != nil {
+		return domain.CatalogEntry{}, err
 	}
 
 	e, err := s.repo.Update(ctx, s.kind, id, func(e *domain.CatalogEntry) error {
 		p.Name.apply(&e.Name)
 		p.ChatEnabled.apply(&e.ChatEnabled)
+		p.ParentID.apply(&e.ParentID)
 
 		if p.Type.Set && p.Type.Value != e.ScopeType() {
 			return errScopeTypeFixed
@@ -150,8 +145,41 @@ func (s *CatalogService) UpdateEntry(ctx context.Context, id string, p CatalogPa
 	return e, nil
 }
 
+// checkPatch validates p, normalizing its parent ID.
+func (s *CatalogService) checkPatch(p *CatalogPatch) error {
+	if p.Name.Set {
+		if err := checkNotBlank("name", p.Name.Value); err != nil {
+			return err
+		}
+	}
+
+	if s.kind != domain.CatalogScopes {
+		switch {
+		case p.ChatEnabled.Set:
+			return fmt.Errorf("%w: only scopes have chat_enabled", domain.ErrInvalid)
+		case p.Type.Set:
+			return fmt.Errorf("%w: only scopes have a type", domain.ErrInvalid)
+		case p.ParentID.Set:
+			return fmt.Errorf("%w: only scopes have a parent", domain.ErrInvalid)
+		}
+
+		return nil
+	}
+
+	if p.Type.Set && !p.Type.Value.Valid() {
+		return errScopeType
+	}
+
+	if p.ParentID.Set {
+		p.ParentID.Value = strings.ToLower(strings.TrimSpace(p.ParentID.Value))
+		return checkRef("parent_id", p.ParentID.Value)
+	}
+
+	return nil
+}
+
 // Delete soft-deletes the entry with the UUID id. Existing references to it
-// are kept.
+// are kept. A scope with active sub scopes is domain.ErrConflict.
 func (s *CatalogService) Delete(ctx context.Context, id string) error {
 	if err := requireID(id); err != nil {
 		return err

@@ -35,8 +35,8 @@ type UHS struct {
 
 // UHSFilter selects UHS.
 type UHSFilter struct {
-	// Scope, if set, selects the UHS of that scope: a scope ID, or
-	// MissionScopeGlobal for those without one.
+	// Scope, if set, selects the UHS of that scope: a scope ID, which
+	// matches its sub scopes too, or MissionScopeGlobal for those without one.
 	Scope string
 	// ActiveOnly leaves out the inactive UHS.
 	ActiveOnly bool

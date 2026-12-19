@@ -81,15 +81,10 @@ func restrictPatientFilter(ctx context.Context, f *domain.PatientFilter) (bool, 
 		return false, fmt.Errorf("%w: scope is neither a UUID nor %q", ErrInvalidFilter, domain.MissionScopeGlobal)
 	}
 
-	if scope := domain.ScopeFilterFrom(ctx); scope != "" {
-		if f.Scope != "" && f.Scope != scope {
-			return false, nil
-		}
+	scope, ok := domain.NarrowScopeFilter(ctx, f.Scope)
+	f.Scope = scope
 
-		f.Scope = scope
-	}
-
-	return true, nil
+	return ok, nil
 }
 
 // List returns a page of the patients matching f, newest first, and the

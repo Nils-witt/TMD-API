@@ -151,7 +151,19 @@ type ScopeTypeReader interface {
 	ScopeType(ctx context.Context, id string) (domain.ScopeType, error)
 }
 
-// CatalogRepository persists the name-only catalogs.
+// ScopeTreeReader reads the tree of mission scopes.
+type ScopeTreeReader interface {
+	// SubScopes returns the IDs of the scopes below the scope id at any
+	// depth, deleted ones included; none for an unknown id.
+	SubScopes(ctx context.Context, id string) ([]string, error)
+}
+
+// CatalogRepository persists the name-only catalogs. For scopes, Create and
+// Update keep the tree valid: a new parent that is not active is
+// domain.ErrInvalidReference; a parent of another type, one below the scope
+// itself, or a tree deeper than domain.MaxScopeDepth is domain.ErrInvalid. An
+// empty Type on Create takes the parent's. Delete of a scope with active sub
+// scopes is domain.ErrConflict.
 type CatalogRepository interface {
 	List(ctx context.Context, kind domain.CatalogKind, p domain.Page) ([]domain.CatalogEntry, error)
 	Get(ctx context.Context, kind domain.CatalogKind, id string) (domain.CatalogEntry, error)

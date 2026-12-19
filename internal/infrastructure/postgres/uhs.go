@@ -64,7 +64,7 @@ func scanUHS(row pgx.Row) (domain.UHS, error) {
 // List returns the active UHS matching f, ordered by name.
 func (r *UHSRepository) List(ctx context.Context, f domain.UHSFilter) ([]domain.UHS, error) {
 	rows, err := r.pool.Query(ctx, selectUHS+`
-  AND ($1::text IS NULL OR ($1 = '`+domain.MissionScopeGlobal+`' AND u.scope IS NULL) OR u.scope::text = $1)
+  AND ($1::text IS NULL OR ($1 = '`+domain.MissionScopeGlobal+`' AND u.scope IS NULL) OR u.scope::text IN (SELECT scope_subtree($1)))
   AND (NOT $2::boolean OR u.active)
 ORDER BY lower(u.name), u.id`, nullIfEmpty(f.Scope), f.ActiveOnly)
 
@@ -240,7 +240,7 @@ func (r *UHSRepository) Statistics(ctx context.Context, f domain.UHSFilter, uhsI
 
 	err := pgx.BeginTxFunc(ctx, r.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, selectUHS+`
-  AND ($1::text IS NULL OR ($1 = '`+domain.MissionScopeGlobal+`' AND u.scope IS NULL) OR u.scope::text = $1)
+  AND ($1::text IS NULL OR ($1 = '`+domain.MissionScopeGlobal+`' AND u.scope IS NULL) OR u.scope::text IN (SELECT scope_subtree($1)))
   AND ($2::uuid IS NULL OR u.id = $2::uuid)
 ORDER BY lower(u.name), u.id`, nullIfEmpty(f.Scope), nullIfEmpty(uhsID))
 

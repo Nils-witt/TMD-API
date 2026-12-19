@@ -16,6 +16,11 @@ const (
 	CatalogTransmissionWays CatalogKind = "transmission_ways"
 )
 
+// MaxScopeDepth is how many levels of scopes the tree may have: a top-level
+// scope is at depth 1, its sub scopes at 2. The implicit Global scope is not
+// a level.
+const MaxScopeDepth = 5
+
 // ScopeType is what a mission scope is used for.
 type ScopeType string
 
@@ -49,6 +54,9 @@ type CatalogEntry struct {
 	// Type is what a scope is used for (CatalogScopes only); empty for the
 	// other catalogs.
 	Type ScopeType
+	// ParentID is the scope a sub scope sits below (CatalogScopes only);
+	// empty for a top-level scope. A sub scope has its parent's type.
+	ParentID string
 	Meta
 }
 

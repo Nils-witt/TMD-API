@@ -64,8 +64,7 @@ var (
 		"api_tokens", "mcp_tokens", "mcp_token_scopes", tokens.VersionTable,
 	}
 
-	// functions lists each required function (all take no arguments) with
-	// its result type and the SHA-256 of its body (see functionHash). When a
+	// functions lists each required function with its result type and the SHA-256 of its body (see functionHash). When a
 	// migration changes a function, update its hash; the integrity test
 	// prints the new value.
 	functions = map[string]function{
@@ -85,6 +84,8 @@ var (
 		"message_receiver_guard": {Result: typeTrigger, Hash: "98d7b2464b72eacf62377d2bc794a782a9e8c91c4af4325e413f84adf2517400"},
 		fnActorUserIDs:           {Result: typeTrigger, Hash: "74d787aecbaf7287d63b0f39ff98e6646203c6934cdfb2313bb9536dbe7b0b66"},
 		"task_action_final":      {Result: typeTrigger, Hash: "6868208a3549522d23c12dc2586d5660060454457ba0a3f294be840812c16d24"},
+		// Migration 00057.
+		"scope_subtree(root text)": {Result: "SETOF text", Hash: "01c683e39830125873fc596c628db42de201bbd81d67fe8461f54b6df61dc02b"},
 	}
 
 	// extraTriggers are required in addition to the per-entity triggers.
@@ -326,9 +327,11 @@ func verifyEntityColumns(name string, cols map[string]column, add func(string, .
 
 func verifyFunctions(ctx context.Context, pool *pgxpool.Pool, add func(string, ...any)) error {
 	rows, err := pool.Query(ctx, `
-SELECT p.proname, pg_get_function_result(p.oid), p.prosrc
+SELECT CASE WHEN p.pronargs = 0 THEN p.proname
+            ELSE p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')' END,
+       pg_get_function_result(p.oid), p.prosrc
 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-WHERE n.nspname = current_schema() AND p.pronargs = 0`)
+WHERE n.nspname = current_schema()`)
 	if err != nil {
 		return fmt.Errorf("listing functions: %w", err)
 	}
@@ -345,13 +348,18 @@ WHERE n.nspname = current_schema() AND p.pronargs = 0`)
 
 	for name, want := range functions {
 		got, ok := found[name]
+		// A function without arguments is listed by its bare name.
+		if !strings.Contains(name, "(") {
+			name += "()"
+		}
+
 		switch {
 		case !ok:
-			add("function %s() is missing", name)
+			add("function %s is missing", name)
 		case got.Result != want.Result:
-			add("function %s() returns %s, want %s", name, got.Result, want.Result)
+			add("function %s returns %s, want %s", name, got.Result, want.Result)
 		case got.Hash != want.Hash:
-			add("function %s() body hash is %s, want %s (changed outside the migrations, or its expected hash is outdated)", name, got.Hash, want.Hash)
+			add("function %s body hash is %s, want %s (changed outside the migrations, or its expected hash is outdated)", name, got.Hash, want.Hash)
 		}
 	}
 

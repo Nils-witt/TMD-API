@@ -3,6 +3,8 @@ package domain
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -104,8 +106,12 @@ type Session struct {
 	// when the session started.
 	ScopeID   string
 	ScopeName string
-	UserAgent string
-	CreatedAt time.Time
+	// SubScopeIDs are the scopes below ScopeID at any depth, deleted ones
+	// included, whose data the session sees too; set only for the session
+	// of a request (not stored).
+	SubScopeIDs []string
+	UserAgent   string
+	CreatedAt   time.Time
 	// LastSeen is when the session was last used (throttled).
 	LastSeen  time.Time
 	EndedAt   *time.Time
@@ -174,10 +180,43 @@ func ScopeFrom(ctx context.Context) (scopeID string, restricted bool) {
 }
 
 // InScope reports whether data in the scope scopeID (empty for Global) is
-// visible to the caller of ctx.
+// visible to the caller of ctx: data of its session's scope and of the sub
+// scopes below it.
 func InScope(ctx context.Context, scopeID string) bool {
+	s, ok := SessionFrom(ctx)
+	if !ok || s.ScopeID == scopeID {
+		return true
+	}
+
+	return scopeID != "" && slices.Contains(s.SubScopeIDs, scopeID)
+}
+
+// InOwnScope is InScope without the sub scopes, for what belongs to one
+// scope only, such as its chat.
+func InOwnScope(ctx context.Context, scopeID string) bool {
 	id, restricted := ScopeFrom(ctx)
 	return !restricted || id == scopeID
+}
+
+// NarrowScopeFilter returns the scope filter (a scope ID or
+// MissionScopeGlobal; empty for no limit) for a caller of ctx asking for
+// requested: the session's scope for an empty request, the requested one
+// if the session sees it, and ok false if it does not.
+func NarrowScopeFilter(ctx context.Context, requested string) (filter string, ok bool) {
+	own := ScopeFilterFrom(ctx)
+	switch {
+	case requested == "":
+		return own, true
+	case own == "", strings.EqualFold(requested, own):
+		return strings.ToLower(requested), true
+	case strings.EqualFold(requested, MissionScopeGlobal):
+		// own is a scope here, and Global is above every scope.
+		return "", false
+	}
+
+	requested = strings.ToLower(requested)
+
+	return requested, InScope(ctx, requested)
 }
 
 // ScopeFilterFrom returns the scope filter value (a scope ID or

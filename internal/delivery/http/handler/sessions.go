@@ -107,6 +107,9 @@ type ScopeChoiceResponse struct {
 	Name string `json:"name"`
 	// Type is production for the Global scope, which has none of its own.
 	Type string `json:"type"`
+	// ParentID is the scope a sub scope sits below; null for a top-level
+	// scope and for Global.
+	ParentID *string `json:"parent_id"`
 }
 
 // SessionChoicesResponse is returned by GET /api/v1/me/functions.
@@ -162,7 +165,9 @@ func (h *SessionsHandler) Choices(c *gin.Context) {
 			}
 
 			for _, e := range list {
-				resp.Scopes = append(resp.Scopes, ScopeChoiceResponse{ID: e.ID, Name: e.Name, Type: string(e.ScopeType())})
+				resp.Scopes = append(resp.Scopes, ScopeChoiceResponse{
+					ID: e.ID, Name: e.Name, Type: string(e.ScopeType()), ParentID: optionalID(e.ParentID),
+				})
 			}
 
 			if next == "" {

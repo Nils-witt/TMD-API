@@ -152,13 +152,12 @@ func (s *MissionService) Search(ctx context.Context, q domain.MissionSearch) (do
 		return domain.MissionSearchPage{}, err
 	}
 
-	if scope := domain.ScopeFilterFrom(ctx); scope != "" {
-		if q.Scope != "" && !strings.EqualFold(q.Scope, scope) {
-			return domain.MissionSearchPage{Missions: []domain.Mission{}, Page: q.Page, PageSize: q.PageSize}, nil
-		}
-
-		q.Scope = scope
+	scope, ok := domain.NarrowScopeFilter(ctx, q.Scope)
+	if !ok {
+		return domain.MissionSearchPage{Missions: []domain.Mission{}, Page: q.Page, PageSize: q.PageSize}, nil
 	}
+
+	q.Scope = scope
 
 	cutoff := time.Now().Add(-domain.ClosedMissionRetention)
 
@@ -275,18 +274,20 @@ func (s *MissionService) Get(ctx context.Context, id string) (domain.Mission, er
 	return m, nil
 }
 
-// Create adds a mission. It always starts as draft, in the session's scope.
+// Create adds a mission. It always starts as draft, in the session's scope
+// or one of its sub scopes.
 func (s *MissionService) Create(ctx context.Context, m domain.Mission) (domain.Mission, error) {
 	if err := requirePermission(ctx, domain.PermissionMissionsEdit); err != nil {
 		return domain.Mission{}, err
 	}
 
 	if scope, restricted := domain.ScopeFrom(ctx); restricted {
-		if m.ScopeID != "" && m.ScopeID != scope {
-			return domain.Mission{}, fmt.Errorf("%w: missions are created in your session's scope", domain.ErrInvalidReference)
+		m.ScopeID = strings.ToLower(m.ScopeID)
+		if m.ScopeID == "" {
+			m.ScopeID = scope
+		} else if !domain.InScope(ctx, m.ScopeID) {
+			return domain.Mission{}, fmt.Errorf("%w: missions are created in your session's scope or its sub scopes", domain.ErrInvalidReference)
 		}
-
-		m.ScopeID = scope
 	}
 
 	m.ID, m.TypeGroupID, m.Meta = "", "", domain.Meta{}

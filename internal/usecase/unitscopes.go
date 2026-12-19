@@ -65,7 +65,7 @@ func (s *UnitScopeService) List(ctx context.Context, p domain.Page, all bool) ([
 }
 
 // Visible returns which units the caller of ctx may see holding the units
-// permission perm: those of its session's scope, or every unit for
+// permission perm: those of its session's scope and its sub scopes, or every unit for
 // domain.PermissionUnitsManage (see UnitScopeService). Without perm it is
 // domain.ErrForbidden.
 func (s *UnitScopeService) Visible(ctx context.Context, perm string) (func(unitID string) bool, error) {
@@ -73,7 +73,7 @@ func (s *UnitScopeService) Visible(ctx context.Context, perm string) (func(unitI
 		return nil, err
 	}
 
-	scope, restricted := domain.ScopeFrom(ctx)
+	_, restricted := domain.ScopeFrom(ctx)
 	if !restricted || perm == domain.PermissionUnitsManage {
 		return func(string) bool { return true }, nil
 	}
@@ -83,7 +83,7 @@ func (s *UnitScopeService) Visible(ctx context.Context, perm string) (func(unitI
 		return nil, fmt.Errorf("loading unit scopes: %w", err)
 	}
 
-	return func(unitID string) bool { return scopes[unitID] == scope }, nil
+	return func(unitID string) bool { return domain.InScope(ctx, scopes[unitID]) }, nil
 }
 
 // Set puts the unit unitID into the scope scopeID, or with an empty scopeID
