@@ -5,7 +5,7 @@ Who may do what is set at runtime by the admin group (`ADMIN_GROUP`), in the SPA
 Permissions are **personal** or **functional** (catalog: `GET /api/v1/permissions`, with each one's `kind`, `implies` and `requires`):
 
 - Personal permissions (workflows, catalogs, scopes, maps, the AAO (`aao.manage`), export templates, layouts, audit log, backups, cluster, sessions, UHS (`uhs.manage`), and the historic `missions.history.*` / `patients.history.view`) are granted to users (`PUT /api/v1/users/{id}/permissions`) or groups (`PUT /api/v1/groups/{id}/permissions`) and always apply. The historic ones take effect only while the session's function grants the area's view permission.
-- Functional permissions (`missions.*` with the logbook, tasks, mission units and reports, `patients.*`, `units.*`, `messages.*`) are held only through a **user function** (`/api/v1/user-functions`), which groups may choose. A function also names the frontend views its sessions may use (desktop, responsive) and the pages of the responsive view (missions, archive, map, reports, messages; `PUT /api/v1/user-functions/{id}/views`), reported by whoami as `views`; they only steer the frontend.
+- Functional permissions (`missions.*` with the logbook, tasks, mission units and reports, `patients.*`, `units.*`, `messages.*`, `sketches.*` for the [tactical sketch](../user/sketches.md)) are held only through a **user function** (`/api/v1/user-functions`), which groups may choose. A function also names the frontend views its sessions may use (desktop, responsive) and the pages of the responsive view (missions, archive, map, reports, messages; `PUT /api/v1/user-functions/{id}/views`), reported by whoami as `views`; they only steer the frontend.
 
 ## Sessions
 

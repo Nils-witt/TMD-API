@@ -417,6 +417,45 @@ A single row, created by the migration, changed by the admin group.
 UserFunction gains `can_receive_messages` and `always_cc` (which needs
 `can_receive_messages`).
 
+## Sketches
+
+The tactical sketch drawn on the SPA's map, one per mission scope (Global
+without one), migration `00055`. Shape and group IDs are chosen by the
+client. Writes go through one transaction per scope, which also records the
+history and the timeline.
+
+### SketchShape (`sketch_shapes`, `sketch.go`)
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUID | Chosen by the client; reused when a deleted shape comes back. |
+| ScopeID | `scope` | UUID \| null | → Scope; null is Global. |
+| GroupID | `group_id` | UUID \| null | → SketchGroup. |
+| Name | `name` | string | At most 200 characters. |
+| Kind | `kind` | enum | `point`, `line`, `polygon`, `rectangle`, `circle`, `freehand`, `sign`. |
+| Geometry | `geometry` | GeoJSON | WGS 84; Point (point, sign), LineString (line) or Polygon (the others); at most 10000 positions. |
+| Color | `color` | string | `#rrggbb`, lower case. |
+| Fill | `fill` | bool | Areas only. |
+| Radius | `radius` | float \| null | Metres; circles only (and always for them). |
+| Sign | `sign` | object \| null | The taktische-zeichen parts; signs only (and always for them). |
+
+### SketchGroup (`sketch_groups`, `sketch.go`)
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUID | Chosen by the client. |
+| ScopeID | `scope` | UUID \| null | → Scope. |
+| ParentID | `parent_id` | UUID \| null | → SketchGroup; never a cycle. Deleting a group moves its contents into its parent. |
+| Name | `name` | string | At most 80 characters. |
+
+### Sketch history and timeline (`sketch_history`, `sketch_timeline`)
+
+Plain tables, not entities and not audited: `id`, `scope`, `description`,
+`changes` (JSON, at most 100 changes), `created_at`, `updated_at`,
+`created_by` (with `created_by_id`). A history entry has the `action`; a
+timeline point has `sealed`, `shape_count`, `group_count` and the `snapshot`
+of the whole sketch. Each scope keeps its last 200 entries and 100 points.
+
 ## Automation
 
 ### Workflow (`workflows`, `workflow*.go`)

@@ -50,6 +50,7 @@ var (
 		"user_functions", "user_function_permissions", "user_function_groups", "user_permissions",
 		"message_settings", "message_tags", "messages",
 		"unit_types", "aao_rules", "aao_rule_items", "aao_substitutions", "aao_settings",
+		"sketch_groups", "sketch_shapes",
 	}
 	// plainTables are allowed without the entity convention. The static
 	// token tables and their goose table belong to tmd-kit (tokens.Migrate),
@@ -58,6 +59,7 @@ var (
 		"audit_log", "backup_instance_tokens", "goose_db_version", "message_files",
 		tableMsgReceivers, "message_tag_links", "provider_logouts",
 		"report_shared_users", "report_signatures", "disabled_user_events", "sessions", "task_action_secrets", "user_groups",
+		"sketch_history", "sketch_timeline",
 		"worker_inbox", "worker_inbox_runs",
 		"api_tokens", "mcp_tokens", "mcp_token_scopes", tokens.VersionTable,
 	}
@@ -116,6 +118,9 @@ var (
 		{Name: "reports_actor_ids", Table: "reports", Function: fnActorUserIDs, Type: beforeInsertUpdateRow, Args: []string{"signed_by"}},
 		{Name: "tasks_actor_ids", Table: tableTasks, Function: fnActorUserIDs, Type: beforeInsertUpdateRow, Args: []string{"done_by", "archived_by"}},
 		{Name: "tasks_action_final", Table: tableTasks, Function: "task_action_final", Type: beforeUpdateRow},
+		// Migration 00055.
+		{Name: "sketch_history_actor_ids", Table: "sketch_history", Function: fnActorUserIDs, Type: beforeInsertUpdateRow, Args: []string{"created_by"}},
+		{Name: "sketch_timeline_actor_ids", Table: "sketch_timeline", Function: fnActorUserIDs, Type: beforeInsertUpdateRow, Args: []string{"created_by"}},
 	}
 )
 

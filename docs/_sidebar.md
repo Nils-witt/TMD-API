@@ -25,6 +25,7 @@
   - [Static API and MCP tokens](/user/tokens.md)
   - [Missions, patients and messages](/user/missions.md)
   - [Reports](/user/reports.md)
+  - [Tactical sketch](/user/sketches.md)
   - [Live events](/user/events.md)
 
 - Operations

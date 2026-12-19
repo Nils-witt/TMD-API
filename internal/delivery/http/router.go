@@ -64,6 +64,8 @@ type Deps struct {
 	Aao              handler.AaoService
 	// MedicalCategories manages the medical categories of patients; required.
 	MedicalCategories handler.MedicalCategoryService
+	// Sketches are the scopes' tactical sketches.
+	Sketches handler.SketchService
 	// TextBlocks are the texts the logbook's /block command inserts.
 	TextBlocks handler.TextBlockService
 	// MissionTypeGroups, LogbookTypes, FileTypes and Scopes (mission scopes)

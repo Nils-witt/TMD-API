@@ -35,6 +35,7 @@ const (
 	AreaUHS             = "uhs"
 	AreaMessages        = "messages"
 	AreaAao             = "aao"
+	AreaSketches        = "sketches"
 )
 
 // Functional permissions. The missions ones cover their logbook, tasks,
@@ -59,6 +60,11 @@ const (
 	// PermissionUnitsAlarm sends alarms to the units of the session's scope.
 	// No other permission implies it.
 	PermissionUnitsAlarm = "units.alarm"
+	// PermissionSketchesView reads the tactical sketch of the session's
+	// scope, its history and its timeline.
+	PermissionSketchesView = "sketches.view"
+	// PermissionSketchesEdit draws on it.
+	PermissionSketchesEdit = "sketches.edit"
 )
 
 // Personal permissions. The historic ones (data of missions closed longer
@@ -253,6 +259,14 @@ var GrantablePermissions = []PermissionInfo{
 	{
 		Name: PermissionUHSManage, Area: AreaUHS, Kind: PermissionPersonal,
 		Description: "Create, rename, activate, deactivate and delete the UHS of every scope.",
+	},
+	{
+		Name: PermissionSketchesView, Area: AreaSketches, Kind: PermissionFunctional,
+		Description: "Read the tactical sketch of the scope: its shapes, signs and groups, its drawing history and its timeline.",
+	},
+	{
+		Name: PermissionSketchesEdit, Area: AreaSketches, Kind: PermissionFunctional, Implies: []string{PermissionSketchesView},
+		Description: "Draw on the tactical sketch: add, change, group and delete shapes and signs, commit change groups, clear the history.",
 	},
 }
 
