@@ -6894,7 +6894,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [id, group_id, name, kind, geometry, color, fill, radius, sign]
+          required: [id, group_id, name, kind, geometry, color, fill, fill_opacity, radius, sign]
           properties:
             id: { type: string, format: uuid }
             group_id: { type: [string, "null"], format: uuid }
@@ -6906,6 +6906,7 @@ components:
               example: { type: Point, coordinates: [7.1, 50.7] }
             color: { type: string, pattern: "^#[0-9a-fA-F]{6}$", description: Stored in lower case. }
             fill: { type: boolean, description: Areas only; false for other kinds. }
+            fill_opacity: { type: number, minimum: 0, maximum: 1, description: How opaque an area's fill is drawn; 0.25 for other kinds. }
             radius: { type: [number, "null"], minimum: 0, description: A circle's radius in metres; null for other kinds. }
             sign:
               type: [object, "null"]
@@ -6930,6 +6931,7 @@ components:
           example: { type: Point, coordinates: [7.1, 50.7] }
         color: { type: string, pattern: "^#[0-9a-fA-F]{6}$", description: Stored in lower case. }
         fill: { type: boolean, description: Areas only; false for other kinds. }
+        fill_opacity: { type: number, minimum: 0, maximum: 1, default: 0.25, description: How opaque an area's fill is drawn. Optional (0.25 when left out); ignored for other kinds. }
         radius: { type: [number, "null"], minimum: 0, description: A circle's radius in metres; null for other kinds. }
         sign:
           type: [object, "null"]
@@ -6985,7 +6987,7 @@ components:
         properties:
           action:
             type: string
-            enum: [created, moved, reshaped, recoloured, filled, unfilled, renamed, sign_changed, grouped, deleted, group_created, group_renamed, group_moved, group_deleted, cleared]
+            enum: [created, moved, reshaped, recoloured, filled, unfilled, opacity_changed, renamed, sign_changed, grouped, deleted, group_created, group_renamed, group_moved, group_deleted, cleared]
           id: { type: string, format: uuid, description: The shape's or group's. }
           name: { type: string }
     SketchHistoryEntry:

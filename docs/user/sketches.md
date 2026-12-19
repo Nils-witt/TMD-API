@@ -19,13 +19,13 @@ Both are functional permissions: a user function grants them (see [Permissions a
 | `POST /api/v1/sketch-clear` | Delete everything. |
 | `POST /api/v1/sketch-changesets` | A change group: `{"description": "…", "ops": [{"op": "put_shape", "shape": {…, "id": "…"}}, {"op": "delete_group", "id": "…"}]}`, applied in order, all or none, at most 2000 operations. Answers the whole sketch. |
 
-A shape's `geometry` is GeoJSON in WGS 84: a Point for `point` and `sign`, a LineString for `line` and a Polygon for the others. A circle is sent as its polygon with its `radius` in metres, so every client can draw it without computing it. `sign` holds a sign's parts (`grundzeichen`, `organisation`, `fachaufgabe`, `einheit`, `text`, …); unknown parts are dropped.
+A shape's `geometry` is GeoJSON in WGS 84: a Point for `point` and `sign`, a LineString for `line` and a Polygon for the others. A circle is sent as its polygon with its `radius` in metres, so every client can draw it without computing it. `sign` holds a sign's parts (`grundzeichen`, `organisation`, `fachaufgabe`, `einheit`, `text`, …); unknown parts are dropped. An area may be filled (`fill`), drawn with `fill_opacity` (0 to 1, 0.25 when left out).
 
 The writes take `If-Match` with the ETag of the shape or group as read: a shape changed since then fails with 412.
 
 ## History and timeline
 
-Every write records what changed (created, moved, reshaped, recoloured, renamed, grouped, deleted, …):
+Every write records what changed (created, moved, reshaped, recoloured, filled, opacity changed, renamed, grouped, deleted, …):
 
 - **History** (`GET`/`DELETE /api/v1/sketch-history`): the last 200 entries. A user's further changes to the same shapes within two minutes merge into the entry, so dragging a shape is one entry.
 - **Timeline** (`GET /api/v1/sketch-timeline`): the last 100 states of the sketch. Writes within a minute of the newest point update it; a change group always starts a new point, which later writes leave alone (`sealed`). `GET /api/v1/sketch-timeline/{id}` returns a point with its `snapshot`, the whole sketch at that time.

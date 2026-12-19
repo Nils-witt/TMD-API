@@ -3,6 +3,7 @@ package domain_test
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -75,6 +76,31 @@ func TestSketchShapeNormalize(t *testing.T) {
 		{name: "a position outside WGS 84", shape: domain.SketchShape{Name: "x", Kind: domain.SketchKindPoint, Color: black, Geometry: point(200, 50)}, err: true},
 		{name: "an open ring", shape: domain.SketchShape{Name: "x", Kind: domain.SketchKindPolygon, Color: black, Geometry: json.RawMessage(`{"type":"Polygon","coordinates":[[[7,50],[7.1,50],[7.1,50.1],[7,50.1]]]}`)}, err: true},
 		{name: "malformed coordinates", shape: domain.SketchShape{Name: "x", Kind: domain.SketchKindPoint, Color: black, Geometry: json.RawMessage(`{"type":"Point","coordinates":"x"}`)}, err: true},
+		{
+			name:  "a line resets its fill opacity",
+			shape: domain.SketchShape{Name: "L", Kind: domain.SketchKindLine, Color: black, FillOpacity: 0.8, Geometry: json.RawMessage(`{"type":"LineString","coordinates":[[7,50],[8,51]]}`)},
+			check: func(t *testing.T, s domain.SketchShape) {
+				t.Helper()
+
+				if s.FillOpacity != domain.DefaultSketchFillOpacity {
+					t.Errorf("fill opacity %v", s.FillOpacity)
+				}
+			},
+		},
+		{
+			name:  "an area keeps its fill opacity",
+			shape: domain.SketchShape{Name: "A", Kind: domain.SketchKindPolygon, Color: black, Fill: true, FillOpacity: 0.6, Geometry: square},
+			check: func(t *testing.T, s domain.SketchShape) {
+				t.Helper()
+
+				if s.FillOpacity != 0.6 {
+					t.Errorf("fill opacity %v", s.FillOpacity)
+				}
+			},
+		},
+		{name: "a fill opacity above 1", shape: domain.SketchShape{Name: "x", Kind: domain.SketchKindPolygon, Color: black, FillOpacity: 1.5, Geometry: square}, err: true},
+		{name: "a negative fill opacity", shape: domain.SketchShape{Name: "x", Kind: domain.SketchKindPolygon, Color: black, FillOpacity: -0.1, Geometry: square}, err: true},
+		{name: "a fill opacity of NaN", shape: domain.SketchShape{Name: "x", Kind: domain.SketchKindPolygon, Color: black, FillOpacity: math.NaN(), Geometry: square}, err: true},
 		{name: "a negative radius", shape: domain.SketchShape{Name: "x", Kind: domain.SketchKindCircle, Color: black, Radius: -1, Geometry: square}, err: true},
 	}
 
@@ -177,6 +203,7 @@ func TestDiffSketch(t *testing.T) {
 	}{
 		{"moved", func(s *domain.SketchShape) { s.Geometry = point(7.5, 50.5) }, []string{domain.SketchActionMoved}},
 		{"recoloured and renamed", func(s *domain.SketchShape) { s.Color, s.Name = "#ffffff", "B" }, []string{domain.SketchActionRecoloured, domain.SketchActionRenamed}},
+		{"fill opacity changed", func(s *domain.SketchShape) { s.FillOpacity = 0.5 }, []string{domain.SketchActionOpacityChanged}},
 		{"unchanged", func(*domain.SketchShape) {}, []string{}},
 	}
 
