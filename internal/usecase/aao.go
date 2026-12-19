@@ -370,13 +370,13 @@ func (s *AaoService) load(ctx context.Context, rule domain.AaoRule, m domain.Mis
 		return aaoInput{}, fmt.Errorf("loading assigned units: %w", err)
 	}
 
-	if scope, restricted := domain.ScopeFrom(ctx); restricted && s.d.UnitScopes != nil {
+	if _, restricted := domain.ScopeFrom(ctx); restricted && s.d.UnitScopes != nil {
 		scopes, err := s.d.UnitScopes.Scopes(ctx)
 		if err != nil {
 			return aaoInput{}, fmt.Errorf("loading unit scopes: %w", err)
 		}
 
-		in.inScope = func(unitID string) bool { return scopes[unitID] == scope }
+		in.inScope = func(unitID string) bool { return domain.InScope(ctx, scopes[unitID]) }
 	}
 
 	return in, nil

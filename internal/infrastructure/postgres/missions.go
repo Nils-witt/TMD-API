@@ -126,7 +126,7 @@ func (r *MissionRepository) List(ctx context.Context, f domain.MissionFilter) ([
   AND ($2::text[] IS NULL OR m.tags @> $2)
   AND ($3::uuid IS NULL OR m.id < $3)
   AND ($5::timestamptz IS NULL OR m.status <> 'closed' OR m.updated_at >= $5)
-  AND ($6::text IS NULL OR ($6 = '`+domain.MissionScopeGlobal+`' AND m.scope IS NULL) OR m.scope::text = $6)
+  AND ($6::text IS NULL OR ($6 = '`+domain.MissionScopeGlobal+`' AND m.scope IS NULL) OR m.scope::text IN (SELECT scope_subtree($6)))
 ORDER BY m.id DESC LIMIT $4`, nullIfEmpty(string(f.Status)), tags, nullIfEmpty(f.Before), f.Limit, closedSince,
 		nullIfEmpty(strings.ToLower(f.Scope)))
 
@@ -166,7 +166,7 @@ const searchConditions = `
   AND ($15::text IS NULL OR (` + detailsVisible + ` AND EXISTS (SELECT 1 FROM mission_units mu
         WHERE mu.mission = m.id AND mu.deleted_at IS NULL
           AND (mu.unit_name ILIKE $15 OR mu.unit_call_sign ILIKE $15 OR mu.unit_id ILIKE $15))))
-  AND ($16::text IS NULL OR ($16 = '` + domain.MissionScopeGlobal + `' AND m.scope IS NULL) OR m.scope::text = $16)`
+  AND ($16::text IS NULL OR ($16 = '` + domain.MissionScopeGlobal + `' AND m.scope IS NULL) OR m.scope::text IN (SELECT scope_subtree($16)))`
 
 func searchArgs(s domain.MissionSearch) []any {
 	var from, to *time.Time

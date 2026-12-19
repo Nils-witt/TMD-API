@@ -262,3 +262,45 @@ func TestIdentity_TokenFunction(t *testing.T) {
 	_, err = id.Access(t.Context(), token, "")
 	wantEnded(t, err, domain.SessionFunctionRevoked)
 }
+
+// scopeTree is a ScopeTreeReader over a fixed map of sub scopes.
+type scopeTree map[string][]string
+
+func (t scopeTree) SubScopes(_ context.Context, id string) ([]string, error) { return t[id], nil }
+
+func TestIdentity_SubScopes(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	const parent, child = "0196f3a0-0000-7000-8000-0000000000b1", "0196f3a0-0000-7000-8000-0000000000b2"
+
+	store := &sessionStore{byID: map[string]domain.Session{}}
+	id := usecase.NewIdentityService(usecase.IdentityDeps{
+		AdminGroup: groupAdmins, Grants: noGrants{}, Functions: oneFunction{}, Sessions: store,
+		IdleTimeout: time.Hour, ScopeTree: scopeTree{parent: {child}, "": {parent}},
+	})
+	medic := domain.Principal{Username: userAlice, Groups: []string{groupMedics}}
+
+	for _, c := range []struct {
+		scope string
+		want  []string
+	}{
+		{parent, []string{child}},
+		{child, nil},
+		{"", nil}, // Global is no scope's parent.
+	} {
+		sess, err := store.Create(ctx, domain.Session{Username: userAlice, FunctionID: medicID, ScopeID: c.scope})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		a, err := id.Access(ctx, medic, sess.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if !slices.Equal(a.Session.SubScopeIDs, c.want) {
+			t.Errorf("scope %q: sub scopes %v, want %v", c.scope, a.Session.SubScopeIDs, c.want)
+		}
+	}
+}

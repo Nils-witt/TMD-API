@@ -130,8 +130,8 @@ type PatientFilter struct {
 	// MissionID, if set, selects the patients linked to that mission.
 	MissionID string
 	// Scope, if set, selects the patients linked to a mission in that scope,
-	// or whose current (or last) UHS is in it: a scope ID, or
-	// MissionScopeGlobal for those without one.
+	// or whose current (or last) UHS is in it: a scope ID, which matches its
+	// sub scopes too, or MissionScopeGlobal for those without one.
 	Scope string
 	// Words, if set, each match the first or last name, case-insensitively
 	// as a substring.

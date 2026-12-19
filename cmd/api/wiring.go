@@ -279,7 +279,7 @@ func (w *wiring) newAccess() (access, error) {
 	r := w.repos
 	identity := usecase.NewIdentityService(usecase.IdentityDeps{
 		AdminGroup: w.cfg.Authz.AdminGroup, Grants: r.grants, UserGrants: r.userGrants,
-		Functions: r.userFunctions, Sessions: r.sessions, Scopes: r.catalogs,
+		Functions: r.userFunctions, Sessions: r.sessions, Scopes: r.catalogs, ScopeTree: r.catalogs,
 		IdleTimeout: w.cfg.Authz.SessionIdleTimeout,
 	})
 	a := access{auth: auth, identity: identity, logouts: logouts, revocations: revocations}

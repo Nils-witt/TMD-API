@@ -58,6 +58,8 @@ type IdentityDeps struct {
 	Sessions   SessionRepository
 	// Scopes is the mission scopes catalog.
 	Scopes CatalogRepository
+	// ScopeTree finds the sub scopes a session sees too; nil sees none.
+	ScopeTree ScopeTreeReader
 	// IdleTimeout ends sessions not used for that long; zero is
 	// DefaultSessionIdleTimeout, negative never.
 	IdleTimeout time.Duration
@@ -242,7 +244,26 @@ func (s *IdentityService) activeSession(ctx context.Context, p domain.Principal,
 	sess.Views, sess.ResponsivePages = fn.Views, fn.ResponsivePages
 	sess.UHSID = fn.UHSID
 
+	if sess.SubScopeIDs, err = s.subScopes(ctx, sess.ScopeID); err != nil {
+		return domain.Session{}, domain.UserFunction{}, err
+	}
+
 	return sess, fn, nil
+}
+
+// subScopes returns the scopes below the scope id, whose data a session in
+// it sees too; none for Global, which is no scope's parent.
+func (s *IdentityService) subScopes(ctx context.Context, id string) ([]string, error) {
+	if id == "" || s.d.ScopeTree == nil {
+		return nil, nil
+	}
+
+	ids, err := s.d.ScopeTree.SubScopes(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("loading the sub scopes of %q: %w", id, err)
+	}
+
+	return ids, nil
 }
 
 // end ends the session id for reason and returns the error reporting it.
@@ -275,9 +296,14 @@ func (s *IdentityService) tokenAccess(ctx context.Context, p domain.Principal, p
 		return Access{}, err
 	}
 
+	subScopes, err := s.subScopes(ctx, t.ScopeID)
+	if err != nil {
+		return Access{}, err
+	}
+
 	sess := domain.Session{
 		Username: domain.NormalizeUsername(p.Username), FunctionID: fn.ID, FunctionName: fn.Name,
-		ScopeID: t.ScopeID, ScopeName: scopeName, UHSID: fn.UHSID,
+		ScopeID: t.ScopeID, ScopeName: scopeName, SubScopeIDs: subScopes, UHSID: fn.UHSID,
 		Views: fn.Views, ResponsivePages: fn.ResponsivePages,
 	}
 

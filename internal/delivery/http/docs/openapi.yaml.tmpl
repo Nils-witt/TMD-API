@@ -1956,7 +1956,7 @@ paths:
       tags: [catalogs]
       operationId: listScopes
       summary: List mission scopes
-      description: Active mission scopes, newest first. A mission belongs to one scope, or to the implicit Global scope (`scope` null), which is not listed. Names are unique (case-insensitive) among active scopes. Not to be confused with the `scope` of a dashboard layout.
+      description: Active mission scopes, newest first. A mission belongs to one scope, or to the implicit Global scope (`scope` null), which is not listed. Names are unique (case-insensitive) among active scopes. A scope may sit below another one (`parent_id`), at most 5 levels deep; a session in a scope also sees the missions, patients, UHS and units of the scopes below it, while the chat, its tags and the sketch stay each scope's own. Not to be confused with the `scope` of a dashboard layout.
       parameters:
         - { $ref: "#/components/parameters/Before" }
         - { $ref: "#/components/parameters/Limit" }
@@ -1974,7 +1974,7 @@ paths:
       tags: [catalogs]
       operationId: createScope
       summary: Create a mission scope
-      description: Requires `scopes.manage`.
+      description: Requires `scopes.manage`. A `parent_id` must be an active scope of the same type (the type defaults to the parent's), and the tree may not get deeper than 5 levels (400 otherwise).
       requestBody:
         required: true
         content:
@@ -2017,7 +2017,7 @@ paths:
       tags: [catalogs]
       operationId: replaceScope
       summary: Replace a mission scope
-      description: Requires `scopes.manage`.
+      description: Requires `scopes.manage`. A new `parent_id` moves the scope with its sub scopes; it must be an active scope of the same type and not the scope itself or below it, and the tree may not get deeper than 5 levels (400 otherwise).
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -2044,7 +2044,7 @@ paths:
       tags: [catalogs]
       operationId: patchScope
       summary: Update a mission scope (JSON merge patch)
-      description: Requires `scopes.manage`.
+      description: Requires `scopes.manage`. `parent_id` moves the scope as in PUT.
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -2071,7 +2071,7 @@ paths:
       tags: [catalogs]
       operationId: deleteScope
       summary: Delete a mission scope
-      description: Soft-deletes the mission scope (requires `scopes.manage`). Missions keep referring to it; new references are rejected.
+      description: Soft-deletes the mission scope (requires `scopes.manage`). Missions keep referring to it; new references are rejected. A scope with active sub scopes cannot be deleted (409).
       parameters:
         - { $ref: "#/components/parameters/ID" }
         - { $ref: "#/components/parameters/IfMatch" }
@@ -2081,6 +2081,7 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
         "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
@@ -2670,7 +2671,7 @@ paths:
         the nearest free units of its type (free: one of the proposable
         statuses, not assigned to an active mission), then substitutes,
         and what is still missing. Units already assigned to the mission
-        count against the items. Only units of the session's scope are
+        count against the items. Only units of the session's scope and its sub scopes are
         proposed. Needs `missions.view` and read access to the mission.
 
         A mission that cannot get a proposal answers 200 with a `status`
@@ -2895,7 +2896,7 @@ paths:
           schema: { type: string }
         - name: scope
           in: query
-          description: Only the missions of this mission scope (its ID), or `global` for those without one (the implicit Global scope).
+          description: Only the missions of this mission scope (its ID) and of its sub scopes, or `global` for those without one (the implicit Global scope). A session sees its own scope and the scopes below it only.
           schema: { type: string }
         - name: created_from
           in: query
@@ -3656,7 +3657,7 @@ paths:
           schema: { type: string, format: uuid }
         - name: scope
           in: query
-          description: Only patients linked to a mission in this mission scope; `global` for the missions without a scope (Default).
+          description: Only patients linked to a mission in this mission scope or its sub scopes; `global` for the missions without a scope (Default).
           schema: { type: string }
         - name: q
           in: query
@@ -4365,7 +4366,7 @@ paths:
       tags: [uhs]
       operationId: listUhs
       summary: List UHS
-      description: The session scope's UHS by name (none without a session); with `all=true` (needs `uhs.manage`) every scope's.
+      description: The UHS of the session scope and its sub scopes by name (none without a session); with `all=true` (needs `uhs.manage`) every scope's.
       parameters:
         - name: all
           in: query
@@ -4536,7 +4537,7 @@ paths:
       summary: List the units' scopes
       description: >-
         Newest first. Units in the Global scope, and those whose scope was deleted, are not listed. Needs
-        `units.view` and lists the rows of the session's scope only, so a page may be short; with `all=true`
+        `units.view` and lists the rows of the session's scope and its sub scopes only, so a page may be short; with `all=true`
         (which needs `units.manage`) every row.
       parameters:
         - { $ref: "#/components/parameters/Before" }
@@ -5634,7 +5635,7 @@ paths:
         server's event stream itself and keeps them in memory; `connected`
         is false while that stream is down, and the units may then be out of
         date. Without a units server `enabled` is false and the list empty.
-        Needs `units.view` and lists the units of the session's scope only;
+        Needs `units.view` and lists the units of the session's scope and its sub scopes only;
         with `all=true` (which needs `units.manage`) every unit.
         Changes are announced as `units` on /api/v1/events.
       parameters:
@@ -6626,11 +6627,12 @@ components:
           type: array
           items:
             type: object
-            required: [id, name, type]
+            required: [id, name, type, parent_id]
             properties:
               id: { type: string, description: Empty for Global. }
               name: { type: string }
               type: { type: string, enum: [testing, training, production], description: What the scope is used for; production for Global. }
+              parent_id: { type: [string, "null"], format: uuid, description: The scope it sits below; null for a top-level scope and for Global. }
     UserFunction:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
@@ -6825,6 +6827,7 @@ components:
             name: { type: string, example: Fire }
             chat_enabled: { type: boolean, description: Mission scopes only; the chat is on in the scope. }
             type: { type: string, enum: [testing, training, production], description: "Mission scopes only: what the scope is used for." }
+            parent_id: { type: [string, "null"], format: uuid, description: Mission scopes only; the scope it sits below, null for a top-level scope. }
     MedicalCategory:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
@@ -7076,13 +7079,15 @@ components:
       properties:
         name: { type: string, minLength: 1 }
         chat_enabled: { type: boolean, description: Mission scopes only (optional, also in PUT); other catalogs reject it. }
-        type: { type: string, enum: [testing, training, production], description: "Mission scopes only; production when a scope is created without one. The type is set on create and cannot change: in PUT it is optional and must repeat the stored one (400 otherwise). Other catalogs reject it." }
+        type: { type: string, enum: [testing, training, production], description: "Mission scopes only; the parent's type, or production for a top-level scope, when a scope is created without one. The type is set on create and cannot change: in PUT it is optional and must repeat the stored one (400 otherwise). Other catalogs reject it." }
+        parent_id: { type: [string, "null"], format: uuid, description: "Mission scopes only (optional, also in PUT, where leaving it out keeps the parent); null for a top-level scope. Other catalogs reject it." }
     CatalogEntryPatch:
       type: object
       properties:
         name: { type: string, minLength: 1 }
         chat_enabled: { type: boolean, description: Mission scopes only. }
         type: { type: string, enum: [testing, training, production], description: "Mission scopes only. The type is set on create and cannot change: it must repeat the stored one (400 otherwise)." }
+        parent_id: { type: [string, "null"], format: uuid, description: Mission scopes only; null makes the scope a top-level one. }
     MissionTypeGroupList:
       type: object
       required: [mission_type_groups]

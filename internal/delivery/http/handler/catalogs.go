@@ -18,6 +18,9 @@ type CatalogEntryResponse struct {
 	ChatEnabled *bool `json:"chat_enabled,omitempty"`
 	// Type is set for scopes only: testing, training or production.
 	Type string `json:"type,omitempty"`
+	// ParentID is set for scopes only, where it points at null for a
+	// top-level scope: the outer pointer leaves the field out elsewhere.
+	ParentID **string `json:"parent_id,omitempty"`
 	MetaResponse
 }
 
@@ -74,6 +77,8 @@ func (h *CatalogHandler) response(e domain.CatalogEntry) CatalogEntryResponse {
 	if h.scopes() {
 		r.ChatEnabled = &e.ChatEnabled
 		r.Type = string(e.Type)
+		parent := optionalID(e.ParentID)
+		r.ParentID = &parent
 	}
 
 	return r
@@ -100,6 +105,16 @@ func (h *CatalogHandler) typeField(d *bodyDecoder) usecase.Field[domain.ScopeTyp
 	return decodeField[domain.ScopeType](d, "type", false)
 }
 
+// parentField decodes the parent_id of scopes (null for a top-level one);
+// optional even in PUT, where a missing parent_id keeps the stored one.
+func (h *CatalogHandler) parentField(d *bodyDecoder) usecase.Field[string] {
+	if !h.scopes() {
+		return usecase.Field[string]{}
+	}
+
+	return nullableID(decodeField[*string](d, "parent_id", false))
+}
+
 // Create adds an entry.
 func (h *CatalogHandler) Create(c *gin.Context) {
 	d := readBody(c, modeCreate)
@@ -111,12 +126,15 @@ func (h *CatalogHandler) Create(c *gin.Context) {
 
 	chat := h.chatField(d)
 	typ := h.typeField(d)
+	parent := h.parentField(d)
 
 	if !d.finish(c) {
 		return
 	}
 
-	e, err := h.catalog.CreateEntry(c.Request.Context(), domain.CatalogEntry{Name: name.Value, ChatEnabled: chat.Value, Type: typ.Value})
+	e, err := h.catalog.CreateEntry(c.Request.Context(), domain.CatalogEntry{
+		Name: name.Value, ChatEnabled: chat.Value, Type: typ.Value, ParentID: parent.Value,
+	})
 	if err != nil {
 		writeError(c, err)
 		return
@@ -137,7 +155,9 @@ func (h *CatalogHandler) update(c *gin.Context, mode decodeMode) {
 		return
 	}
 
-	p := usecase.CatalogPatch{Name: field[string](d, "name"), ChatEnabled: h.chatField(d), Type: h.typeField(d)}
+	p := usecase.CatalogPatch{
+		Name: field[string](d, "name"), ChatEnabled: h.chatField(d), Type: h.typeField(d), ParentID: h.parentField(d),
+	}
 	if !d.finish(c) {
 		return
 	}

@@ -684,7 +684,8 @@ func changeable(ctx context.Context, t domain.MessageTag) error {
 		return nil
 	}
 
-	if !domain.InScope(ctx, t.ScopeID) {
+	// Tags belong to one scope's chat: not to the scopes above it.
+	if !domain.InOwnScope(ctx, t.ScopeID) {
 		return fmt.Errorf("%w: message tag %q", domain.ErrNotFound, t.ID)
 	}
 

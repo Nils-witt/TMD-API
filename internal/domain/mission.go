@@ -146,9 +146,9 @@ type MissionFilter struct {
 	// closed mission is frozen, so its updated_at is when it was closed. The
 	// use case sets it from IncludeClosed.
 	ClosedSince time.Time
-	// Scope is a scope's ID, or MissionScopeGlobal for the missions without
-	// one; empty matches every scope. The use case sets it to the caller's
-	// session scope.
+	// Scope is a scope's ID, which matches its sub scopes too, or
+	// MissionScopeGlobal for the missions without one; empty matches every
+	// scope. The use case sets it to the caller's session scope.
 	Scope string
 	Page
 }
@@ -175,8 +175,9 @@ type MissionSearch struct {
 	// Unit matches if the name, call sign or ID of a unit ever assigned to
 	// the mission (released ones included) contains it.
 	Unit string
-	// Scope is a scope's ID, or MissionScopeGlobal for the missions without
-	// one; empty matches every scope.
+	// Scope is a scope's ID, which matches its sub scopes too, or
+	// MissionScopeGlobal for the missions without one; empty matches every
+	// scope.
 	Scope string
 	// CreatedFrom (inclusive) and CreatedTo (exclusive) bound created_at.
 	CreatedFrom time.Time

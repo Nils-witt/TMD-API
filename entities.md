@@ -43,9 +43,15 @@ by the admin group.
 | ID | entity ID | UUIDv7 | |
 | Name | `name` | string | Unique case-insensitively among active scopes. |
 | ChatEnabled | `chat_enabled` | bool | The chat is on in the scope (default false; Global's flag is in MessageSettings). |
-| Type | `type` | enum | What the scope is used for: `testing`, `training` or `production` (default `production`, migration `00050`). Set on create; it cannot change afterwards. |
+| Type | `type` | enum | What the scope is used for: `testing`, `training` or `production` (default the parent's type, `production` at the top level; migration `00050`). Set on create; it cannot change afterwards. |
+| ParentID | `parent` | UUID \| null | → Scope it sits below (migration `00057`); null at the top level. The parent is an active scope of the same type, no cycles, at most 5 levels (`MaxScopeDepth`). A scope with active sub scopes cannot be deleted. |
+
+A session in a scope also sees the missions, patients, UHS and units of its
+sub scopes (SQL function `scope_subtree`); messages, message tags and the
+sketch stay each scope's own. Global is no scope's parent.
 
 **Relations:**
+- → Scope, optional (via `ParentID`); ← Scope (sub scopes).
 - ← Mission (via `ScopeID`).
 - ← Message, MessageTag (via `ScopeID`).
 
