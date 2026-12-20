@@ -152,7 +152,7 @@ type MapSettingsService interface {
 // ScopeMapSettingsService manages the map defaults of the session's scope.
 type ScopeMapSettingsService interface {
 	Get(ctx context.Context) (domain.ScopeMapSettings, error)
-	Set(ctx context.Context, overlays []string) (domain.ScopeMapSettings, error)
+	Update(ctx context.Context, p usecase.ScopeMapSettingsPatch) (domain.ScopeMapSettings, error)
 	Clear(ctx context.Context) (domain.ScopeMapSettings, error)
 }
 

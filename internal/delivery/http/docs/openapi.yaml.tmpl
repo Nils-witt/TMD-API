@@ -5023,7 +5023,7 @@ paths:
       tags: [maps]
       operationId: getScopeMapSettings
       summary: Get the map defaults of the session's scope
-      description: Every session reads them. The overlays the scope's maps start with are its own, else its nearest parent scope's, else the map settings' `default_overlays` (always so in the Global scope).
+      description: Every session reads them. The overlays the scope's maps start with are its own, else its nearest parent scope's, else the map settings' `default_overlays` (always so in the Global scope). The view (center and zoom) is inherited the same way on its own; without one up the tree each map starts at its own start view.
       responses:
         "200":
           description: The map defaults of the session's scope.
@@ -5037,8 +5037,8 @@ paths:
     put:
       tags: [maps]
       operationId: replaceScopeMapSettings
-      summary: Set the default overlays of the session's scope
-      description: Requires the functional `maps.scope_overlays` and a mission scope; the Global scope's are the map settings (400). Overlay IDs are trimmed and deduplicated; they are not checked against the tile server. An empty list is a setting of its own, no overlays. The read-only fields of the response are ignored.
+      summary: Set the default overlays and view of the session's scope
+      description: Requires the functional `maps.scope_overlays` and a mission scope; the Global scope's are the map settings (400). Both fields are required; null lets the scope inherit that one. Overlay IDs are trimmed and deduplicated; they are not checked against the tile server. An empty list is a setting of its own, no overlays. The read-only fields of the response are ignored.
       requestBody:
         required: true
         content:
@@ -5056,11 +5056,33 @@ paths:
         "422": { $ref: "#/components/responses/InvalidReference" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [maps]
+      operationId: patchScopeMapSettings
+      summary: Change the default overlays or view of the session's scope (JSON merge patch)
+      description: A JSON merge patch of `default_overlays` and `default_view`, as PUT; a field left out stays, null inherits it. Settings left with neither are removed.
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/ScopeMapSettingsPatch" }
+      responses:
+        "200":
+          description: The map defaults of the session's scope.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ScopeMapSettings" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
     delete:
       tags: [maps]
       operationId: clearScopeMapSettings
-      summary: Let the session's scope inherit its default overlays again
-      description: Requires the functional `maps.scope_overlays` and a mission scope. Without own overlays it changes nothing.
+      summary: Let the session's scope inherit its default overlays and view again
+      description: Requires the functional `maps.scope_overlays` and a mission scope. Without settings of its own it changes nothing.
       responses:
         "200":
           description: The map defaults of the session's scope, now inherited.
@@ -7630,9 +7652,17 @@ components:
           type: array
           maxItems: 64
           items: { type: string, minLength: 1, maxLength: 256 }
+    MapView:
+      type: object
+      description: Where a map starts.
+      required: [latitude, longitude, zoom]
+      properties:
+        latitude: { type: number, minimum: -90, maximum: 90 }
+        longitude: { type: number, minimum: -180, maximum: 180 }
+        zoom: { type: number, minimum: 0, maximum: 22 }
     ScopeMapSettings:
       type: object
-      required: [scope_id, default_overlays, effective_default_overlays, source, source_scope_id]
+      required: [scope_id, default_overlays, effective_default_overlays, source, source_scope_id, default_view, effective_default_view, view_source, view_source_scope_id]
       properties:
         scope_id:
           type: [string, "null"]
@@ -7654,18 +7684,51 @@ components:
           type: [string, "null"]
           format: uuid
           description: The scope whose overlays apply; null for `global`.
-        created_at: { $ref: "#/components/schemas/Timestamp", description: Of the scope's own setting; absent while it inherits. }
+        default_view:
+          description: The scope's own start view; null while it inherits it.
+          oneOf:
+            - { $ref: "#/components/schemas/MapView" }
+            - { type: "null" }
+        effective_default_view:
+          description: The view the scope's maps start at; null when no scope up the tree sets one, and each map starts at its own.
+          oneOf:
+            - { $ref: "#/components/schemas/MapView" }
+            - { type: "null" }
+        view_source:
+          type: string
+          enum: [scope, parent, none]
+          description: Where the effective view comes from - the scope itself, a parent scope (`view_source_scope_id`) or nowhere.
+        view_source_scope_id:
+          type: [string, "null"]
+          format: uuid
+          description: The scope whose view applies; null for `none`.
+        created_at: { $ref: "#/components/schemas/Timestamp", description: Of the scope's own settings; absent while it inherits both. }
         created_by: { type: string }
         updated_at: { $ref: "#/components/schemas/Timestamp" }
         updated_by: { type: string }
     ScopeMapSettingsReplace:
       type: object
-      required: [default_overlays]
+      required: [default_overlays, default_view]
       properties:
         default_overlays:
-          type: array
+          type: [array, "null"]
           maxItems: 64
           items: { type: string, minLength: 1, maxLength: 256 }
+        default_view:
+          oneOf:
+            - { $ref: "#/components/schemas/MapView" }
+            - { type: "null" }
+    ScopeMapSettingsPatch:
+      type: object
+      properties:
+        default_overlays:
+          type: [array, "null"]
+          maxItems: 64
+          items: { type: string, minLength: 1, maxLength: 256 }
+        default_view:
+          oneOf:
+            - { $ref: "#/components/schemas/MapView" }
+            - { type: "null" }
     MapSettingsPatch:
       type: object
       properties:

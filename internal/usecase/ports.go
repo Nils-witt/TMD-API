@@ -495,12 +495,10 @@ type ScopeMapSettingsRepository interface {
 	// Get returns the scope's settings, resolved through its parents to the
 	// map settings.
 	Get(ctx context.Context, scopeID string) (domain.ScopeMapSettings, error)
-	// Set stores the scope's own default overlays and returns its settings.
-	// A scope that is not active fails with domain.ErrInvalidReference.
-	Set(ctx context.Context, scopeID string, overlays []string) (domain.ScopeMapSettings, error)
-	// Clear removes the scope's own default overlays and returns its
-	// settings, then inherited; without own ones it changes nothing.
-	Clear(ctx context.Context, scopeID string) (domain.ScopeMapSettings, error)
+	// Update changes the scope's own settings as fn decides and returns its
+	// settings. Settings left with nothing of their own are removed. A scope
+	// that is not active fails with domain.ErrInvalidReference.
+	Update(ctx context.Context, scopeID string, fn func(*domain.ScopeMapDefaults) error) (domain.ScopeMapSettings, error)
 }
 
 // ServiceURLsRepository persists the service URLs, a single record.

@@ -131,40 +131,80 @@ func (s *ScopeMapSettingsService) Get(ctx context.Context) (domain.ScopeMapSetti
 	return m, nil
 }
 
-// Set makes overlays the default overlays of the session's scope, trimmed
-// and deduplicated as the map settings' are.
-func (s *ScopeMapSettingsService) Set(ctx context.Context, overlays []string) (domain.ScopeMapSettings, error) {
+// ScopeMapSettingsPatch changes a scope's own settings. A field set to nil
+// (null) lets the scope inherit it again.
+type ScopeMapSettingsPatch struct {
+	DefaultOverlays Field[[]string]
+	DefaultView     Field[*domain.MapView]
+}
+
+// Update changes the own settings of the session's scope. Overlays are
+// trimmed and deduplicated as the map settings' are.
+func (s *ScopeMapSettingsService) Update(ctx context.Context, p ScopeMapSettingsPatch) (domain.ScopeMapSettings, error) {
 	scope, err := s.editableScope(ctx)
 	if err != nil {
 		return domain.ScopeMapSettings{}, err
 	}
 
-	ids, err := normalizeOverlayIDs("default_overlays", overlays)
-	if err != nil {
-		return domain.ScopeMapSettings{}, err
+	if p.DefaultOverlays.Set && p.DefaultOverlays.Value != nil {
+		ids, err := normalizeOverlayIDs("default_overlays", p.DefaultOverlays.Value)
+		if err != nil {
+			return domain.ScopeMapSettings{}, err
+		}
+		// ids is never nil: an empty list stays a setting of its own.
+		p.DefaultOverlays.Value = ids
 	}
 
-	m, err := s.repo.Set(ctx, scope, ids)
+	if p.DefaultView.Set && p.DefaultView.Value != nil {
+		if err := validateMapView("default_view", *p.DefaultView.Value); err != nil {
+			return domain.ScopeMapSettings{}, err
+		}
+	}
+
+	m, err := s.repo.Update(ctx, scope, func(d *domain.ScopeMapDefaults) error {
+		p.DefaultOverlays.apply(&d.DefaultOverlays)
+		p.DefaultView.apply(&d.DefaultView)
+
+		return nil
+	})
 	if err != nil {
-		return domain.ScopeMapSettings{}, fmt.Errorf("setting the scope's map settings: %w", err)
+		return domain.ScopeMapSettings{}, fmt.Errorf("changing the scope's map settings: %w", err)
 	}
 
 	return m, nil
 }
 
-// Clear lets the session's scope inherit its default overlays again.
+// Clear lets the session's scope inherit its overlays and view again.
 func (s *ScopeMapSettingsService) Clear(ctx context.Context) (domain.ScopeMapSettings, error) {
 	scope, err := s.editableScope(ctx)
 	if err != nil {
 		return domain.ScopeMapSettings{}, err
 	}
 
-	m, err := s.repo.Clear(ctx, scope)
+	m, err := s.repo.Update(ctx, scope, func(d *domain.ScopeMapDefaults) error {
+		*d = domain.ScopeMapDefaults{}
+		return nil
+	})
 	if err != nil {
 		return domain.ScopeMapSettings{}, fmt.Errorf("clearing the scope's map settings: %w", err)
 	}
 
 	return m, nil
+}
+
+// validateMapView checks the view against the bounds of the SPA's maps.
+// NaN fails every comparison, so it is caught as out of range.
+func validateMapView(name string, v domain.MapView) error {
+	switch {
+	case !(v.Latitude >= -domain.MaxMapLatitude && v.Latitude <= domain.MaxMapLatitude):
+		return fmt.Errorf("%w: %s.latitude must be between %g and %g", domain.ErrInvalid, name, -domain.MaxMapLatitude, domain.MaxMapLatitude)
+	case !(v.Longitude >= -domain.MaxMapLongitude && v.Longitude <= domain.MaxMapLongitude):
+		return fmt.Errorf("%w: %s.longitude must be between %g and %g", domain.ErrInvalid, name, -domain.MaxMapLongitude, domain.MaxMapLongitude)
+	case !(v.Zoom >= 0 && v.Zoom <= domain.MaxMapZoom):
+		return fmt.Errorf("%w: %s.zoom must be between 0 and %g", domain.ErrInvalid, name, domain.MaxMapZoom)
+	}
+
+	return nil
 }
 
 // editableScope returns the session's scope after checking the permission.
@@ -180,7 +220,7 @@ func (s *ScopeMapSettingsService) editableScope(ctx context.Context) (string, er
 	}
 
 	if scope == "" {
-		return "", fmt.Errorf("%w: the Global scope's default overlays are the map settings (%s)", domain.ErrInvalid, domain.PermissionMapsManage)
+		return "", fmt.Errorf("%w: the Global scope's map defaults are the map settings (%s)", domain.ErrInvalid, domain.PermissionMapsManage)
 	}
 
 	return scope, nil
@@ -192,5 +232,7 @@ func (s *ScopeMapSettingsService) global(ctx context.Context) (domain.ScopeMapSe
 		return domain.ScopeMapSettings{}, fmt.Errorf("loading map settings: %w", err)
 	}
 
-	return domain.ScopeMapSettings{EffectiveDefaultOverlays: m.DefaultOverlays, Source: domain.ScopeMapSourceGlobal}, nil
+	return domain.ScopeMapSettings{
+		EffectiveDefaultOverlays: m.DefaultOverlays, Source: domain.ScopeMapSourceGlobal, ViewSource: domain.ScopeMapSourceNone,
+	}, nil
 }
