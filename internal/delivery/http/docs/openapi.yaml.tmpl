@@ -4095,8 +4095,9 @@ paths:
       tags: [sketches]
       operationId: listSketchShapes
       summary: List sketch shapes
-      description: "The shapes of the session scope's sketch, newest first. Requires `sketches.view`."
+      description: "The shapes of the session scope's sketch, newest first. With `sub_scopes=true` the shapes of its sub scopes' sketches instead, each with its `scope_id`. Requires `sketches.view`."
       parameters:
+        - { $ref: "#/components/parameters/SketchSubScopes" }
         - { $ref: "#/components/parameters/Before" }
         - { $ref: "#/components/parameters/Limit" }
       responses:
@@ -4169,8 +4170,9 @@ paths:
       tags: [sketches]
       operationId: listSketchGroups
       summary: List sketch groups
-      description: "The groups of the session scope's sketch, newest first. Requires `sketches.view`."
+      description: "The groups of the session scope's sketch, newest first. With `sub_scopes=true` the groups of its sub scopes' sketches instead, each with its `scope_id`. Requires `sketches.view`."
       parameters:
+        - { $ref: "#/components/parameters/SketchSubScopes" }
         - { $ref: "#/components/parameters/Before" }
         - { $ref: "#/components/parameters/Limit" }
       responses:
@@ -6389,6 +6391,11 @@ components:
       in: query
       description: Only items older than the item with this ID (pagination cursor, `next_before` of the previous page).
       schema: { type: string, format: uuid }
+    SketchSubScopes:
+      name: sub_scopes
+      in: query
+      description: List the sketches of the session scope's sub scopes (at any depth, read only) instead of its own. Empty when it has none.
+      schema: { type: boolean, default: false }
     Limit:
       name: limit
       in: query
@@ -6951,9 +6958,10 @@ components:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [id, group_id, name, kind, geometry, color, fill, fill_opacity, radius, sign]
+          required: [id, group_id, name, kind, geometry, color, fill, fill_opacity, radius, sign, scope_id]
           properties:
             id: { type: string, format: uuid }
+            scope_id: { type: [string, "null"], format: uuid, description: The scope whose sketch holds it; null for Global. }
             group_id: { type: [string, "null"], format: uuid }
             name: { type: string, minLength: 1, maxLength: 200 }
             kind: { type: string, enum: [point, line, polygon, rectangle, circle, freehand, sign] }
@@ -7004,9 +7012,10 @@ components:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [id, parent_id, name]
+          required: [id, parent_id, name, scope_id]
           properties:
             id: { type: string, format: uuid }
+            scope_id: { type: [string, "null"], format: uuid, description: The scope whose sketch holds it; null for Global. }
             parent_id: { type: [string, "null"], format: uuid }
             name: { type: string, minLength: 1, maxLength: 80 }
     SketchGroupInput:

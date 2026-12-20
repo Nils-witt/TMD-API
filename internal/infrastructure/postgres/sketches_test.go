@@ -78,6 +78,46 @@ func TestSketches(t *testing.T) {
 		}
 	})
 
+	t.Run("a scope reads its sub scopes' sketches apart from its own", func(t *testing.T) {
+		stage := must[domain.CatalogEntry](t)(s.scopes.CreateEntry(admin, domain.CatalogEntry{Name: "Stage", ParentID: north.ID}))
+		inStage := inSession(admin, domain.AllPermissionsFunctionID, stage.ID, "")
+		northWithSub := domain.WithSession(admin, domain.Session{
+			ID: "s", FunctionID: domain.AllPermissionsFunctionID, ScopeID: north.ID, SubScopeIDs: []string{stage.ID},
+		})
+
+		const stageShape = "0190a000-0000-7000-8000-0000000000c1"
+
+		if _, _, err := svc.PutShape(inStage, domain.SketchShape{
+			ID: stageShape, Name: "Gate", Kind: domain.SketchKindPoint, Color: "#000000", Geometry: sketchPoint(7, 50),
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		sub, _ := mustList[domain.SketchShape](t)(svc.ListSubScopeShapes(northWithSub, domain.Page{}))
+		if len(sub) != 1 || sub[0].ID != stageShape || sub[0].ScopeID != stage.ID {
+			t.Fatalf("north's sub scopes hold %+v", sub)
+		}
+
+		own, _ := mustList[domain.SketchShape](t)(svc.ListShapes(northWithSub, domain.Page{}))
+		if len(own) != 0 {
+			t.Fatalf("north's own sketch holds %+v", own)
+		}
+
+		sub, _ = mustList[domain.SketchShape](t)(svc.ListSubScopeShapes(inStage, domain.Page{}))
+		groups, _ := mustList[domain.SketchGroup](t)(svc.ListSubScopeGroups(global, domain.Page{}))
+
+		if len(sub) != 0 || len(groups) != 0 {
+			t.Fatalf("without sub scopes: shapes %+v, groups %+v", sub, groups)
+		}
+
+		_, _, err := svc.ListSubScopeShapes(admin, domain.Page{})
+		wantErr(t, err, domain.ErrSessionRequired)
+
+		if err := svc.Clear(inStage); err != nil {
+			t.Fatal(err)
+		}
+	})
+
 	t.Run("a second move merges into the history entry", func(t *testing.T) {
 		sign.Geometry = sketchPoint(7.2, 50.2)
 		must[domain.SketchShape](t)(first(svc.PutShape(global, sign)))
