@@ -1,6 +1,6 @@
 # Tactical sketch
 
-Each mission scope has one tactical sketch (Global has its own), which the SPA's map widget draws over the map: points, lines, areas, rectangles, circles, freehand areas and tactical signs (the parts of the [taktische-zeichen](https://www.npmjs.com/package/@taktische-zeichen/core) library), in groups that may nest. The session's scope decides which sketch a request works on, so every route needs a session.
+Each mission scope has one tactical sketch (Global has its own), which the SPA's map widget draws over the map: points, lines, areas, rectangles, circles, freehand areas and tactical signs (the parts of the [taktische-zeichen](https://www.npmjs.com/package/@taktische-zeichen/core) library), in groups that may nest. The session's scope decides which sketch a request works on, so every route needs a session. A session may also read the sketches of its scope's [sub scopes](../runtime/catalogs.md), but draws only in its own.
 
 | Permission | Allows |
 |---|---|
@@ -13,7 +13,7 @@ Both are functional permissions: a user function grants them (see [Permissions a
 
 | Route | What |
 |---|---|
-| `GET /api/v1/sketch-shapes`, `GET /api/v1/sketch-groups` | Pages of the sketch's shapes and groups (`before`, `limit`). |
+| `GET /api/v1/sketch-shapes`, `GET /api/v1/sketch-groups` | Pages of the sketch's shapes and groups (`before`, `limit`). With `sub_scopes=true`, those of the sub scopes' sketches (at any depth) instead; empty when the scope has none. Each shape and group carries its `scope_id`. |
 | `PUT /api/v1/sketch-shapes/{id}`, `PUT /api/v1/sketch-groups/{id}` | Create (201) or replace (200). The ID is the client's UUID, so a shape exists before it is stored and an offline client can retry the write. |
 | `DELETE /api/v1/sketch-shapes/{id}`, `DELETE /api/v1/sketch-groups/{id}` | Delete. A deleted group's shapes and subgroups move into its parent. |
 | `POST /api/v1/sketch-clear` | Delete everything. |

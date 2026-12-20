@@ -28,6 +28,10 @@ type SketchWrite struct {
 type SketchRepository interface {
 	ListShapes(ctx context.Context, scopeID string, p domain.Page) ([]domain.SketchShape, error)
 	ListGroups(ctx context.Context, scopeID string, p domain.Page) ([]domain.SketchGroup, error)
+	// ListSubScopeShapes and ListSubScopeGroups list the items of several
+	// scopes' sketches at once.
+	ListSubScopeShapes(ctx context.Context, scopeIDs []string, p domain.Page) ([]domain.SketchShape, error)
+	ListSubScopeGroups(ctx context.Context, scopeIDs []string, p domain.Page) ([]domain.SketchGroup, error)
 	// Write applies w to the sketch of the scope and records it in the
 	// history and the timeline, in one transaction; writes to one sketch
 	// are serialised. It returns the sketch after the write.
@@ -101,6 +105,48 @@ func (s *SketchService) ListShapes(ctx context.Context, p domain.Page) ([]domain
 // cursor of the next page.
 func (s *SketchService) ListGroups(ctx context.Context, p domain.Page) ([]domain.SketchGroup, string, error) {
 	return listSketch(ctx, p, s.repo.ListGroups, "sketch groups", func(x domain.SketchGroup) string { return x.ID })
+}
+
+// listSubScopes returns a page of the items of the sketches of the session
+// scope's sub scopes, which a session reads but does not draw in, newest
+// first, and the cursor of the next page.
+func listSubScopes[T any](ctx context.Context, p domain.Page, list func(context.Context, []string, domain.Page) ([]T, error),
+	what string, id func(T) string,
+) ([]T, string, error) {
+	if _, err := sketchScope(ctx, domain.PermissionSketchesView); err != nil {
+		return nil, "", err
+	}
+
+	p, want, err := normalizePage(p)
+	if err != nil {
+		return nil, "", err
+	}
+
+	sess, _ := domain.SessionFrom(ctx)
+	if len(sess.SubScopeIDs) == 0 {
+		return nil, "", nil
+	}
+
+	items, err := list(ctx, sess.SubScopeIDs, p)
+	if err != nil {
+		return nil, "", fmt.Errorf("listing the sub scopes' %s: %w", what, err)
+	}
+
+	items, next := pageOf(items, want, id)
+
+	return items, next, nil
+}
+
+// ListSubScopeShapes returns a page of the shapes of the sub scopes'
+// sketches, newest first, and the cursor of the next page.
+func (s *SketchService) ListSubScopeShapes(ctx context.Context, p domain.Page) ([]domain.SketchShape, string, error) {
+	return listSubScopes(ctx, p, s.repo.ListSubScopeShapes, "sketch shapes", func(x domain.SketchShape) string { return x.ID })
+}
+
+// ListSubScopeGroups returns a page of the groups of the sub scopes'
+// sketches, newest first, and the cursor of the next page.
+func (s *SketchService) ListSubScopeGroups(ctx context.Context, p domain.Page) ([]domain.SketchGroup, string, error) {
+	return listSubScopes(ctx, p, s.repo.ListSubScopeGroups, "sketch groups", func(x domain.SketchGroup) string { return x.ID })
 }
 
 // PutShape creates or replaces the shape sh (its ID chosen by the client).

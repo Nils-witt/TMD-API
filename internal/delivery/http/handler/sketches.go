@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,7 +23,9 @@ const maxChangesetBody = 16 << 20
 
 // SketchShapeResponse is the JSON representation of a sketch shape.
 type SketchShapeResponse struct {
-	ID          string          `json:"id"`
+	ID string `json:"id"`
+	// ScopeID is the scope whose sketch holds the shape, null for Global.
+	ScopeID     *string         `json:"scope_id"`
 	GroupID     *string         `json:"group_id"`
 	Name        string          `json:"name"`
 	Kind        string          `json:"kind"`
@@ -39,7 +42,9 @@ type SketchShapeResponse struct {
 
 // SketchGroupResponse is the JSON representation of a sketch group.
 type SketchGroupResponse struct {
-	ID       string  `json:"id"`
+	ID string `json:"id"`
+	// ScopeID is the scope whose sketch holds the group, null for Global.
+	ScopeID  *string `json:"scope_id"`
 	ParentID *string `json:"parent_id"`
 	Name     string  `json:"name"`
 	MetaResponse
@@ -88,25 +93,47 @@ func NewSketchesHandler(sketches SketchService) *SketchesHandler {
 	return &SketchesHandler{sketches: sketches}
 }
 
-// ListShapes returns a page of the sketch's shapes (before, limit).
+// ListShapes returns a page of the sketch's shapes (before, limit), or with
+// sub_scopes those of the sub scopes' sketches.
 func (h *SketchesHandler) ListShapes(c *gin.Context) {
+	listSketch(c, "sketch_shapes", h.sketches.ListShapes, h.sketches.ListSubScopeShapes, toSketchShapeResponse)
+}
+
+// listSketch writes a page of a sketch table: the session scope's own rows,
+// or with sub_scopes those of its sub scopes' sketches.
+func listSketch[T, R any](
+	c *gin.Context,
+	key string,
+	own, sub func(context.Context, domain.Page) ([]T, string, error),
+	toResponse func(T) R,
+) {
 	p, ok := parsePage(c)
 	if !ok {
 		return
 	}
 
-	shapes, next, err := h.sketches.ListShapes(c.Request.Context(), p)
+	subScopes, ok := parseBool(c, "sub_scopes")
+	if !ok {
+		return
+	}
+
+	list := own
+	if subScopes {
+		list = sub
+	}
+
+	rows, next, err := list(c.Request.Context(), p)
 	if err != nil {
 		writeError(c, err)
 		return
 	}
 
-	resp := make([]SketchShapeResponse, 0, len(shapes))
-	for _, s := range shapes {
-		resp = append(resp, toSketchShapeResponse(s))
+	resp := make([]R, 0, len(rows))
+	for _, r := range rows {
+		resp = append(resp, toResponse(r))
 	}
 
-	writeList(c, "sketch_shapes", resp, next)
+	writeList(c, key, resp, next)
 }
 
 // PutShape creates or replaces the shape with the id path parameter.
@@ -150,25 +177,10 @@ func (h *SketchesHandler) DeleteShape(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-// ListGroups returns a page of the sketch's groups (before, limit).
+// ListGroups returns a page of the sketch's groups (before, limit), or with
+// sub_scopes those of the sub scopes' sketches.
 func (h *SketchesHandler) ListGroups(c *gin.Context) {
-	p, ok := parsePage(c)
-	if !ok {
-		return
-	}
-
-	groups, next, err := h.sketches.ListGroups(c.Request.Context(), p)
-	if err != nil {
-		writeError(c, err)
-		return
-	}
-
-	resp := make([]SketchGroupResponse, 0, len(groups))
-	for _, g := range groups {
-		resp = append(resp, toSketchGroupResponse(g))
-	}
-
-	writeList(c, "sketch_groups", resp, next)
+	listSketch(c, "sketch_groups", h.sketches.ListGroups, h.sketches.ListSubScopeGroups, toSketchGroupResponse)
 }
 
 // PutGroup creates or replaces the group with the id path parameter.
@@ -460,7 +472,7 @@ func toSketchChanges(cs []domain.SketchChange) []SketchChangeResponse {
 
 func toSketchShapeResponse(s domain.SketchShape) SketchShapeResponse {
 	r := SketchShapeResponse{
-		ID: s.ID, GroupID: optionalID(s.GroupID), Name: s.Name, Kind: s.Kind, Geometry: s.Geometry,
+		ID: s.ID, ScopeID: optionalID(s.ScopeID), GroupID: optionalID(s.GroupID), Name: s.Name, Kind: s.Kind, Geometry: s.Geometry,
 		Color: s.Color, Fill: s.Fill, FillOpacity: s.FillOpacity, MetaResponse: toMetaResponse(s.Meta),
 	}
 
@@ -477,6 +489,6 @@ func toSketchShapeResponse(s domain.SketchShape) SketchShapeResponse {
 
 func toSketchGroupResponse(g domain.SketchGroup) SketchGroupResponse {
 	return SketchGroupResponse{
-		ID: g.ID, ParentID: optionalID(g.ParentID), Name: g.Name, MetaResponse: toMetaResponse(g.Meta),
+		ID: g.ID, ScopeID: optionalID(g.ScopeID), ParentID: optionalID(g.ParentID), Name: g.Name, MetaResponse: toMetaResponse(g.Meta),
 	}
 }

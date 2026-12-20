@@ -222,6 +222,8 @@ type SketchService interface {
 	PutShape(ctx context.Context, s domain.SketchShape) (domain.SketchShape, bool, error)
 	DeleteShape(ctx context.Context, id string) error
 	ListGroups(ctx context.Context, p domain.Page) ([]domain.SketchGroup, string, error)
+	ListSubScopeShapes(ctx context.Context, p domain.Page) ([]domain.SketchShape, string, error)
+	ListSubScopeGroups(ctx context.Context, p domain.Page) ([]domain.SketchGroup, string, error)
 	PutGroup(ctx context.Context, g domain.SketchGroup) (domain.SketchGroup, bool, error)
 	DeleteGroup(ctx context.Context, id string) error
 	Clear(ctx context.Context) error

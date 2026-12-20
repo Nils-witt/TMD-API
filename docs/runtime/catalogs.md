@@ -19,7 +19,7 @@ The rules:
 - A medical category has an optional `parent_id`; there are no cycles, and one with subcategories cannot be deleted.
 - A text block has a `text` and an optional `logbook_type_id`: the texts the SPA's logbook `/block` command inserts.
 - A mission scope has a `type` (`testing`, `training` or `production`, the default) set on create, which cannot change afterwards. Missions move only between scopes of the same type.
-- A mission scope may sit below another one (`parent_id`): sub scopes nest at most 5 levels deep, share their parent's type (a new one takes it by default), and form no cycles. Moving a scope moves its sub scopes with it; a scope with sub scopes cannot be deleted (409). A session in a scope also sees the missions, patients, UHS and units of its sub scopes and may create missions there; the chat, its tags and the sketch stay each scope's own. Global is no scope's parent.
+- A mission scope may sit below another one (`parent_id`): sub scopes nest at most 5 levels deep, share their parent's type (a new one takes it by default), and form no cycles. Moving a scope moves its sub scopes with it; a scope with sub scopes cannot be deleted (409). A session in a scope also sees the missions, patients, UHS and units of its sub scopes and may create missions there; the chat and its tags stay each scope's own, and the sketch too: a session reads its sub scopes' sketches (`sub_scopes=true`, see [Tactical sketch](../user/sketches.md)) but draws only in its own. Global is no scope's parent.
 - The chat is off until the admin turns it on: `chat_enabled` of a scope, `global_chat_enabled` of the message settings for Global.
 - Unit scopes put units of the units server into mission scopes, see [Missions](../user/missions.md#missions).
 

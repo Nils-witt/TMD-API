@@ -33,15 +33,29 @@ const (
 	tableSketchTimeline = "sketch_timeline"
 )
 
-// scopeMatch compares a scope column with $1, an ID or NULL for Global.
-const scopeMatch = ` IS NOT DISTINCT FROM $1::uuid`
+// scopeMatch compares a scope column with $1, an ID or NULL for Global;
+// scopeIn with $1, a list of IDs.
+const (
+	scopeMatch = ` IS NOT DISTINCT FROM $1::uuid`
+	scopeIn    = ` = ANY($1::uuid[])`
+)
 
-var selectSketchShapes = `SELECT s.id::text, coalesce(s.scope::text, ''), coalesce(s.group_id::text, ''), s.name, s.kind,
+var sketchShapeColumns = `SELECT s.id::text, coalesce(s.scope::text, ''), coalesce(s.group_id::text, ''), s.name, s.kind,
        s.geometry, s.color, s.fill, s.fill_opacity, coalesce(s.radius, 0), s.sign, ` + metaColumns("s") + `
-FROM sketch_shapes s WHERE s.deleted_at IS NULL AND s.scope` + scopeMatch
+FROM sketch_shapes s WHERE s.deleted_at IS NULL AND s.scope`
 
-var selectSketchGroups = `SELECT g.id::text, coalesce(g.scope::text, ''), coalesce(g.parent_id::text, ''), g.name, ` + metaColumns("g") + `
-FROM sketch_groups g WHERE g.deleted_at IS NULL AND g.scope` + scopeMatch
+var (
+	selectSketchShapes   = sketchShapeColumns + scopeMatch
+	selectSketchShapesIn = sketchShapeColumns + scopeIn
+)
+
+var sketchGroupColumns = `SELECT g.id::text, coalesce(g.scope::text, ''), coalesce(g.parent_id::text, ''), g.name, ` + metaColumns("g") + `
+FROM sketch_groups g WHERE g.deleted_at IS NULL AND g.scope`
+
+var (
+	selectSketchGroups   = sketchGroupColumns + scopeMatch
+	selectSketchGroupsIn = sketchGroupColumns + scopeIn
+)
 
 func scanSketchShape(row pgx.Row) (domain.SketchShape, error) {
 	var (
@@ -88,6 +102,26 @@ func (r *SketchRepository) ListShapes(ctx context.Context, scopeID string, p dom
 ORDER BY s.id DESC LIMIT $3`, nullIfEmpty(scopeID), nullIfEmpty(p.Before), p.Limit)
 
 	return collect(rows, err, scanSketchShape, "sketch shapes")
+}
+
+// ListSubScopeShapes returns a page of the active shapes of the scopes,
+// newest first.
+func (r *SketchRepository) ListSubScopeShapes(ctx context.Context, scopeIDs []string, p domain.Page) ([]domain.SketchShape, error) {
+	rows, err := r.pool.Query(ctx, selectSketchShapesIn+`
+  AND ($2::uuid IS NULL OR s.id < $2)
+ORDER BY s.id DESC LIMIT $3`, scopeIDs, nullIfEmpty(p.Before), p.Limit)
+
+	return collect(rows, err, scanSketchShape, "sketch shapes")
+}
+
+// ListSubScopeGroups returns a page of the active groups of the scopes,
+// newest first.
+func (r *SketchRepository) ListSubScopeGroups(ctx context.Context, scopeIDs []string, p domain.Page) ([]domain.SketchGroup, error) {
+	rows, err := r.pool.Query(ctx, selectSketchGroupsIn+`
+  AND ($2::uuid IS NULL OR g.id < $2)
+ORDER BY g.id DESC LIMIT $3`, scopeIDs, nullIfEmpty(p.Before), p.Limit)
+
+	return collect(rows, err, scanSketchGroup, "sketch groups")
 }
 
 // ListGroups returns a page of the active groups of the scope, newest first.
