@@ -65,6 +65,10 @@ const (
 	PermissionSketchesView = "sketches.view"
 	// PermissionSketchesEdit draws on it.
 	PermissionSketchesEdit = "sketches.edit"
+	// PermissionMapsScopeOverlays sets the overlays the maps of the
+	// session's scope start with. A functional permission in the personal
+	// maps area: maps.manage sets the global defaults.
+	PermissionMapsScopeOverlays = "maps.scope_overlays"
 )
 
 // Personal permissions. The historic ones (data of missions closed longer
@@ -223,6 +227,10 @@ var GrantablePermissions = []PermissionInfo{
 	{
 		Name: PermissionMapsManage, Area: AreaMaps, Kind: PermissionPersonal,
 		Description: "Create, change and delete map styles, change the map settings.",
+	},
+	{
+		Name: PermissionMapsScopeOverlays, Area: AreaMaps, Kind: PermissionFunctional,
+		Description: "Set the overlays the maps of the scope and of its sub scopes without their own start with, in place of the global defaults.",
 	},
 	{
 		Name: PermissionExportTemplatesManage, Area: AreaExportTemplates, Kind: PermissionPersonal,
