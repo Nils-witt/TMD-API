@@ -5016,6 +5016,60 @@ paths:
         "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/scope-map-settings:
+    get:
+      tags: [maps]
+      operationId: getScopeMapSettings
+      summary: Get the map defaults of the session's scope
+      description: Every session reads them. The overlays the scope's maps start with are its own, else its nearest parent scope's, else the map settings' `default_overlays` (always so in the Global scope).
+      responses:
+        "200":
+          description: The map defaults of the session's scope.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ScopeMapSettings" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      tags: [maps]
+      operationId: replaceScopeMapSettings
+      summary: Set the default overlays of the session's scope
+      description: Requires the functional `maps.scope_overlays` and a mission scope; the Global scope's are the map settings (400). Overlay IDs are trimmed and deduplicated; they are not checked against the tile server. An empty list is a setting of its own, no overlays. The read-only fields of the response are ignored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ScopeMapSettingsReplace" }
+      responses:
+        "200":
+          description: The map defaults of the session's scope.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ScopeMapSettings" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [maps]
+      operationId: clearScopeMapSettings
+      summary: Let the session's scope inherit its default overlays again
+      description: Requires the functional `maps.scope_overlays` and a mission scope. Without own overlays it changes nothing.
+      responses:
+        "200":
+          description: The map defaults of the session's scope, now inherited.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ScopeMapSettings" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/service-urls:
     get:
       tags: [maps]
@@ -7564,6 +7618,42 @@ components:
           maxItems: 64
           items: { type: string, minLength: 1, maxLength: 256 }
         proposed_downloads:
+          type: array
+          maxItems: 64
+          items: { type: string, minLength: 1, maxLength: 256 }
+    ScopeMapSettings:
+      type: object
+      required: [scope_id, default_overlays, effective_default_overlays, source, source_scope_id]
+      properties:
+        scope_id:
+          type: [string, "null"]
+          format: uuid
+          description: The session's scope; null for Global.
+        default_overlays:
+          type: [array, "null"]
+          description: The scope's own default overlays (tile server map UUIDs); null while it inherits them.
+          items: { type: string }
+        effective_default_overlays:
+          type: array
+          description: The overlays the scope's maps start with, in order.
+          items: { type: string }
+        source:
+          type: string
+          enum: [scope, parent, global]
+          description: Where the effective overlays come from - the scope itself, a parent scope (`source_scope_id`) or the map settings.
+        source_scope_id:
+          type: [string, "null"]
+          format: uuid
+          description: The scope whose overlays apply; null for `global`.
+        created_at: { $ref: "#/components/schemas/Timestamp", description: Of the scope's own setting; absent while it inherits. }
+        created_by: { type: string }
+        updated_at: { $ref: "#/components/schemas/Timestamp" }
+        updated_by: { type: string }
+    ScopeMapSettingsReplace:
+      type: object
+      required: [default_overlays]
+      properties:
+        default_overlays:
           type: array
           maxItems: 64
           items: { type: string, minLength: 1, maxLength: 256 }

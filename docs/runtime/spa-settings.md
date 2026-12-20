@@ -15,6 +15,8 @@ The SPA calls TMD-Address (address suggestions) and TMD-Tiles (map overlays) its
 
 Both are readable by every caller and changed with `maps.manage`.
 
+- **Scope map defaults** (`/api/v1/scope-map-settings`): a mission scope may replace the global `default_overlays` with its own, for its sub scopes too unless they set their own. The route works on the session's scope. `GET` is open to every session and answers `effective_default_overlays`, the overlays the scope's maps start with, and their `source`: `scope` (its own `default_overlays`), `parent` (the scope named by `source_scope_id`) or `global` (the map settings; always so in the Global scope). `PUT {"default_overlays": [...]}` sets the scope's own (an empty list switches every overlay off by default), `DELETE` lets it inherit again. Both need the functional permission `maps.scope_overlays`, granted to a user function (see [Permissions and user functions](permissions.md)), and a mission scope: the Global scope's defaults are the map settings.
+
 ## Dashboard layouts
 
 `/api/v1/layouts` holds the SPA's dashboard layouts: monitors with their widgets, and channels that share events between them. A layout is global, for groups, or a user's own. Global and group layouts are read by their audience and changed with `layouts.manage`; a user's own only by its owner.

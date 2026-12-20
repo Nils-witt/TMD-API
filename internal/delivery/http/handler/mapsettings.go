@@ -98,3 +98,88 @@ func toMapSettingsResponse(m domain.MapSettings) MapSettingsResponse {
 
 	return out
 }
+
+// ScopeMapSettingsResponse is the JSON representation of the map defaults of
+// the session's scope. default_overlays and the metadata are the scope's own,
+// absent while it inherits them.
+type ScopeMapSettingsResponse struct {
+	ScopeID                  *string  `json:"scope_id"`
+	DefaultOverlays          []string `json:"default_overlays"`
+	EffectiveDefaultOverlays []string `json:"effective_default_overlays"`
+	Source                   string   `json:"source"`
+	SourceScopeID            *string  `json:"source_scope_id"`
+	*MetaResponse
+}
+
+func (r ScopeMapSettingsResponse) etag() string {
+	if r.MetaResponse == nil {
+		return ""
+	}
+
+	return r.MetaResponse.etag()
+}
+
+// ScopeMapSettingsHandler serves the /api/v1/scope-map-settings routes.
+type ScopeMapSettingsHandler struct {
+	settings ScopeMapSettingsService
+}
+
+// NewScopeMapSettingsHandler creates a ScopeMapSettingsHandler.
+func NewScopeMapSettingsHandler(settings ScopeMapSettingsService) *ScopeMapSettingsHandler {
+	return &ScopeMapSettingsHandler{settings: settings}
+}
+
+// Get returns the map defaults of the session's scope.
+func (h *ScopeMapSettingsHandler) Get(c *gin.Context) {
+	m, err := h.settings.Get(c.Request.Context())
+	h.write(c, m, err)
+}
+
+// Replace (PUT) sets the scope's own default overlays.
+func (h *ScopeMapSettingsHandler) Replace(c *gin.Context) {
+	d := readBody(c, modePut)
+	if d == nil {
+		return
+	}
+
+	overlays := requiredField[[]string](d, "default_overlays")
+	if !d.finish(c, "scope_id", "effective_default_overlays", "source", "source_scope_id") {
+		return
+	}
+
+	m, err := h.settings.Set(c.Request.Context(), slicesx.NonNil(overlays.Value))
+	h.write(c, m, err)
+}
+
+// Delete lets the scope inherit its default overlays again and returns the
+// settings then in effect.
+func (h *ScopeMapSettingsHandler) Delete(c *gin.Context) {
+	m, err := h.settings.Clear(c.Request.Context())
+	h.write(c, m, err)
+}
+
+func (h *ScopeMapSettingsHandler) write(c *gin.Context, m domain.ScopeMapSettings, err error) {
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+
+	writeEntity(c, http.StatusOK, toScopeMapSettingsResponse(m))
+}
+
+func toScopeMapSettingsResponse(m domain.ScopeMapSettings) ScopeMapSettingsResponse {
+	out := ScopeMapSettingsResponse{
+		ScopeID:                  optionalString(m.ScopeID),
+		EffectiveDefaultOverlays: slicesx.NonNil(m.EffectiveDefaultOverlays),
+		Source:                   m.Source,
+		SourceScopeID:            optionalString(m.SourceScopeID),
+	}
+
+	if m.Own {
+		out.DefaultOverlays = slicesx.NonNil(m.DefaultOverlays)
+		meta := toMetaResponse(m.Meta)
+		out.MetaResponse = &meta
+	}
+
+	return out
+}

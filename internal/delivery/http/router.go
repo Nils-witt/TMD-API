@@ -81,6 +81,8 @@ type Deps struct {
 	MapStyles handler.MapStyleService
 	// MapSettings manages the defaults of the SPA's maps.
 	MapSettings handler.MapSettingsService
+	// ScopeMapSettings manages the map defaults of the session's scope.
+	ScopeMapSettings handler.ScopeMapSettingsService
 	// ServiceURLs manages the URLs of address-serv and the tile server,
 	// which the SPA calls itself.
 	ServiceURLs handler.ServiceURLsService

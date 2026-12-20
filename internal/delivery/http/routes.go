@@ -307,7 +307,7 @@ func (rt v1Routes) catalog(path string, svc handler.CatalogService, manage gin.H
 }
 
 // maps: map styles and settings are readable by every caller, changeable
-// with maps.manage.
+// with maps.manage; each scope's defaults with maps.scope_overlays.
 func (rt v1Routes) maps() {
 	manage, ifMatch := need(domain.PermissionMapsManage), rt.mw.ifMatch
 	stylesH := handler.NewMapStylesHandler(rt.d.MapStyles)
@@ -321,6 +321,12 @@ func (rt v1Routes) maps() {
 	rt.v1.GET("/map-settings", settingsH.Get)
 	rt.v1.PUT("/map-settings", manage, settingsH.Replace)
 	rt.v1.PATCH("/map-settings", manage, settingsH.Patch)
+	// The session scope's defaults: read by every session, set with the
+	// functional maps.scope_overlays (checked by the use case).
+	scopeH := handler.NewScopeMapSettingsHandler(rt.d.ScopeMapSettings)
+	rt.v1.GET("/scope-map-settings", scopeH.Get)
+	rt.v1.PUT("/scope-map-settings", scopeH.Replace)
+	rt.v1.DELETE("/scope-map-settings", scopeH.Delete)
 }
 
 // serviceURLs: the URLs of the services the SPA calls itself are readable by

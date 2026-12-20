@@ -97,3 +97,100 @@ func normalizeOverlayIDs(name string, ids []string) ([]string, error) {
 
 	return out, nil
 }
+
+// ScopeMapSettingsService manages the map defaults of the caller's session
+// scope. Every session reads them; setting them needs
+// domain.PermissionMapsScopeOverlays.
+type ScopeMapSettingsService struct {
+	repo     ScopeMapSettingsRepository
+	settings MapSettingsRepository
+}
+
+// NewScopeMapSettingsService creates a ScopeMapSettingsService; settings
+// gives the global defaults of the Global scope.
+func NewScopeMapSettingsService(repo ScopeMapSettingsRepository, settings MapSettingsRepository) *ScopeMapSettingsService {
+	return &ScopeMapSettingsService{repo: repo, settings: settings}
+}
+
+// Get returns the map defaults of the session's scope.
+func (s *ScopeMapSettingsService) Get(ctx context.Context) (domain.ScopeMapSettings, error) {
+	scope, ok := domain.ScopeFrom(ctx)
+	if !ok {
+		return domain.ScopeMapSettings{}, fmt.Errorf("%w: the map defaults are the session scope's: %w", domain.ErrForbidden, domain.ErrSessionRequired)
+	}
+
+	if scope == "" {
+		return s.global(ctx)
+	}
+
+	m, err := s.repo.Get(ctx, scope)
+	if err != nil {
+		return domain.ScopeMapSettings{}, fmt.Errorf("loading the scope's map settings: %w", err)
+	}
+
+	return m, nil
+}
+
+// Set makes overlays the default overlays of the session's scope, trimmed
+// and deduplicated as the map settings' are.
+func (s *ScopeMapSettingsService) Set(ctx context.Context, overlays []string) (domain.ScopeMapSettings, error) {
+	scope, err := s.editableScope(ctx)
+	if err != nil {
+		return domain.ScopeMapSettings{}, err
+	}
+
+	ids, err := normalizeOverlayIDs("default_overlays", overlays)
+	if err != nil {
+		return domain.ScopeMapSettings{}, err
+	}
+
+	m, err := s.repo.Set(ctx, scope, ids)
+	if err != nil {
+		return domain.ScopeMapSettings{}, fmt.Errorf("setting the scope's map settings: %w", err)
+	}
+
+	return m, nil
+}
+
+// Clear lets the session's scope inherit its default overlays again.
+func (s *ScopeMapSettingsService) Clear(ctx context.Context) (domain.ScopeMapSettings, error) {
+	scope, err := s.editableScope(ctx)
+	if err != nil {
+		return domain.ScopeMapSettings{}, err
+	}
+
+	m, err := s.repo.Clear(ctx, scope)
+	if err != nil {
+		return domain.ScopeMapSettings{}, fmt.Errorf("clearing the scope's map settings: %w", err)
+	}
+
+	return m, nil
+}
+
+// editableScope returns the session's scope after checking the permission.
+// Global's defaults are the map settings, which maps.manage changes.
+func (s *ScopeMapSettingsService) editableScope(ctx context.Context) (string, error) {
+	if err := requirePermission(ctx, domain.PermissionMapsScopeOverlays); err != nil {
+		return "", err
+	}
+
+	scope, ok := domain.ScopeFrom(ctx)
+	if !ok {
+		return "", fmt.Errorf("%w: the map defaults are the session scope's: %w", domain.ErrForbidden, domain.ErrSessionRequired)
+	}
+
+	if scope == "" {
+		return "", fmt.Errorf("%w: the Global scope's default overlays are the map settings (%s)", domain.ErrInvalid, domain.PermissionMapsManage)
+	}
+
+	return scope, nil
+}
+
+func (s *ScopeMapSettingsService) global(ctx context.Context) (domain.ScopeMapSettings, error) {
+	m, err := s.settings.Get(ctx)
+	if err != nil {
+		return domain.ScopeMapSettings{}, fmt.Errorf("loading map settings: %w", err)
+	}
+
+	return domain.ScopeMapSettings{EffectiveDefaultOverlays: m.DefaultOverlays, Source: domain.ScopeMapSourceGlobal}, nil
+}

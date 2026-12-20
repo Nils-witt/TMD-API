@@ -489,6 +489,20 @@ type MapSettingsRepository interface {
 	Update(ctx context.Context, fn func(*domain.MapSettings) error) (domain.MapSettings, error)
 }
 
+// ScopeMapSettingsRepository persists the mission scopes' map defaults and
+// resolves them along the scope tree. scopeID is a scope's ID, never Global.
+type ScopeMapSettingsRepository interface {
+	// Get returns the scope's settings, resolved through its parents to the
+	// map settings.
+	Get(ctx context.Context, scopeID string) (domain.ScopeMapSettings, error)
+	// Set stores the scope's own default overlays and returns its settings.
+	// A scope that is not active fails with domain.ErrInvalidReference.
+	Set(ctx context.Context, scopeID string, overlays []string) (domain.ScopeMapSettings, error)
+	// Clear removes the scope's own default overlays and returns its
+	// settings, then inherited; without own ones it changes nothing.
+	Clear(ctx context.Context, scopeID string) (domain.ScopeMapSettings, error)
+}
+
 // ServiceURLsRepository persists the service URLs, a single record.
 type ServiceURLsRepository interface {
 	// Get returns the URLs, all empty without a record.
