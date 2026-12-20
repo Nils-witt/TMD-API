@@ -5754,6 +5754,36 @@ paths:
               schema: { $ref: "#/components/schemas/UnitStatusChangeList" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v1/units/positions:
+    get:
+      tags: [units]
+      operationId: listUnitPositionsAt
+      summary: Where the units were at a time
+      description: |
+        For each unit of the session's scope and its sub scopes (`units.view`),
+        its newest position measured at or before `at`, read from the units
+        server's position history, so the map can show a past state. Units
+        without a position by then (none yet, or pruned by the units server's
+        `POSITION_HISTORY_RETENTION`) are left out. A units server without
+        this route (TMD-Units before `GET /api/units/positions`) answers 502.
+        Without a units server `enabled` is false and the list empty.
+      parameters:
+        - name: at
+          in: query
+          required: true
+          description: The time (RFC 3339).
+          schema: { type: string, format: date-time }
+      responses:
+        "200":
+          description: The positions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UnitPositionList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "502": { $ref: "#/components/responses/BadGateway" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/units/{id}/requests/{code}/acknowledge:
     post:
       tags: [units]
@@ -8007,6 +8037,24 @@ components:
         connections:
           type: array
           items: { $ref: "#/components/schemas/Connection" }
+    UnitPositionList:
+      type: object
+      required: [enabled, connected, positions]
+      properties:
+        enabled: { type: boolean, description: Whether a units server is configured. }
+        connected: { type: boolean, description: Whether this API instance is connected to it. }
+        positions:
+          type: array
+          items:
+            type: object
+            required: [unit_id, lat, lon, accuracy, course, at]
+            properties:
+              unit_id: { type: string, format: uuid }
+              lat: { type: number, format: double, example: 50.7374 }
+              lon: { type: number, format: double, example: 7.0982 }
+              accuracy: { type: number, nullable: true, description: Horizontal accuracy radius in meters; null when unknown. }
+              course: { type: number, nullable: true, description: Degrees clockwise from true north; null when unknown. }
+              at: { allOf: [{ $ref: "#/components/schemas/Timestamp" }], nullable: true, description: When it was measured. }
     UnitStatusChangeList:
       type: object
       required: [enabled, connected, changes]

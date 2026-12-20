@@ -442,6 +442,7 @@ func (rt v1Routes) operations() {
 	unitsH := handler.NewUnitsHandler(rt.d.Units, rt.d.UnitScopes)
 	rt.v1.GET("/units", unitsH.List)
 	rt.v1.GET("/units/status-changes", unitsH.StatusChanges)
+	rt.v1.GET("/units/positions", unitsH.Positions)
 	rt.v1.POST("/units/:id/requests/:code/acknowledge", unitsH.Acknowledge)
 	rt.v1.GET("/connections", handler.NewConnectionsHandler(rt.d.Connections).List)
 

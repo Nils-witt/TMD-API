@@ -66,6 +66,17 @@ func (fakeUnits) StatusChanges(limit int) []domain.UnitStatusChange {
 
 func (fakeUnits) Connected() bool { return true }
 
+// PositionsAt knows u1's position, and fails for times before 2026.
+func (fakeUnits) PositionsAt(_ context.Context, at time.Time) ([]domain.UnitPositionAt, error) {
+	if at.Year() < 2026 {
+		return nil, errors.New("units server down")
+	}
+
+	measured := at.Add(-time.Minute)
+
+	return []domain.UnitPositionAt{{UnitID: "u1", Lat: 50.6, Lon: 7, At: &measured}}, nil
+}
+
 func (f fakeUnits) Unit(id string) (domain.Unit, bool) {
 	// Assignable, but not listed, so the listing tests see one unit.
 	if id == "u2" {
@@ -124,6 +135,27 @@ func TestUnits(t *testing.T) {
 	for _, limit := range []string{"0", "501", "x"} {
 		if rec := getAs(env, "/api/v1/units/status-changes?limit="+limit); rec.Code != 400 {
 			t.Errorf("limit %s: %d", limit, rec.Code)
+		}
+	}
+}
+
+func TestUnits_Positions(t *testing.T) {
+	t.Parallel()
+
+	if rec := getAs(newEnv(t), "/api/v1/units/positions?at=2026-11-13T12:00:00Z"); rec.Code != 200 || rec.Body.String() != `{"enabled":false,"connected":false,"positions":[]}` {
+		t.Errorf("disabled = %d %s", rec.Code, rec.Body)
+	}
+
+	env := newEnvWithAdminGroup(t, adminGroup, func(d *httpdelivery.Deps) { d.Units = fakeUnits{} })
+
+	want := `{"enabled":true,"connected":true,"positions":[{"unit_id":"u1","lat":50.6,"lon":7,"accuracy":null,"course":null,"at":"2026-11-13T11:59:00.000Z"}]}`
+	if rec := getAs(env, "/api/v1/units/positions?at=2026-11-13T13:00:00%2B01:00"); rec.Code != 200 || rec.Body.String() != want {
+		t.Errorf("positions = %d %s", rec.Code, rec.Body)
+	}
+
+	for query, code := range map[string]int{"": 400, "?at=yesterday": 400, "?at=2025-01-01T00:00:00Z": 502} {
+		if rec := getAs(env, "/api/v1/units/positions"+query); rec.Code != code {
+			t.Errorf("%q: %d %s, want %d", query, rec.Code, rec.Body, code)
 		}
 	}
 }

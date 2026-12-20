@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -35,6 +36,10 @@ func (fakeUnitsList) Units() []domain.Unit                           { return []
 func (fakeUnitsList) Connected() bool                                { return true }
 func (fakeUnitsList) StatusChanges(int) []domain.UnitStatusChange    { return nil }
 func (fakeUnitsList) Acknowledge(context.Context, string, int) error { return nil }
+
+func (fakeUnitsList) PositionsAt(context.Context, time.Time) ([]domain.UnitPositionAt, error) {
+	return nil, nil
+}
 
 // connectMCP serves h as the caller jdoe and returns a connected client
 // session.
