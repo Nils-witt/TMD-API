@@ -1,6 +1,7 @@
 package http_test
 
 import (
+	"maps"
 	"net/http"
 	"slices"
 	"testing"
@@ -128,7 +129,7 @@ func TestScopeMapSettingsEndpoints(t *testing.T) {
 		t.Errorf("global %v", g)
 	}
 
-	wantDetail(t, e.json(true, http.MethodPut, "/api/v1/scope-map-settings", `{"default_overlays":["a"]}`, 400), "map settings")
+	wantDetail(t, e.json(true, http.MethodPut, "/api/v1/scope-map-settings", `{"default_overlays":["a"],"default_view":null}`, 400), "map settings")
 
 	// Inherited from the global settings until set.
 	n := e.json(false, http.MethodGet, "/api/v1/scope-map-settings", "", 200, sessionHeader, operatorNorth)
@@ -137,13 +138,13 @@ func TestScopeMapSettingsEndpoints(t *testing.T) {
 	}
 
 	// The operator's function lacks maps.scope_overlays.
-	wantDetail(t, e.json(false, http.MethodPut, "/api/v1/scope-map-settings", `{"default_overlays":["a"]}`, 403,
+	wantDetail(t, e.json(false, http.MethodPut, "/api/v1/scope-map-settings", `{"default_overlays":["a"],"default_view":null}`, 403,
 		sessionHeader, operatorNorth), "maps.scope_overlays")
 	e.json(false, http.MethodDelete, "/api/v1/scope-map-settings", "", 403, sessionHeader, operatorNorth)
 	wantDetail(t, e.json(true, http.MethodPut, "/api/v1/scope-map-settings", `{}`, 400, sessionHeader, adminNorth), "default_overlays is required")
-	wantDetail(t, e.json(true, http.MethodPut, "/api/v1/scope-map-settings", `{"default_overlays":[""]}`, 400, sessionHeader, adminNorth), "blank")
+	wantDetail(t, e.json(true, http.MethodPut, "/api/v1/scope-map-settings", `{"default_overlays":[""],"default_view":null}`, 400, sessionHeader, adminNorth), "blank")
 
-	set := e.json(true, http.MethodPut, "/api/v1/scope-map-settings", `{"default_overlays":[" b ","a","b"],"source":"x"}`, 200,
+	set := e.json(true, http.MethodPut, "/api/v1/scope-map-settings", `{"default_overlays":[" b ","a","b"],"default_view":null,"source":"x"}`, 200,
 		sessionHeader, adminNorth)
 	if set["source"] != domain.ScopeMapSourceScope || !slices.Equal(list(set, "default_overlays"), []string{"b", "a"}) ||
 		!slices.Equal(effective(set), []string{"b", "a"}) || set["updated_by"] != userJDoe {
@@ -161,7 +162,7 @@ func TestScopeMapSettingsEndpoints(t *testing.T) {
 	}
 
 	// An empty list is a setting of its own: no overlays.
-	if got := effective(e.json(true, http.MethodPut, "/api/v1/scope-map-settings", `{"default_overlays":[]}`, 200, sessionHeader, adminSub)); len(got) != 0 {
+	if got := effective(e.json(true, http.MethodPut, "/api/v1/scope-map-settings", `{"default_overlays":[],"default_view":null}`, 200, sessionHeader, adminSub)); len(got) != 0 {
 		t.Errorf("sub without overlays %v", got)
 	}
 
@@ -171,5 +172,71 @@ func TestScopeMapSettingsEndpoints(t *testing.T) {
 		if c["source"] != domain.ScopeMapSourceGlobal || c["default_overlays"] != nil || !slices.Equal(effective(c), []string{"overlay-g"}) {
 			t.Errorf("cleared %v", c)
 		}
+	}
+}
+
+// TestScopeMapSettingsView: a scope's start view is inherited on its own,
+// apart from its overlays.
+func TestScopeMapSettingsView(t *testing.T) {
+	t.Parallel()
+	e := newEntityEnv(t)
+
+	north := testutil.As[string](t, e.json(true, http.MethodPost, "/api/v1/scopes", `{"name":"North"}`, 201)["id"])
+	sub := testutil.As[string](t, e.json(true, http.MethodPost, "/api/v1/scopes", `{"name":"North 1","parent_id":"`+north+`"}`, 201)["id"])
+	adminNorth := e.startSession(true, "all", north)
+	adminSub := e.startSession(true, "all", sub)
+	operatorNorth := e.startSession(false, operatorFunctionID, north)
+	path := "/api/v1/scope-map-settings"
+
+	g := e.json(false, http.MethodGet, path, "", 200)
+	if g["view_source"] != domain.ScopeMapSourceNone || g["effective_default_view"] != nil || g["default_view"] != nil {
+		t.Errorf("global %v", g)
+	}
+
+	wantDetail(t, e.json(false, http.MethodPatch, path, `{"default_view":{"latitude":1,"longitude":2,"zoom":3}}`, 403,
+		sessionHeader, operatorNorth), "maps.scope_overlays")
+	wantDetail(t, e.json(true, http.MethodPatch, path, `{"default_view":{"latitude":1,"zoom":3}}`, 400,
+		sessionHeader, adminNorth), "latitude, longitude and zoom")
+	wantDetail(t, e.json(true, http.MethodPatch, path, `{"default_view":{"latitude":91,"longitude":2,"zoom":3}}`, 400,
+		sessionHeader, adminNorth), "latitude must be between")
+	wantDetail(t, e.json(true, http.MethodPatch, path, `{"default_view":{"latitude":1,"longitude":2,"zoom":23}}`, 400,
+		sessionHeader, adminNorth), "zoom must be between")
+	wantDetail(t, e.json(true, http.MethodPut, path, `{"default_view":null}`, 400,
+		sessionHeader, adminNorth), "default_overlays is required")
+
+	// A view alone: the overlays stay inherited.
+	n := e.json(true, http.MethodPatch, path, `{"default_view":{"latitude":53.55,"longitude":9.99,"zoom":11}}`, 200,
+		sessionHeader, adminNorth)
+
+	want := map[string]any{"latitude": 53.55, "longitude": 9.99, "zoom": 11.0}
+	if n["view_source"] != domain.ScopeMapSourceScope || !maps.Equal(testutil.As[map[string]any](t, n["default_view"]), want) ||
+		!maps.Equal(testutil.As[map[string]any](t, n["effective_default_view"]), want) ||
+		n["default_overlays"] != nil || n["source"] != domain.ScopeMapSourceGlobal || n["created_at"] == nil {
+		t.Errorf("north view %v", n)
+	}
+
+	// Overlays of its own keep the view.
+	n = e.json(true, http.MethodPatch, path, `{"default_overlays":["a"]}`, 200, sessionHeader, adminNorth)
+	if n["view_source"] != domain.ScopeMapSourceScope || n["source"] != domain.ScopeMapSourceScope {
+		t.Errorf("north overlays %v", n)
+	}
+
+	// The sub scope takes the view, then its own overlays keep it inherited.
+	s := e.json(true, http.MethodPatch, path, `{"default_overlays":[]}`, 200, sessionHeader, adminSub)
+	if s["view_source"] != domain.ScopeMapSourceParent || s["view_source_scope_id"] != north || s["default_view"] != nil ||
+		!maps.Equal(testutil.As[map[string]any](t, s["effective_default_view"]), want) || s["source"] != domain.ScopeMapSourceScope {
+		t.Errorf("sub %v", s)
+	}
+
+	// Nulling the view inherits it again; the overlays stay.
+	n = e.json(true, http.MethodPatch, path, `{"default_view":null}`, 200, sessionHeader, adminNorth)
+	if n["view_source"] != domain.ScopeMapSourceNone || n["effective_default_view"] != nil || n["source"] != domain.ScopeMapSourceScope {
+		t.Errorf("north view cleared %v", n)
+	}
+
+	// Nulling the overlays too leaves nothing of its own.
+	n = e.json(true, http.MethodPatch, path, `{"default_overlays":null}`, 200, sessionHeader, adminNorth)
+	if n["source"] != domain.ScopeMapSourceGlobal || n["created_at"] != nil {
+		t.Errorf("north cleared %v", n)
 	}
 }

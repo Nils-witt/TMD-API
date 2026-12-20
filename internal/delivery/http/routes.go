@@ -307,7 +307,7 @@ func (rt v1Routes) catalog(path string, svc handler.CatalogService, manage gin.H
 }
 
 // maps: map styles and settings are readable by every caller, changeable
-// with maps.manage; each scope's defaults with maps.scope_overlays.
+// with maps.manage; each scope's overlays and view with maps.scope_overlays.
 func (rt v1Routes) maps() {
 	manage, ifMatch := need(domain.PermissionMapsManage), rt.mw.ifMatch
 	stylesH := handler.NewMapStylesHandler(rt.d.MapStyles)
@@ -326,6 +326,7 @@ func (rt v1Routes) maps() {
 	scopeH := handler.NewScopeMapSettingsHandler(rt.d.ScopeMapSettings)
 	rt.v1.GET("/scope-map-settings", scopeH.Get)
 	rt.v1.PUT("/scope-map-settings", scopeH.Replace)
+	rt.v1.PATCH("/scope-map-settings", scopeH.Patch)
 	rt.v1.DELETE("/scope-map-settings", scopeH.Delete)
 }
 

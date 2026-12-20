@@ -339,16 +339,18 @@ loads itself (at the TilesURL of ServiceURLs, else `tilesBaseUrl` in its `config
 sees which map.
 
 ### ScopeMapSettings (`scope_map_settings`, `mapsettings.go`)
-The default overlays of a mission scope, set by a function holding
-`maps.scope_overlays` in a session of the scope (`/api/v1/scope-map-settings`).
-At most one active row per scope; deleting it lets the scope inherit again.
-A scope without a row takes its nearest parent's, a tree without one the
-global map settings' `default_overlays`.
+The default overlays and start view of a mission scope, set by a function
+holding `maps.scope_overlays` in a session of the scope (`/api/v1/scope-map-settings`).
+At most one active row per scope, holding at least one of the two; deleting it
+lets the scope inherit both again. Each is inherited on its own: a scope
+without its own takes its nearest parent's; a tree without one takes the
+global map settings' `default_overlays`, and no view (each map its own).
 
 | Field | Stored as | Type | Notes |
 |---|---|---|---|
 | ScopeID | `scope` | UUID | The mission scope; Global has none (its defaults are the map settings). |
-| DefaultOverlays | `default_overlays` | string[] | Tile server map UUIDs, trimmed, deduplicated, in order, ≤ 64; empty is no overlays. |
+| DefaultOverlays | `default_overlays` | string[] | Tile server map UUIDs, trimmed, deduplicated, in order, ≤ 64; empty is no overlays, NULL inherits. |
+| DefaultView | `default_latitude`, `default_longitude`, `default_zoom` | float × 3 | The start view: latitude −90…90, longitude −180…180, zoom 0…22; all three or none (NULL inherits). |
 
 ## Messages
 

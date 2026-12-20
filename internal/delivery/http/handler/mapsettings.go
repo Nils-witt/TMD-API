@@ -99,15 +99,35 @@ func toMapSettingsResponse(m domain.MapSettings) MapSettingsResponse {
 	return out
 }
 
+// MapViewJSON is a map's start view. The pointers tell a missing member
+// from a zero.
+type MapViewJSON struct {
+	Latitude  *float64 `json:"latitude"`
+	Longitude *float64 `json:"longitude"`
+	Zoom      *float64 `json:"zoom"`
+}
+
+func toMapViewJSON(v *domain.MapView) *MapViewJSON {
+	if v == nil {
+		return nil
+	}
+
+	return &MapViewJSON{Latitude: &v.Latitude, Longitude: &v.Longitude, Zoom: &v.Zoom}
+}
+
 // ScopeMapSettingsResponse is the JSON representation of the map defaults of
-// the session's scope. default_overlays and the metadata are the scope's own,
-// absent while it inherits them.
+// the session's scope. default_overlays and default_view are the scope's own,
+// null while it inherits them; the metadata is absent while it inherits both.
 type ScopeMapSettingsResponse struct {
-	ScopeID                  *string  `json:"scope_id"`
-	DefaultOverlays          []string `json:"default_overlays"`
-	EffectiveDefaultOverlays []string `json:"effective_default_overlays"`
-	Source                   string   `json:"source"`
-	SourceScopeID            *string  `json:"source_scope_id"`
+	ScopeID                  *string      `json:"scope_id"`
+	DefaultOverlays          []string     `json:"default_overlays"`
+	EffectiveDefaultOverlays []string     `json:"effective_default_overlays"`
+	Source                   string       `json:"source"`
+	SourceScopeID            *string      `json:"source_scope_id"`
+	DefaultView              *MapViewJSON `json:"default_view"`
+	EffectiveDefaultView     *MapViewJSON `json:"effective_default_view"`
+	ViewSource               string       `json:"view_source"`
+	ViewSourceScopeID        *string      `json:"view_source_scope_id"`
 	*MetaResponse
 }
 
@@ -117,6 +137,12 @@ func (r ScopeMapSettingsResponse) etag() string {
 	}
 
 	return r.MetaResponse.etag()
+}
+
+// scopeMapSettingsReadOnly are the response fields a client may send back.
+var scopeMapSettingsReadOnly = []string{
+	"scope_id", "effective_default_overlays", "source", "source_scope_id",
+	"effective_default_view", "view_source", "view_source_scope_id",
 }
 
 // ScopeMapSettingsHandler serves the /api/v1/scope-map-settings routes.
@@ -135,24 +161,61 @@ func (h *ScopeMapSettingsHandler) Get(c *gin.Context) {
 	h.write(c, m, err)
 }
 
-// Replace (PUT) sets the scope's own default overlays.
-func (h *ScopeMapSettingsHandler) Replace(c *gin.Context) {
-	d := readBody(c, modePut)
+// Replace (PUT) sets the scope's own default overlays and view; null
+// inherits one.
+func (h *ScopeMapSettingsHandler) Replace(c *gin.Context) { h.update(c, modePut) }
+
+// Patch (PATCH) applies a JSON merge patch to the scope's own settings.
+func (h *ScopeMapSettingsHandler) Patch(c *gin.Context) { h.update(c, modePatch) }
+
+func (h *ScopeMapSettingsHandler) update(c *gin.Context, mode decodeMode) {
+	d := readBody(c, mode)
 	if d == nil {
 		return
 	}
 
-	overlays := requiredField[[]string](d, "default_overlays")
-	if !d.finish(c, "scope_id", "effective_default_overlays", "source", "source_scope_id") {
+	overlays := requiredField[*[]string](d, "default_overlays")
+	view := requiredField[*MapViewJSON](d, "default_view")
+
+	p := usecase.ScopeMapSettingsPatch{DefaultView: fromMapViewJSON(d, "default_view", view)}
+	if overlays.Set {
+		p.DefaultOverlays = usecase.Set[[]string](nil)
+		if overlays.Value != nil {
+			p.DefaultOverlays.Value = slicesx.NonNil(*overlays.Value)
+		}
+	}
+
+	if !d.finish(c, scopeMapSettingsReadOnly...) {
+		return
+	}
+	// A patch without either field changes nothing.
+	if !p.DefaultOverlays.Set && !p.DefaultView.Set {
+		h.Get(c)
 		return
 	}
 
-	m, err := h.settings.Set(c.Request.Context(), slicesx.NonNil(overlays.Value))
+	m, err := h.settings.Update(c.Request.Context(), p)
 	h.write(c, m, err)
 }
 
-// Delete lets the scope inherit its default overlays again and returns the
-// settings then in effect.
+// fromMapViewJSON turns a decoded nullable view into the domain form; a view
+// lacks none of its members.
+func fromMapViewJSON(d *bodyDecoder, key string, f usecase.Field[*MapViewJSON]) usecase.Field[*domain.MapView] {
+	if !f.Set || f.Value == nil {
+		return usecase.Field[*domain.MapView]{Set: f.Set}
+	}
+
+	v := f.Value
+	if v.Latitude == nil || v.Longitude == nil || v.Zoom == nil {
+		d.fail("%s needs latitude, longitude and zoom", key)
+		return usecase.Field[*domain.MapView]{}
+	}
+
+	return usecase.Set(&domain.MapView{Latitude: *v.Latitude, Longitude: *v.Longitude, Zoom: *v.Zoom})
+}
+
+// Delete lets the scope inherit its default overlays and view again and
+// returns the settings then in effect.
 func (h *ScopeMapSettingsHandler) Delete(c *gin.Context) {
 	m, err := h.settings.Clear(c.Request.Context())
 	h.write(c, m, err)
@@ -173,10 +236,14 @@ func toScopeMapSettingsResponse(m domain.ScopeMapSettings) ScopeMapSettingsRespo
 		EffectiveDefaultOverlays: slicesx.NonNil(m.EffectiveDefaultOverlays),
 		Source:                   m.Source,
 		SourceScopeID:            optionalString(m.SourceScopeID),
+		EffectiveDefaultView:     toMapViewJSON(m.EffectiveDefaultView),
+		ViewSource:               m.ViewSource,
+		ViewSourceScopeID:        optionalString(m.ViewSourceScopeID),
 	}
 
 	if m.Own {
-		out.DefaultOverlays = slicesx.NonNil(m.DefaultOverlays)
+		out.DefaultOverlays = m.DefaultOverlays
+		out.DefaultView = toMapViewJSON(m.DefaultView)
 		meta := toMetaResponse(m.Meta)
 		out.MetaResponse = &meta
 	}
