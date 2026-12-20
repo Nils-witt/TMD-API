@@ -53,6 +53,13 @@ type UnitPosition struct {
 	At *time.Time
 }
 
+// UnitPositionAt is where a unit was at a time asked for: its newest
+// position measured at or before it.
+type UnitPositionAt struct {
+	UnitID string
+	UnitPosition
+}
+
 // UnitStatusRequest is a unit's latest report of an FMS status that asks for
 // attention (0 urgent request to talk, 5 request to talk, 9 foreign
 // registration) and leaves its status as it was. It waits until someone

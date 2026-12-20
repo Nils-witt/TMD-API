@@ -409,6 +409,57 @@ func (c *Client) Acknowledge(ctx context.Context, id string, code int) error {
 	return statusErr
 }
 
+// positionAtJSON is an entry of GET /api/units/positions.
+type positionAtJSON struct {
+	UnitID string `json:"unitId"`
+	positionJSON
+}
+
+// PositionsAt implements usecase.UnitSource: GET /api/units/positions?at=.
+// A units server from before that route answers 400 or 404.
+func (c *Client) PositionsAt(ctx context.Context, at time.Time) ([]domain.UnitPositionAt, error) {
+	base, token, err := c.endpoint()
+	if err != nil {
+		return nil, err
+	}
+
+	u := base.JoinPath("api", "units", "positions")
+	u.RawQuery = url.Values{"at": {at.UTC().Format(time.RFC3339)}}.Encode()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, fmt.Errorf("build request: %w", err)
+	}
+
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("list unit positions: %w", err)
+	}
+
+	defer func() { _ = resp.Body.Close() }()
+
+	if !httpx.IsSuccess(resp.StatusCode) {
+		return nil, c.statusError(token, resp.StatusCode, resp.Body)
+	}
+
+	var positions []positionAtJSON
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxJSONBytes)).Decode(&positions); err != nil {
+		return nil, fmt.Errorf("decode unit positions: %w", err)
+	}
+
+	out := make([]domain.UnitPositionAt, len(positions))
+	for i, p := range positions {
+		out[i] = domain.UnitPositionAt{
+			UnitID: p.UnitID, Lat: p.Lat, Lon: p.Lon, Accuracy: p.Accuracy, Course: p.Course, At: p.Timestamp,
+		}
+	}
+
+	return out, nil
+}
+
 // unitPathID returns id as a path segment of the units server's API. Unit
 // IDs there are UUIDs, so anything that doesn't parse as one, such as ".." or
 // a value with a slash, can't name a unit and must not reach the upstream URL.

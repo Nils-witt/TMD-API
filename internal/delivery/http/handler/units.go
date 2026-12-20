@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -21,6 +22,7 @@ type Units interface {
 	StatusChanges(limit int) []domain.UnitStatusChange
 	Connected() bool
 	Acknowledge(ctx context.Context, id string, code int) error
+	PositionsAt(ctx context.Context, at time.Time) ([]domain.UnitPositionAt, error)
 }
 
 const defaultUnitStatusChanges = 50
@@ -108,6 +110,19 @@ type UnitStatusChangesResponse struct {
 	Enabled   bool                       `json:"enabled"`
 	Connected bool                       `json:"connected"`
 	Changes   []UnitStatusChangeResponse `json:"changes"`
+}
+
+// UnitPositionAtResponse is where a unit was at the time asked for.
+type UnitPositionAtResponse struct {
+	UnitID string `json:"unit_id"`
+	UnitPositionResponse
+}
+
+// UnitPositionsResponse is GET /api/v1/units/positions.
+type UnitPositionsResponse struct {
+	Enabled   bool                     `json:"enabled"`
+	Connected bool                     `json:"connected"`
+	Positions []UnitPositionAtResponse `json:"positions"`
 }
 
 // UnitsHandler serves the units the API follows. Without a units server (nil
@@ -227,6 +242,48 @@ func (h *UnitsHandler) StatusChanges(c *gin.Context) {
 	c.JSON(http.StatusOK, out)
 }
 
+// Positions returns where the units of the session's scope were at ?at=
+// (RFC 3339): each one's newest position measured at or before it. Units
+// without one by then are left out.
+func (h *UnitsHandler) Positions(c *gin.Context) {
+	at, err := time.Parse(time.RFC3339, c.Query("at"))
+	if err != nil {
+		problem.Write(c, http.StatusBadRequest, "at must be an RFC 3339 timestamp")
+		return
+	}
+
+	visible := h.visible(c, domain.PermissionUnitsView)
+	if visible == nil {
+		return
+	}
+
+	if h.units == nil {
+		c.JSON(http.StatusOK, UnitPositionsResponse{Positions: []UnitPositionAtResponse{}})
+		return
+	}
+
+	positions, err := h.units.PositionsAt(c.Request.Context(), at)
+	switch {
+	case errors.Is(err, usecase.ErrUnitsUnavailable):
+		problem.Write(c, http.StatusServiceUnavailable, err.Error())
+		return
+	case err != nil:
+		slog.WarnContext(c.Request.Context(), "listing past unit positions failed", "at", at, "error", err)
+		problem.Write(c, http.StatusBadGateway, "the units server could not list the positions")
+
+		return
+	}
+
+	out := UnitPositionsResponse{Enabled: true, Connected: true, Positions: make([]UnitPositionAtResponse, 0, len(positions))}
+	for _, p := range positions {
+		if visible(p.UnitID) {
+			out.Positions = append(out.Positions, UnitPositionAtResponse{UnitID: p.UnitID, UnitPositionResponse: toUnitPositionResponse(p.UnitPosition)})
+		}
+	}
+
+	c.JSON(http.StatusOK, out)
+}
+
 // Acknowledge acknowledges the unit's pending request of the code in the
 // path (0, 5 or 9) at the units server. The change arrives through its
 // event stream, so the answer is 204.
@@ -291,13 +348,18 @@ func toUnitResponse(u domain.Unit) UnitResponse {
 	}
 
 	if p := u.Position; p != nil {
-		pr := &UnitPositionResponse{Lat: p.Lat, Lon: p.Lon, Accuracy: p.Accuracy, Course: p.Course}
-		if p.At != nil {
-			at := formatTime(*p.At)
-			pr.At = &at
-		}
+		pr := toUnitPositionResponse(*p)
+		r.Position = &pr
+	}
 
-		r.Position = pr
+	return r
+}
+
+func toUnitPositionResponse(p domain.UnitPosition) UnitPositionResponse {
+	r := UnitPositionResponse{Lat: p.Lat, Lon: p.Lon, Accuracy: p.Accuracy, Course: p.Course}
+	if p.At != nil {
+		at := formatTime(*p.At)
+		r.At = &at
 	}
 
 	return r

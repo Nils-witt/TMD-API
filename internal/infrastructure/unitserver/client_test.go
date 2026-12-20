@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -16,6 +17,9 @@ import (
 )
 
 const token = "secret-token"
+
+// The unit the fake units server knows.
+const testUnitID = "01900000-0000-7000-8000-000000000001"
 
 const unitJSON = `{"id":"01900000-0000-7000-8000-000000000001","name":"RTW 1","status":{"code":3,"timestamp":"2026-11-13T12:00:00Z"},
 	"tacticalName":{"organisation":"Rotkreuz","regionalAssociation":"Musterstadt","localAssociation":"12","function":"83","number":"1"},
@@ -55,7 +59,7 @@ func newServer(t *testing.T) *httptest.Server {
 	}))
 	mux.HandleFunc("POST /api/units/{id}/alarms", authed(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
-		if r.PathValue("id") != "01900000-0000-7000-8000-000000000001" || json.NewDecoder(r.Body).Decode(&body) != nil {
+		if r.PathValue("id") != testUnitID || json.NewDecoder(r.Body).Decode(&body) != nil {
 			http.Error(w, `{"error":"unit not found"}`, http.StatusNotFound)
 			return
 		}
@@ -68,6 +72,15 @@ func newServer(t *testing.T) *httptest.Server {
 		w.WriteHeader(http.StatusCreated)
 		_, _ = w.Write([]byte(`{"id":"a1","unitId":"01900000-0000-7000-8000-000000000001","lat":50.7,"lon":7.1,"title":"Fire","address":null,` +
 			`"details":"Floor 3","referenceId":"m1","timestamp":"2026-11-13T12:00:00Z"}`))
+	}))
+	mux.HandleFunc("GET /api/units/positions", authed(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("at") != "2026-11-13T11:00:00Z" {
+			http.Error(w, `{"error":"unexpected at"}`, http.StatusBadRequest)
+			return
+		}
+
+		_, _ = w.Write([]byte(`[{"unitId":"01900000-0000-7000-8000-000000000001","lat":50.6,"lon":7,"height":null,` +
+			`"accuracy":null,"speed":null,"course":90,"timestamp":"2026-11-13T10:59:00Z","recordedAt":"2026-11-13T10:59:01Z"}]`))
 	}))
 	mux.HandleFunc("GET /api/units/events", authed(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)
@@ -135,17 +148,17 @@ func TestClient(t *testing.T) {
 		t.Errorf("requests = %+v", r)
 	}
 
-	for _, id := range []string{"01900000-0000-7000-8000-000000000001", "01900000-0000-7000-8000-000000000003"} {
+	for _, id := range []string{testUnitID, "01900000-0000-7000-8000-000000000003"} {
 		if err := c.Acknowledge(t.Context(), id, 5); err != nil {
 			t.Errorf("acknowledge %s: %v", id, err)
 		}
 	}
 
-	if err := c.Acknowledge(t.Context(), "01900000-0000-7000-8000-000000000001", 9); !errors.Is(err, domain.ErrNotFound) {
+	if err := c.Acknowledge(t.Context(), testUnitID, 9); !errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("acknowledge without request: %v, want ErrNotFound", err)
 	}
 	// The units server's unit IDs are UUIDs, sent in canonical form.
-	if err := c.Acknowledge(t.Context(), strings.ToUpper("01900000-0000-7000-8000-000000000001"), 5); err != nil {
+	if err := c.Acknowledge(t.Context(), strings.ToUpper(testUnitID), 5); err != nil {
 		t.Errorf("acknowledge with an upper-case id: %v", err)
 	}
 	// Anything else must not reach other upstream paths.
@@ -156,11 +169,24 @@ func TestClient(t *testing.T) {
 	}
 
 	var statusErr *unitserver.StatusError
-	if err := c.Acknowledge(t.Context(), "01900000-0000-7000-8000-000000000001", 0); !errors.As(err, &statusErr) || statusErr.Status != 500 || errors.Is(err, domain.ErrNotFound) {
+	if err := c.Acknowledge(t.Context(), testUnitID, 0); !errors.As(err, &statusErr) || statusErr.Status != 500 || errors.Is(err, domain.ErrNotFound) {
 		t.Errorf("failed acknowledgement: %v", err)
 	}
 
-	alarm := domain.UnitAlarm{UnitID: "01900000-0000-7000-8000-000000000001", Lat: 50.7, Lon: 7.1, Title: "Fire", Details: "Floor 3", ReferenceID: "m1"}
+	// Sent in UTC, whatever zone it was asked in.
+	at := time.Date(2026, 11, 13, 12, 0, 0, 0, time.FixedZone("CET", 3600))
+
+	positions, err := c.PositionsAt(t.Context(), at)
+	if err != nil || len(positions) != 1 || positions[0].UnitID != testUnitID ||
+		positions[0].Lat != 50.6 || positions[0].Course == nil || *positions[0].Course != 90 || positions[0].At == nil {
+		t.Errorf("positions = %+v, %v", positions, err)
+	}
+
+	if _, err := c.PositionsAt(t.Context(), at.Add(time.Hour)); !errors.As(err, new(*unitserver.StatusError)) {
+		t.Errorf("positions refused: %v, want a StatusError", err)
+	}
+
+	alarm := domain.UnitAlarm{UnitID: testUnitID, Lat: 50.7, Lon: 7.1, Title: "Fire", Details: "Floor 3", ReferenceID: "m1"}
 
 	got, err := c.SendAlarm(t.Context(), alarm)
 	if err != nil || got.ID != "a1" || got.Details != "Floor 3" || got.Address != "" || got.ReferenceID != "m1" {

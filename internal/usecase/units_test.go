@@ -96,6 +96,10 @@ func (f *fakeUnitSource) SendAlarm(_ context.Context, a domain.UnitAlarm) (domai
 	return a, nil
 }
 
+func (f *fakeUnitSource) PositionsAt(_ context.Context, at time.Time) ([]domain.UnitPositionAt, error) {
+	return []domain.UnitPositionAt{{UnitID: "a", Lat: 50.7, Lon: 7.1, At: &at}}, nil
+}
+
 func newFakeUnitSource(lists ...[]domain.Unit) *fakeUnitSource {
 	f := &fakeUnitSource{lists: lists, opened: make(chan int, len(lists))}
 	for range lists {
@@ -359,5 +363,30 @@ func TestUnitFeed_SendAlarm(t *testing.T) {
 
 	if len(src.alarms) != 1 || src.alarms[0].UnitID != "a" {
 		t.Errorf("alarms sent %+v, want one to a", src.alarms)
+	}
+}
+
+func TestUnitFeed_PositionsAt(t *testing.T) {
+	t.Parallel()
+
+	t0 := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
+	src := newFakeUnitSource([]domain.Unit{unit("a", new(3), t0)})
+	feed := usecase.NewUnitFeed(src, usecase.NewChangeFeed(), slog.New(slog.DiscardHandler))
+
+	if _, err := feed.PositionsAt(t.Context(), t0); !errors.Is(err, usecase.ErrUnitsUnavailable) {
+		t.Errorf("positions before connecting: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	go feed.Run(ctx)
+
+	<-src.opened
+	waitFor(t, "connected", feed.Connected)
+
+	got, err := feed.PositionsAt(t.Context(), t0)
+	if err != nil || len(got) != 1 || got[0].UnitID != "a" || !got[0].At.Equal(t0) {
+		t.Errorf("positions = %+v, %v", got, err)
 	}
 }

@@ -52,6 +52,9 @@ type UnitSource interface {
 	// SendAlarm sends the alarm a to the unit a.UnitID and returns it as
 	// stored; domain.ErrNotFound if there is no such unit.
 	SendAlarm(ctx context.Context, a domain.UnitAlarm) (domain.UnitAlarm, error)
+	// PositionsAt returns where each unit was at the time at; units without
+	// a position by then are left out.
+	PositionsAt(ctx context.Context, at time.Time) ([]domain.UnitPositionAt, error)
 }
 
 // SourceChanges is implemented by a UnitSource whose endpoint can change,
@@ -461,6 +464,17 @@ func (f *UnitFeed) SendAlarm(ctx context.Context, a domain.UnitAlarm) (domain.Un
 	}
 
 	return f.src.SendAlarm(ctx, a)
+}
+
+// PositionsAt returns where each unit was at the time at, asked of the units
+// server, which keeps the position history; ErrUnitsUnavailable while
+// disconnected.
+func (f *UnitFeed) PositionsAt(ctx context.Context, at time.Time) ([]domain.UnitPositionAt, error) {
+	if !f.Connected() {
+		return nil, ErrUnitsUnavailable
+	}
+
+	return f.src.PositionsAt(ctx, at)
 }
 
 // Connected reports whether the event stream is up.
