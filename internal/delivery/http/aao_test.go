@@ -88,7 +88,8 @@ func TestAaoEndpoints(t *testing.T) {
 		t.Fatalf("item %v", item)
 	}
 
-	if u := testutil.As[map[string]any](t, proposed[0]); u["unit_id"] != "u1" || u["status"] != float64(3) || u["substitute_for"] != nil {
+	if u := testutil.As[map[string]any](t, proposed[0]); u["unit_id"] != "u1" || u["status"] != float64(3) || u["accuracy_m"] != float64(25) ||
+		u["substitute_for"] != nil {
 		t.Errorf("proposed %v", u)
 	}
 

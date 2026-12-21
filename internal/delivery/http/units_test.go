@@ -24,7 +24,7 @@ func (fakeUnits) Units() []domain.Unit {
 	return []domain.Unit{{
 		ID: "u1", Name: unitRTW1, CallSign: unitRK1, Function: "83", Status: &domain.UnitStatus{Code: 3, At: at},
 		Requests:  []domain.UnitStatusRequest{{Code: 0, At: at}, {Code: 5, At: at, AcknowledgedAt: &acked, AcknowledgedBy: "universam"}},
-		Position:  &domain.UnitPosition{Lat: 50.7, Lon: 7.1, At: &at},
+		Position:  &domain.UnitPosition{Lat: 50.7, Lon: 7.1, Accuracy: new(25.0), At: &at},
 		Symbol:    map[string]string{"grundzeichen": "fahrzeug"},
 		UpdatedAt: at,
 	}}
@@ -110,7 +110,7 @@ func TestUnits(t *testing.T) {
 	env := newEnvWithAdminGroup(t, adminGroup, func(d *httpdelivery.Deps) { d.Units = fakeUnits{} })
 
 	rec := getAs(env, "/api/v1/units")
-	if want := `{"enabled":true,"connected":true,"units":[{"id":"u1","name":"RTW 1","call_sign":"RK 1","function":"83","tactical_name":null,"symbol":{"grundzeichen":"fahrzeug"},"status":{"code":3,"at":"2026-11-13T12:00:00.000Z"},"requests":[{"code":0,"at":"2026-11-13T12:00:00.000Z","acknowledged_at":null,"acknowledged_by":null},{"code":5,"at":"2026-11-13T12:00:00.000Z","acknowledged_at":"2026-11-13T12:01:00.000Z","acknowledged_by":"universam"}],"position":{"lat":50.7,"lon":7.1,"accuracy":null,"course":null,"at":"2026-11-13T12:00:00.000Z"},"updated_at":"2026-11-13T12:00:00.000Z"}]}`; rec.Code != 200 || rec.Body.String() != want {
+	if want := `{"enabled":true,"connected":true,"units":[{"id":"u1","name":"RTW 1","call_sign":"RK 1","function":"83","tactical_name":null,"symbol":{"grundzeichen":"fahrzeug"},"status":{"code":3,"at":"2026-11-13T12:00:00.000Z"},"requests":[{"code":0,"at":"2026-11-13T12:00:00.000Z","acknowledged_at":null,"acknowledged_by":null},{"code":5,"at":"2026-11-13T12:00:00.000Z","acknowledged_at":"2026-11-13T12:01:00.000Z","acknowledged_by":"universam"}],"position":{"lat":50.7,"lon":7.1,"accuracy":25,"course":null,"at":"2026-11-13T12:00:00.000Z"},"updated_at":"2026-11-13T12:00:00.000Z"}]}`; rec.Code != 200 || rec.Body.String() != want {
 		t.Errorf("units = %d %s", rec.Code, rec.Body)
 	}
 

@@ -541,6 +541,9 @@ type ProposedUnitResponse struct {
 	Status *int `json:"status"`
 	// DistanceM is null when the unit's position is unknown.
 	DistanceM *float64 `json:"distance_m"`
+	// AccuracyM is the radius in meters the unit's position is accurate to,
+	// so a client can tell an unreliable distance; null when unknown.
+	AccuracyM *float64 `json:"accuracy_m"`
 	// SubstituteFor is the ID of the required type the unit stands in for,
 	// null when it is of that type.
 	SubstituteFor *string `json:"substitute_for"`
@@ -731,6 +734,10 @@ func toProposedUnitResponse(u domain.ProposedUnit) ProposedUnitResponse {
 	if u.Unit.Status != nil {
 		code := u.Unit.Status.Code
 		r.Status = &code
+	}
+
+	if u.Unit.Position != nil {
+		r.AccuracyM = u.Unit.Position.Accuracy
 	}
 
 	return r
