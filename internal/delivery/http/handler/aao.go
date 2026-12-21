@@ -667,6 +667,32 @@ func (h *AaoHandler) Assign(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"results": out})
 }
 
+// Alarm alarms the unit of the mission unit with the id path parameter to
+// its mission again. The units server takes it from there, so the answer is
+// 204.
+func (h *AaoHandler) Alarm(c *gin.Context) {
+	err := h.aao.Alarm(c.Request.Context(), c.Param("id"))
+	if err == nil {
+		c.Status(http.StatusNoContent)
+		return
+	}
+
+	switch {
+	case errors.Is(err, usecase.ErrUnitsUnavailable):
+		problem.Write(c, http.StatusServiceUnavailable, err.Error())
+	case errors.Is(err, usecase.ErrNoAlarmLocation):
+		problem.Write(c, http.StatusConflict, err.Error())
+	default:
+		if _, _, ok := classifyError(err); ok {
+			writeError(c, err)
+			return
+		}
+
+		slog.WarnContext(c.Request.Context(), "alarming a mission unit failed", "mission_unit", c.Param("id"), "error", err)
+		problem.Write(c, http.StatusBadGateway, "the units server could not alarm the unit")
+	}
+}
+
 // aaoAssignError is the client-safe message of a unit's failure; anything
 // unexpected stays in the log.
 func aaoAssignError(c *gin.Context, r domain.AaoAssignResult) string {

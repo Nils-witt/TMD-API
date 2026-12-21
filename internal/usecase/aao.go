@@ -176,6 +176,42 @@ func (s *AaoService) Assign(ctx context.Context, missionID string, units []domai
 	return out, nil
 }
 
+// Alarm alarms the unit of the current assignment missionUnitID to its
+// mission again, with the same alarm as Assign sends. It needs
+// domain.PermissionUnitsAlarm and read access to the mission, which must be
+// open; a released assignment is domain.ErrConflict. The units server's
+// failure is returned as is, ErrUnitsUnavailable and ErrNoAlarmLocation
+// among them.
+func (s *AaoService) Alarm(ctx context.Context, missionUnitID string) error {
+	if err := requireID(missionUnitID); err != nil {
+		return err
+	}
+
+	if err := requirePermission(ctx, domain.PermissionUnitsAlarm); err != nil {
+		return err
+	}
+
+	mu, err := s.d.MissionUnits.Get(ctx, missionUnitID)
+	if err != nil {
+		return fmt.Errorf("loading mission unit %q: %w", missionUnitID, err)
+	}
+
+	m, err := loadReadableMission(ctx, s.d.Missions, mu.MissionID)
+	if err != nil {
+		return err
+	}
+
+	if err := requireOpen(m); err != nil {
+		return err
+	}
+
+	if mu.ReleasedAt != nil {
+		return fmt.Errorf("%w: the unit is released from the mission", domain.ErrConflict)
+	}
+
+	return s.sendAlarm(ctx, m, s.alarmOf(ctx, m), mu.UnitID)
+}
+
 func checkAaoAssignments(units []domain.AaoAssignment) error {
 	if len(units) == 0 {
 		return fmt.Errorf("%w: units must name at least one unit", domain.ErrInvalid)

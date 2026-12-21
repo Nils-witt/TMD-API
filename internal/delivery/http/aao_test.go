@@ -127,6 +127,12 @@ func TestAaoEndpoints(t *testing.T) {
 		t.Errorf("u2: %v", r)
 	}
 
+	// u1's assignment is alarmed again with units.alarm only.
+	assignment := testutil.As[string](t, testutil.As[map[string]any](t, first["mission_unit"])["id"])
+	wantDetail(t, e.json(false, http.MethodPost, "/api/v1/mission-units/"+assignment+"/alarm", "", 403), "needs permission")
+	e.json(true, http.MethodPost, "/api/v1/mission-units/"+assignment+"/alarm", "", 204)
+	e.json(true, http.MethodPost, "/api/v1/mission-units/00000000-0000-7000-8000-0000000000ff/alarm", "", 404)
+
 	p = e.json(false, http.MethodGet, "/api/v1/missions/"+mission+"/aao-proposal", "", 200)
 	if item := testutil.As[map[string]any](t, testutil.As[[]any](t, p["items"])[0]); item["assigned"] != float64(2) || item["missing"] != float64(0) {
 		t.Errorf("after assigning: %v", item)

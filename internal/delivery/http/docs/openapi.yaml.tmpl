@@ -2755,6 +2755,29 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/mission-units/{id}/alarm:
+    post:
+      tags: [aao]
+      operationId: alarmMissionUnit
+      summary: Alarm an assigned unit to its mission again
+      description: |
+        Sends the assignment's unit the alarm of its mission, the same one
+        `aao-assign` sends with `alarm`, whether the unit came through the AAO
+        or not. Needs `units.alarm` and access to the mission. A released
+        assignment, a closed mission and a mission without coordinates
+        answer 409; 503 while the API is not connected to the units server,
+        502 when the units server refuses the alarm.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "204": { description: The units server took the alarm. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "502": { $ref: "#/components/responses/BadGateway" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/missions:
     get:
       tags: [missions]
