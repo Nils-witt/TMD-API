@@ -249,7 +249,7 @@ type ProxyAuth struct {
 type OIDC struct {
 	oidcauth.Config
 
-	Scopes []string `env:"OIDC_SCOPES" envSeparator:" " envDefault:"openid profile email"`
+	Scopes []string `env:"OIDC_SCOPES" envSeparator:" " envDefault:"openid profile email offline_access"`
 }
 
 // CORS configures cross-origin access for the SPA.

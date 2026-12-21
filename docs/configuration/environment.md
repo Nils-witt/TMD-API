@@ -12,7 +12,7 @@ The API reads its configuration from environment variables only. The `Config` st
 | `OIDC_ISSUER` | required | Authentik provider issuer URL |
 | `OIDC_CLIENT_ID` | required | SPA client ID |
 | `OIDC_AUDIENCE` | the value of `OIDC_CLIENT_ID` | Required `aud` value |
-| `OIDC_SCOPES` | `openid profile email` | Space-separated scopes for the OpenAPI spec and `/auth/config` |
+| `OIDC_SCOPES` | `openid profile email offline_access` | Space-separated scopes for the OpenAPI spec and `/auth/config`; `offline_access` gets the refresh token the SPA renews its tokens with |
 | `OIDC_GROUPS_CLAIM` | `groups` | Claim mapped to `Principal.Groups` |
 | `OIDC_TRUSTED_ISSUERS` | – | Comma-separated issuers of other applications whose tokens (for `OIDC_AUDIENCE`) get full access (see [How auth works](authentication.md#how-auth-works)) |
 | `OIDC_READONLY_ISSUERS` | – | Comma-separated issuers whose tokens (any audience) may only make GET requests |

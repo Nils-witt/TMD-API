@@ -76,7 +76,7 @@ func TestLoad_Defaults(t *testing.T) {
 		t.Errorf("audience should default to client id, got %q", cfg.OIDC.Audience)
 	}
 
-	if !slices.Equal(cfg.OIDC.Scopes, []string{"openid", "profile", "email"}) || cfg.OIDC.GroupsClaim != "groups" ||
+	if !slices.Equal(cfg.OIDC.Scopes, []string{"openid", "profile", "email", "offline_access"}) || cfg.OIDC.GroupsClaim != "groups" ||
 		cfg.OIDC.TrustedIssuers != nil || cfg.OIDC.ReadOnlyIssuers != nil {
 		t.Errorf("oidc defaults: %+v", cfg.OIDC)
 	}
