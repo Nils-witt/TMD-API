@@ -3,6 +3,7 @@ package usecase
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -53,8 +54,9 @@ func NewReportService(repo ReportRepository, blobs BlobStore, exporter *MissionE
 
 // SignedReport is the upload signing a report.
 type SignedReport struct {
-	// Content is the signed PDF.
-	Content    io.Reader
+	// Content is the signed PDF; it is read twice: for its signature fields,
+	// then to store it.
+	Content    io.ReadSeeker
 	Signatures []domain.Signature
 	Note       string
 }
@@ -227,8 +229,14 @@ func (s *ReportService) Create(ctx context.Context, missionID, templateID string
 		return domain.Report{}, fmt.Errorf("storing report PDF: %w", err)
 	}
 
+	fields := make([]domain.ReportSignatureField, len(pdf.SignatureFields))
+	for i, f := range pdf.SignatureFields {
+		fields[i] = domain.ReportSignatureField{SignatureField: f}
+	}
+
 	r, err := s.repo.Create(ctx, domain.Report{
 		MissionID: missionID, TemplateID: templateID, PDFDigest: digest, PDFSize: size, Data: data,
+		Embedded: pdf.Embedded, SignatureFields: fields,
 	})
 	if err != nil {
 		return domain.Report{}, fmt.Errorf("creating report: %w", err)
@@ -242,6 +250,11 @@ func (s *ReportService) Create(ctx context.Context, missionID, templateID string
 // report's creator or an admin may sign it (domain.ErrForbidden), and only
 // once (domain.ErrConflict). The content must be a PDF (ErrNotPDF), and every
 // signing user must be a known, enabled user (domain.ErrInvalidReference).
+//
+// A report with signature fields has the state of each read from the PDF:
+// every required field must carry a signature (domain.ErrInvalid). The
+// signatures are not verified cryptographically. Without signatures in up,
+// they are taken from the signed fields.
 func (s *ReportService) Sign(ctx context.Context, id string, up SignedReport, v domain.ReportViewer) (domain.Report, error) {
 	r, err := s.Get(ctx, id, v)
 	if err != nil {
@@ -260,6 +273,15 @@ func (s *ReportService) Sign(ctx context.Context, id string, up SignedReport, v 
 		return domain.Report{}, fmt.Errorf("%w: report is already signed", domain.ErrConflict)
 	}
 
+	fields, err := s.signedFields(r, up.Content)
+	if err != nil {
+		return domain.Report{}, err
+	}
+
+	if len(up.Signatures) == 0 {
+		up.Signatures = s.fieldSignatures(r, fields)
+	}
+
 	sigs, note, err := s.validateSigning(ctx, r, up)
 	if err != nil {
 		return domain.Report{}, err
@@ -272,7 +294,9 @@ func (s *ReportService) Sign(ctx context.Context, id string, up SignedReport, v 
 		return domain.Report{}, err
 	}
 
-	signing := domain.ReportSigning{Digest: digest, Size: size, Signatures: sigs, Note: note, UploadedBy: v.Username}
+	signing := domain.ReportSigning{
+		Digest: digest, Size: size, Signatures: sigs, Fields: fields, Note: note, UploadedBy: v.Username,
+	}
 
 	r, err = s.repo.Sign(ctx, id, signing, func(r domain.Report) error {
 		if r.Signed != nil {
@@ -413,6 +437,104 @@ func (s *ReportService) validateSigning(ctx context.Context, r domain.Report, up
 	}
 
 	return sigs, note, nil
+}
+
+// signedFields returns the states of r's signature fields in the PDF read
+// from content, rewound afterwards; nil if r has none. A required field
+// without a signature fails with domain.ErrInvalid.
+func (s *ReportService) signedFields(r domain.Report, content io.ReadSeeker) (map[string]domain.SignatureFieldState, error) {
+	if len(r.SignatureFields) == 0 {
+		return nil, nil
+	}
+
+	if s.exporter == nil || s.exporter.forms == nil {
+		return nil, errors.New("reading signature fields: no PDF form reader configured")
+	}
+
+	magic := make([]byte, len(pdfMagic))
+	if _, err := io.ReadFull(content, magic); err != nil || !bytes.Equal(magic, pdfMagic) {
+		return nil, ErrNotPDF
+	}
+
+	if _, err := content.Seek(0, io.SeekStart); err != nil {
+		return nil, fmt.Errorf("rewinding signed report: %w", err)
+	}
+
+	found, err := s.exporter.forms.SignatureFields(content)
+	if err != nil {
+		return nil, fmt.Errorf("reading signature fields: %w", err)
+	}
+
+	if _, err := content.Seek(0, io.SeekStart); err != nil {
+		return nil, fmt.Errorf("rewinding signed report: %w", err)
+	}
+
+	states := make(map[string]domain.SignatureFieldState, len(r.SignatureFields))
+
+	for _, f := range r.SignatureFields {
+		state := found[f.Name]
+		state.SignerName = truncateRunes(state.SignerName, maxSignerName)
+
+		if f.Required && !state.Signed {
+			return nil, fmt.Errorf("%w: signature field %q (%s) is not signed", domain.ErrInvalid, f.Name, f.Label)
+		}
+
+		states[f.Name] = state
+	}
+
+	return states, nil
+}
+
+// fieldSignatures returns a signature for each signed field of r, in field
+// order: by the field's user, else by the name the signature gives, else by
+// the field's label. A signing time outside the report's lifetime is clamped
+// into it, as it comes from the signer's clock; a field without one counts as
+// signed at upload.
+func (s *ReportService) fieldSignatures(r domain.Report, states map[string]domain.SignatureFieldState) []domain.Signature {
+	var sigs []domain.Signature
+
+	now := s.now()
+
+	for _, f := range r.SignatureFields {
+		state := states[f.Name]
+		if !state.Signed {
+			continue
+		}
+
+		sig := domain.Signature{UserID: f.UserID}
+		if sig.UserID == "" {
+			sig.Name = truncateRunes(cmp.Or(state.SignerName, f.Label), maxSignerName)
+		}
+
+		sig.SignedAt = now
+		if state.SignedAt != nil {
+			sig.SignedAt = *state.SignedAt
+			if sig.SignedAt.Before(r.CreatedAt) {
+				sig.SignedAt = r.CreatedAt
+			}
+
+			if sig.SignedAt.After(now) {
+				sig.SignedAt = now
+			}
+		}
+
+		sigs = append(sigs, sig)
+	}
+
+	return sigs
+}
+
+// truncateRunes returns s cut to at most n runes.
+func truncateRunes(s string, n int) string {
+	for i := range s {
+		if n == 0 {
+			return s[:i]
+		}
+
+		n--
+	}
+
+	return s
 }
 
 // checkSigner fails with domain.ErrInvalidReference unless id is a known,

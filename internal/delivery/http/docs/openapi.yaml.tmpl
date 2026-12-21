@@ -6039,7 +6039,7 @@ paths:
       tags: [reports]
       operationId: previewExportTemplate
       summary: Preview an unsaved template
-      description: Requires `export-templates.manage`. Renders a mission with the source as the HTML page its export converts to PDF. Needs no PDF converter.
+      description: Requires `export-templates.manage`. Renders a mission with the source, embeds and signature fields as the HTML page its export converts to PDF (the embeds are listed in `embeds`, not attached). Needs no PDF converter.
       requestBody:
         required: true
         content:
@@ -6269,6 +6269,14 @@ paths:
         names either a user (`user_id`, an enabled user) or an external
         signer (`name`), signed between the report's creation and now.
         The body is limited by MAX_UPLOAD_BYTES.
+
+        When the report has signature fields, the file must be a PDF in
+        which every required field is signed (else 400); the report's
+        `signature_fields` record which fields are. `signatures` may then
+        be empty: they are taken from the signed fields (the field's user,
+        else the name the signature records, else the field's label; the
+        signing time it records, clamped to the report's creation and now).
+        The signatures are not verified cryptographically.
       parameters:
         - { $ref: "#/components/parameters/ID" }
       requestBody:
@@ -9123,11 +9131,66 @@ components:
         status: { type: integer }
         detail: { type: string }
         instance: { type: string }
+    ReportEmbeds:
+      type: object
+      description: |
+        What the PDFs of a template's reports attach besides the page, for a
+        reader to extract: `logbook.json` (the mission, its entries and
+        their files' metadata), `tasks.json` (the tasks not archived) and
+        the logbook's files, named `<entry number>-<file name>`. At most
+        64 MiB in all.
+      properties:
+        logbook: { type: boolean, default: false }
+        tasks: { type: boolean, default: false }
+        files: { type: boolean, default: false }
+        file_types:
+          type: array
+          maxItems: 100
+          items: { type: string, format: uuid }
+          description: The file types (active) of the files attached; empty attaches every type.
+        media_types:
+          type: array
+          maxItems: 50
+          items: { type: string, maxLength: 255, example: "image/*" }
+          description: Lowercase media types, or a type with every subtype (`image/*`), of the files attached; empty attaches every media type.
+        revoked_files: { type: boolean, default: false, description: Attach revoked files too. }
+    SignatureField:
+      type: object
+      required: [name, label]
+      description: |
+        A digital signature field of a final report's PDF, signed in a PDF
+        reader. The source places it with `signature("name")`; fields it
+        does not place follow the page in a signatures section.
+      properties:
+        name: { type: string, pattern: "^[A-Za-z0-9_-]{1,64}$", description: Unique in the template. }
+        label: { type: string, minLength: 1, maxLength: 200, example: Mission lead }
+        user_id: { type: string, format: uuid, nullable: true, description: The user expected to sign; null for anyone. }
+        required: { type: boolean, default: false, description: The signed PDF must sign it. }
+    ReportSignatureField:
+      allOf:
+        - $ref: "#/components/schemas/SignatureField"
+        - type: object
+          required: [signed, signer_name, signed_at]
+          properties:
+            signed: { type: boolean, description: The signed PDF uploaded carries a signature in the field. }
+            signer_name: { type: string, description: The name the signature records, if any. }
+            signed_at:
+              allOf:
+                - $ref: "#/components/schemas/Timestamp"
+              nullable: true
+              description: The signing time the signature records, if any.
+    EmbeddedFile:
+      type: object
+      required: [name, media_type, size]
+      properties:
+        name: { type: string, example: logbook.json }
+        media_type: { type: string }
+        size: { type: integer, format: int64 }
     ExportTemplate:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [id, name, source]
+          required: [id, name, source, embeds, signature_fields]
           properties:
             id: { type: string, format: uuid }
             name: { type: string, example: Mission report }
@@ -9137,25 +9200,49 @@ components:
                 pongo2 (Jinja-like) source of the body of an HTML page. It loads
                 no other templates or files, and the page loads nothing but
                 inline styles and data: images. Variables: mission, entries,
-                files, tasks, exported_at, exported_by, is_intermediate (see
-                entities.md).
+                files, tasks, exported_at, exported_by, is_intermediate,
+                embeds (see entities.md); the function signature("name")
+                places a signature field.
+            embeds: { $ref: "#/components/schemas/ReportEmbeds" }
+            signature_fields:
+              type: array
+              items: { $ref: "#/components/schemas/SignatureField" }
     ExportTemplateInput:
       type: object
       required: [name]
       properties:
         name: { type: string, minLength: 1, maxLength: 200 }
         source: { type: string, default: "" }
+        embeds: { $ref: "#/components/schemas/ReportEmbeds" }
+        signature_fields:
+          type: array
+          maxItems: 20
+          items: { $ref: "#/components/schemas/SignatureField" }
     ExportTemplateReplace:
       type: object
-      required: [name, source]
+      required: [name, source, embeds, signature_fields]
       properties:
         name: { type: string, minLength: 1, maxLength: 200 }
         source: { type: string }
+        embeds: { $ref: "#/components/schemas/ReportEmbeds" }
+        signature_fields:
+          type: array
+          maxItems: 20
+          items: { $ref: "#/components/schemas/SignatureField" }
     ExportTemplatePatch:
       type: object
       properties:
         name: { type: string, minLength: 1, maxLength: 200 }
         source: { type: string }
+        embeds:
+          allOf:
+            - $ref: "#/components/schemas/ReportEmbeds"
+          description: Replaces the embeds as a whole.
+        signature_fields:
+          type: array
+          maxItems: 20
+          items: { $ref: "#/components/schemas/SignatureField" }
+          description: Replaces the fields as a whole.
     ExportTemplateList:
       type: object
       required: [export_templates]
@@ -9177,6 +9264,11 @@ components:
           type: boolean
           default: false
           description: Render as an intermediate report, with its watermark.
+        embeds: { $ref: "#/components/schemas/ReportEmbeds" }
+        signature_fields:
+          type: array
+          maxItems: 20
+          items: { $ref: "#/components/schemas/SignatureField" }
     IntermediateReportRequest:
       type: object
       required: [template]
@@ -9211,7 +9303,7 @@ components:
       properties:
         signatures:
           type: array
-          minItems: 1
+          description: At least one, unless the report's signed fields supply them.
           maxItems: 32
           items:
             type: object
@@ -9225,7 +9317,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [id, mission, template, pdf_size, signed, shared_users, shared_groups]
+          required: [id, mission, template, pdf_size, signed, shared_users, shared_groups, embeds, signature_fields]
           properties:
             id: { type: string, format: uuid }
             mission: { type: string, format: uuid }
@@ -9239,6 +9331,14 @@ components:
               type: array
               items: { type: string }
               description: The groups (names) the report is shared with.
+            embeds:
+              type: array
+              items: { $ref: "#/components/schemas/EmbeddedFile" }
+              description: The files the PDF attaches.
+            signature_fields:
+              type: array
+              items: { $ref: "#/components/schemas/ReportSignatureField" }
+              description: The PDF's signature fields, as the template defined them when the report was made.
             signed:
               allOf:
                 - $ref: "#/components/schemas/ReportSigning"

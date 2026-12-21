@@ -58,7 +58,8 @@ var (
 	plainTables = []string{
 		"audit_log", "backup_instance_tokens", "goose_db_version", "message_files",
 		tableMsgReceivers, "message_tag_links", "provider_logouts",
-		"report_shared_users", "report_signatures", "disabled_user_events", "sessions", "task_action_secrets", "user_groups",
+		"report_shared_users", "report_signatures", "report_signature_fields",
+		"export_template_file_types", "export_template_signature_fields", "disabled_user_events", "sessions", "task_action_secrets", "user_groups",
 		"sketch_history", "sketch_timeline",
 		"worker_inbox", "worker_inbox_runs",
 		"api_tokens", "mcp_tokens", "mcp_token_scopes", tokens.VersionTable,
@@ -110,6 +111,10 @@ var (
 		{Name: "message_tag_links_audit", Table: "message_tag_links", Function: fnAuditRowChange, Type: afterAllRow, Args: []string{"message"}},
 		{Name: "report_shared_users_audit", Table: "report_shared_users", Function: fnAuditRowChange, Type: afterAllRow, Args: []string{"report"}},
 		{Name: "report_signatures_audit", Table: "report_signatures", Function: fnAuditRowChange, Type: afterAllRow, Args: []string{"report"}},
+		// Migration 00060.
+		{Name: "report_signature_fields_audit", Table: "report_signature_fields", Function: fnAuditRowChange, Type: afterAllRow, Args: []string{"report"}},
+		{Name: "export_template_file_types_audit", Table: "export_template_file_types", Function: fnAuditRowChange, Type: afterAllRow, Args: []string{"template"}},
+		{Name: "export_template_signature_fields_audit", Table: "export_template_signature_fields", Function: fnAuditRowChange, Type: afterAllRow, Args: []string{"template"}},
 		// Migration 00052: the user IDs of the actor columns.
 		{Name: "log_entries_actor_ids", Table: "log_entries", Function: fnActorUserIDs, Type: beforeInsertUpdateRow, Args: []string{"revoked_by"}},
 		{Name: "log_files_actor_ids", Table: "log_files", Function: fnActorUserIDs, Type: beforeInsertUpdateRow, Args: []string{"revoked_by", "pinned_by"}},

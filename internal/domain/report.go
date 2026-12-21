@@ -15,6 +15,11 @@ type ExportTemplate struct {
 	Name string
 	// Source is the template source; it may be empty.
 	Source string
+	// Embeds are what the PDF attaches besides the rendered page.
+	Embeds ReportEmbeds
+	// SignatureFields are the digital signature fields of the PDF, in the
+	// order they are listed.
+	SignatureFields []SignatureField
 	Meta
 }
 
@@ -32,6 +37,11 @@ type Report struct {
 	// Data is the JSON of the template variables the PDF was rendered from,
 	// without image content (see MissionReport.DataContext).
 	Data json.RawMessage
+	// Embedded are the files attached to the generated PDF.
+	Embedded []EmbeddedFile
+	// SignatureFields are the template's signature fields when the report
+	// was made, and their state in the signed PDF.
+	SignatureFields []ReportSignatureField
 	// Signed is the signed report, nil until uploaded.
 	Signed *ReportSigning
 	// SharedUsers (users.id) and SharedGroups (group names as in
@@ -47,6 +57,9 @@ type ReportSigning struct {
 	Digest     string
 	Size       int64
 	Signatures []Signature
+	// Fields are the states of the report's signature fields in the signed
+	// PDF, by field name; written to Report.SignatureFields when stored.
+	Fields map[string]SignatureFieldState
 	// Note is an optional comment on the upload.
 	Note string
 	// UploadedBy is the username of the uploader.

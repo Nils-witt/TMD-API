@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"os"
 	"regexp"
 	"strings"
 	"sync"
@@ -22,6 +23,7 @@ import (
 	httpdelivery "nilswitt.dev/tmd-api/internal/delivery/http"
 	"nilswitt.dev/tmd-api/internal/domain"
 	"nilswitt.dev/tmd-api/internal/infrastructure/blobfs"
+	"nilswitt.dev/tmd-api/internal/infrastructure/pdfform"
 	"nilswitt.dev/tmd-api/internal/infrastructure/pongo2tpl"
 	"nilswitt.dev/tmd-api/internal/infrastructure/postgres"
 	"nilswitt.dev/tmd-api/internal/infrastructure/postgres/pgtest"
@@ -31,7 +33,7 @@ import (
 )
 
 const (
-	testMaxUpload = 4096
+	testMaxUpload = 32 << 10 // above the signed fixture PDFs
 	missingID     = "0196f3a0-0000-7000-8000-0000000000ff"
 )
 
@@ -112,11 +114,16 @@ type fakePDF struct {
 	pages []string
 }
 
-func (f *fakePDF) Convert(_ context.Context, html string) ([]byte, error) {
+func (f *fakePDF) Convert(_ context.Context, html string, _ []usecase.Attachment) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
 	f.pages = append(f.pages, html)
+
+	// A page with signature fields needs a PDF carrying their markers.
+	if strings.Contains(html, domain.SignatureFieldURL("")) {
+		return os.ReadFile("../../infrastructure/pdfform/testdata/report.pdf")
+	}
 
 	return []byte("%PDF-1.7 generated"), nil
 }
@@ -176,7 +183,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 				Missions: missions, Logbook: postgres.NewLogbookRepository(pool), Tasks: postgres.NewTaskRepository(pool),
 				Blobs: blobs, Catalogs: catalogs, MissionTypes: postgres.NewMissionTypeRepository(pool), Users: users,
 			},
-			Templates: templates, Renderer: renderer, PDF: pdf, Audit: audit, Location: time.UTC,
+			Templates: templates, Renderer: renderer, PDF: pdf, Forms: pdfform.New(), Audit: audit, Location: time.UTC,
 		})
 		d.ExportTemplates = usecase.NewExportTemplateService(templates, renderer)
 		d.MissionExport = export

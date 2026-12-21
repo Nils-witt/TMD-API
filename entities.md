@@ -220,6 +220,10 @@ them.
 | ID | entity ID | UUIDv7 | |
 | Name | `name` | string | Not blank, ≤ 200 characters. Not unique. |
 | Source | `source` | string | Must compile; ≤ 512 KiB. It cannot load other templates or files. |
+| Embeds.Logbook / Tasks / Files / RevokedFiles | `embed_logbook`, `embed_tasks`, `embed_files`, `embed_revoked_files` | bool | Attach `logbook.json`, `tasks.json`, the logbook's files, revoked files too. |
+| Embeds.FileTypes | `export_template_file_types` | UUID[] | ≤ 100 active file types (→ FileType) of the files attached; empty: every type. |
+| Embeds.MediaTypes | `embed_media_types` | string[] | ≤ 50 lowercase media types or `type/*`; empty: every media type. |
+| SignatureFields | `export_template_signature_fields` | `[{"name","label","user_id","required"}]` | ≤ 20, in order; `name` unique, 1–64 of `A–Z a–z 0–9 - _`; `label` 1–200 characters; `user_id` → User or null for anyone. |
 
 The template variables (`MissionReport.Context`, `missionreport.go`); times
 are shown in `REPORT_TIME_ZONE`, users by their display name:
@@ -243,7 +247,18 @@ are shown in `REPORT_TIME_ZONE`, users by their display name:
   `created_at`;
 - `exported_at`, `exported_by`;
 - `is_intermediate`: true for an intermediate report, false for a final
-  one, so a template can leave out what belongs only in a final report.
+  one, so a template can leave out what belongs only in a final report;
+- `embeds`: the files the PDF attaches (`name`, `media_type`, `size`), so a
+  page can list them.
+
+The function `signature("name")` places the box of a signature field, once;
+the fields it does not place follow the page in a "Signatures" section. In a
+final report's PDF each box carries an empty digital signature field (the
+page links the box to `https://signature.tmd.invalid/<name>`, and the link
+is replaced by the field); an intermediate report shows the boxes only.
+
+Embedded files (at most 64 MiB in all) are named `<entry number>-<file
+name>`, with every character but letters, digits, `.`, `-` and `_` replaced.
 
 ### Report (`reports`, `report.go`)
 A PDF an export template rendered of a done or closed mission, stored with the
@@ -259,8 +274,10 @@ the admin group uploads the signed PDF once and changes the shares.
 | TemplateID | `template` | UUID | → ExportTemplate. |
 | PDFDigest / PDFSize | `pdf_digest`, `pdf_size` | Digest / int64 | → blob (`BLOB_DIR`). |
 | Data | `data` | JSON | The template variables, without image content. |
+| Embedded | `embeds` | `[{"name","media_type","size","digest"}]` | The files the PDF attaches, as the template selected them. |
+| SignatureFields | `report_signature_fields` | `[{"name","label","user_id","required","signed","signer_name","signed_at"}]` | The template's fields when the report was made; `signed`, `signer_name` (≤ 255 characters) and `signed_at` as the signed PDF records them. |
 | Signed.Digest / Size | `signed_digest`, `signed_size` | Digest / int64 \| null | → blob of the signed PDF. |
-| Signed.Signatures | `report_signatures` | `[{"user_id","name","signed_at"}]` \| null | 1–32; each names a user (`users.id`, enabled) or an external signer (`name`, ≤ 255 characters), signed between the report's creation and now. |
+| Signed.Signatures | `report_signatures` | `[{"user_id","name","signed_at"}]` \| null | 1–32, taken from the signed fields if none are given; each names a user (`users.id`, enabled) or an external signer (`name`, ≤ 255 characters), signed between the report's creation and now. |
 | Signed.Note | `signed_note` | string \| null | ≤ 4000 characters. |
 | Signed.UploadedBy / UploadedAt | `signed_by`, `signed_at` | string / time \| null | Username of the uploader. |
 | SharedUsers | `report_shared_users` | UUID[] | ≤ 64; users who may read it (enabled when added). |
@@ -268,7 +285,7 @@ the admin group uploads the signed PDF once and changes the shares.
 
 **Relations:**
 - → Mission, ExportTemplate. Reports stay visible after either is deleted.
-- → User (via `report_signatures.user_id` and `report_shared_users.user_id`).
+- → User (via `report_signatures.user_id`, `report_shared_users.user_id` and `report_signature_fields.user_id`).
 
 ## AAO
 
