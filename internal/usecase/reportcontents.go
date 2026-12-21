@@ -185,7 +185,7 @@ func (p *signaturePlacer) unplaced() ([]template.HTML, error) {
 func (p *signaturePlacer) box(f domain.SignatureField) (template.HTML, error) {
 	var b bytes.Buffer
 	if err := signatureBox.Execute(&b, map[string]any{
-		"Name": f.Name, "Label": f.Label, "Link": !p.intermediate, "URL": template.URL(domain.SignatureFieldURL(f.Name)), //nolint:gosec // a constant prefix and a validated field name
+		"Name": f.Name, "Label": f.Label, "Link": !p.intermediate, "URL": domain.SignatureFieldURL(f.Name),
 	}); err != nil {
 		return "", fmt.Errorf("rendering signature field %q: %w", f.Name, err)
 	}
