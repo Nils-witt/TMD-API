@@ -188,6 +188,7 @@ type AaoService interface {
 	Proposal(ctx context.Context, missionID string) (domain.Proposal, error)
 	Candidates(ctx context.Context, missionID, itemID string, offset, limit int) (domain.ProposalCandidates, error)
 	Assign(ctx context.Context, missionID string, units []domain.AaoAssignment, alarm bool) ([]domain.AaoAssignResult, error)
+	Alarm(ctx context.Context, missionUnitID string) error
 }
 
 // MapStyleService manages the map styles.

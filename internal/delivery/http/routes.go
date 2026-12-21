@@ -260,7 +260,8 @@ func (rt v1Routes) catalogs() {
 
 // aao: the AAO's catalogs are readable by every caller, changeable with
 // aao.manage. The proposal and assignment of a mission check missions.view,
-// missions.edit, units.alarm and the scope themselves (in the use case).
+// missions.edit, units.alarm and the scope themselves (in the use case), as
+// does alarming a mission unit again (units.alarm).
 func (rt v1Routes) aao() {
 	manage, ifMatch := need(domain.PermissionAaoManage), rt.mw.ifMatch
 	typesH := handler.NewUnitTypesHandler(rt.d.UnitTypes)
@@ -292,6 +293,7 @@ func (rt v1Routes) aao() {
 	rt.v1.GET("/missions/:id/aao-proposal", h.Proposal)
 	rt.v1.GET("/missions/:id/aao-proposal/candidates", h.Candidates)
 	rt.v1.POST("/missions/:id/aao-assign", h.Assign)
+	rt.v1.POST("/mission-units/:id/alarm", h.Alarm)
 }
 
 // catalog adds the routes of one generic catalog at path, changeable with

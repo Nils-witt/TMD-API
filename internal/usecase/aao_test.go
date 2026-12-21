@@ -1,12 +1,14 @@
 package usecase_test
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"nilswitt.dev/tmd-api/internal/domain"
 	"nilswitt.dev/tmd-api/internal/usecase"
@@ -23,6 +25,7 @@ const (
 	typeNEF        = "00000000-0000-7000-8000-0000000000a3"
 	typeHLF        = "00000000-0000-7000-8000-0000000000a4"
 	otherRule      = "00000000-0000-7000-8000-0000000000b1"
+	aaoAssignment  = "00000000-0000-7000-8000-0000000000c1"
 )
 
 // aaoTypes are the unit types of the tests, by ID.
@@ -158,6 +161,17 @@ type aaoMissionUnits struct {
 
 func (r aaoMissionUnits) ActiveOfMission(context.Context, string) ([]domain.MissionUnit, error) {
 	return r.f.onMission, nil
+}
+
+// Get finds the assignment among onMission by ID, released ones included.
+func (r aaoMissionUnits) Get(_ context.Context, id string) (domain.MissionUnit, error) {
+	for _, mu := range r.f.onMission {
+		if mu.ID == id {
+			return mu, nil
+		}
+	}
+
+	return domain.MissionUnit{}, domain.ErrNotFound
 }
 
 func (r aaoMissionUnits) AssignedUnitIDs(context.Context) ([]string, error) {
@@ -703,6 +717,14 @@ func TestAaoAssign(t *testing.T) {
 	}
 }
 
+// wantAlarm is the test mission's alarm for the unit, titled title.
+func wantAlarm(unitID, title string) domain.UnitAlarm {
+	return domain.UnitAlarm{
+		UnitID: unitID, Lat: aaoAt.Lat, Lon: aaoAt.Lon, Title: title,
+		Address: "Main St 1, Bonn", Details: "Fall on stairs", ReferenceID: aaoMission,
+	}
+}
+
 func TestAaoAssignAlarmContent(t *testing.T) {
 	t.Parallel()
 
@@ -724,10 +746,7 @@ func TestAaoAssignAlarmContent(t *testing.T) {
 				t.Fatalf("Assign: %v", err)
 			}
 
-			want := domain.UnitAlarm{
-				UnitID: "r1", Lat: aaoAt.Lat, Lon: aaoAt.Lon, Title: tt.title,
-				Address: "Main St 1, Bonn", Details: "Fall on stairs", ReferenceID: aaoMission,
-			}
+			want := wantAlarm("r1", tt.title)
 			if len(f.alarms) != 1 || f.alarms[0] != want {
 				t.Errorf("alarms = %+v, want %+v", f.alarms, want)
 			}
@@ -772,6 +791,68 @@ func TestAaoAssignRejects(t *testing.T) {
 
 			if len(f.assigned) != 0 {
 				t.Errorf("assigned %v, want none", f.assigned)
+			}
+		})
+	}
+}
+
+func TestAaoAlarm(t *testing.T) {
+	t.Parallel()
+
+	released := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name    string
+		setup   func(f *aaoFixture)
+		session func() context.Context
+		id      string
+		want    error
+	}{
+		{name: "alarms the unit to its mission"},
+		{name: "needs units.alarm", session: as("", domain.PermissionMissionsView, domain.PermissionMissionsEdit), want: domain.ErrForbidden},
+		{name: "an unknown assignment", id: "00000000-0000-7000-8000-0000000000c2", want: domain.ErrNotFound},
+		{name: "not an ID", id: "nope", want: domain.ErrNotFound},
+		{name: "mission of another scope", session: as("other", domain.PermissionUnitsAlarm), want: domain.ErrNotFound},
+		{name: "a closed mission", setup: func(f *aaoFixture) { f.mission.Status, f.mission.UpdatedAt = domain.MissionClosed, time.Now() }, want: domain.ErrMissionClosed},
+		{name: "a released unit", setup: func(f *aaoFixture) { f.onMission[0].ReleasedAt = &released }, want: domain.ErrConflict},
+		{name: "no coordinates", setup: func(f *aaoFixture) { f.mission.Address.Coordinates = nil }, want: usecase.ErrNoAlarmLocation},
+		{name: "no units server", setup: func(f *aaoFixture) { f.noUnits = true }, want: usecase.ErrUnitsUnavailable},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newAaoFixture()
+			f.onMission = []domain.MissionUnit{{ID: aaoAssignment, MissionID: aaoMission, UnitID: "r1"}}
+
+			if tt.setup != nil {
+				tt.setup(f)
+			}
+
+			ctx := dispatcher()
+			if tt.session != nil {
+				ctx = tt.session()
+			}
+
+			id := cmp.Or(tt.id, aaoAssignment)
+
+			err := f.service().Alarm(ctx, id)
+			if !errors.Is(err, tt.want) || (tt.want == nil) != (err == nil) {
+				t.Fatalf("Alarm: %v, want %v", err, tt.want)
+			}
+
+			if tt.want != nil {
+				if len(f.alarms) != 0 {
+					t.Errorf("alarms = %+v, want none", f.alarms)
+				}
+
+				return
+			}
+
+			want := wantAlarm("r1", "Medical emergency")
+			if len(f.alarms) != 1 || f.alarms[0] != want {
+				t.Errorf("alarms = %+v, want %+v", f.alarms, want)
 			}
 		})
 	}
