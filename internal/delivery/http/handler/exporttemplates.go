@@ -14,9 +14,13 @@ import (
 
 // ExportTemplateResponse is the JSON representation of an export template.
 type ExportTemplateResponse struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Source string `json:"source"`
+	ID     string     `json:"id"`
+	Name   string     `json:"name"`
+	Source string     `json:"source"`
+	Embeds EmbedsJSON `json:"embeds"`
+	// SignatureFields are the fields a report's PDF gets for digital
+	// signatures, in order.
+	SignatureFields []SignatureFieldJSON `json:"signature_fields"`
 	MetaResponse
 }
 
@@ -80,11 +84,17 @@ func (h *ExportTemplatesHandler) Create(c *gin.Context) {
 	name := requiredField[string](d, "name")
 
 	source := field[string](d, "source")
+	embeds := field[EmbedsJSON](d, "embeds")
+
+	fields := field[[]SignatureFieldJSON](d, "signature_fields")
 	if !d.finish(c) {
 		return
 	}
 
-	t, err := h.templates.Create(c.Request.Context(), domain.ExportTemplate{Name: name.Value, Source: source.Value})
+	t, err := h.templates.Create(c.Request.Context(), domain.ExportTemplate{
+		Name: name.Value, Source: source.Value,
+		Embeds: embeds.Value.domain(), SignatureFields: signatureFieldsDomain(fields.Value),
+	})
 	if err != nil {
 		writeError(c, err)
 		return
@@ -105,7 +115,14 @@ func (h *ExportTemplatesHandler) update(c *gin.Context, mode decodeMode) {
 		return
 	}
 
-	p := usecase.ExportTemplatePatch{Name: field[string](d, "name"), Source: field[string](d, "source")}
+	embeds := field[EmbedsJSON](d, "embeds")
+	fields := field[[]SignatureFieldJSON](d, "signature_fields")
+	p := usecase.ExportTemplatePatch{
+		Name: field[string](d, "name"), Source: field[string](d, "source"),
+		Embeds:          usecase.Field[domain.ReportEmbeds]{Set: embeds.Set, Value: embeds.Value.domain()},
+		SignatureFields: usecase.Field[[]domain.SignatureField]{Set: fields.Set, Value: signatureFieldsDomain(fields.Value)},
+	}
+
 	if !d.finish(c) {
 		return
 	}
@@ -130,8 +147,8 @@ func (h *ExportTemplatesHandler) Delete(c *gin.Context) {
 }
 
 // Preview renders a mission with an unsaved template source
-// ({"mission", "source", "is_intermediate"}) as the HTML page its export
-// converts to PDF.
+// ({"mission", "source", "is_intermediate", "embeds", "signature_fields"}) as
+// the HTML page its export converts to PDF.
 func (h *ExportTemplatesHandler) Preview(c *gin.Context) {
 	d := readBody(c, modeCreate)
 	if d == nil {
@@ -142,11 +159,17 @@ func (h *ExportTemplatesHandler) Preview(c *gin.Context) {
 	source := requiredField[string](d, "source")
 
 	intermediate := field[bool](d, "is_intermediate")
+	embeds := field[EmbedsJSON](d, "embeds")
+
+	fields := field[[]SignatureFieldJSON](d, "signature_fields")
 	if !d.finish(c) {
 		return
 	}
 
-	page, err := h.export.Preview(c.Request.Context(), mission.Value, source.Value, intermediate.Value)
+	page, err := h.export.Preview(c.Request.Context(), usecase.TemplatePreview{
+		MissionID: mission.Value, Source: source.Value, Intermediate: intermediate.Value,
+		Embeds: embeds.Value.domain(), SignatureFields: signatureFieldsDomain(fields.Value),
+	})
 	if err != nil {
 		writeError(c, err)
 		return
@@ -204,5 +227,9 @@ func pdfFilename(title string) string {
 }
 
 func toExportTemplateResponse(t domain.ExportTemplate) ExportTemplateResponse {
-	return ExportTemplateResponse{ID: t.ID, Name: t.Name, Source: t.Source, MetaResponse: toMetaResponse(t.Meta)}
+	return ExportTemplateResponse{
+		ID: t.ID, Name: t.Name, Source: t.Source,
+		Embeds: toEmbedsJSON(t.Embeds), SignatureFields: toSignatureFieldsJSON(t.SignatureFields),
+		MetaResponse: toMetaResponse(t.Meta),
+	}
 }

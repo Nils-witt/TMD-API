@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"html/template"
 	"io"
 	"strings"
 	"sync"
@@ -64,7 +65,9 @@ func (r *Renderer) Check(src string) (err error) {
 	return describe(err)
 }
 
-// Render renders src with the variables of data.
+// Render renders src with the variables of data. A variable that is a
+// func(string) (template.HTML, error) is a function whose HTML the template
+// shows unescaped.
 func (r *Renderer) Render(src string, data map[string]any) (out string, err error) {
 	defer recoverError(&err)
 
@@ -73,12 +76,36 @@ func (r *Renderer) Render(src string, data map[string]any) (out string, err erro
 		return "", describe(err)
 	}
 
-	out, err = tpl.Execute(pongo2.Context(data))
+	out, err = tpl.Execute(variables(data))
 	if err != nil {
 		return "", describe(err)
 	}
 
 	return out, nil
+}
+
+// variables returns the variables of data for pongo2. A function returning
+// template.HTML, such as the report's signature, gives HTML a template shows
+// unescaped, as pongo2 escapes any other string.
+func variables(data map[string]any) pongo2.Context {
+	ctx := make(pongo2.Context, len(data))
+
+	for k, v := range data {
+		if fn, ok := v.(func(string) (template.HTML, error)); ok {
+			v = func(arg string) (*pongo2.Value, error) {
+				h, err := fn(arg)
+				if err != nil {
+					return nil, err
+				}
+
+				return pongo2.AsSafeValue(string(h)), nil
+			}
+		}
+
+		ctx[k] = v
+	}
+
+	return ctx
 }
 
 // recoverError turns a panic of the template engine into an error.

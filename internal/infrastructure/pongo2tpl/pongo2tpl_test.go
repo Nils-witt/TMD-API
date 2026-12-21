@@ -1,6 +1,8 @@
 package pongo2tpl_test
 
 import (
+	"errors"
+	"html/template"
 	"strings"
 	"testing"
 	"time"
@@ -51,6 +53,33 @@ func TestRenderEscapes(t *testing.T) {
 
 	if want := "&lt;b&gt;x&lt;/b&gt;|<b>x</b>"; out != want {
 		t.Errorf("Render = %q, want %q", out, want)
+	}
+}
+
+func TestRenderHTMLFunctions(t *testing.T) {
+	t.Parallel()
+
+	box := func(name string) (template.HTML, error) {
+		if name == "missing" {
+			return "", errors.New("no such box")
+		}
+
+		return template.HTML("<div>" + template.HTMLEscapeString(name) + "</div>"), nil //nolint:gosec // escaped above
+	}
+
+	r := newRenderer(t)
+
+	out, err := r.Render(`{{ box("a&b") }}`, map[string]any{"box": box})
+	if err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+
+	if want := "<div>a&amp;b</div>"; out != want {
+		t.Errorf("Render = %q, want %q", out, want)
+	}
+
+	if _, err := r.Render(`{{ box("missing") }}`, map[string]any{"box": box}); err == nil || !strings.Contains(err.Error(), "no such box") {
+		t.Errorf("Render of a failing function: error = %v, want no such box", err)
 	}
 }
 

@@ -51,9 +51,13 @@ type ReportResponse struct {
 	Signed   *ReportSigningResponse `json:"signed"`
 	// SharedUsers (users.id) and SharedGroups (group names) may read the
 	// report too.
-	SharedUsers  []string        `json:"shared_users"`
-	SharedGroups []string        `json:"shared_groups"`
-	Data         json.RawMessage `json:"data,omitempty"`
+	SharedUsers  []string `json:"shared_users"`
+	SharedGroups []string `json:"shared_groups"`
+	// Embeds are the files the PDF attaches; SignatureFields its fields for
+	// digital signatures, with what the signed PDF fills.
+	Embeds          []EmbeddedFileResponse         `json:"embeds"`
+	SignatureFields []ReportSignatureFieldResponse `json:"signature_fields"`
+	Data            json.RawMessage                `json:"data,omitempty"`
 	MetaResponse
 }
 
@@ -168,7 +172,8 @@ type signingRequest struct {
 
 // Sign uploads the signed PDF of the report with the id path parameter, once:
 // a multipart/form-data body with a "signing" JSON part (signatures, note) and
-// a "file" part.
+// a "file" part. The signatures may be left out when the PDF's signature
+// fields are signed.
 func (h *ReportsHandler) Sign(c *gin.Context) {
 	if mediaType, _, _ := mime.ParseMediaType(c.ContentType()); mediaType != "multipart/form-data" {
 		problem.Write(c, http.StatusUnsupportedMediaType, "use multipart/form-data")
@@ -324,6 +329,7 @@ func toReportSummary(r domain.Report) ReportResponse {
 	out := ReportResponse{
 		ID: r.ID, Mission: r.MissionID, Template: r.TemplateID, PDFSize: r.PDFSize,
 		SharedUsers: slicesx.NonNil(r.SharedUsers), SharedGroups: slicesx.NonNil(r.SharedGroups),
+		Embeds: toEmbeddedFiles(r.Embedded), SignatureFields: toReportSignatureFields(r.SignatureFields),
 		MetaResponse: toMetaResponse(r.Meta),
 	}
 	if s := r.Signed; s != nil {

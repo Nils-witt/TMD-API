@@ -560,7 +560,32 @@ type TemplateRenderer interface {
 	Render(src string, data map[string]any) (string, error)
 }
 
+// Attachment is a file a PDFConverter embeds in the PDF document it makes, as
+// an attached file a PDF reader lists and saves.
+type Attachment struct {
+	// Name is the file name, unique among the attachments of a document.
+	Name      string
+	MediaType string
+	// Open returns the content; the converter closes it.
+	Open func(ctx context.Context) (io.ReadCloser, error)
+}
+
 // PDFConverter converts a self-contained HTML page to a PDF document.
 type PDFConverter interface {
-	Convert(ctx context.Context, html string) ([]byte, error)
+	// Convert returns the PDF document of html with attachments embedded.
+	Convert(ctx context.Context, html string, attachments []Attachment) ([]byte, error)
+}
+
+// PDFForms adds the digital signature fields of reports to PDF documents and
+// reads them back from the signed documents.
+type PDFForms interface {
+	// AddSignatureFields returns pdf with an empty signature field for each
+	// of fields, in place of the first link annotation pointing at
+	// domain.SignatureFieldURL of its name; the other links pointing there
+	// are removed. A field without such a link fails.
+	AddSignatureFields(pdf []byte, fields []domain.SignatureField) ([]byte, error)
+	// SignatureFields returns the signature fields of the PDF document r by
+	// name. A document that is not a PDF fails with an error wrapping
+	// domain.ErrInvalid.
+	SignatureFields(r io.ReadSeeker) (map[string]domain.SignatureFieldState, error)
 }

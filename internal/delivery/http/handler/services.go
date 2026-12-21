@@ -198,7 +198,7 @@ type MapStyleService interface {
 // MissionExportService renders missions with export templates.
 type MissionExportService interface {
 	IntermediateReport(ctx context.Context, missionID, templateID string) (usecase.ExportPDF, error)
-	Preview(ctx context.Context, missionID, src string, intermediate bool) (string, error)
+	Preview(ctx context.Context, p usecase.TemplatePreview) (string, error)
 }
 
 // MissionService manages missions.

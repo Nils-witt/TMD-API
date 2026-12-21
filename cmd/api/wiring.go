@@ -36,6 +36,7 @@ import (
 	"nilswitt.dev/tmd-api/internal/infrastructure/kittokens"
 	"nilswitt.dev/tmd-api/internal/infrastructure/ldap"
 	"nilswitt.dev/tmd-api/internal/infrastructure/oidc"
+	"nilswitt.dev/tmd-api/internal/infrastructure/pdfform"
 	"nilswitt.dev/tmd-api/internal/infrastructure/pongo2tpl"
 	"nilswitt.dev/tmd-api/internal/infrastructure/postgres"
 	"nilswitt.dev/tmd-api/internal/infrastructure/rediscluster"
@@ -209,7 +210,7 @@ func (w *wiring) newServices() (services, error) {
 				Missions: r.missions, Logbook: r.logbook, Tasks: r.tasks, Blobs: w.blobs,
 				Catalogs: r.catalogs, MissionTypes: r.missionTypes, Users: r.users,
 			},
-			Templates: r.templates, Renderer: renderer, PDF: w.integrations.pdf, Audit: r.audit,
+			Templates: r.templates, Renderer: renderer, PDF: w.integrations.pdf, Forms: pdfform.New(), Audit: r.audit,
 			Location: w.cfg.Reports.Location,
 		}),
 		missions:     usecase.NewMissionService(r.missions, r.catalogs),

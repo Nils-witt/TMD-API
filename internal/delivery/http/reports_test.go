@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -277,5 +279,121 @@ func TestReportEndpoints(t *testing.T) {
 	rec = e.do(true, http.MethodGet, "/api/v1/reports?signed=false", "", nil)
 	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || len(list.Reports) != 0 {
 		t.Errorf("unsigned %s", rec.Body)
+	}
+}
+
+func TestReportContents(t *testing.T) {
+	t.Parallel()
+	e := newEntityEnv(t)
+
+	const source = `{{ mission.event }}{{ signature("lead") }}{% for f in embeds %}[{{ f.name }}]{% endfor %}`
+
+	fields := `[{"name":"lead","label":" Einsatzleitung ","user_id":"` + jdoeID + `","required":true},{"name":"doctor","label":"Notärztin"}]`
+
+	// Template embeds and fields are checked.
+	wantDetail(t, e.json(true, http.MethodPost, "/api/v1/export-templates",
+		`{"name":"x","source":"","embeds":{"files":true,"file_types":["`+missingID+`"]}}`, 422), "file_types")
+	wantDetail(t, e.json(true, http.MethodPost, "/api/v1/export-templates",
+		`{"name":"x","source":"","embeds":{"files":true,"media_types":["*/*"]}}`, 400), "media_types")
+	wantDetail(t, e.json(true, http.MethodPost, "/api/v1/export-templates",
+		`{"name":"x","source":"","signature_fields":[{"name":"a b","label":"x"}]}`, 400), "signature_fields")
+	e.json(true, http.MethodPost, "/api/v1/export-templates",
+		`{"name":"x","source":"","signature_fields":[{"name":"a","label":"x","user_id":"`+missingID+`"}]}`, 422)
+
+	tpl := e.json(true, http.MethodPost, "/api/v1/export-templates", `{"name":"Signed","source":`+strconv.Quote(source)+
+		`,"embeds":{"logbook":true,"tasks":true,"media_types":["image/*"]},"signature_fields":`+fields+`}`, 201)
+	tplID := testutil.As[string](t, tpl["id"])
+
+	embeds := testutil.As[map[string]any](t, tpl["embeds"])
+	got := testutil.As[[]any](t, tpl["signature_fields"])
+	lead := testutil.As[map[string]any](t, got[0])
+
+	if embeds["logbook"] != true || embeds["files"] != false || len(testutil.As[[]any](t, embeds["media_types"])) != 0 ||
+		len(got) != 2 || lead["label"] != "Einsatzleitung" || lead["user_id"] != jdoeID || lead["required"] != true {
+		t.Fatalf("template %v", tpl)
+	}
+
+	// A patch changes one list and keeps the other.
+	patched := e.json(true, http.MethodPatch, "/api/v1/export-templates/"+tplID, `{"embeds":{"logbook":true,"tasks":true}}`, 200)
+	if len(testutil.As[[]any](t, patched["signature_fields"])) != 2 {
+		t.Fatalf("patched %v", patched)
+	}
+
+	// File types are a join table: set, kept by another patch, cleared.
+	ft := testutil.As[string](t, e.json(true, http.MethodPost, "/api/v1/file-types", `{"name":"Scan"}`, 201)["id"])
+	fileTypes := func(v map[string]any) []any {
+		t.Helper()
+
+		return testutil.As[[]any](t, testutil.As[map[string]any](t, v["embeds"])["file_types"])
+	}
+
+	if v := e.json(true, http.MethodPatch, "/api/v1/export-templates/"+tplID,
+		`{"embeds":{"logbook":true,"tasks":true,"files":true,"file_types":["`+ft+`"]}}`, 200); len(fileTypes(v)) != 1 || fileTypes(v)[0] != ft {
+		t.Fatalf("file types %v", v)
+	}
+
+	if v := e.json(true, http.MethodPatch, "/api/v1/export-templates/"+tplID, `{"name":"Signed"}`, 200); len(fileTypes(v)) != 1 {
+		t.Fatalf("file types after a rename %v", v)
+	}
+
+	if v := e.json(true, http.MethodPatch, "/api/v1/export-templates/"+tplID, `{"embeds":{"logbook":true,"tasks":true}}`, 200); len(fileTypes(v)) != 0 {
+		t.Fatalf("file types cleared %v", v)
+	}
+
+	mission := testutil.As[string](t, e.json(false, http.MethodPost, "/api/v1/missions", `{"occurred_event":"Fire"}`, 201)["id"])
+
+	// The preview places the fields and lists the embeds.
+	page := testutil.As[string](t, e.json(true, http.MethodPost, "/api/v1/export-templates/preview",
+		`{"mission":"`+mission+`","source":`+strconv.Quote(source)+`,"embeds":{"logbook":true},"signature_fields":`+fields+`}`, 200)["html"])
+	if !strings.Contains(page, `href="https://signature.tmd.invalid/lead"`) || !strings.Contains(page, `data-field="doctor"`) ||
+		!strings.Contains(page, "[logbook.json]") {
+		t.Errorf("preview %s", page)
+	}
+
+	wantDetail(t, e.json(true, http.MethodPost, "/api/v1/export-templates/preview",
+		`{"mission":"`+mission+`","source":"{{ signature(\"nobody\") }}"}`, 422), "nobody")
+
+	e.json(false, http.MethodPatch, "/api/v1/missions/"+mission, `{"status":"done"}`, 200)
+
+	report := e.json(false, http.MethodPost, "/api/v1/reports", `{"mission":"`+mission+`","template":"`+tplID+`"}`, 201)
+	reportID := testutil.As[string](t, report["id"])
+
+	files := testutil.As[[]any](t, report["embeds"])
+	rf := testutil.As[[]any](t, report["signature_fields"])
+
+	if len(files) != 2 || testutil.As[map[string]any](t, files[0])[fieldName] != "logbook.json" ||
+		len(rf) != 2 || testutil.As[map[string]any](t, rf[0])["signed"] != false {
+		t.Fatalf("report %v", report)
+	}
+
+	// The required field must be signed; the signatures follow from the
+	// signed fields.
+	sign := func(pdf string, status int) map[string]any {
+		t.Helper()
+
+		content, err := os.ReadFile("../../infrastructure/pdfform/testdata/" + pdf)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		ct, body := multipartSigning(t, `{"signatures":[],"note":""}`, string(content))
+
+		return expect(t, e.do(false, http.MethodPost, "/api/v1/reports/"+reportID+"/signed", ct, body), status)
+	}
+	wantDetail(t, sign("report.pdf", 400), "is not signed")
+
+	signed := sign("report-signed-lead.pdf", 200)
+	sigs := testutil.As[[]any](t, testutil.As[map[string]any](t, signed["signed"])["signatures"])
+	rf = testutil.As[[]any](t, signed["signature_fields"])
+	lead = testutil.As[map[string]any](t, rf[0])
+
+	if len(sigs) != 1 || testutil.As[map[string]any](t, sigs[0])["user_id"] != jdoeID ||
+		lead["signed"] != true || lead["signer_name"] != "Erika Muster" || lead["signed_at"] != "2026-12-21T13:30:00.000Z" ||
+		testutil.As[map[string]any](t, rf[1])["signed"] != false {
+		t.Errorf("signed %v", signed)
+	}
+
+	if got := e.json(false, http.MethodGet, "/api/v1/reports/"+reportID, "", 200); len(testutil.As[[]any](t, got["signature_fields"])) != 2 {
+		t.Errorf("read back %v", got)
 	}
 }

@@ -26,6 +26,15 @@ func NewReportRepository(pool *pgxpool.Pool) *ReportRepository {
 	return &ReportRepository{pool: pool}
 }
 
+// embeddedFileJSON is a file a report's PDF attaches (an element of
+// reports.embeds).
+type embeddedFileJSON struct {
+	Name      string `json:"name"`
+	MediaType string `json:"media_type"`
+	Size      int64  `json:"size"`
+	Digest    string `json:"digest"`
+}
+
 // signatureJSON is a stored signature (a report_signatures row).
 type signatureJSON struct {
 	UserID   *string   `json:"user_id"`
@@ -39,7 +48,12 @@ var selectReports = `SELECT r.id::text, r.mission::text, r.template::text, r.pdf
           FROM report_signatures s WHERE s.report = r.id),
        r.signed_note, r.signed_by, r.signed_at,
        coalesce((SELECT array_agg(u.user_id::text ORDER BY u.user_id) FROM report_shared_users u WHERE u.report = r.id), '{}'),
-       r.shared_groups, ` + metaColumns("r") + `
+       r.shared_groups, r.embeds,
+       coalesce((SELECT jsonb_agg(jsonb_build_object('name', f.name, 'label', f.label, 'user_id', f.user_id,
+                                                     'required', f.required, 'signed', f.signed,
+                                                     'signer_name', f.signer_name, 'signed_at', f.signed_at)
+                                  ORDER BY f.position)
+                   FROM report_signature_fields f WHERE f.report = r.id), '[]'), ` + metaColumns("r") + `
 FROM reports r WHERE r.deleted_at IS NULL`
 
 func scanReport(row pgx.Row) (domain.Report, error) {
@@ -48,16 +62,22 @@ func scanReport(row pgx.Row) (domain.Report, error) {
 		digest     *string
 		size       *int64
 		signatures []byte
+		embeds     []byte
+		fields     []byte
 		note, by   *string
 		at         *time.Time
 	)
 
 	dest := []any{
 		&r.ID, &r.MissionID, &r.TemplateID, &r.PDFDigest, &r.PDFSize, &r.Data,
-		&digest, &size, &signatures, &note, &by, &at, &r.SharedUsers, &r.SharedGroups,
+		&digest, &size, &signatures, &note, &by, &at, &r.SharedUsers, &r.SharedGroups, &embeds, &fields,
 	}
 	if err := row.Scan(append(dest, metaDest(&r.Meta)...)...); err != nil {
 		return domain.Report{}, fmt.Errorf("scanning report: %w", err)
+	}
+
+	if err := decodeReportContents(&r, embeds, fields); err != nil {
+		return domain.Report{}, err
 	}
 
 	if digest == nil {
@@ -84,6 +104,34 @@ func scanReport(row pgx.Row) (domain.Report, error) {
 	r.Signed = s
 
 	return r, nil
+}
+
+// decodeReportContents sets the embedded files and signature fields of r
+// from their stored JSON.
+func decodeReportContents(r *domain.Report, embeds, fields []byte) error {
+	var files []embeddedFileJSON
+	if err := json.Unmarshal(embeds, &files); err != nil {
+		return fmt.Errorf("decoding embeds of report %s: %w", r.ID, err)
+	}
+
+	r.Embedded = make([]domain.EmbeddedFile, len(files))
+	for i, f := range files {
+		r.Embedded[i] = domain.EmbeddedFile{Name: f.Name, MediaType: f.MediaType, Size: f.Size, Digest: f.Digest}
+	}
+
+	var stored []signatureFieldJSON
+	if err := json.Unmarshal(fields, &stored); err != nil {
+		return fmt.Errorf("decoding signature fields of report %s: %w", r.ID, err)
+	}
+
+	r.SignatureFields = make([]domain.ReportSignatureField, len(stored))
+	for i, f := range stored {
+		r.SignatureFields[i] = domain.ReportSignatureField{
+			SignatureField: f.field(), Signed: f.Signed, SignerName: f.SignerName, SignedAt: f.SignedAt,
+		}
+	}
+
+	return nil
 }
 
 func deref[T any](p *T) T {
@@ -132,14 +180,29 @@ func (r *ReportRepository) Create(ctx context.Context, rep domain.Report) (domai
 			return err
 		}
 
+		files := make([]embeddedFileJSON, len(rep.Embedded))
+		for i, f := range rep.Embedded {
+			files[i] = embeddedFileJSON{Name: f.Name, MediaType: f.MediaType, Size: f.Size, Digest: f.Digest}
+		}
+
+		embeds, err := json.Marshal(files)
+		if err != nil {
+			return fmt.Errorf("encoding report embeds: %w", err)
+		}
+
 		var id string
-		if err := tx.QueryRow(ctx, `INSERT INTO reports (mission, template, pdf_digest, pdf_size, data)
-VALUES ($1::uuid, $2::uuid, $3, $4, $5) RETURNING id::text`,
-			rep.MissionID, rep.TemplateID, rep.PDFDigest, rep.PDFSize, rep.Data).Scan(&id); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO reports (mission, template, pdf_digest, pdf_size, data, embeds)
+VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6) RETURNING id::text`,
+			rep.MissionID, rep.TemplateID, rep.PDFDigest, rep.PDFSize, rep.Data, embeds).Scan(&id); err != nil {
 			return mapWriteErr(err)
 		}
 
-		var err error
+		for i, f := range rep.SignatureFields {
+			if _, err := tx.Exec(ctx, `INSERT INTO report_signature_fields (report, position, name, label, user_id, required)
+VALUES ($1::uuid, $2, $3, $4, $5::uuid, $6)`, id, i, f.Name, f.Label, nullIfEmpty(f.UserID), f.Required); err != nil {
+				return mapWriteErr(err)
+			}
+		}
 
 		out, err = scanOne(tx.QueryRow(ctx, selectReports+` AND r.id = $1::uuid`, id), scanReport, "report", id)
 
@@ -179,6 +242,17 @@ WHERE id = $1::uuid AND signed_digest IS NULL`, id, s.Digest, s.Size, s.Note, s.
 			if _, err := tx.Exec(ctx, `
 INSERT INTO report_signatures (report, position, user_id, name, signed_at) VALUES ($1::uuid, $2, $3::uuid, $4, $5)`,
 				id, i, nullIfEmpty(x.UserID), x.Name, x.SignedAt); err != nil {
+				return mapWriteErr(err)
+			}
+		}
+
+		for name, f := range s.Fields {
+			if !f.Signed {
+				continue
+			}
+
+			if _, err := tx.Exec(ctx, `UPDATE report_signature_fields SET signed = true, signer_name = $3, signed_at = $4
+WHERE report = $1::uuid AND name = $2`, id, name, f.SignerName, f.SignedAt); err != nil {
 				return mapWriteErr(err)
 			}
 		}
