@@ -8375,7 +8375,7 @@ components:
       enum: [ok, not_dispatchable, no_rule, no_location, units_unavailable]
     AaoProposedUnit:
       type: object
-      required: [unit_id, name, call_sign, unit_type, status, distance_m, substitute_for, level]
+      required: [unit_id, name, call_sign, unit_type, status, distance_m, accuracy_m, substitute_for, level]
       properties:
         unit_id: { type: string }
         name: { type: string }
@@ -8383,6 +8383,7 @@ components:
         unit_type: { $ref: "#/components/schemas/UnitTypeRef" }
         status: { type: [integer, "null"], description: The FMS status. }
         distance_m: { type: [number, "null"], description: Distance to the mission; null when the unit's position is unknown. }
+        accuracy_m: { type: [number, "null"], description: "Radius in meters the unit's position is accurate to; null when the position or its accuracy is unknown." }
         substitute_for: { type: [string, "null"], format: uuid, description: The required unit type the unit stands in for; null when it is of that type. }
         level: { type: integer, description: 0 for the required type, 1 for its substitutes, 2 for theirs and so on. }
     AaoProposalItem:
