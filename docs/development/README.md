@@ -29,6 +29,10 @@ The tests that need PostgreSQL, Redis or RabbitMQ start containers with testcont
 
 Run the checks without committing via `./.githooks/pre-commit`, and skip them once with `git commit --no-verify`. The Go checks run against the working tree, so unstaged edits in partially staged files are included.
 
+## Database diagram
+
+[`docs/development/database.dbml`](https://github.com/Nils-witt/TMD-API/blob/main/docs/development/database.dbml) describes the tables and their relationships in [DBML](https://dbml.dbdiagram.io/docs/). Paste it into [dbdiagram.io](https://dbdiagram.io/d) to see the diagram. It shows the schema after the last migration; a new migration changes it in the same commit.
+
 ## CI
 
 CI runs `go mod tidy -diff`, the tests (including the Docker-backed ones), golangci-lint and govulncheck. CodeQL runs on pushes, pull requests and weekly, and the Docker workflow scans the image with Trivy before pushing it. CI also compares the shared section of `CLAUDE.md` with the TMD root's copy. The TMD repository is private, so the check reads it with the Actions secret `TMD_ROOT_TOKEN`, a fine-grained token that can only read Nils-witt/TMD's contents. Dependabot runs get no Actions secrets and skip the comparison.
