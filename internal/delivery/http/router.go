@@ -91,6 +91,8 @@ type Deps struct {
 	Messages        handler.MessageService
 	MessageTags     handler.MessageTagService
 	MessageSettings handler.MessageSettingsService
+	// MissionSettings manages the fields a new mission must have; required.
+	MissionSettings handler.MissionSettingsService
 	// Layouts manages the SPA's dashboard layouts and per-user preferences.
 	Layouts handler.LayoutService
 	// ExportTemplates manages the templates missions are printed with, and

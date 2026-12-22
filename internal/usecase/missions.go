@@ -20,11 +20,13 @@ import (
 type MissionService struct {
 	repo       MissionRepository
 	scopeTypes ScopeTypeReader
+	settings   MissionSettingsReader
 }
 
-// NewMissionService creates a MissionService.
-func NewMissionService(repo MissionRepository, scopeTypes ScopeTypeReader) *MissionService {
-	return &MissionService{repo: repo, scopeTypes: scopeTypes}
+// NewMissionService creates a MissionService; settings name the fields a new
+// mission must have.
+func NewMissionService(repo MissionRepository, scopeTypes ScopeTypeReader, settings MissionSettingsReader) *MissionService {
+	return &MissionService{repo: repo, scopeTypes: scopeTypes, settings: settings}
 }
 
 // MissionPatch is a change of a mission. Tags replaces all tags; TagsAdd and
@@ -275,7 +277,8 @@ func (s *MissionService) Get(ctx context.Context, id string) (domain.Mission, er
 }
 
 // Create adds a mission. It always starts as draft, in the session's scope
-// or one of its sub scopes.
+// or one of its sub scopes, and must fill in the fields the admins require
+// (domain.MissionSettings).
 func (s *MissionService) Create(ctx context.Context, m domain.Mission) (domain.Mission, error) {
 	if err := requirePermission(ctx, domain.PermissionMissionsEdit); err != nil {
 		return domain.Mission{}, err
@@ -298,12 +301,36 @@ func (s *MissionService) Create(ctx context.Context, m domain.Mission) (domain.M
 		return domain.Mission{}, err
 	}
 
+	if err := s.checkRequiredFields(ctx, m); err != nil {
+		return domain.Mission{}, err
+	}
+
 	m, err := s.repo.Create(ctx, m)
 	if err != nil {
 		return domain.Mission{}, fmt.Errorf("creating mission: %w", err)
 	}
 
 	return m, nil
+}
+
+// checkRequiredFields fails naming every required field m leaves empty.
+func (s *MissionService) checkRequiredFields(ctx context.Context, m domain.Mission) error {
+	settings, err := s.settings.Get(ctx)
+	if err != nil {
+		return fmt.Errorf("loading mission settings: %w", err)
+	}
+
+	missing := m.MissingFields(settings.RequiredFields)
+	if len(missing) == 0 {
+		return nil
+	}
+
+	names := make([]string, len(missing))
+	for i, f := range missing {
+		names[i] = string(f)
+	}
+
+	return fmt.Errorf("%w: a new mission needs %s", domain.ErrInvalid, strings.Join(names, ", "))
 }
 
 // Update changes the mission with the UUID id. A closed mission cannot be

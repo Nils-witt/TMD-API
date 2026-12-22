@@ -2828,7 +2828,7 @@ paths:
       tags: [missions]
       operationId: createMission
       summary: Create a mission
-      description: The mission starts in status `draft`. A mission type must be active.
+      description: The mission starts in status `draft`. A mission type must be active. The fields listed in `required_fields` of `/api/v1/mission-settings` must be filled in, else 400 names the missing ones.
       requestBody:
         required: true
         content:
@@ -2847,6 +2847,42 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/mission-settings:
+    get:
+      tags: [missions]
+      operationId: getMissionSettings
+      summary: Get the mission settings
+      description: The fields that must be filled in when a mission is created, besides `occurred_event`. Before the first change the list is empty and the metadata absent. Readable by every caller.
+      responses:
+        "200":
+          description: The mission settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MissionSettings" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      tags: [missions]
+      operationId: replaceMissionSettings
+      summary: Replace the mission settings
+      description: Admin group only. Applies to missions created afterwards; existing missions and changes of them are not held to it. Duplicates are dropped and the fields are returned in a fixed order.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MissionSettingsReplace" }
+      responses:
+        "200":
+          description: The updated mission settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MissionSettings" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/missions/search:
@@ -8555,6 +8591,29 @@ components:
                 in searches and lists when the caller lacks
                 `missions.closed.details`: their address, destination,
                 coordinates, callee and callee phone are then empty.
+    MissionField:
+      type: string
+      description: A mission field the admins can require.
+      enum: [mission_type, callee, callee_phone,
+             address_object_name, address_street, address_house_number,
+             address_city, address_district, address_coordinates,
+             destination_object_name, destination_street, destination_house_number,
+             destination_city, destination_district, destination_coordinates]
+    MissionSettings:
+      type: object
+      required: [required_fields]
+      properties:
+        required_fields: { type: array, items: { $ref: "#/components/schemas/MissionField" }, description: The fields a new mission needs besides `occurred_event`. }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        created_by: { type: string }
+        updated_at: { $ref: "#/components/schemas/Timestamp" }
+        updated_by: { type: string }
+    MissionSettingsReplace:
+      type: object
+      required: [required_fields]
+      additionalProperties: false
+      properties:
+        required_fields: { type: array, items: { $ref: "#/components/schemas/MissionField" } }
     MissionCreate:
       allOf:
         - $ref: "#/components/schemas/MissionFields"
