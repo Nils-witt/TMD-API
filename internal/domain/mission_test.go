@@ -60,3 +60,46 @@ func TestCheckStatusChange(t *testing.T) {
 		}
 	}
 }
+
+func TestMissionMissingFields(t *testing.T) {
+	t.Parallel()
+
+	full := domain.Address{
+		Street: "Main St", HouseNumber: "1", City: "Bonn", District: "Centre", ObjectName: "Town hall",
+		Coordinates: &domain.Coordinates{},
+	}
+	all := domain.MissionFields()
+
+	tests := []struct {
+		name     string
+		mission  domain.Mission
+		required []domain.MissionField
+		want     []domain.MissionField
+	}{
+		{"nothing required", domain.Mission{}, nil, nil},
+		{"empty mission lacks every field", domain.Mission{}, all, all},
+		{"filled mission", domain.Mission{TypeID: "t", Callee: "Bob", CalleePhone: "1", Address: full, Destination: full}, all, nil},
+		{
+			"blank text is missing",
+			domain.Mission{Callee: " \t", CalleePhone: "1"},
+			[]domain.MissionField{domain.MissionFieldCallee, domain.MissionFieldCalleePhone},
+			[]domain.MissionField{domain.MissionFieldCallee},
+		},
+		{
+			"the destination does not stand in for the address",
+			domain.Mission{Destination: full},
+			[]domain.MissionField{domain.MissionFieldAddressCity, domain.MissionFieldAddressCoordinates, domain.MissionFieldDestinationCity},
+			[]domain.MissionField{domain.MissionFieldAddressCity, domain.MissionFieldAddressCoordinates},
+		},
+		{"unknown field is ignored", domain.Mission{}, []domain.MissionField{"later"}, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if got := tc.mission.MissingFields(tc.required); !slices.Equal(got, tc.want) {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

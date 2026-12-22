@@ -73,6 +73,12 @@ type MessageSettingsService interface {
 	Update(ctx context.Context, p usecase.MessageSettingsPatch) (domain.MessageSettings, error)
 }
 
+// MissionSettingsService manages the mission settings.
+type MissionSettingsService interface {
+	Get(ctx context.Context) (domain.MissionSettings, error)
+	Update(ctx context.Context, p usecase.MissionSettingsPatch) (domain.MissionSettings, error)
+}
+
 // ExportTemplateService manages the export templates.
 type ExportTemplateService interface {
 	EntityService[domain.ExportTemplate, usecase.ExportTemplatePatch]
@@ -373,6 +379,7 @@ var (
 	_ MessageService          = (*usecase.MessageService)(nil)
 	_ MessageTagService       = (*usecase.MessageTagService)(nil)
 	_ MessageSettingsService  = (*usecase.MessageSettingsService)(nil)
+	_ MissionSettingsService  = (*usecase.MissionSettingsService)(nil)
 	_ MapStyleService         = (*usecase.MapStyleService)(nil)
 	_ MissionExportService    = (*usecase.MissionExportService)(nil)
 	_ MissionService          = (*usecase.MissionService)(nil)

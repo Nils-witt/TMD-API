@@ -1181,6 +1181,22 @@ Table map_styles {
   Note: 'Basemaps of the SPA (MapLibre styles).'
 }
 
+Table mission_settings {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  required_fields "text[]" [default: `'{}'::text[]`, not null, note: 'JSON names of the mission fields']
+  ~entity_meta
+
+  indexes {
+    `(true)` [name: 'mission_settings_singleton_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `(array_position(required_fields, NULL::text) IS NULL)` [name: 'mission_settings_required_fields_check']
+  }
+
+  Note: 'The fields a new mission must have. One active row.'
+}
+
 Table map_settings {
   id uuid [pk, default: `gen_uuid_v7()`]
   default_overlays "text[]" [default: `'{}'::text[]`, not null, note: 'Map UUIDs of the tile server (TMD-Tiles)']
@@ -1619,6 +1635,7 @@ TableGroup missions {
   mission_types
   mission_type_groups
   mission_units
+  mission_settings
   tasks
   task_action_secrets
 }

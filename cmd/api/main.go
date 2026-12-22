@@ -191,6 +191,7 @@ type repositories struct {
 	messages         *postgres.MessageRepository
 	messageTags      *postgres.MessageTagRepository
 	messageSettings  *postgres.MessageSettingsRepository
+	missionSettings  *postgres.MissionSettingsRepository
 	layouts          *postgres.LayoutRepository
 	patients         *postgres.PatientRepository
 	transports       *postgres.TransportRepository
@@ -231,6 +232,7 @@ func newRepositories(pool *pgxpool.Pool) repositories {
 		messages:         postgres.NewMessageRepository(pool),
 		messageTags:      postgres.NewMessageTagRepository(pool),
 		messageSettings:  postgres.NewMessageSettingsRepository(pool),
+		missionSettings:  postgres.NewMissionSettingsRepository(pool),
 		layouts:          postgres.NewLayoutRepository(pool),
 		patients:         postgres.NewPatientRepository(pool),
 		transports:       postgres.NewTransportRepository(pool),

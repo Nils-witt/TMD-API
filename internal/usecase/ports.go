@@ -224,6 +224,17 @@ type MessageSettingsRepository interface {
 	Update(ctx context.Context, fn func(*domain.MessageSettings) error) (domain.MessageSettings, error)
 }
 
+// MissionSettingsReader reads the mission settings.
+type MissionSettingsReader interface {
+	Get(ctx context.Context) (domain.MissionSettings, error)
+}
+
+// MissionSettingsRepository persists the mission settings.
+type MissionSettingsRepository interface {
+	MissionSettingsReader
+	Update(ctx context.Context, fn func(*domain.MissionSettings) error) (domain.MissionSettings, error)
+}
+
 // MissionTypeRepository persists mission types. Delete also deletes the
 // type's AAO rule with its items and own substitutions.
 type MissionTypeRepository interface {

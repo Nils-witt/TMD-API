@@ -60,7 +60,7 @@ func newServices(t *testing.T) services {
 		fileTypes:    usecase.NewCatalogService(catalogs, domain.CatalogFileTypes),
 		scopes:       usecase.NewCatalogService(catalogs, domain.CatalogScopes),
 		types:        usecase.NewMissionTypeService(postgres.NewMissionTypeRepository(pool)),
-		missions:     usecase.NewMissionService(postgres.NewMissionRepository(pool), postgres.NewCatalogRepository(pool)),
+		missions:     usecase.NewMissionService(postgres.NewMissionRepository(pool), postgres.NewCatalogRepository(pool), postgres.NewMissionSettingsRepository(pool)),
 		missionRepo:  postgres.NewMissionRepository(pool),
 		logbook:      usecase.NewLogbookService(postgres.NewLogbookRepository(pool), postgres.NewMissionRepository(pool), blobs),
 		tasks:        usecase.NewTaskService(postgres.NewTaskRepository(pool), postgres.NewMissionRepository(pool)),
@@ -522,7 +522,7 @@ func TestLogEntriesAreImmutable(t *testing.T) {
 	t.Parallel()
 	pool := newPool(t)
 	s := services{
-		missions: usecase.NewMissionService(postgres.NewMissionRepository(pool), postgres.NewCatalogRepository(pool)),
+		missions: usecase.NewMissionService(postgres.NewMissionRepository(pool), postgres.NewCatalogRepository(pool), postgres.NewMissionSettingsRepository(pool)),
 		logbook:  usecase.NewLogbookService(postgres.NewLogbookRepository(pool), postgres.NewMissionRepository(pool), nil),
 	}
 	ctx := asActor(t, userAlice)

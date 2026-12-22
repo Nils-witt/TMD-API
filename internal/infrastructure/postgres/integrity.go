@@ -50,7 +50,7 @@ var (
 		"user_functions", "user_function_permissions", "user_function_groups", "user_permissions",
 		"message_settings", "message_tags", "messages",
 		"unit_types", "aao_rules", "aao_rule_items", "aao_substitutions", "aao_settings",
-		"sketch_groups", "sketch_shapes", "scope_map_settings",
+		"sketch_groups", "sketch_shapes", "scope_map_settings", "mission_settings",
 	}
 	// plainTables are allowed without the entity convention. The static
 	// token tables and their goose table belong to tmd-kit (tokens.Migrate),

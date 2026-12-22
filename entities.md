@@ -443,6 +443,13 @@ query or fragment, trimmed and without trailing slashes, ≤ 2048 characters.
 | TilesURL | `tiles_url` | string | The tile server (TMD-Tiles) for OIDC sessions. |
 | MTLSTilesURL | `mtls_tiles_url` | string | The tile server behind the mTLS proxy; empty is TilesURL. |
 
+### MissionSettings (`mission_settings`, `missionsettings.go`)
+A single row, created on the first change, changed by the admin group.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| RequiredFields | `required_fields` | string[] | The fields that must be filled in when a mission is created, besides `occurred_event` (default none). Existing missions, changes of them and the missions of transport requests are not held to it. |
+
 ### MessageSettings (`message_settings`, `message.go`)
 A single row, created by the migration, changed by the admin group.
 

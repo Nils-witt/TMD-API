@@ -105,6 +105,8 @@ func (rt v1Routes) permissions() {
 	rt.admin.PUT("/users/:id/permissions", h.ReplaceUser)
 }
 
+// missions: the settings are readable by every caller, whose forms need the
+// required fields, and changeable by the admin group only.
 func (rt v1Routes) missions() {
 	h, ifMatch := handler.NewMissionsHandler(rt.d.Missions), rt.mw.ifMatch
 	rt.v1.GET("/missions", h.List)
@@ -114,6 +116,9 @@ func (rt v1Routes) missions() {
 	rt.v1.PUT("/missions/:id", ifMatch, h.Replace)
 	rt.v1.PATCH("/missions/:id", ifMatch, h.Patch)
 	rt.v1.DELETE("/missions/:id", ifMatch, h.Delete)
+	settingsH := handler.NewMissionSettingsHandler(rt.d.MissionSettings)
+	rt.v1.GET("/mission-settings", settingsH.Get)
+	rt.admin.PUT("/mission-settings", settingsH.Replace)
 }
 
 // logbook: log entries and files are immutable, so there is no PUT, PATCH or

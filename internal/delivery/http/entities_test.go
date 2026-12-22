@@ -188,7 +188,8 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.ExportTemplates = usecase.NewExportTemplateService(templates, renderer)
 		d.MissionExport = export
 		d.Reports = usecase.NewReportService(postgres.NewReportRepository(pool), blobs, export, users, missions)
-		missionsSvc := usecase.NewMissionService(missions, catalogs)
+		missionSettings := postgres.NewMissionSettingsRepository(pool)
+		missionsSvc := usecase.NewMissionService(missions, catalogs, missionSettings)
 		logbookSvc := usecase.NewLogbookService(postgres.NewLogbookRepository(pool), missions, blobs)
 		tasksSvc := usecase.NewTaskService(postgres.NewTaskRepository(pool), missions)
 		tasksSvc.SetActions(usecase.TaskActions{
@@ -237,6 +238,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 			Scopes: catalogs, Functions: functions, Blobs: blobs,
 		})
 		d.MessageTags = usecase.NewMessageTagService(messageTags)
+		d.MissionSettings = usecase.NewMissionSettingsService(missionSettings)
 		d.MessageSettings = usecase.NewMessageSettingsService(messageSettings)
 		d.Layouts = usecase.NewLayoutService(postgres.NewLayoutRepository(pool))
 		backups := postgres.NewBackupInstanceRepository(pool)
