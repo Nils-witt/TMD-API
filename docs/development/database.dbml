@@ -1,0 +1,1703 @@
+// The database of TMD-API after its last migration, with the token tables of
+// tmd-kit. View it on https://dbdiagram.io (paste this file) or with a DBML
+// extension of your editor. Syntax: https://dbml.dbdiagram.io/docs/
+//
+// Change it together with the schema (internal/infrastructure/postgres/migrations/).
+
+Project tmd_api {
+  database_type: 'PostgreSQL'
+  Note: 'Left out: the version tables of goose. DBML has no partial indexes, so their condition is in the note of the index; a partial unique index is not marked unique. The columns every entity has are in the TablePartial entity_meta. Its foreign keys to users, user_functions and scopes are column notes, not relationships, as they would connect every entity to these three tables.'
+}
+
+// Who changed the row, when, and as which function in which scope.
+TablePartial entity_meta {
+  created_by text [not null]
+  updated_by text [not null]
+  created_by_id uuid [note: 'FK > users.id']
+  updated_by_id uuid [note: 'FK > users.id']
+  created_at timestamptz [default: `now()`, not null]
+  updated_at timestamptz [default: `now()`, not null]
+  deleted_at timestamptz
+  created_function_id uuid [note: 'FK > user_functions.id']
+  created_function text [default: '', not null]
+  created_scope_id uuid [note: 'FK > scopes.id']
+  created_scope text [default: '', not null]
+  updated_function_id uuid [note: 'FK > user_functions.id']
+  updated_function text [default: '', not null]
+  updated_scope_id uuid [note: 'FK > scopes.id']
+  updated_scope text [default: '', not null]
+}
+
+// ---- users and permissions ----
+
+Table users {
+  directory_id text [not null, unique]
+  username text [unique]
+  email text [default: '', not null]
+  name text [default: '', not null]
+  disabled boolean [default: false, not null]
+  id uuid [pk, default: `gen_uuid_v7()`]
+  ~entity_meta
+
+  checks {
+    `(username = lower(username))` [name: 'users_username_check']
+  }
+
+  Note: 'Directory users, synced from LDAP or created on sign-in.'
+}
+
+Table groups {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  dn text [not null, unique]
+  name text [not null]
+  ~entity_meta
+
+  checks {
+    `(dn = lower(dn))` [name: 'groups_dn_check']
+  }
+
+  Note: 'Directory groups, identified by their LDAP DN.'
+}
+
+Table user_groups {
+  user_id uuid [not null]
+  group_id uuid [not null]
+
+  indexes {
+    (user_id, group_id) [pk]
+    group_id [name: 'user_groups_group_id_idx']
+  }
+
+  Note: 'Memberships of the directory groups.'
+}
+
+Table user_permissions {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  user_id uuid [not null]
+  permission text [not null]
+  ~entity_meta
+
+  indexes {
+    (user_id, permission) [name: 'user_permissions_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `(btrim(permission) <> ''::text)` [name: 'user_permissions_permission_check']
+  }
+
+  Note: 'Personal permissions granted to a user.'
+}
+
+Table group_permissions {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  group_id uuid [not null]
+  permission text [not null]
+  ~entity_meta
+
+  indexes {
+    (group_id, permission) [name: 'group_permissions_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `(btrim(permission) <> ''::text)` [name: 'group_permissions_permission_check']
+  }
+
+  Note: 'Personal permissions granted to a group.'
+}
+
+Table user_functions {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  name text [not null]
+  description text [default: '', not null]
+  views "text[]" [default: `'{desktop,responsive}'::text[]`, not null]
+  responsive_pages "text[]" [default: `'{missions,archive,map,reports,messages}'::text[]`, not null]
+  uhs uuid
+  can_receive_messages boolean [default: false, not null]
+  always_cc boolean [default: false, not null]
+  ~entity_meta
+
+  indexes {
+    `lower(name)` [name: 'user_functions_name_key', note: 'UNIQUE WHERE ((deleted_at IS NULL) AND (uhs IS NULL))']
+    uhs [name: 'user_functions_uhs_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `((NOT always_cc) OR can_receive_messages)` [name: 'user_functions_always_cc_check']
+    `(char_length(description) <= 1000)` [name: 'user_functions_description_check']
+    `((btrim(name) <> ''::text) AND (char_length(name) <= 100))` [name: 'user_functions_name_check']
+    `(cardinality(views) > 0)` [name: 'user_functions_views_check']
+  }
+
+  Note: 'Functions a user works as in a session.'
+}
+
+Table user_function_permissions {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  function uuid [not null]
+  permission text [not null]
+  ~entity_meta
+
+  indexes {
+    (function, permission) [name: 'user_function_permissions_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `(btrim(permission) <> ''::text)` [name: 'user_function_permissions_permission_check']
+  }
+
+  Note: 'Permissions of a user function.'
+}
+
+Table user_function_groups {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  function uuid [not null]
+  group_id uuid [not null]
+  ~entity_meta
+
+  indexes {
+    group_id [name: 'user_function_groups_group', note: 'WHERE (deleted_at IS NULL)']
+    (function, group_id) [name: 'user_function_groups_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  Note: 'Groups whose members may choose a function.'
+}
+
+Table sessions {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  function uuid
+  function_name text [not null]
+  scope uuid
+  scope_name text [not null]
+  user_agent text [default: '', not null]
+  created_at timestamptz [default: `now()`, not null]
+  last_seen timestamptz [default: `now()`, not null]
+  ended_at timestamptz
+  end_reason text
+  uhs uuid
+  subject text [default: '', not null]
+  oidc_sid text [default: '', not null]
+  user_id uuid [not null]
+
+  indexes {
+    user_id [name: 'sessions_active', note: 'WHERE (ended_at IS NULL)']
+    function [name: 'sessions_function', note: 'WHERE (ended_at IS NULL)']
+    oidc_sid [name: 'sessions_oidc_sid', note: 'WHERE ((ended_at IS NULL) AND (oidc_sid <> \'\'::text))']
+    subject [name: 'sessions_subject', note: 'WHERE ((ended_at IS NULL) AND (subject <> \'\'::text))']
+  }
+
+  checks {
+    `((ended_at IS NULL) = (end_reason IS NULL))` [name: 'sessions_check']
+    `(end_reason = ANY (ARRAY['logout'::text, 'idle'::text, 'function_revoked'::text, 'switched'::text, 'admin'::text]))` [name: 'sessions_end_reason_check']
+    `(char_length(user_agent) <= 500)` [name: 'sessions_user_agent_check']
+  }
+
+  Note: 'A user working as one function in one scope. Not audited.'
+}
+
+Table user_preferences {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  default_layout_id uuid
+  user_id uuid [not null]
+  ~entity_meta
+
+  indexes {
+    user_id [name: 'user_preferences_user_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  Note: 'Settings of a user in the SPA.'
+}
+
+Table disabled_user_events {
+  directory_id text [pk]
+  disabled_at timestamptz [not null]
+  revoked_at timestamptz
+
+  checks {
+    `(directory_id <> ''::text)` [name: 'disabled_user_events_directory_id_check']
+  }
+
+  Note: 'Outbox of the user.disabled events; rows are short-lived.'
+}
+
+// ---- scopes ----
+
+Table scopes {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  name text [not null]
+  chat_enabled boolean [default: false, not null]
+  type text [default: 'production', not null]
+  parent uuid
+  ~entity_meta
+
+  indexes {
+    `lower(name)` [name: 'scopes_name_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+    parent [name: 'scopes_parent_idx', note: 'WHERE (parent IS NOT NULL)']
+  }
+
+  checks {
+    `(parent <> id)` [name: 'scopes_check']
+    `(btrim(name) <> ''::text)` [name: 'scopes_name_check']
+    `(type = ANY (ARRAY['testing'::text, 'training'::text, 'production'::text]))` [name: 'scopes_type_check']
+  }
+
+  Note: 'Mission scopes, nested through parent. The Global scope has no row: a NULL scope means Global.'
+}
+
+Table unit_scopes {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  unit_id text [not null, note: 'Unit of the units server (TMD-Units)']
+  scope uuid [not null]
+  ~entity_meta
+
+  indexes {
+    unit_id [name: 'unit_scopes_unit_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `((btrim(unit_id) <> ''::text) AND (char_length(unit_id) <= 200))` [name: 'unit_scopes_unit_id_check']
+  }
+
+  Note: 'The scope of a unit of the units server; no row means Global.'
+}
+
+// ---- missions ----
+
+Table missions {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  occurred_event text [not null]
+  status text [default: 'draft', not null]
+  tags "text[]" [default: `'{}'::text[]`, not null]
+  mission_type uuid
+  address_street text [default: '', not null]
+  address_house_number text [default: '', not null]
+  address_city text [default: '', not null]
+  address_district text [default: '', not null]
+  address_object_name text [default: '', not null]
+  address_coordinates jsonb
+  callee text [default: '', not null]
+  callee_phone text [default: '', not null]
+  scope uuid
+  destination_street text [default: '', not null]
+  destination_house_number text [default: '', not null]
+  destination_city text [default: '', not null]
+  destination_district text [default: '', not null]
+  destination_object_name text [default: '', not null]
+  destination_coordinates jsonb
+  ~entity_meta
+
+  indexes {
+    address_city [type: gin, name: 'missions_address_city_trgm_idx', note: 'WHERE (deleted_at IS NULL)']
+    address_object_name [type: gin, name: 'missions_address_object_name_trgm_idx', note: 'WHERE (deleted_at IS NULL)']
+    address_street [type: gin, name: 'missions_address_street_trgm_idx', note: 'WHERE (deleted_at IS NULL)']
+    callee [type: gin, name: 'missions_callee_trgm_idx', note: 'WHERE (deleted_at IS NULL)']
+    created_at [name: 'missions_created_at_idx', note: 'WHERE (deleted_at IS NULL)']
+    occurred_event [type: gin, name: 'missions_occurred_event_trgm_idx', note: 'WHERE (deleted_at IS NULL)']
+    (status, id) [name: 'missions_status_idx', note: 'WHERE (deleted_at IS NULL)']
+    tags [type: gin, name: 'missions_tags_idx']
+  }
+
+  checks {
+    `((address_coordinates IS NULL) OR ((jsonb_typeof((address_coordinates -> 'lat'::text)) = 'number'::text) AND (jsonb_typeof((address_coordinates -> 'lon'::text)) = 'number'::text)))` [name: 'missions_address_coordinates_check']
+    `((destination_coordinates IS NULL) OR ((jsonb_typeof((destination_coordinates -> 'lat'::text)) = 'number'::text) AND (jsonb_typeof((destination_coordinates -> 'lon'::text)) = 'number'::text)))` [name: 'missions_destination_coordinates_check']
+    `(btrim(occurred_event) <> ''::text)` [name: 'missions_occurred_event_check']
+    `(status = ANY (ARRAY['draft'::text, 'open'::text, 'in-progress'::text, 'done'::text, 'closed'::text]))` [name: 'missions_status_check']
+  }
+
+  Note: 'An incident being handled.'
+}
+
+Table mission_types {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  name text [not null]
+  group_id uuid [not null]
+  description text [default: '', not null]
+  transport_request boolean [default: false, not null]
+  ~entity_meta
+
+  indexes {
+    (group_id, `lower(name)`) [name: 'mission_types_name_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `(btrim(name) <> ''::text)` [name: 'mission_types_name_check']
+  }
+
+  Note: 'Catalog of mission types.'
+}
+
+Table mission_type_groups {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  name text [not null]
+  ~entity_meta
+
+  indexes {
+    `lower(name)` [name: 'mission_type_groups_name_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `(btrim(name) <> ''::text)` [name: 'mission_type_groups_name_check']
+  }
+
+  Note: 'Groups of mission types.'
+}
+
+Table mission_units {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  mission uuid [not null]
+  unit_id text [not null, note: 'Unit of the units server (TMD-Units)']
+  unit_name text [default: '', not null]
+  unit_call_sign text [default: '', not null]
+  released_at timestamptz
+  released_by text [default: '', not null]
+  unit_function text [default: '', not null]
+  released_by_id uuid
+  aao_assigned boolean [default: false, not null]
+  aao_substitutes uuid
+  ~entity_meta
+
+  indexes {
+    unit_id [name: 'mission_units_active_unit', note: 'UNIQUE WHERE (released_at IS NULL)']
+    (mission, id) [name: 'mission_units_mission_idx']
+  }
+
+  checks {
+    `((released_at IS NULL) = (released_by = ''::text))` [name: 'mission_units_check']
+    `(deleted_at IS NULL)` [name: 'mission_units_deleted_at_check']
+    `(char_length(unit_call_sign) <= 500)` [name: 'mission_units_unit_call_sign_check']
+    `(char_length(unit_function) <= 100)` [name: 'mission_units_unit_function_check']
+    `((btrim(unit_id) <> ''::text) AND (char_length(unit_id) <= 200))` [name: 'mission_units_unit_id_check']
+    `(char_length(unit_name) <= 500)` [name: 'mission_units_unit_name_check']
+  }
+
+  Note: 'Units assigned to missions; released ones stay as history. Name and call sign are snapshots.'
+}
+
+Table tasks {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  mission uuid [not null]
+  name text [not null]
+  description text [default: '', not null]
+  scheduled_at timestamptz
+  done_at timestamptz
+  done_by text [default: '', not null]
+  archived_at timestamptz
+  archived_by text [default: '', not null]
+  action jsonb
+  action_run jsonb
+  done_by_id uuid
+  archived_by_id uuid
+  ~entity_meta
+
+  indexes {
+    (mission, id) [name: 'tasks_mission_idx']
+  }
+
+  checks {
+    `((action IS NULL) OR ((jsonb_typeof(action) = 'object'::text) AND (action ? 'kind'::text)))` [name: 'tasks_action_check']
+    `((action IS NULL) OR (done_at IS NULL) OR ((action_run ->> 'status'::text) = 'succeeded'::text))` [name: 'tasks_action_done']
+    `((action_run IS NULL) OR (action IS NOT NULL))` [name: 'tasks_check']
+    `(deleted_at IS NULL)` [name: 'tasks_deleted_at_check']
+    `(char_length(description) <= 5000)` [name: 'tasks_description_check']
+    `((btrim(name) <> ''::text) AND (char_length(name) <= 200))` [name: 'tasks_name_check']
+  }
+
+  Note: 'Tasks of a mission. Never deleted, only archived.'
+}
+
+Table task_action_secrets {
+  task uuid [pk]
+  secrets jsonb [not null]
+
+  checks {
+    `(jsonb_typeof(secrets) = 'object'::text)` [name: 'task_action_secrets_secrets_check']
+  }
+
+  Note: 'Secret values of a task action, kept out of the audit log and the API.'
+}
+
+// ---- logbook ----
+
+Table log_entries {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  mission uuid [not null]
+  type_id uuid
+  text text [not null]
+  sender text [default: '', not null]
+  receiver text [default: '', not null]
+  revoke_reason text
+  revoked_by text
+  revoked_by_id uuid
+  ~entity_meta
+
+  indexes {
+    (mission, id) [name: 'log_entries_mission_idx']
+  }
+
+  checks {
+    `(((deleted_at IS NULL) = (revoke_reason IS NULL)) AND ((deleted_at IS NULL) = (revoked_by IS NULL)))` [name: 'log_entries_check']
+    `(btrim(text) <> ''::text)` [name: 'log_entries_text_check']
+  }
+
+  Note: 'Logbook of a mission. Immutable; an entry can only be revoked.'
+}
+
+Table log_files {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  mission uuid [not null]
+  entry uuid [not null]
+  name text [not null]
+  content_text text [default: '', not null]
+  type uuid [not null]
+  media_type text [not null]
+  size bigint [not null]
+  digest text [not null]
+  revoke_reason text
+  revoked_by text
+  pinned_at timestamptz
+  pinned_by text
+  revoked_by_id uuid
+  pinned_by_id uuid
+  ~entity_meta
+
+  indexes {
+    (entry, id) [name: 'log_files_entry_idx']
+    (mission, id) [name: 'log_files_mission_idx']
+  }
+
+  checks {
+    `(((deleted_at IS NULL) = (revoke_reason IS NULL)) AND ((deleted_at IS NULL) = (revoked_by IS NULL)))` [name: 'log_files_check']
+    `((pinned_at IS NULL) = (pinned_by IS NULL))` [name: 'log_files_check1']
+    `(digest ~ '^[0-9a-f]{64}$'::text)` [name: 'log_files_digest_check']
+    `(btrim(name) <> ''::text)` [name: 'log_files_name_check']
+    `(size >= 0)` [name: 'log_files_size_check']
+  }
+
+  Note: 'Files of a log entry. The content is in the blob store, by digest.'
+}
+
+Table logbook_types {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  name text [not null]
+  ~entity_meta
+
+  indexes {
+    `lower(name)` [name: 'logbook_types_name_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `(btrim(name) <> ''::text)` [name: 'logbook_types_name_check']
+  }
+
+  Note: 'Catalog of logbook entry types.'
+}
+
+Table file_types {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  name text [not null]
+  ~entity_meta
+
+  indexes {
+    `lower(name)` [name: 'file_types_name_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `(btrim(name) <> ''::text)` [name: 'file_types_name_check']
+  }
+
+  Note: 'Catalog of file types.'
+}
+
+Table text_blocks {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  name text [not null]
+  text text [not null]
+  logbook_type uuid
+  ~entity_meta
+
+  indexes {
+    `lower(name)` [name: 'text_blocks_name_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `((btrim(name) <> ''::text) AND (char_length(name) <= 200))` [name: 'text_blocks_name_check']
+    `((btrim(text) <> ''::text) AND (char_length(text) <= 10000))` [name: 'text_blocks_text_check']
+  }
+
+  Note: 'Texts the /block command of the logbook inserts.'
+}
+
+// ---- patients and uhs ----
+
+Table patients {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  first_name text
+  last_name text
+  birth_date date
+  event text
+  deleted_reason text
+  critical_category text [default: 'not_set', not null]
+  medical_category uuid
+  ~entity_meta
+
+  indexes {
+    event [type: gin, name: 'patients_event_trgm_idx', note: 'WHERE (deleted_at IS NULL)']
+    first_name [type: gin, name: 'patients_first_name_trgm_idx', note: 'WHERE (deleted_at IS NULL)']
+    last_name [type: gin, name: 'patients_last_name_trgm_idx', note: 'WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `(critical_category = ANY (ARRAY['red'::text, 'yellow'::text, 'green'::text, 'not_set'::text]))` [name: 'patients_critical_category_check']
+    `((btrim(deleted_reason) <> ''::text) AND (char_length(deleted_reason) <= 500))` [name: 'patients_deleted_reason_check']
+    `((deleted_at IS NULL) = (deleted_reason IS NULL))` [name: 'patients_deleted_reason_set']
+    `((char_length(event) >= 1) AND (char_length(event) <= 200))` [name: 'patients_event_check']
+    `((char_length(first_name) >= 1) AND (char_length(first_name) <= 200))` [name: 'patients_first_name_check']
+    `((char_length(last_name) >= 1) AND (char_length(last_name) <= 200))` [name: 'patients_last_name_check']
+  }
+
+  Note: 'Patients; every field may be unknown (NULL).'
+}
+
+Table patient_missions {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  patient uuid [not null]
+  mission uuid [not null]
+  deleted_reason text
+  ~entity_meta
+
+  indexes {
+    (patient, mission) [name: 'patient_missions_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+    mission [name: 'patient_missions_mission_idx', note: 'WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `((btrim(deleted_reason) <> ''::text) AND (char_length(deleted_reason) <= 500))` [name: 'patient_missions_deleted_reason_check']
+    `((deleted_at IS NULL) = (deleted_reason IS NULL))` [name: 'patient_missions_deleted_reason_set']
+  }
+
+  Note: 'Missions a patient is linked to.'
+}
+
+Table patient_uhs {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  patient uuid [not null]
+  uhs uuid [not null]
+  assigned_at timestamptz [default: `now()`, not null]
+  released_at timestamptz
+  release_reason text
+  arrived_at timestamptz
+  arrived_by text
+  checked_out_by text
+  arrived_by_id uuid
+  checked_out_by_id uuid
+  ~entity_meta
+
+  indexes {
+    patient [name: 'patient_uhs_current_key', note: 'UNIQUE WHERE ((released_at IS NULL) AND (deleted_at IS NULL))']
+    uhs [name: 'patient_uhs_current_uhs_idx', note: 'WHERE ((released_at IS NULL) AND (deleted_at IS NULL))']
+    (patient, assigned_at) [name: 'patient_uhs_patient_idx', note: 'WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `((arrived_at >= assigned_at) AND ((released_at IS NULL) OR (arrived_at <= released_at)))` [name: 'patient_uhs_arrived_after_assigned']
+    `((arrived_at IS NULL) = (arrived_by IS NULL))` [name: 'patient_uhs_arrived_by_set']
+    `(released_at >= assigned_at)` [name: 'patient_uhs_check']
+    `((checked_out_by IS NULL) OR ((released_at IS NOT NULL) AND (arrived_at IS NOT NULL) AND (release_reason IS NULL)))` [name: 'patient_uhs_checked_out']
+    `((btrim(release_reason) <> ''::text) AND (char_length(release_reason) <= 500))` [name: 'patient_uhs_release_reason_check']
+    `((release_reason IS NULL) OR (released_at IS NOT NULL))` [name: 'patient_uhs_release_reason_released']
+  }
+
+  Note: 'Stays of a patient in a UHS; released_at NULL is the current one.'
+}
+
+Table uhs {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  name text [not null]
+  active boolean [default: true, not null]
+  scope uuid
+  address_street text [default: '', not null]
+  address_house_number text [default: '', not null]
+  address_city text [default: '', not null]
+  address_district text [default: '', not null]
+  address_object_name text [default: '', not null]
+  address_coordinates jsonb
+  ~entity_meta
+
+  indexes {
+    (`COALESCE(scope, '00000000-0000-0000-0000-000000000000'::uuid)`, `lower(name)`) [name: 'uhs_name_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `((address_coordinates IS NULL) OR ((jsonb_typeof((address_coordinates -> 'lat'::text)) = 'number'::text) AND (jsonb_typeof((address_coordinates -> 'lon'::text)) = 'number'::text)))` [name: 'uhs_address_coordinates_check']
+    `((btrim(name) <> ''::text) AND (char_length(name) <= 100))` [name: 'uhs_name_check']
+  }
+
+  Note: 'Unfallhilfsstellen: places patients are cared for.'
+}
+
+Table transport_requests {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  patient uuid [not null]
+  mission uuid [not null]
+  uhs uuid [not null]
+  ~entity_meta
+
+  indexes {
+    mission [name: 'transport_requests_mission_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+    (patient, id) [name: 'transport_requests_patient_idx', note: 'WHERE (deleted_at IS NULL)']
+  }
+
+  Note: 'A transport a UHS requested for a patient, and the mission created for it.'
+}
+
+Table medical_categories {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  name text [not null]
+  parent uuid
+  ~entity_meta
+
+  indexes {
+    (`COALESCE(parent, '00000000-0000-0000-0000-000000000000'::uuid)`, `lower(name)`) [name: 'medical_categories_name_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `(parent <> id)` [name: 'medical_categories_check']
+    `((btrim(name) <> ''::text) AND (char_length(name) <= 200))` [name: 'medical_categories_name_check']
+  }
+
+  Note: 'Catalog of medical categories, nested through parent.'
+}
+
+// ---- messages ----
+
+Table messages {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  scope uuid
+  sender_function_id uuid
+  sender_function_name text [not null]
+  priority smallint [not null]
+  text text [not null]
+  transmission_way uuid
+  origin text [default: '', not null]
+  ~entity_meta
+
+  indexes {
+    (`COALESCE(scope, '00000000-0000-0000-0000-000000000000'::uuid)`, `id DESC`) [name: 'messages_scope_idx', note: 'WHERE (deleted_at IS NULL)']
+    (sender_function_id, `id DESC`) [name: 'messages_sender_idx', note: 'WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `(char_length(origin) <= 200)` [name: 'messages_origin_check']
+    `((priority >= 1) AND (priority <= 4))` [name: 'messages_priority_check']
+    `((btrim(text) <> ''::text) AND (char_length(text) <= 4000))` [name: 'messages_text_check']
+  }
+
+  Note: 'Chat messages of a scope.'
+}
+
+Table message_receivers {
+  message uuid [not null]
+  function uuid [not null]
+  function_name text [not null]
+  kind text [not null]
+  acknowledged_at timestamptz
+  acknowledged_by text
+  acknowledged_by_id uuid
+
+  indexes {
+    (message, function) [pk]
+    (function, message) [name: 'message_receivers_function_idx']
+  }
+
+  checks {
+    `((acknowledged_at IS NULL) = (acknowledged_by IS NULL))` [name: 'message_receivers_check']
+    `((kind = 'to'::text) OR (acknowledged_at IS NULL))` [name: 'message_receivers_check1']
+    `(kind = ANY (ARRAY['to'::text, 'cc'::text]))` [name: 'message_receivers_kind_check']
+  }
+
+  Note: 'To and CC functions of a message, and their acknowledgement.'
+}
+
+Table message_tags {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  name text [not null]
+  color text [not null]
+  global boolean [default: false, not null]
+  scope uuid
+  ~entity_meta
+
+  indexes {
+    (global, `COALESCE(scope, '00000000-0000-0000-0000-000000000000'::uuid)`, `lower(name)`) [name: 'message_tags_name_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `((NOT global) OR (scope IS NULL))` [name: 'message_tags_check']
+    `(color ~ '^#[0-9a-f]{6}$'::text)` [name: 'message_tags_color_check']
+    `((btrim(name) <> ''::text) AND (char_length(name) <= 100))` [name: 'message_tags_name_check']
+  }
+
+  Note: 'Tags of messages, global or of one scope.'
+}
+
+Table message_tag_links {
+  message uuid [not null]
+  tag uuid [not null]
+  position integer [not null]
+
+  indexes {
+    (message, tag) [pk]
+    (tag, message) [name: 'message_tag_links_tag_idx']
+  }
+
+  checks {
+    `("position" >= 0)` [name: 'message_tag_links_position_check']
+  }
+
+  Note: 'Tags of a message, in order.'
+}
+
+Table message_files {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  message uuid [not null]
+  position smallint [not null]
+  filename text [not null]
+  content_type text [not null]
+  digest text [not null]
+  size bigint [not null]
+
+  indexes {
+    (message, position) [unique, name: 'message_files_message_position_key']
+  }
+
+  checks {
+    `(digest ~ '^[0-9a-f]{64}$'::text)` [name: 'message_files_digest_check']
+    `(char_length(filename) <= 255)` [name: 'message_files_filename_check']
+    `("position" >= 0)` [name: 'message_files_position_check']
+    `(size >= 0)` [name: 'message_files_size_check']
+  }
+
+  Note: 'Attachments of a message. The content is in the blob store, by digest.'
+}
+
+Table message_settings {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  priority_labels "text[]" [default: `'{I,II,III,IV}'::text[]`, not null]
+  global_chat_enabled boolean [default: false, not null]
+  ~entity_meta
+
+  indexes {
+    `(true)` [name: 'message_settings_singleton_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `((cardinality(priority_labels) = 4) AND (array_position(priority_labels, NULL::text) IS NULL))` [name: 'message_settings_priority_labels_check']
+  }
+
+  Note: 'Priority labels and the chat switch of the Global scope. One active row.'
+}
+
+Table transmission_ways {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  name text [not null]
+  ~entity_meta
+
+  indexes {
+    `lower(name)` [name: 'transmission_ways_name_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `(btrim(name) <> ''::text)` [name: 'transmission_ways_name_check']
+  }
+
+  Note: 'Catalog of the ways a message was transmitted.'
+}
+
+// ---- reports ----
+
+Table reports {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  mission uuid [not null]
+  template uuid [not null]
+  pdf_digest text [not null]
+  pdf_size bigint [not null]
+  data jsonb [not null]
+  signed_digest text
+  signed_size bigint
+  signed_note text
+  signed_by text
+  signed_at timestamptz
+  shared_groups "text[]" [default: `'{}'::text[]`, not null]
+  signed_by_id uuid
+  embeds jsonb [default: `'[]'::jsonb`, not null]
+  ~entity_meta
+
+  indexes {
+    (created_by, id) [name: 'reports_created_by_idx']
+    (mission, id) [name: 'reports_mission_idx']
+    shared_groups [type: gin, name: 'reports_shared_groups_idx']
+  }
+
+  checks {
+    `(deleted_at IS NULL)` [name: 'reports_deleted_at_check']
+    `(jsonb_typeof(embeds) = 'array'::text)` [name: 'reports_embeds_check']
+    `(pdf_digest ~ '^[0-9a-f]{64}$'::text)` [name: 'reports_pdf_digest_check']
+    `(pdf_size >= 0)` [name: 'reports_pdf_size_check']
+    `(((signed_digest IS NULL) = (signed_size IS NULL)) AND ((signed_digest IS NULL) = (signed_note IS NULL)) AND ((signed_digest IS NULL) = (signed_by IS NULL)) AND ((signed_digest IS NULL) = (signed_at IS NULL)))` [name: 'reports_signed_check']
+    `(signed_digest ~ '^[0-9a-f]{64}$'::text)` [name: 'reports_signed_digest_check']
+    `(signed_size >= 0)` [name: 'reports_signed_size_check']
+  }
+
+  Note: 'A mission printed as PDF, signed once. The PDFs are in the blob store, by digest.'
+}
+
+Table report_shared_users {
+  report uuid [not null]
+  user_id uuid [not null]
+
+  indexes {
+    (report, user_id) [pk]
+    (user_id, report) [name: 'report_shared_users_user_idx']
+  }
+
+  Note: 'Users a report is shared with.'
+}
+
+Table report_signatures {
+  report uuid [not null]
+  position integer [not null]
+  user_id uuid
+  name text [not null]
+  signed_at timestamptz [not null]
+
+  indexes {
+    (report, position) [pk]
+    (user_id, report) [name: 'report_signatures_user_idx', note: 'WHERE (user_id IS NOT NULL)']
+  }
+
+  checks {
+    `("position" >= 0)` [name: 'report_signatures_position_check']
+  }
+
+  Note: 'Signatures of a report, in order.'
+}
+
+Table report_signature_fields {
+  report uuid [not null]
+  position integer [not null]
+  name text [not null]
+  label text [not null]
+  user_id uuid
+  required boolean [default: false, not null]
+  signed boolean [default: false, not null]
+  signer_name text [default: '', not null]
+  signed_at timestamptz
+
+  indexes {
+    (report, position) [pk]
+    (report, name) [unique, name: 'report_signature_fields_report_name_key']
+  }
+
+  checks {
+    `("position" >= 0)` [name: 'report_signature_fields_position_check']
+  }
+
+  Note: 'Copy of the signature fields of the template, with their state in the signed PDF.'
+}
+
+Table export_templates {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  name text [not null]
+  source text [default: '', not null]
+  embed_logbook boolean [default: false, not null]
+  embed_tasks boolean [default: false, not null]
+  embed_files boolean [default: false, not null]
+  embed_revoked_files boolean [default: false, not null]
+  embed_media_types "text[]" [default: `'{}'::text[]`, not null]
+  ~entity_meta
+
+  checks {
+    `(btrim(name) <> ''::text)` [name: 'export_templates_name_check']
+  }
+
+  Note: 'pongo2 templates that reports are rendered with.'
+}
+
+Table export_template_file_types {
+  template uuid [not null]
+  file_type uuid [not null]
+
+  indexes {
+    (template, file_type) [pk]
+  }
+
+  Note: 'File types whose files a template embeds.'
+}
+
+Table export_template_signature_fields {
+  template uuid [not null]
+  position integer [not null]
+  name text [not null]
+  label text [not null]
+  user_id uuid
+  required boolean [default: false, not null]
+
+  indexes {
+    (template, position) [pk]
+    (template, name) [unique, name: 'export_template_signature_fields_template_name_key']
+  }
+
+  checks {
+    `(name ~ '^[A-Za-z0-9_-]{1,64}$'::text)` [name: 'export_template_signature_fields_name_check']
+    `("position" >= 0)` [name: 'export_template_signature_fields_position_check']
+  }
+
+  Note: 'Signature fields of a template.'
+}
+
+// ---- aao ----
+
+Table unit_types {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  name text [not null]
+  description text [default: '', not null]
+  function_code text [not null]
+  ~entity_meta
+
+  indexes {
+    function_code [name: 'unit_types_function_code_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+    `lower(name)` [name: 'unit_types_name_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `(char_length(description) <= 2000)` [name: 'unit_types_description_check']
+    `((function_code <> ''::text) AND (char_length(function_code) <= 200))` [name: 'unit_types_function_code_check']
+    `((btrim(name) <> ''::text) AND (char_length(name) <= 200))` [name: 'unit_types_name_check']
+  }
+
+  Note: 'AAO: unit types, matched to units by function code.'
+}
+
+Table aao_rules {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  mission_type uuid [not null]
+  max_distance_m integer
+  description text [default: '', not null]
+  ~entity_meta
+
+  indexes {
+    mission_type [name: 'aao_rules_mission_type_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `(char_length(description) <= 2000)` [name: 'aao_rules_description_check']
+    `(max_distance_m > 0)` [name: 'aao_rules_max_distance_m_check']
+  }
+
+  Note: 'AAO: the rule of a mission type; at most one active.'
+}
+
+Table aao_rule_items {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  rule uuid [not null]
+  unit_type uuid [not null]
+  count integer [not null]
+  position integer [not null]
+  ~entity_meta
+
+  indexes {
+    (rule, unit_type) [name: 'aao_rule_items_type_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+    unit_type [name: 'aao_rule_items_unit_type_idx', note: 'WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `((count >= 1) AND (count <= 999))` [name: 'aao_rule_items_count_check']
+    `("position" >= 0)` [name: 'aao_rule_items_position_check']
+  }
+
+  Note: 'AAO: how many units of a type a rule asks for.'
+}
+
+Table aao_substitutions {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  rule uuid
+  unit_type uuid [not null]
+  substitute uuid [not null]
+  priority integer [default: 0, not null]
+  ~entity_meta
+
+  indexes {
+    (rule, unit_type, substitute) [name: 'aao_substitutions_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+    substitute [name: 'aao_substitutions_substitute_idx', note: 'WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `(substitute <> unit_type)` [name: 'aao_substitutions_check']
+    `((priority >= 0) AND (priority <= 9999))` [name: 'aao_substitutions_priority_check']
+  }
+
+  Note: 'AAO: unit types that may replace another. rule NULL: applies to every rule.'
+}
+
+Table aao_settings {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  proposable_statuses "smallint[]" [default: `'{1,2}'::smallint[]`, not null]
+  ~entity_meta
+
+  indexes {
+    `(true)` [name: 'aao_settings_singleton_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `((proposable_statuses <@ '{1,2,3,4,6,7,8}'::smallint[]) AND (array_position(proposable_statuses, NULL::smallint) IS NULL))` [name: 'aao_settings_proposable_statuses_check']
+  }
+
+  Note: 'AAO: settings. One active row.'
+}
+
+// ---- sketches ----
+
+Table sketch_groups {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  scope uuid
+  parent_id uuid
+  name text [not null]
+  ~entity_meta
+
+  indexes {
+    scope [name: 'sketch_groups_scope_idx', note: 'WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `((btrim(name) <> ''::text) AND (char_length(name) <= 80))` [name: 'sketch_groups_name_check']
+  }
+
+  Note: 'Groups of the tactical sketch of a scope, nested through parent_id.'
+}
+
+Table sketch_shapes {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  scope uuid
+  group_id uuid
+  name text [not null]
+  kind text [not null]
+  geometry jsonb [not null]
+  color text [not null]
+  fill boolean [default: false, not null]
+  radius "double precision"
+  sign jsonb
+  fill_opacity "double precision" [default: 0.25, not null]
+  ~entity_meta
+
+  indexes {
+    group_id [name: 'sketch_shapes_group_idx', note: 'WHERE (deleted_at IS NULL)']
+    scope [name: 'sketch_shapes_scope_idx', note: 'WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `((kind = 'sign'::text) = (sign IS NOT NULL))` [name: 'sketch_shapes_check']
+    `((kind = 'circle'::text) = (radius IS NOT NULL))` [name: 'sketch_shapes_check1']
+    `(color ~ '^#[0-9a-f]{6}$'::text)` [name: 'sketch_shapes_color_check']
+    `((fill_opacity >= (0)::double precision) AND (fill_opacity <= (1)::double precision))` [name: 'sketch_shapes_fill_opacity_check']
+    `(jsonb_typeof(geometry) = 'object'::text)` [name: 'sketch_shapes_geometry_check']
+    `(kind = ANY (ARRAY['point'::text, 'line'::text, 'polygon'::text, 'rectangle'::text, 'circle'::text, 'freehand'::text, 'sign'::text]))` [name: 'sketch_shapes_kind_check']
+    `((btrim(name) <> ''::text) AND (char_length(name) <= 200))` [name: 'sketch_shapes_name_check']
+    `(radius >= (0)::double precision)` [name: 'sketch_shapes_radius_check']
+    `(jsonb_typeof(sign) = 'object'::text)` [name: 'sketch_shapes_sign_check']
+  }
+
+  Note: 'Shapes and signs of a tactical sketch.'
+}
+
+Table sketch_history {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  scope uuid
+  action text [not null]
+  description text [default: '', not null]
+  changes jsonb [default: `'[]'::jsonb`, not null]
+  created_at timestamptz [default: `now()`, not null]
+  updated_at timestamptz [default: `now()`, not null]
+  created_by text [not null]
+  created_by_id uuid
+
+  indexes {
+    (scope, `id DESC`) [name: 'sketch_history_scope_idx']
+  }
+
+  checks {
+    `(jsonb_typeof(changes) = 'array'::text)` [name: 'sketch_history_changes_check']
+    `(char_length(description) <= 500)` [name: 'sketch_history_description_check']
+  }
+
+  Note: 'Drawing history of a sketch, trimmed to the latest entries.'
+}
+
+Table sketch_timeline {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  scope uuid
+  description text [default: '', not null]
+  changes jsonb [default: `'[]'::jsonb`, not null]
+  sealed boolean [default: false, not null]
+  shape_count integer [not null]
+  group_count integer [not null]
+  snapshot jsonb [not null]
+  created_at timestamptz [default: `now()`, not null]
+  updated_at timestamptz [default: `now()`, not null]
+  created_by text [not null]
+  created_by_id uuid
+
+  indexes {
+    (scope, `id DESC`) [name: 'sketch_timeline_scope_idx']
+  }
+
+  checks {
+    `(jsonb_typeof(changes) = 'array'::text)` [name: 'sketch_timeline_changes_check']
+    `(char_length(description) <= 500)` [name: 'sketch_timeline_description_check']
+    `(group_count >= 0)` [name: 'sketch_timeline_group_count_check']
+    `(shape_count >= 0)` [name: 'sketch_timeline_shape_count_check']
+    `(jsonb_typeof(snapshot) = 'object'::text)` [name: 'sketch_timeline_snapshot_check']
+  }
+
+  Note: 'Snapshots of a sketch over time, trimmed to the latest entries.'
+}
+
+// ---- spa settings ----
+
+Table map_styles {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  name text [not null]
+  url text [not null]
+  is_default boolean [default: false, not null]
+  ~entity_meta
+
+  indexes {
+    is_default [name: 'map_styles_default_key', note: 'UNIQUE WHERE ((deleted_at IS NULL) AND is_default)']
+    `lower(name)` [name: 'map_styles_name_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `(btrim(name) <> ''::text)` [name: 'map_styles_name_check']
+    `(url ~ '^https://[^/?#]+'::text)` [name: 'map_styles_url_check']
+  }
+
+  Note: 'Basemaps of the SPA (MapLibre styles).'
+}
+
+Table map_settings {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  default_overlays "text[]" [default: `'{}'::text[]`, not null, note: 'Map UUIDs of the tile server (TMD-Tiles)']
+  proposed_downloads "text[]" [default: `'{}'::text[]`, not null]
+  ~entity_meta
+
+  indexes {
+    `(true)` [name: 'map_settings_singleton_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `(array_position(default_overlays, NULL::text) IS NULL)` [name: 'map_settings_default_overlays_check']
+    `(array_position(proposed_downloads, NULL::text) IS NULL)` [name: 'map_settings_proposed_downloads_check']
+  }
+
+  Note: 'Map defaults of the whole installation. One active row.'
+}
+
+Table scope_map_settings {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  scope uuid [not null]
+  default_overlays "text[]" [note: 'Map UUIDs of the tile server (TMD-Tiles)']
+  default_latitude "double precision"
+  default_longitude "double precision"
+  default_zoom "double precision"
+  ~entity_meta
+
+  indexes {
+    scope [name: 'scope_map_settings_scope_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `((default_latitude >= ('-90'::integer)::double precision) AND (default_latitude <= (90)::double precision))` [name: 'scope_map_settings_default_latitude_check']
+    `((default_longitude >= ('-180'::integer)::double precision) AND (default_longitude <= (180)::double precision))` [name: 'scope_map_settings_default_longitude_check']
+    `(array_position(default_overlays, NULL::text) IS NULL)` [name: 'scope_map_settings_default_overlays_check']
+    `((default_zoom >= (0)::double precision) AND (default_zoom <= (22)::double precision))` [name: 'scope_map_settings_default_zoom_check']
+    `((deleted_at IS NOT NULL) OR (default_overlays IS NOT NULL) OR (default_latitude IS NOT NULL))` [name: 'scope_map_settings_not_empty']
+    `(((default_latitude IS NULL) = (default_longitude IS NULL)) AND ((default_latitude IS NULL) = (default_zoom IS NULL)))` [name: 'scope_map_settings_view_whole']
+  }
+
+  Note: 'Map defaults of a scope.'
+}
+
+Table dashboard_layouts {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  name text [not null]
+  scope text [not null, note: 'global or user; not a row of scopes']
+  monitors jsonb [not null]
+  channels jsonb [default: `'[]'::jsonb`, not null]
+  groups "text[]" [default: `'{}'::text[]`, not null]
+  owner_id uuid
+  ~entity_meta
+
+  indexes {
+    groups [type: gin, name: 'dashboard_layouts_groups_idx', note: 'WHERE (deleted_at IS NULL)']
+    (owner_id, id) [name: 'dashboard_layouts_owner_idx', note: 'WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `(jsonb_typeof(channels) = 'array'::text)` [name: 'dashboard_layouts_channels_check']
+    `((scope = 'group'::text) = (cardinality(groups) > 0))` [name: 'dashboard_layouts_groups_check']
+    `((jsonb_typeof(monitors) = 'array'::text) AND (jsonb_array_length(monitors) > 0))` [name: 'dashboard_layouts_monitors_check']
+    `(btrim(name) <> ''::text)` [name: 'dashboard_layouts_name_check']
+    `((scope = 'user'::text) = (owner_id IS NOT NULL))` [name: 'dashboard_layouts_owner_check']
+    `(scope = ANY (ARRAY['global'::text, 'group'::text, 'user'::text]))` [name: 'dashboard_layouts_scope_check']
+  }
+
+  Note: 'Dashboard layouts, global or of one user (owner_id).'
+}
+
+Table service_urls {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  address_url text [default: '', not null]
+  mtls_address_url text [default: '', not null]
+  tiles_url text [default: '', not null]
+  mtls_tiles_url text [default: '', not null]
+  ~entity_meta
+
+  indexes {
+    `(true)` [name: 'service_urls_singleton_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  Note: 'URLs of the services the SPA calls itself. One active row.'
+}
+
+Table backup_instances {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  name text [not null]
+  url text [not null]
+  jobs "text[]" [default: `'{}'::text[]`, not null]
+  ~entity_meta
+
+  indexes {
+    `lower(name)` [name: 'backup_instances_name_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `(array_position(jobs, NULL::text) IS NULL)` [name: 'backup_instances_jobs_check']
+    `(btrim(name) <> ''::text)` [name: 'backup_instances_name_check']
+    `(url ~ '^(https://[^/?#]+|http://(localhost|127\.0\.0\.1|\[::1\])([:/]|$))'::text)` [name: 'backup_instances_url_check']
+  }
+
+  Note: 'go-backup-tool instances shown in the SPA.'
+}
+
+Table backup_instance_tokens {
+  instance_id uuid [pk]
+  token text [not null]
+
+  checks {
+    `(token <> ''::text)` [name: 'backup_instance_tokens_token_check']
+  }
+
+  Note: 'API tokens of the backup instances, kept out of the audit log.'
+}
+
+// ---- workflows ----
+
+Table workflows {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  name text [not null]
+  enabled boolean [default: true, not null]
+  graph jsonb [not null]
+  ~entity_meta
+
+  indexes {
+    `lower(name)` [name: 'workflows_name_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `(jsonb_typeof(graph) = 'object'::text)` [name: 'workflows_graph_check']
+    `(btrim(name) <> ''::text)` [name: 'workflows_name_check']
+  }
+
+  Note: 'No-code rules run when their trigger happens.'
+}
+
+Table worker_inbox {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  seq bigint [increment, not null, unique]
+  kind text [not null]
+  payload jsonb [not null]
+  actor text [not null]
+  depth integer [default: 0, not null]
+  order_key text
+  dedup_key text [unique]
+  status text [default: 'pending', not null]
+  claimed_by text [default: '', not null]
+  claimed_until timestamptz
+  attempts integer [default: 0, not null]
+  created_at timestamptz [default: `now()`, not null]
+  failed_at timestamptz
+  error text [default: '', not null]
+
+  indexes {
+    failed_at [name: 'worker_inbox_failed_idx', note: 'WHERE (status = \'failed\'::text)']
+    (order_key, seq) [name: 'worker_inbox_order_idx', note: 'WHERE ((status <> \'failed\'::text) AND (order_key IS NOT NULL))']
+    id [name: 'worker_inbox_outstanding_idx', note: 'WHERE (status <> \'failed\'::text)']
+  }
+
+  checks {
+    `((status = 'claimed'::text) = (claimed_until IS NOT NULL))` [name: 'worker_inbox_check']
+    `((status = 'failed'::text) = (failed_at IS NOT NULL))` [name: 'worker_inbox_check1']
+    `(depth >= 0)` [name: 'worker_inbox_depth_check']
+    `(btrim(kind) <> ''::text)` [name: 'worker_inbox_kind_check']
+    `(jsonb_typeof(payload) = 'object'::text)` [name: 'worker_inbox_payload_check']
+    `(status = ANY (ARRAY['pending'::text, 'claimed'::text, 'failed'::text]))` [name: 'worker_inbox_status_check']
+  }
+
+  Note: 'Queue of what the workers have to handle. Rows are deleted once handled; failed ones stay.'
+}
+
+Table worker_inbox_runs {
+  inbox_id uuid [not null]
+  target text [not null]
+  status text [default: 'pending', not null]
+  steps jsonb [default: `'[]'::jsonb`, not null]
+  error text [default: '', not null]
+  started_at timestamptz
+  finished_at timestamptz
+
+  indexes {
+    (inbox_id, target) [pk]
+  }
+
+  checks {
+    `(status = ANY (ARRAY['pending'::text, 'succeeded'::text, 'failed'::text]))` [name: 'worker_inbox_runs_status_check']
+    `(jsonb_typeof(steps) = 'array'::text)` [name: 'worker_inbox_runs_steps_check']
+  }
+
+  Note: 'The workflows an inbox row started. target is not a foreign key.'
+}
+
+// ---- audit ----
+
+Table audit_log {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  occurred_at timestamptz [default: `now()`, not null]
+  actor text [not null]
+  entity_type text [not null]
+  entity_id uuid [not null]
+  action text [not null]
+  changes jsonb [not null]
+  function_id uuid
+  function text [default: '', not null]
+  scope_id uuid
+  scope text [default: '', not null]
+  tx_id xid8 [default: `pg_current_xact_id()`]
+  tx_seq bigint [increment]
+  actor_id uuid
+
+  indexes {
+    (actor, id) [name: 'audit_log_actor_idx']
+    (entity_type, entity_id, id) [name: 'audit_log_entity_idx']
+    tx_id [name: 'audit_log_tx_idx', note: 'WHERE (tx_id IS NOT NULL)']
+    (entity_type, id) [name: 'audit_log_type_id_idx']
+  }
+
+  checks {
+    `(action = ANY (ARRAY['create'::text, 'update'::text, 'delete'::text, 'intermediate_report'::text]))` [name: 'audit_log_action_check']
+  }
+
+  Note: 'Every change of an entity. entity_id is the id of a row of entity_type, not a foreign key.'
+}
+
+// ---- auth ----
+
+Table api_tokens {
+  id uuid [pk]
+  owner text [not null]
+  owner_kind text [not null]
+  name text [not null]
+  hash bytea [not null, unique]
+  hint text [not null]
+  created_by text [not null]
+  created_at timestamptz [default: `now()`, not null]
+  expires_at timestamptz
+  last_used_at timestamptz
+  revoked_at timestamptz
+
+  indexes {
+    owner [name: 'api_tokens_owner_active', note: 'WHERE (revoked_at IS NULL)']
+  }
+
+  checks {
+    `((owner_kind = 'service'::text) = (owner ~~ 'service:%'::text))` [name: 'api_tokens_check']
+    `(length(hash) = 32)` [name: 'api_tokens_hash_check']
+    `((name <> ''::text) AND (length(name) <= 200))` [name: 'api_tokens_name_check']
+    `(owner_kind = ANY (ARRAY['user'::text, 'service'::text]))` [name: 'api_tokens_owner_kind_check']
+  }
+
+  Note: 'Static API tokens (tmd-kit). Only the SHA-256 of a token is stored. owner is a username or service:<name>, not a foreign key.'
+}
+
+Table mcp_tokens {
+  id uuid [pk]
+  owner text [not null]
+  owner_kind text [not null]
+  name text [not null]
+  hash bytea [not null, unique]
+  hint text [not null]
+  created_by text [not null]
+  created_at timestamptz [default: `now()`, not null]
+  expires_at timestamptz
+  last_used_at timestamptz
+  revoked_at timestamptz
+
+  indexes {
+    owner [name: 'mcp_tokens_owner_active', note: 'WHERE (revoked_at IS NULL)']
+  }
+
+  checks {
+    `((owner_kind = 'service'::text) = (owner ~~ 'service:%'::text))` [name: 'mcp_tokens_check']
+    `(length(hash) = 32)` [name: 'mcp_tokens_hash_check']
+    `((name <> ''::text) AND (length(name) <= 200))` [name: 'mcp_tokens_name_check']
+    `(owner_kind = ANY (ARRAY['user'::text, 'service'::text]))` [name: 'mcp_tokens_owner_kind_check']
+  }
+
+  Note: 'Static MCP tokens (tmd-kit). Only the SHA-256 of a token is stored. owner is a username or service:<name>, not a foreign key.'
+}
+
+Table mcp_token_scopes {
+  token_id uuid [not null]
+  scope text [not null]
+
+  indexes {
+    (token_id, scope) [pk]
+  }
+
+  checks {
+    `(scope <> ''::text)` [name: 'mcp_token_scopes_scope_check']
+  }
+
+  Note: 'What an MCP token may do.'
+}
+
+Table provider_logouts {
+  id text [pk]
+  issuer text [not null]
+  subject text [default: '', not null]
+  sid text [default: '', not null]
+  issued_at timestamptz [not null]
+  origin text [not null]
+  received_at timestamptz [default: `now()`, not null]
+  announced_at timestamptz
+
+  indexes {
+    issued_at [name: 'provider_logouts_issued']
+    received_at [name: 'provider_logouts_unannounced', note: 'WHERE (announced_at IS NULL)']
+  }
+
+  checks {
+    `((subject <> ''::text) OR (sid <> ''::text))` [name: 'provider_logouts_check']
+    `(btrim(id) <> ''::text)` [name: 'provider_logouts_id_check']
+  }
+
+  Note: 'Back-channel logouts of the OpenID provider, received here or announced by another service. announced_at NULL: still to announce (outbox).'
+}
+
+// ---- relationships ----
+
+Ref: user_groups.group_id > groups.id [delete: cascade]
+Ref: user_groups.user_id > users.id [delete: cascade]
+Ref: user_permissions.user_id > users.id
+Ref: group_permissions.group_id > groups.id
+Ref: user_functions.uhs > uhs.id
+Ref: user_function_permissions.function > user_functions.id
+Ref: user_function_groups.function > user_functions.id
+Ref: user_function_groups.group_id > groups.id
+Ref: sessions.function > user_functions.id
+Ref: sessions.scope > scopes.id
+Ref: sessions.uhs > uhs.id
+Ref: sessions.user_id > users.id
+Ref: user_preferences.default_layout_id > dashboard_layouts.id
+Ref: user_preferences.user_id > users.id
+Ref: scopes.parent > scopes.id
+Ref: unit_scopes.scope > scopes.id
+Ref: missions.mission_type > mission_types.id
+Ref: missions.scope > scopes.id
+Ref: mission_types.group_id > mission_type_groups.id
+Ref: mission_units.aao_substitutes > unit_types.id
+Ref: mission_units.mission > missions.id
+Ref: mission_units.released_by_id > users.id
+Ref: tasks.archived_by_id > users.id
+Ref: tasks.done_by_id > users.id
+Ref: tasks.mission > missions.id
+Ref: task_action_secrets.task - tasks.id [delete: cascade]
+Ref: log_entries.mission > missions.id
+Ref: log_entries.revoked_by_id > users.id
+Ref: log_entries.type_id > logbook_types.id
+Ref: log_files.entry > log_entries.id
+Ref: log_files.mission > missions.id
+Ref: log_files.pinned_by_id > users.id
+Ref: log_files.revoked_by_id > users.id
+Ref: log_files.type > file_types.id
+Ref: text_blocks.logbook_type > logbook_types.id
+Ref: patients.medical_category > medical_categories.id
+Ref: patient_missions.mission > missions.id
+Ref: patient_missions.patient > patients.id
+Ref: patient_uhs.arrived_by_id > users.id
+Ref: patient_uhs.checked_out_by_id > users.id
+Ref: patient_uhs.patient > patients.id
+Ref: patient_uhs.uhs > uhs.id
+Ref: uhs.scope > scopes.id
+Ref: transport_requests.mission > missions.id
+Ref: transport_requests.patient > patients.id
+Ref: transport_requests.uhs > uhs.id
+Ref: medical_categories.parent > medical_categories.id
+Ref: messages.scope > scopes.id
+Ref: messages.sender_function_id > user_functions.id
+Ref: messages.transmission_way > transmission_ways.id
+Ref: message_receivers.acknowledged_by_id > users.id
+Ref: message_receivers.function > user_functions.id
+Ref: message_receivers.message > messages.id
+Ref: message_tags.scope > scopes.id
+Ref: message_tag_links.message > messages.id
+Ref: message_tag_links.tag > message_tags.id
+Ref: message_files.message > messages.id
+Ref: reports.mission > missions.id
+Ref: reports.signed_by_id > users.id
+Ref: reports.template > export_templates.id
+Ref: report_shared_users.report > reports.id
+Ref: report_shared_users.user_id > users.id
+Ref: report_signatures.report > reports.id
+Ref: report_signatures.user_id > users.id
+Ref: report_signature_fields.report > reports.id
+Ref: report_signature_fields.user_id > users.id
+Ref: export_template_file_types.file_type > file_types.id
+Ref: export_template_file_types.template > export_templates.id
+Ref: export_template_signature_fields.template > export_templates.id
+Ref: export_template_signature_fields.user_id > users.id
+Ref: aao_rules.mission_type > mission_types.id
+Ref: aao_rule_items.rule > aao_rules.id
+Ref: aao_rule_items.unit_type > unit_types.id
+Ref: aao_substitutions.rule > aao_rules.id
+Ref: aao_substitutions.substitute > unit_types.id
+Ref: aao_substitutions.unit_type > unit_types.id
+Ref: sketch_groups.parent_id > sketch_groups.id
+Ref: sketch_groups.scope > scopes.id
+Ref: sketch_shapes.group_id > sketch_groups.id
+Ref: sketch_shapes.scope > scopes.id
+Ref: sketch_history.created_by_id > users.id
+Ref: sketch_history.scope > scopes.id
+Ref: sketch_timeline.created_by_id > users.id
+Ref: sketch_timeline.scope > scopes.id
+Ref: scope_map_settings.scope > scopes.id
+Ref: dashboard_layouts.owner_id > users.id
+Ref: backup_instance_tokens.instance_id - backup_instances.id
+Ref: worker_inbox_runs.inbox_id > worker_inbox.id [delete: cascade]
+Ref: audit_log.actor_id > users.id
+Ref: audit_log.function_id > user_functions.id
+Ref: audit_log.scope_id > scopes.id
+Ref: mcp_token_scopes.token_id > mcp_tokens.id [delete: cascade]
+
+TableGroup users_and_permissions {
+  users
+  groups
+  user_groups
+  user_permissions
+  group_permissions
+  user_functions
+  user_function_permissions
+  user_function_groups
+  sessions
+  user_preferences
+  disabled_user_events
+}
+
+TableGroup scopes {
+  scopes
+  unit_scopes
+}
+
+TableGroup missions {
+  missions
+  mission_types
+  mission_type_groups
+  mission_units
+  tasks
+  task_action_secrets
+}
+
+TableGroup logbook {
+  log_entries
+  log_files
+  logbook_types
+  file_types
+  text_blocks
+}
+
+TableGroup patients_and_uhs {
+  patients
+  patient_missions
+  patient_uhs
+  uhs
+  transport_requests
+  medical_categories
+}
+
+TableGroup messages {
+  messages
+  message_receivers
+  message_tags
+  message_tag_links
+  message_files
+  message_settings
+  transmission_ways
+}
+
+TableGroup reports {
+  reports
+  report_shared_users
+  report_signatures
+  report_signature_fields
+  export_templates
+  export_template_file_types
+  export_template_signature_fields
+}
+
+TableGroup aao {
+  unit_types
+  aao_rules
+  aao_rule_items
+  aao_substitutions
+  aao_settings
+}
+
+TableGroup sketches {
+  sketch_groups
+  sketch_shapes
+  sketch_history
+  sketch_timeline
+}
+
+TableGroup spa_settings {
+  map_styles
+  map_settings
+  scope_map_settings
+  dashboard_layouts
+  service_urls
+  backup_instances
+  backup_instance_tokens
+}
+
+TableGroup workflows {
+  workflows
+  worker_inbox
+  worker_inbox_runs
+}
+
+TableGroup audit {
+  audit_log
+}
+
+TableGroup auth {
+  api_tokens
+  mcp_tokens
+  mcp_token_scopes
+  provider_logouts
+}
