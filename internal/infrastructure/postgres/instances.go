@@ -24,7 +24,7 @@ func NewInstanceRepository(pool *pgxpool.Pool) *InstanceRepository {
 }
 
 var selectInstances = `SELECT i.id::text, i.name, i.kind, coalesce(i.server_id::text, ''), i.public_key,
-  i.api_url, i.mtls_api_url, i.address_url, i.mtls_address_url, i.tiles_url, i.mtls_tiles_url, i.enabled, ` +
+  i.api_url, i.mtls_api_url, i.address_url, i.mtls_address_url, i.tiles_url, i.mtls_tiles_url, i.units_url, i.enabled, ` +
 	metaColumns("i") + ` FROM instances i WHERE i.deleted_at IS NULL`
 
 func scanInstance(row pgx.Row) (domain.Instance, error) {
@@ -32,7 +32,7 @@ func scanInstance(row pgx.Row) (domain.Instance, error) {
 
 	err := row.Scan(append([]any{
 		&in.ID, &in.Name, &in.Kind, &in.ServerID, &in.PublicKey,
-		&in.APIURL, &in.MTLSAPIURL, &in.AddressURL, &in.MTLSAddressURL, &in.TilesURL, &in.MTLSTilesURL, &in.Enabled,
+		&in.APIURL, &in.MTLSAPIURL, &in.AddressURL, &in.MTLSAddressURL, &in.TilesURL, &in.MTLSTilesURL, &in.UnitsURL, &in.Enabled,
 	}, metaDest(&in.Meta)...)...)
 	if err != nil {
 		return domain.Instance{}, fmt.Errorf("scanning instance: %w", err)
@@ -45,7 +45,7 @@ func scanInstance(row pgx.Row) (domain.Instance, error) {
 func instanceArgs(in domain.Instance) []any {
 	return []any{
 		in.Name, in.Kind, nullIfEmpty(in.ServerID), in.PublicKey,
-		in.APIURL, in.MTLSAPIURL, in.AddressURL, in.MTLSAddressURL, in.TilesURL, in.MTLSTilesURL, in.Enabled,
+		in.APIURL, in.MTLSAPIURL, in.AddressURL, in.MTLSAddressURL, in.TilesURL, in.MTLSTilesURL, in.UnitsURL, in.Enabled,
 	}
 }
 
@@ -73,8 +73,8 @@ func (r *InstanceRepository) Create(ctx context.Context, in domain.Instance) (do
 	err := writeTx(ctx, r.pool, func(tx pgx.Tx) error {
 		var id string
 		if err := tx.QueryRow(ctx, `INSERT INTO instances (name, kind, server_id, public_key,
-  api_url, mtls_api_url, address_url, mtls_address_url, tiles_url, mtls_tiles_url, enabled)
-VALUES ($1, $2, $3::uuid, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id::text`, instanceArgs(in)...).Scan(&id); err != nil {
+  api_url, mtls_api_url, address_url, mtls_address_url, tiles_url, mtls_tiles_url, units_url, enabled)
+VALUES ($1, $2, $3::uuid, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id::text`, instanceArgs(in)...).Scan(&id); err != nil {
 			return mapWriteErr(err)
 		}
 
@@ -95,7 +95,7 @@ func (r *InstanceRepository) Update(ctx context.Context, id string, fn func(*dom
 		lockSQL: selectInstances + ` AND i.id = $1::uuid FOR UPDATE OF i`,
 		readSQL: selectInstances + ` AND i.id = $1::uuid`,
 		updateSQL: `UPDATE instances SET name = $2, kind = $3, server_id = $4::uuid, public_key = $5,
-  api_url = $6, mtls_api_url = $7, address_url = $8, mtls_address_url = $9, tiles_url = $10, mtls_tiles_url = $11, enabled = $12
+  api_url = $6, mtls_api_url = $7, address_url = $8, mtls_address_url = $9, tiles_url = $10, mtls_tiles_url = $11, units_url = $12, enabled = $13
 WHERE id = $1::uuid`,
 		scan: scanInstance, args: instanceArgs,
 	}.run(ctx, r.pool, id, fn)

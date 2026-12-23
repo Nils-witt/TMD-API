@@ -21,6 +21,15 @@ The database grows by up to two snapshots of the replicated tables and 30 days o
 
 At startup an instance with a role logs its `server_id` and `public_key` (`instance identity`). An admin adds them to the [list of instances](../runtime/spa-settings.md#instances) with the cache's origins. Disabling or deleting the entry cuts the cache off; it does not erase what the cache holds.
 
+## The other services
+
+TMD-Units, TMD-Address and TMD-Tiles are replicated the same way, each from its counterpart at the cloud. They use the API's identity and list, so a cache is registered once for all of them:
+
+- They read the API's `KEYS_DIR` (mounted read-only) and ask the API for the enabled caches at `/api/replica/instances`. It answers only its own stack. The API has to start first.
+- Caches also find each other through the list: units at `units_url`, addresses at `address_url`, tiles at `tiles_url`.
+
+Whoever can read `KEYS_DIR` can sign the change log and offline passes. Mount it only into the services of this stack.
+
 ## Running a cache
 
 A cache needs PostgreSQL, a directory for `BLOB_DIR` and one for `KEYS_DIR`, and nothing else: no LDAP, Redis, RabbitMQ, Gotenberg or worker. Run one API per cache database.

@@ -10,7 +10,7 @@ The SPA calls TMD-Address (address suggestions) and TMD-Tiles (map overlays) its
 
 ## Instances
 
-The instances of the stack the SPA can connect to: the cloud and its read-only [caches](../operations/caches.md), each with the origins of its API, address-serv and tile server (and those behind the mTLS proxy). The SPA keeps the list, so it finds a cache when the cloud cannot be reached. An instance with a `server_id` and `public_key` may also fetch the replicated data; a disabled one is neither offered nor served.
+The instances of the stack the SPA can connect to: the cloud and its read-only [caches](../operations/caches.md), each with the origins of its API, address-serv and tile server (and those behind the mTLS proxy), and of its units server, which only the other instances call (`units_url`). The SPA keeps the list, so it finds a cache when the cloud cannot be reached. An instance with a `server_id` and `public_key` may also fetch the replicated data; a disabled one is neither offered nor served.
 
 `GET /api/v1/instances` is open to every caller; changes need the admin group, as the list decides where browsers send their tokens.
 

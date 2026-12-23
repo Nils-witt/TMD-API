@@ -28,6 +28,7 @@ type InstanceResponse struct {
 	MTLSAddressURL string              `json:"mtls_address_url"`
 	TilesURL       string              `json:"tiles_url"`
 	MTLSTilesURL   string              `json:"mtls_tiles_url"`
+	UnitsURL       string              `json:"units_url"`
 	Enabled        bool                `json:"enabled"`
 	MetaResponse
 }
@@ -86,7 +87,7 @@ func (h *InstancesHandler) Create(c *gin.Context) {
 	in, err := h.instances.Create(c.Request.Context(), domain.Instance{
 		Name: name.Value, Kind: domain.InstanceKind(kind.Value), ServerID: p.ServerID.Value, PublicKey: p.PublicKey.Value,
 		APIURL: apiURL.Value, MTLSAPIURL: p.MTLSAPIURL.Value, AddressURL: p.AddressURL.Value, MTLSAddressURL: p.MTLSAddressURL.Value,
-		TilesURL: p.TilesURL.Value, MTLSTilesURL: p.MTLSTilesURL.Value, Enabled: !p.Enabled.Set || p.Enabled.Value,
+		TilesURL: p.TilesURL.Value, MTLSTilesURL: p.MTLSTilesURL.Value, UnitsURL: p.UnitsURL.Value, Enabled: !p.Enabled.Set || p.Enabled.Value,
 	})
 	if err != nil {
 		writeError(c, err)
@@ -128,7 +129,8 @@ func instancePatch(d *bodyDecoder) usecase.InstancePatch {
 		MTLSAPIURL: field[string](d, "mtls_api_url"),
 		AddressURL: field[string](d, "address_url"), MTLSAddressURL: field[string](d, "mtls_address_url"),
 		TilesURL: field[string](d, "tiles_url"), MTLSTilesURL: field[string](d, "mtls_tiles_url"),
-		Enabled: field[bool](d, "enabled"),
+		UnitsURL: field[string](d, "units_url"),
+		Enabled:  field[bool](d, "enabled"),
 	}
 }
 
@@ -146,7 +148,7 @@ func toInstanceResponse(in *domain.Instance) InstanceResponse {
 	return InstanceResponse{
 		ID: in.ID, Name: in.Name, Kind: in.Kind, ServerID: in.ServerID, PublicKey: in.PublicKey,
 		APIURL: in.APIURL, MTLSAPIURL: in.MTLSAPIURL, AddressURL: in.AddressURL, MTLSAddressURL: in.MTLSAddressURL,
-		TilesURL: in.TilesURL, MTLSTilesURL: in.MTLSTilesURL, Enabled: in.Enabled, MetaResponse: toMetaResponse(in.Meta),
+		TilesURL: in.TilesURL, MTLSTilesURL: in.MTLSTilesURL, UnitsURL: in.UnitsURL, Enabled: in.Enabled, MetaResponse: toMetaResponse(in.Meta),
 	}
 }
 
