@@ -136,7 +136,8 @@ func (w *wiring) newReplicaHandler(self identity) (http.Handler, error) {
 		Directory: &replica.Directory{Key: self.key, Instances: func(ctx context.Context) ([]replica.Instance, error) {
 			return listCaches(ctx, instances)
 		}},
-		Log: w.log,
+		OnRequest: w.caches.Seen,
+		Log:       w.log,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("change log: %w", err)

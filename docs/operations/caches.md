@@ -50,6 +50,15 @@ A cache
 
 `synced_at` of `GET /api/instance` is when it was last complete. **Update the cloud first, then the caches:** they exchange data only at the same database schema, and a cache keeps what it has until then.
 
+## Monitoring the caches
+
+With `METRICS_ADDR` the cloud's API exports for each cache how far it was behind and when it last asked ([Observability](observability.md)). The `server_id` is the one in the list of instances. A cache that is connected asks at least every minute, so
+
+- `time() - max by (server_id) (tmd_api_replica_cache_last_request_timestamp_seconds) > 600` finds those out of reach,
+- `min by (server_id) (tmd_api_replica_cache_lag_batches) > 0` for longer than some minutes finds those that ask but don't keep up, e.g. as their database schema is older.
+
+Each API instance only knows the requests it answered since it started, hence the `max` and `min`.
+
 ## What leaves the cloud
 
 Caches get every table except:
