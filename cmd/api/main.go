@@ -21,6 +21,7 @@ import (
 	"nilswitt.dev/tmd-kit/health"
 	"nilswitt.dev/tmd-kit/logging"
 	"nilswitt.dev/tmd-kit/oidcauth"
+	"nilswitt.dev/tmd-kit/replica"
 
 	"nilswitt.dev/tmd-api/internal/config"
 	"nilswitt.dev/tmd-api/internal/infrastructure/blobfs"
@@ -64,7 +65,7 @@ func run() error {
 		return err
 	}
 
-	pool, err := openDatabase(ctx, cfg.Database.URL)
+	pool, store, err := openDatabase(ctx, cfg)
 	if err != nil {
 		return err
 	}
@@ -98,7 +99,7 @@ func run() error {
 
 	app, err := buildApp(infra{
 		cfg: cfg, log: log, build: build, verifier: verifier,
-		pool: pool, redis: redisClient, blobs: blobs, start: start,
+		pool: pool, replica: store, redis: redisClient, blobs: blobs, start: start,
 	})
 	if err != nil {
 		return err
@@ -143,25 +144,45 @@ type app struct {
 	endStreams context.CancelFunc
 }
 
-// openDatabase connects to PostgreSQL, applies the migrations and verifies
-// the schema.
-func openDatabase(ctx context.Context, url string) (*pgxpool.Pool, error) {
-	pool, err := postgres.Open(ctx, url)
+// openDatabase connects to PostgreSQL, applies the migrations, prepares the
+// change log of an instance with a role (the store is nil without one) and
+// verifies the schema.
+func openDatabase(ctx context.Context, cfg config.Config) (*pgxpool.Pool, *replica.Store, error) {
+	pool, err := postgres.Open(ctx, cfg.Database.URL)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	store, err := prepareDatabase(ctx, pool, cfg.Instance.Role)
+	if err != nil {
+		pool.Close()
+		return nil, nil, err
+	}
+
+	return pool, store, nil
+}
+
+func prepareDatabase(ctx context.Context, pool *pgxpool.Pool, role config.Role) (*replica.Store, error) {
+	if err := postgres.Migrate(ctx, pool); err != nil {
+		return nil, err
+	}
+
+	var (
+		store *replica.Store
+		err   error
+	)
+
+	if role == config.RoleNone {
+		err = postgres.DisableReplica(ctx, pool)
+	} else {
+		store, err = postgres.SetupReplica(ctx, pool, replica.RoleSource)
+	}
+
 	if err != nil {
 		return nil, err
 	}
 
-	if err := postgres.Migrate(ctx, pool); err != nil {
-		pool.Close()
-		return nil, err
-	}
-
-	if err := postgres.Verify(ctx, pool); err != nil {
-		pool.Close()
-		return nil, err
-	}
-
-	return pool, nil
+	return store, postgres.Verify(ctx, pool)
 }
 
 // repositories are the PostgreSQL repositories, each created once.
@@ -184,6 +205,7 @@ type repositories struct {
 	reports          *postgres.ReportRepository
 	workflows        *postgres.WorkflowRepository
 	backupInstances  *postgres.BackupInstanceRepository
+	instances        *postgres.InstanceRepository
 	mapStyles        *postgres.MapStyleRepository
 	mapSettings      *postgres.MapSettingsRepository
 	scopeMapSettings *postgres.ScopeMapSettingsRepository
@@ -225,6 +247,7 @@ func newRepositories(pool *pgxpool.Pool) repositories {
 		reports:          postgres.NewReportRepository(pool),
 		workflows:        postgres.NewWorkflowRepository(pool),
 		backupInstances:  postgres.NewBackupInstanceRepository(pool),
+		instances:        postgres.NewInstanceRepository(pool),
 		mapStyles:        postgres.NewMapStyleRepository(pool),
 		mapSettings:      postgres.NewMapSettingsRepository(pool),
 		scopeMapSettings: postgres.NewScopeMapSettingsRepository(pool),

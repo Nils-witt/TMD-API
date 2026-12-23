@@ -20,7 +20,13 @@ instances.
   it from `TRUSTED_PROXIES`.
 - **Route all of `/api/` to the API**, not only `/api/v1/`: the token routes
   `/api/tokens`, `/api/mcp-tokens` and `/api/service-accounts/…` (tmd-kit's,
-  the same in every TMD service) sit outside `/api/v1`, like `/api/status`.
+  the same in every TMD service) sit outside `/api/v1`, like `/api/status`
+  and `/api/instance`.
+- **With `INSTANCE_ROLE`, pass `/api/replica/` through** with its
+  `Authorization`, `Range` and `Accept-Encoding` headers and without a login
+  of the proxy's own: the [caches](../operations/caches.md) sign their
+  requests. An answer may wait 30 s for the next change, so keep the read
+  timeout above that.
 - **Pass WebSocket upgrades on `/api/v1/events`** (`Upgrade` and `Connection`
   headers, HTTP/1.1 to the upstream) with a long idle timeout (e.g. 1 h). A
   client whose instance stops reconnects to another one.

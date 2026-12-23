@@ -108,6 +108,8 @@ tags:
       Map styles (MapLibre basemaps) and map settings for the SPA's map
       widgets. The SPA loads the overlays from the tile server itself.
       Changes require `maps.manage`.
+  - name: instances
+    description: The instances of the stack the SPA can connect to, the cloud and its read-only caches.
   - name: backup
     description: |
       The go-backup-tool instances, configured with `backups.manage`, and the
@@ -5988,6 +5990,138 @@ paths:
         "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/instances:
+    get:
+      tags: [instances]
+      operationId: listInstances
+      summary: List the instances of the stack
+      description: The cloud and its read-only caches, the cloud first, then by name, unpaged. The SPA keeps the list for when the cloud cannot be reached.
+      responses:
+        "200":
+          description: The instances.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstanceList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [instances]
+      operationId: createInstance
+      summary: Add an instance
+      description: Admin group only, as the list decides where browsers send their tokens and who gets the replicated data.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InstanceInput" }
+      responses:
+        "201":
+          description: The new instance.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Instance" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/instances/{id}:
+    get:
+      tags: [instances]
+      operationId: getInstance
+      summary: Get an instance
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The instance.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Instance" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [instances]
+      operationId: patchInstance
+      summary: Update an instance (JSON merge patch)
+      description: Admin group only.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/InstancePatch" }
+      responses:
+        "200":
+          description: The updated instance.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Instance" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [instances]
+      operationId: deleteInstance
+      summary: Delete an instance
+      description: Admin group only. The instance gets no more data; what it holds stays there.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "204": { description: Deleted. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/instance:
+    get:
+      tags: [instances]
+      operationId: getInstanceStatus
+      summary: What this instance is, and how new its data is
+      description: Needs no sign-in, so the SPA can compare the instances it reaches before it picks one.
+      security: []
+      responses:
+        "200":
+          description: The status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InstanceStatus" }
+        "500": { $ref: "#/components/responses/InternalError" }
+  /auth/offline-pass:
+    post:
+      tags: [auth]
+      operationId: createOfflinePass
+      summary: Get an offline pass
+      description: |
+        Only on an instance with `INSTANCE_ROLE=cloud`. A pass is a bearer token the read-only caches accept while the OpenID provider cannot be reached; this instance does not. It needs an access token: client certificates, static tokens and tokens of read-only issuers get none. Get a new one now and then while online.
+      responses:
+        "200":
+          description: The pass.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OfflinePass" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /auth/config:
     get:
       tags: [auth]
@@ -8171,6 +8305,75 @@ components:
         backup_instances:
           type: array
           items: { $ref: "#/components/schemas/BackupInstance" }
+    Instance:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, name, kind, server_id, public_key, api_url, mtls_api_url, address_url, mtls_address_url, tiles_url, mtls_tiles_url, enabled]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string, minLength: 1, example: ELW 1 }
+            kind: { type: string, enum: [cloud, cache] }
+            server_id: { type: string, description: The server UUID its API logs at startup (server.uuid in its KEYS_DIR). Empty with public_key: the instance gets no data. }
+            public_key: { type: string, maxLength: 4096, description: The PEM-encoded RSA public key its API logs at startup (server.pub in its KEYS_DIR). }
+            api_url: { type: string, maxLength: 2048, description: "The origin of its API." }
+            mtls_api_url: { type: string, maxLength: 2048, description: "Its API for client certificate sessions; empty falls back to api_url." }
+            address_url: { type: string, maxLength: 2048, description: "Its address-serv." }
+            mtls_address_url: { type: string, maxLength: 2048, description: "Its address-serv for client certificate sessions." }
+            tiles_url: { type: string, maxLength: 2048, description: "Its tile server." }
+            mtls_tiles_url: { type: string, maxLength: 2048, description: "Its tile server for client certificate sessions." }
+            enabled: { type: boolean, default: true, description: Whether the SPA offers it and it may fetch the data. }
+    InstanceInput:
+      type: object
+      required: [name, kind, api_url]
+      properties:
+        name: { type: string, minLength: 1, example: ELW 1 }
+        kind: { type: string, enum: [cloud, cache] }
+        server_id: { type: string, description: The server UUID its API logs at startup (server.uuid in its KEYS_DIR). Empty with public_key: the instance gets no data. }
+        public_key: { type: string, maxLength: 4096, description: The PEM-encoded RSA public key its API logs at startup (server.pub in its KEYS_DIR). }
+        api_url: { type: string, maxLength: 2048, description: "The origin of its API." }
+        mtls_api_url: { type: string, maxLength: 2048, description: "Its API for client certificate sessions; empty falls back to api_url." }
+        address_url: { type: string, maxLength: 2048, description: "Its address-serv." }
+        mtls_address_url: { type: string, maxLength: 2048, description: "Its address-serv for client certificate sessions." }
+        tiles_url: { type: string, maxLength: 2048, description: "Its tile server." }
+        mtls_tiles_url: { type: string, maxLength: 2048, description: "Its tile server for client certificate sessions." }
+        enabled: { type: boolean, default: true, description: Whether the SPA offers it and it may fetch the data. }
+    InstancePatch:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, example: ELW 1 }
+        kind: { type: string, enum: [cloud, cache] }
+        server_id: { type: string, description: The server UUID its API logs at startup (server.uuid in its KEYS_DIR). Empty with public_key: the instance gets no data. }
+        public_key: { type: string, maxLength: 4096, description: The PEM-encoded RSA public key its API logs at startup (server.pub in its KEYS_DIR). }
+        api_url: { type: string, maxLength: 2048, description: "The origin of its API." }
+        mtls_api_url: { type: string, maxLength: 2048, description: "Its API for client certificate sessions; empty falls back to api_url." }
+        address_url: { type: string, maxLength: 2048, description: "Its address-serv." }
+        mtls_address_url: { type: string, maxLength: 2048, description: "Its address-serv for client certificate sessions." }
+        tiles_url: { type: string, maxLength: 2048, description: "Its tile server." }
+        mtls_tiles_url: { type: string, maxLength: 2048, description: "Its tile server for client certificate sessions." }
+        enabled: { type: boolean, description: Whether the SPA offers it and it may fetch the data. }
+    InstanceList:
+      type: object
+      required: [instances]
+      properties:
+        instances:
+          type: array
+          items: { $ref: "#/components/schemas/Instance" }
+    InstanceStatus:
+      type: object
+      required: [kind, server_id, epoch, position, synced_at]
+      properties:
+        kind: { type: string, enum: ["", cloud, cache], description: Empty for an instance without a role. }
+        server_id: { type: string }
+        epoch: { type: string, description: Names one change log. Positions compare only within the same epoch; a later epoch sorts higher. }
+        position: { type: integer, format: int64, description: The last change the instance has. }
+        synced_at: { type: [string, "null"], format: date-time, description: When its data was last complete; null for a cache without data. }
+    OfflinePass:
+      type: object
+      required: [pass, expires_at]
+      properties:
+        pass: { type: string }
+        expires_at: { type: string, format: date-time }
     APIToken:
       type: object
       required: [id, name, owner, owner_kind, hint, created_by, created_at, expires_at, last_used_at]

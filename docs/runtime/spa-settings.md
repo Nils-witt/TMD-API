@@ -8,6 +8,12 @@ The SPA calls TMD-Address (address suggestions) and TMD-Tiles (map overlays) its
 
 `GET /api/v1/service-urls` is open to every caller; `PUT`/`PATCH` need the admin group (Admin → Service URLs).
 
+## Instances
+
+The instances of the stack the SPA can connect to: the cloud and its read-only [caches](../operations/caches.md), each with the origins of its API, address-serv and tile server (and those behind the mTLS proxy). The SPA keeps the list, so it finds a cache when the cloud cannot be reached. An instance with a `server_id` and `public_key` may also fetch the replicated data; a disabled one is neither offered nor served.
+
+`GET /api/v1/instances` is open to every caller; changes need the admin group, as the list decides where browsers send their tokens.
+
 ## Maps
 
 - **Map styles** (`/api/v1/map-styles`): basemaps the SPA's map widgets can show, each a MapLibre style JSON at an absolute `https` URL the browser loads. Names are unique (ignoring case); at most one style is the default, which a map widget shows unless it names another.

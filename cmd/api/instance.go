@@ -1,0 +1,142 @@
+package main
+
+import (
+	"context"
+	"crypto/rsa"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+
+	"github.com/google/uuid"
+
+	"nilswitt.dev/tmd-kit/offlinepass"
+	"nilswitt.dev/tmd-kit/replica"
+	"nilswitt.dev/tmd-kit/serverid"
+	"nilswitt.dev/tmd-kit/serverkey"
+
+	"nilswitt.dev/tmd-api/internal/config"
+	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/usecase"
+)
+
+// identity is how the other instances of the stack know this one.
+type identity struct {
+	id  string
+	key *rsa.PrivateKey
+}
+
+// loadIdentity reads the identity in KEYS_DIR, creating it on the first
+// start, and logs what an admin registers it with.
+func (w *wiring) loadIdentity() (identity, error) {
+	dir := w.cfg.Instance.KeysDir
+
+	key, err := serverkey.EnsureLoadPrivateKey(dir)
+	if err != nil {
+		return identity{}, fmt.Errorf("KEYS_DIR: %w", err)
+	}
+
+	id, replaced, err := serverid.EnsureServerUUID(dir)
+	if err != nil {
+		return identity{}, fmt.Errorf("KEYS_DIR: %w", err)
+	}
+
+	if replaced != uuid.Nil {
+		w.log.Warn("the server id was replaced: register the new one in the list of instances", "old", replaced, "new", id)
+	}
+
+	public, err := serverkey.PublicKeyPEM(key)
+	if err != nil {
+		return identity{}, err
+	}
+
+	w.log.Info("instance identity", "role", w.cfg.Instance.Role, "server_id", id, "public_key", public)
+
+	return identity{id: id.String(), key: key}, nil
+}
+
+// addInstance adds what an instance with a role serves to the others and
+// the SPA, and for the cloud starts writing the change log.
+func (w *wiring) addInstance(d *instanceDeps) error {
+	if w.cfg.Instance.Role == config.RoleNone {
+		return nil
+	}
+
+	self, err := w.loadIdentity()
+	if err != nil {
+		return err
+	}
+
+	d.status = w.instanceStatus(self)
+
+	if d.replica, err = w.newReplicaHandler(self); err != nil {
+		return err
+	}
+
+	src, err := replica.NewSource(w.replica, replica.SourceOptions{Key: self.key, Log: w.log})
+	if err != nil {
+		return fmt.Errorf("change log: %w", err)
+	}
+
+	w.start(src.Run)
+
+	if d.offlinePass, err = offlinepass.NewIssuer(self.key, w.cfg.Instance.OfflinePassTTL); err != nil {
+		return fmt.Errorf("offline passes: %w", err)
+	}
+
+	return nil
+}
+
+// instanceDeps are the router dependencies of an instance with a role.
+type instanceDeps struct {
+	status      func(context.Context) (domain.InstanceStatus, error)
+	replica     http.Handler
+	offlinePass *offlinepass.Issuer
+}
+
+func (w *wiring) instanceStatus(self identity) func(context.Context) (domain.InstanceStatus, error) {
+	return func(ctx context.Context) (domain.InstanceStatus, error) {
+		st, err := w.replica.Status(ctx)
+		if err != nil {
+			return domain.InstanceStatus{}, fmt.Errorf("instance status: %w", err)
+		}
+
+		return domain.InstanceStatus{
+			Kind: domain.InstanceKind(w.cfg.Instance.Role), ServerID: self.id,
+			Epoch: st.Epoch, Position: st.Position, SyncedAt: st.SyncedAt,
+		}, nil
+	}
+}
+
+// newReplicaHandler serves the enabled instances of the list the change log
+// and the files its rows refer to.
+func (w *wiring) newReplicaHandler(self identity) (http.Handler, error) {
+	instances := usecase.NewInstanceService(w.repos.instances)
+
+	h, err := replica.NewHandler(w.replica, replica.HandlerOptions{
+		ID: self.id,
+		PublicKey: func(ctx context.Context, id string) (*rsa.PublicKey, error) {
+			public, err := instances.PublicKey(ctx, id)
+			if err != nil || public == "" {
+				return nil, err
+			}
+
+			return replica.ParsePublicKey(public)
+		},
+		Files: func(ctx context.Context, digest string) (io.ReadSeekCloser, error) {
+			f, err := w.blobs.Open(ctx, digest)
+			if errors.Is(err, domain.ErrNotFound) {
+				return nil, fmt.Errorf("%w: blob %s", fs.ErrNotExist, digest)
+			}
+
+			return f, err
+		},
+		Log: w.log,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("change log: %w", err)
+	}
+
+	return h, nil
+}

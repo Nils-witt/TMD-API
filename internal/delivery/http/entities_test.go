@@ -232,6 +232,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 		d.MapSettings = usecase.NewMapSettingsService(postgres.NewMapSettingsRepository(pool))
 		d.ScopeMapSettings = usecase.NewScopeMapSettingsService(postgres.NewScopeMapSettingsRepository(pool), postgres.NewMapSettingsRepository(pool))
 		d.ServiceURLs = usecase.NewServiceURLsService(postgres.NewServiceURLsRepository(pool))
+		d.Instances = usecase.NewInstanceService(postgres.NewInstanceRepository(pool))
 		messageTags, messageSettings := postgres.NewMessageTagRepository(pool), postgres.NewMessageSettingsRepository(pool)
 		d.Messages = usecase.NewMessageService(usecase.MessageDeps{
 			Messages: postgres.NewMessageRepository(pool), Tags: messageTags, Settings: messageSettings,

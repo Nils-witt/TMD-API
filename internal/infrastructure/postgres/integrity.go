@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pressly/goose/v3"
 
+	"nilswitt.dev/tmd-kit/replica"
 	"nilswitt.dev/tmd-kit/tokens"
 )
 
@@ -26,6 +27,7 @@ const (
 	fnActorUserIDs       = "actor_user_ids"
 	fnPatientHasPlace    = "patient_has_place"
 	fnPatientNoDelete    = "patient_no_delete"
+	tablePatients        = "patients"
 	tablePatientMissions = "patient_missions"
 	tablePatientUHS      = "patient_uhs"
 	tableTasks           = "tasks"
@@ -46,11 +48,12 @@ var (
 		"dashboard_layouts", "user_preferences", "export_templates", "reports",
 		"group_permissions", "map_settings", "service_urls", "workflows", "backup_instances",
 		"mission_units", "unit_scopes",
-		"patients", tablePatientMissions, "uhs", tablePatientUHS, "transport_requests", "medical_categories", "text_blocks",
+		tablePatients, tablePatientMissions, "uhs", tablePatientUHS, "transport_requests", "medical_categories", "text_blocks",
 		"user_functions", "user_function_permissions", "user_function_groups", "user_permissions",
 		"message_settings", "message_tags", "messages",
 		"unit_types", "aao_rules", "aao_rule_items", "aao_substitutions", "aao_settings",
 		"sketch_groups", "sketch_shapes", "scope_map_settings", "mission_settings",
+		"instances",
 	}
 	// plainTables are allowed without the entity convention. The static
 	// token tables and their goose table belong to tmd-kit (tokens.Migrate),
@@ -256,8 +259,12 @@ func verifyTables(ctx context.Context, pool *pgxpool.Pool, add func(string, ...a
 		return err
 	}
 
+	// Tables of tmd-kit replica are there once the instance had a role
+	// (INSTANCE_ROLE); replica.Setup maintains them.
+	replicaOwn := replica.OwnTables()
+
 	for name := range tables {
-		if !slices.Contains(entityTables, name) && !slices.Contains(plainTables, name) {
+		if !slices.Contains(entityTables, name) && !slices.Contains(plainTables, name) && !slices.Contains(replicaOwn, name) {
 			add("table %s is unknown to the integrity check (entity convention not verified)", name)
 		}
 	}

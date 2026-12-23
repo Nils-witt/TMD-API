@@ -31,6 +31,7 @@ func TestSpecMatchesRouter(t *testing.T) {
 		d.BackupInstances = usecase.NewBackupInstanceService(nil)
 		withTokenPool(t, nil)(d)
 		d.Logouts = logout.New(logout.Deps{})
+		d.OfflinePass = newPassIssuer(t)
 		spec = d.Docs.Spec()
 	})
 

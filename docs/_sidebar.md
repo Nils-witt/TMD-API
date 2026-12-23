@@ -31,6 +31,7 @@
 - Operations
   - [Docker](/operations/docker.md)
   - [High availability](/operations/high-availability.md)
+  - [Read-only caches](/operations/caches.md)
   - [Observability](/operations/observability.md)
   - [Backup and restore](/operations/backup.md)
   - [Upgrading](/operations/upgrading.md)
