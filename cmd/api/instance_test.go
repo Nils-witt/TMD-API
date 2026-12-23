@@ -52,8 +52,15 @@ func newInstance(t *testing.T, pool *pgxpool.Pool, role config.Role) (*wiring, i
 		repos:   newRepositories(pool),
 	}
 
+	var self identity
+	if role != config.RoleNone {
+		if self, err = w.loadIdentity(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	var d instanceDeps
-	if err := w.addInstance(&d); err != nil {
+	if err := w.addInstance(self, &d); err != nil {
 		t.Fatal(err)
 	}
 

@@ -370,5 +370,5 @@ modernc.org/memory v1.12.1 h1:nFMiWrpStgZczNl6XI9GnIk/rWhYIyHGUaR04pGbp9g=
 modernc.org/memory v1.12.1/go.mod h1:/JP4VbVC+K5sU2wZi9bHoq2MAkCnrt2r98UGeSK7Mjw=
 modernc.org/sqlite v1.62.0 h1:gMaCjSM1qpl+iOjiWhR1LYP3zqrYDI+5GYLGt6veP2g=
 modernc.org/sqlite v1.62.0/go.mod h1:Jzjh1mt4s0HuQ0KvtB1LIuHiGRmU2D5pgj8dUhW7/SE=
-nilswitt.dev/tmd-kit v0.3.4-0.20261223193815-135879984539 h1:6jysyEgOxiY1KylMLLl8OID/WPbled8LCrgk0hEhb0o=
-nilswitt.dev/tmd-kit v0.3.4-0.20261223193815-135879984539/go.mod h1:gFZswJz821tRo75M5yWcLaD2wm13dss2ooJp96utUAM=
+nilswitt.dev/tmd-kit v0.3.4-0.20261223195754-48925fb919f6 h1:zSmI6P5sfl5kAjtwT9W1k+pD9P1U9zSjuzIckQ0XicQ=
+nilswitt.dev/tmd-kit v0.3.4-0.20261223195754-48925fb919f6/go.mod h1:gFZswJz821tRo75M5yWcLaD2wm13dss2ooJp96utUAM=

@@ -123,9 +123,9 @@ func authenticate(a Authenticator, proxy ProxyAuth, static TokenAuthenticator, m
 			return
 		}
 
-		if p.ReadOnly && !readOnlyAllowed(c) {
+		if p.ReadOnly && !readOnlyAllowed(c) && (!p.OfflinePass || !isSessionWrite(c)) {
 			c.Header("WWW-Authenticate", `Bearer error="insufficient_scope"`)
-			problem.Write(c, http.StatusForbidden, "a token of a read-only issuer may only read")
+			problem.Write(c, http.StatusForbidden, "a read-only token may only read")
 
 			return
 		}
@@ -249,11 +249,7 @@ func readOnlyAllowed(c *gin.Context) bool {
 		return false
 	}
 
-	route := c.FullPath()
-
-	return !slices.ContainsFunc(fullAccessRoutes, func(prefix string) bool {
-		return route == prefix || strings.HasPrefix(route, prefix+"/")
-	})
+	return !under(c.FullPath(), fullAccessRoutes)
 }
 
 func authenticateProxy(c *gin.Context, a Authenticator, subjectDN string) {

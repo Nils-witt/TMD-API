@@ -118,7 +118,15 @@ func buildApp(in infra) (app, error) {
 		return app{}, err
 	}
 
-	return w.newApp()
+	var self identity
+
+	if in.cfg.Instance.Role != config.RoleNone {
+		if self, err = w.loadIdentity(); err != nil {
+			return app{}, err
+		}
+	}
+
+	return w.newApp(self)
 }
 
 // cluster is how the instances share the cluster's work.
@@ -280,12 +288,7 @@ func (w *wiring) newAccess() (access, error) {
 	revocations := usecase.NewTokenRevocations(logouts)
 	auth.SetRevocations(revocations)
 
-	r := w.repos
-	identity := usecase.NewIdentityService(usecase.IdentityDeps{
-		AdminGroup: w.cfg.Authz.AdminGroup, Grants: r.grants, UserGrants: r.userGrants,
-		Functions: r.userFunctions, Sessions: r.sessions, Scopes: r.catalogs, ScopeTree: r.catalogs,
-		IdleTimeout: w.cfg.Authz.SessionIdleTimeout,
-	})
+	identity := w.newIdentity()
 	a := access{auth: auth, identity: identity, logouts: logouts, revocations: revocations}
 
 	if a.tokens, err = w.newTokens(auth, identity); err != nil {
@@ -293,6 +296,16 @@ func (w *wiring) newAccess() (access, error) {
 	}
 
 	return a, nil
+}
+
+func (w *wiring) newIdentity() *usecase.IdentityService {
+	r := w.repos
+
+	return usecase.NewIdentityService(usecase.IdentityDeps{
+		AdminGroup: w.cfg.Authz.AdminGroup, Grants: r.grants, UserGrants: r.userGrants,
+		Functions: r.userFunctions, Sessions: r.sessions, Scopes: r.catalogs, ScopeTree: r.catalogs,
+		IdleTimeout: w.cfg.Authz.SessionIdleTimeout,
+	})
 }
 
 // newTokens sets up tmd-kit's static tokens: API tokens always, MCP tokens
@@ -324,7 +337,7 @@ func (w *wiring) newTokens(auth *usecase.AuthService, identity *usecase.Identity
 }
 
 // newApp builds the router and what serve needs besides it.
-func (w *wiring) newApp() (app, error) {
+func (w *wiring) newApp(self identity) (app, error) {
 	ready := w.newReadiness()
 
 	metrics, err := w.newMetrics()
@@ -350,7 +363,7 @@ func (w *wiring) newApp() (app, error) {
 	deps.Status = health.NewStatus(w.build, w.cfg.Cluster.InstanceID)
 
 	var inst instanceDeps
-	if err := w.addInstance(&inst); err != nil {
+	if err := w.addInstance(self, &inst); err != nil {
 		endStreams()
 		return app{}, err
 	}
@@ -411,10 +424,15 @@ func (w *wiring) routerDeps() httpdelivery.Deps {
 	}
 	d.AllowedOrigins = cfg.CORS.AllowedOrigins
 	d.Build = w.build
-	d.MCPEnabled, d.Tokens = cfg.MCP.Enabled, a.tokens
-	d.Logouts, d.Revocations = a.logouts, a.revocations
+	d.Revocations = a.revocations
 	d.Changes = w.changes
-	d.Cluster = usecase.NewClusterService(cfg.Cluster.InstanceID, w.cluster.registry, w.cluster.leases)
+
+	d.ReadOnly = cfg.Instance.Role == config.RoleCache
+	if !d.ReadOnly {
+		d.MCPEnabled, d.Tokens, d.Logouts = cfg.MCP.Enabled, a.tokens, a.logouts
+		d.Cluster = usecase.NewClusterService(cfg.Cluster.InstanceID, w.cluster.registry, w.cluster.leases)
+	}
+
 	d.RateLimits = httpdelivery.RateLimits{
 		Writes: middleware.RateLimit{
 			PerMinute: cfg.Limits.WritesPerMinute, Burst: cfg.Limits.WritesPerMinute / writesBurstDivisor,
@@ -523,9 +541,11 @@ func (w *wiring) newMetrics() (prometheus.Registerer, error) {
 		return nil, err
 	}
 
-	if err := observability.RegisterLeases(reg, w.cfg.Cluster.InstanceID,
-		[]string{usecase.LeaseUserSync, usecase.LeaseWorkflowDue}, w.cluster.leases.LeaseHolders); err != nil {
-		return nil, err
+	if w.cluster.leases != nil {
+		if err := observability.RegisterLeases(reg, w.cfg.Cluster.InstanceID,
+			[]string{usecase.LeaseUserSync, usecase.LeaseWorkflowDue}, w.cluster.leases.LeaseHolders); err != nil {
+			return nil, err
+		}
 	}
 
 	w.start(observability.NewServer(w.cfg.MetricsAddr, reg, w.log).Run)
@@ -665,11 +685,8 @@ func newLogouts(in infra, sessions *postgres.SessionRepository) (*logout.Service
 
 	logouts := logout.New(deps)
 
-	ctx, cancel := context.WithTimeout(context.Background(), logoutLoadTimeout)
-	defer cancel()
-
-	if err := logouts.Load(ctx); err != nil {
-		return nil, fmt.Errorf("provider logouts: %w", err)
+	if err := loadLogouts(logouts); err != nil {
+		return nil, err
 	}
 
 	in.start(logouts.Run)
@@ -679,4 +696,15 @@ func newLogouts(in infra, sessions *postgres.SessionRepository) (*logout.Service
 	}
 
 	return logouts, nil
+}
+
+func loadLogouts(logouts *logout.Service) error {
+	ctx, cancel := context.WithTimeout(context.Background(), logoutLoadTimeout)
+	defer cancel()
+
+	if err := logouts.Load(ctx); err != nil {
+		return fmt.Errorf("provider logouts: %w", err)
+	}
+
+	return nil
 }

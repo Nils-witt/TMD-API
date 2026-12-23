@@ -43,3 +43,36 @@ func TestLoad_InstanceRole(t *testing.T) { //nolint:paralleltest // uses t.Seten
 		}
 	}
 }
+
+// TestLoad_Cache starts without LDAP and Redis, which a vehicle has not.
+func TestLoad_Cache(t *testing.T) { //nolint:paralleltest // uses t.Setenv
+	for _, missing := range []string{"", "CLOUD_URL", "CLOUD_SERVER_ID", "CLOUD_PUBLIC_KEY_FILE"} {
+		clearEnv(t)
+		t.Setenv("DATABASE_URL", "postgres://u:p@localhost:5432/app")
+		t.Setenv("OIDC_ISSUER", "https://auth.example.com/application/o/app/")
+		t.Setenv("OIDC_CLIENT_ID", "client")
+		t.Setenv("INSTANCE_ROLE", "cache")
+		t.Setenv("KEYS_DIR", "/data/keys")
+		t.Setenv("CLOUD_URL", "https://api.example.com/")
+		t.Setenv("CLOUD_SERVER_ID", "0196F3A0-0000-7000-8000-00000000C0DE")
+		t.Setenv("CLOUD_PUBLIC_KEY_FILE", "/etc/cloud.pub")
+
+		if missing != "" {
+			t.Setenv(missing, " ")
+		}
+
+		cfg, err := config.Load("")
+		if (err != nil) != (missing != "") {
+			t.Errorf("without %q: %v", missing, err)
+		}
+
+		if err != nil {
+			continue
+		}
+
+		if c := cfg.Instance.Cloud; c.URL != "https://api.example.com" || c.ServerID != "0196f3a0-0000-7000-8000-00000000c0de" ||
+			cfg.OIDC.CacheDir != "/data/keys/oidc" {
+			t.Errorf("loaded %+v, OIDC cache %q", c, cfg.OIDC.CacheDir)
+		}
+	}
+}

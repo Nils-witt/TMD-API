@@ -58,20 +58,21 @@ func (w *wiring) loadIdentity() (identity, error) {
 
 // addInstance adds what an instance with a role serves to the others and
 // the SPA, and for the cloud starts writing the change log.
-func (w *wiring) addInstance(d *instanceDeps) error {
+func (w *wiring) addInstance(self identity, d *instanceDeps) error {
 	if w.cfg.Instance.Role == config.RoleNone {
 		return nil
 	}
 
-	self, err := w.loadIdentity()
-	if err != nil {
+	d.status = w.instanceStatus(self)
+
+	var err error
+	if d.replica, err = w.newReplicaHandler(self); err != nil {
 		return err
 	}
 
-	d.status = w.instanceStatus(self)
-
-	if d.replica, err = w.newReplicaHandler(self); err != nil {
-		return err
+	// A cache serves what it has to the other caches, and signs nothing.
+	if w.cfg.Instance.Role != config.RoleCloud {
+		return nil
 	}
 
 	src, err := replica.NewSource(w.replica, replica.SourceOptions{Key: self.key, Log: w.log})
