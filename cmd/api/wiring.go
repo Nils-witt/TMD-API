@@ -84,6 +84,8 @@ type wiring struct {
 	integrations integrations
 	services     services
 	access       access
+	// caches is nil without metrics.
+	caches *observability.ReplicaCaches
 }
 
 // buildApp wires the repositories, services, background jobs and router.
@@ -544,6 +546,13 @@ func (w *wiring) newMetrics() (prometheus.Registerer, error) {
 	if w.cluster.leases != nil {
 		if err := observability.RegisterLeases(reg, w.cfg.Cluster.InstanceID,
 			[]string{usecase.LeaseUserSync, usecase.LeaseWorkflowDue}, w.cluster.leases.LeaseHolders); err != nil {
+			return nil, err
+		}
+	}
+
+	if w.replica != nil {
+		w.caches = &observability.ReplicaCaches{}
+		if err := observability.RegisterReplica(reg, w.replica.Status, w.caches); err != nil {
 			return nil, err
 		}
 	}

@@ -22,7 +22,7 @@ require (
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.45.0
 	github.com/testcontainers/testcontainers-go/modules/redis v0.45.0
 	golang.org/x/time v0.16.0
-	nilswitt.dev/tmd-kit v0.3.4-0.20261223195754-48925fb919f6
+	nilswitt.dev/tmd-kit v0.3.4-0.20261223220353-d1c994cf698d
 )
 
 require (

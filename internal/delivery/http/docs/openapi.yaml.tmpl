@@ -8316,7 +8316,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [id, name, kind, server_id, public_key, api_url, mtls_api_url, address_url, mtls_address_url, tiles_url, mtls_tiles_url, enabled]
+          required: [id, name, kind, server_id, public_key, api_url, mtls_api_url, address_url, mtls_address_url, tiles_url, mtls_tiles_url, units_url, enabled]
           properties:
             id: { type: string, format: uuid }
             name: { type: string, minLength: 1, example: ELW 1 }
@@ -8329,6 +8329,7 @@ components:
             mtls_address_url: { type: string, maxLength: 2048, description: "Its address-serv for client certificate sessions." }
             tiles_url: { type: string, maxLength: 2048, description: "Its tile server." }
             mtls_tiles_url: { type: string, maxLength: 2048, description: "Its tile server for client certificate sessions." }
+            units_url: { type: string, maxLength: 2048, description: "Its units server, which only the other instances call." }
             enabled: { type: boolean, default: true, description: Whether the SPA offers it and it may fetch the data. }
     InstanceInput:
       type: object
@@ -8344,6 +8345,7 @@ components:
         mtls_address_url: { type: string, maxLength: 2048, description: "Its address-serv for client certificate sessions." }
         tiles_url: { type: string, maxLength: 2048, description: "Its tile server." }
         mtls_tiles_url: { type: string, maxLength: 2048, description: "Its tile server for client certificate sessions." }
+        units_url: { type: string, maxLength: 2048, description: "Its units server, which only the other instances call." }
         enabled: { type: boolean, default: true, description: Whether the SPA offers it and it may fetch the data. }
     InstancePatch:
       type: object
@@ -8358,6 +8360,7 @@ components:
         mtls_address_url: { type: string, maxLength: 2048, description: "Its address-serv for client certificate sessions." }
         tiles_url: { type: string, maxLength: 2048, description: "Its tile server." }
         mtls_tiles_url: { type: string, maxLength: 2048, description: "Its tile server for client certificate sessions." }
+        units_url: { type: string, maxLength: 2048, description: "Its units server, which only the other instances call." }
         enabled: { type: boolean, description: Whether the SPA offers it and it may fetch the data. }
     InstanceList:
       type: object

@@ -21,6 +21,15 @@ The database grows by up to two snapshots of the replicated tables and 30 days o
 
 At startup an instance with a role logs its `server_id` and `public_key` (`instance identity`). An admin adds them to the [list of instances](../runtime/spa-settings.md#instances) with the cache's origins. Disabling or deleting the entry cuts the cache off; it does not erase what the cache holds.
 
+## The other services
+
+TMD-Units, TMD-Address and TMD-Tiles are replicated the same way, each from its counterpart at the cloud. They use the API's identity and list, so a cache is registered once for all of them:
+
+- They read the API's `KEYS_DIR` (mounted read-only) and ask the API for the enabled caches at `/api/replica/instances`. It answers only its own stack. The API has to start first.
+- Caches also find each other through the list: units at `units_url`, addresses at `address_url`, tiles at `tiles_url`.
+
+Whoever can read `KEYS_DIR` can sign the change log and offline passes. Mount it only into the services of this stack.
+
 ## Running a cache
 
 A cache needs PostgreSQL, a directory for `BLOB_DIR` and one for `KEYS_DIR`, and nothing else: no LDAP, Redis, RabbitMQ, Gotenberg or worker. Run one API per cache database.
@@ -40,6 +49,15 @@ A cache
 - announces changes on `/api/v1/events` like the cloud.
 
 `synced_at` of `GET /api/instance` is when it was last complete. **Update the cloud first, then the caches:** they exchange data only at the same database schema, and a cache keeps what it has until then.
+
+## Monitoring the caches
+
+With `METRICS_ADDR` the cloud's API exports for each cache how far it was behind and when it last asked ([Observability](observability.md)). The `server_id` is the one in the list of instances. A cache that is connected asks at least every minute, so
+
+- `time() - max by (server_id) (tmd_api_replica_cache_last_request_timestamp_seconds) > 600` finds those out of reach,
+- `min by (server_id) (tmd_api_replica_cache_lag_batches) > 0` for longer than some minutes finds those that ask but don't keep up, e.g. as their database schema is older.
+
+Each API instance only knows the requests it answered since it started, hence the `max` and `min`.
 
 ## What leaves the cloud
 

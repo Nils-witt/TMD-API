@@ -31,6 +31,9 @@ type Instance struct {
 	MTLSAddressURL string
 	TilesURL       string
 	MTLSTilesURL   string
+	// UnitsURL is for the other instances only: the SPA gets the units from
+	// the API.
+	UnitsURL string
 	// Enabled instances are offered by the SPA and may fetch the data.
 	Enabled bool
 	Meta

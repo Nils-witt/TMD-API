@@ -23,7 +23,10 @@ import (
 	"nilswitt.dev/tmd-api/internal/infrastructure/postgres/pgtest"
 )
 
-const cacheServerID = "0196f3a0-0000-7000-8000-00000000c0de"
+const (
+	cacheServerID = "0196f3a0-0000-7000-8000-00000000c0de"
+	testUnitsURL  = "https://units.elw1.example"
+)
 
 // newInstance wires what an instance with role adds, without its other
 // services. Its background jobs are not started.
@@ -106,7 +109,7 @@ func TestCloudInstance(t *testing.T) {
 
 	in, err := w.repos.instances.Create(ctx, domain.Instance{
 		Name: "ELW 1", Kind: domain.InstanceCache, ServerID: cacheServerID, PublicKey: public,
-		APIURL: "https://elw1.example", Enabled: true,
+		APIURL: "https://elw1.example", UnitsURL: testUnitsURL, Enabled: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -115,6 +118,8 @@ func TestCloudInstance(t *testing.T) {
 	if got, err := client.Status(t.Context()); err != nil || got.Epoch != st.Epoch {
 		t.Errorf("a registered instance got %+v, %v", got, err)
 	}
+
+	checkDirectory(t, w, srv.URL, st.ServerID)
 
 	digest, _, err := w.blobs.Put(t.Context(), bytes.NewReader([]byte("photo")))
 	if err != nil {
@@ -141,6 +146,27 @@ func TestCloudInstance(t *testing.T) {
 
 	if _, err := client.Status(t.Context()); err == nil {
 		t.Error("a disabled instance got the status")
+	}
+}
+
+// checkDirectory asks for the caches as the units server of the same stack
+// does, which shares the API's keys.
+func checkDirectory(t *testing.T, w *wiring, url, id string) {
+	t.Helper()
+
+	key, err := serverkey.LoadPrivateKey(w.cfg.Instance.KeysDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	own, err := replica.NewClient(replica.ClientOptions{BaseURL: url, RemoteID: id, ID: id, Key: key, AllowHTTP: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	list, err := own.Instances(t.Context())
+	if err != nil || len(list) != 1 || list[0].ServerID != cacheServerID || list[0].UnitsURL != testUnitsURL {
+		t.Errorf("the caches are %+v, %v", list, err)
 	}
 }
 

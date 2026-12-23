@@ -133,11 +133,40 @@ func (w *wiring) newReplicaHandler(self identity) (http.Handler, error) {
 
 			return f, err
 		},
-		Log: w.log,
+		Directory: &replica.Directory{Key: self.key, Instances: func(ctx context.Context) ([]replica.Instance, error) {
+			return listCaches(ctx, instances)
+		}},
+		OnRequest: w.caches.Seen,
+		Log:       w.log,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("change log: %w", err)
 	}
 
 	return h, nil
+}
+
+// listCaches returns the instances that may get the data, for the other
+// services of this stack.
+func listCaches(ctx context.Context, instances *usecase.InstanceService) ([]replica.Instance, error) {
+	all, err := instances.List(ctx)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // the service says what failed
+	}
+
+	out := []replica.Instance{}
+
+	for i := range all {
+		in := &all[i]
+		if in.Kind != domain.InstanceCache || !in.Enabled || in.ServerID == "" {
+			continue
+		}
+
+		out = append(out, replica.Instance{
+			Name: in.Name, ServerID: in.ServerID, PublicKey: in.PublicKey,
+			APIURL: in.APIURL, AddressURL: in.AddressURL, TilesURL: in.TilesURL, UnitsURL: in.UnitsURL,
+		})
+	}
+
+	return out, nil
 }

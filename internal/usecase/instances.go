@@ -37,6 +37,7 @@ type InstancePatch struct {
 	MTLSAddressURL Field[string]
 	TilesURL       Field[string]
 	MTLSTilesURL   Field[string]
+	UnitsURL       Field[string]
 	Enabled        Field[bool]
 }
 
@@ -95,6 +96,7 @@ func (s *InstanceService) Update(ctx context.Context, id string, p InstancePatch
 		p.MTLSAddressURL.apply(&in.MTLSAddressURL)
 		p.TilesURL.apply(&in.TilesURL)
 		p.MTLSTilesURL.apply(&in.MTLSTilesURL)
+		p.UnitsURL.apply(&in.UnitsURL)
 		p.Enabled.apply(&in.Enabled)
 
 		return normalizeInstance(in)
@@ -162,6 +164,7 @@ func normalizeInstance(in *domain.Instance) error {
 		{"mtls_address_url", &in.MTLSAddressURL},
 		{"tiles_url", &in.TilesURL},
 		{"mtls_tiles_url", &in.MTLSTilesURL},
+		{"units_url", &in.UnitsURL},
 	} {
 		var err error
 		if *u.url, err = normalizeServiceURL(u.field, *u.url); err != nil {
