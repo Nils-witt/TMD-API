@@ -36,7 +36,16 @@ type Principal struct {
 	// ReadOnly is set for the access tokens of a read-only issuer
 	// (OIDC_READONLY_ISSUERS): the delivery layer lets them only read.
 	ReadOnly bool `json:"read_only,omitempty"`
+	// OfflinePass is set with ReadOnly for an offline pass, which only a
+	// read-only cache accepts.
+	OfflinePass bool `json:"-"`
 }
+
+// PersonalOnly reports whether the principal has its personal permissions
+// only and no sessions: that of a read-only issuer. The holder of an offline
+// pass works as a user function like anyone, at an instance nobody can
+// change.
+func (p Principal) PersonalOnly() bool { return p.ReadOnly && !p.OfflinePass }
 
 // InGroup reports whether the principal is a member of group.
 func (p Principal) InGroup(group string) bool {

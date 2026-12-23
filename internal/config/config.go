@@ -82,7 +82,8 @@ type HTTP struct {
 // same database, coordinate through Redis.
 type Cluster struct {
 	// RedisURL is redis://[user:pass@]host:port[/db] or rediss://… for TLS.
-	RedisURL string `env:"REDIS_URL,required,notEmpty"`
+	// Required, except for a cache, which runs alone.
+	RedisURL string `env:"REDIS_URL"`
 	// KeyPrefix starts every Redis key, so clusters can share a server.
 	KeyPrefix string `env:"REDIS_KEY_PREFIX" envDefault:"tmd-api:"`
 	// InstanceID names this instance in the cluster. Defaults to the host
@@ -213,10 +214,12 @@ type Database struct {
 	URL string `env:"DATABASE_URL,required,notEmpty"`
 }
 
-// LDAP configures the user directory (e.g. the Authentik LDAP outpost).
+// LDAP configures the user directory (e.g. the Authentik LDAP outpost). The
+// URL, bind DN and password and base DN are required, except for a cache,
+// which gets its users from the cloud.
 type LDAP struct {
 	// URL is ldap://host:389 or ldaps://host:636.
-	URL      string `env:"LDAP_URL,required,notEmpty"`
+	URL      string `env:"LDAP_URL"`
 	StartTLS bool   `env:"LDAP_STARTTLS"`
 	// TLSInsecureSkipVerify disables verification of the server certificate
 	// (ldaps:// and StartTLS). Only for self-signed/untrusted test setups.
@@ -224,9 +227,9 @@ type LDAP struct {
 	// CACertFile is a PEM file with extra CA certificates trusted for the
 	// LDAP server certificate (e.g. a private CA).
 	CACertFile   string `env:"LDAP_CA_CERT_FILE"`
-	BindDN       string `env:"LDAP_BIND_DN,required,notEmpty"`
-	BindPassword string `env:"LDAP_BIND_PASSWORD,required,notEmpty"`
-	BaseDN       string `env:"LDAP_BASE_DN,required,notEmpty"`
+	BindDN       string `env:"LDAP_BIND_DN"`
+	BindPassword string `env:"LDAP_BIND_PASSWORD"`
+	BaseDN       string `env:"LDAP_BASE_DN"`
 	UserFilter   string `env:"LDAP_USER_FILTER" envDefault:"(objectClass=user)"`
 	IDAttr       string `env:"LDAP_ID_ATTR" envDefault:"entryUUID"`
 	UsernameAttr string `env:"LDAP_USERNAME_ATTR" envDefault:"cn"`
@@ -269,8 +272,9 @@ func Load(envFile string) (Config, error) {
 	}
 
 	for _, load := range []func(*Config) error{
-		loadUnits, loadReports, loadOIDC, validateStorage, validateDurations, validateLimits,
-		loadCluster, func(c *Config) error { return loadLogout(&c.Logout) }, loadDiscovery, loadProxyAuth, loadInstance,
+		// First: the role decides what the others require.
+		loadInstance, loadUnits, loadReports, loadOIDC, validateStorage, validateDurations, validateLimits,
+		validateLDAP, loadCluster, func(c *Config) error { return loadLogout(&c.Logout) }, loadDiscovery, loadProxyAuth,
 	} {
 		if err := load(&cfg); err != nil {
 			return Config{}, err
@@ -355,6 +359,23 @@ func validateStorage(cfg *Config) error {
 	}
 }
 
+// validateLDAP checks that the directory is configured where one is needed.
+func validateLDAP(cfg *Config) error {
+	if cfg.Instance.Role == RoleCache {
+		return nil
+	}
+
+	for name, value := range map[string]string{
+		"LDAP_URL": cfg.LDAP.URL, "LDAP_BIND_DN": cfg.LDAP.BindDN, "LDAP_BIND_PASSWORD": cfg.LDAP.BindPassword, "LDAP_BASE_DN": cfg.LDAP.BaseDN,
+	} {
+		if value == "" {
+			return fmt.Errorf("%s is required", name)
+		}
+	}
+
+	return nil
+}
+
 // validateDurations checks that the timeouts and retentions are positive.
 func validateDurations(cfg *Config) error {
 	for name, d := range map[string]time.Duration{
@@ -393,7 +414,7 @@ func loadProxyAuth(cfg *Config) error {
 
 // loadCluster validates the cluster settings and fills in the instance id.
 func loadCluster(cfg *Config) error {
-	if err := validateCluster(&cfg.Cluster); err != nil {
+	if err := validateCluster(&cfg.Cluster, cfg.Instance.Role != RoleCache); err != nil {
 		return err
 	}
 
@@ -404,9 +425,9 @@ func loadCluster(cfg *Config) error {
 
 // validateCluster validates the cluster settings c and fills in the
 // instance id.
-func validateCluster(c *Cluster) error {
+func validateCluster(c *Cluster, needRedis bool) error {
 	c.RedisURL = strings.TrimSpace(c.RedisURL)
-	if !strings.HasPrefix(c.RedisURL, "redis://") && !strings.HasPrefix(c.RedisURL, "rediss://") {
+	if needRedis && !strings.HasPrefix(c.RedisURL, "redis://") && !strings.HasPrefix(c.RedisURL, "rediss://") {
 		return errors.New("REDIS_URL must start with redis:// or rediss://")
 	}
 

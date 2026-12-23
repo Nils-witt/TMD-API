@@ -21,6 +21,26 @@ The database grows by up to two snapshots of the replicated tables and 30 days o
 
 At startup an instance with a role logs its `server_id` and `public_key` (`instance identity`). An admin adds them to the [list of instances](../runtime/spa-settings.md#instances) with the cache's origins. Disabling or deleting the entry cuts the cache off; it does not erase what the cache holds.
 
+## Running a cache
+
+A cache needs PostgreSQL, a directory for `BLOB_DIR` and one for `KEYS_DIR`, and nothing else: no LDAP, Redis, RabbitMQ, Gotenberg or worker. Run one API per cache database.
+
+1. Save the cloud's `public_key` to a file and set `INSTANCE_ROLE=cache`, `CLOUD_URL`, `CLOUD_SERVER_ID` and `CLOUD_PUBLIC_KEY_FILE`. `OIDC_*`, `ADMIN_GROUP` and `CORS_ALLOWED_ORIGINS` are the cloud's.
+2. Let the database role apply changes without triggers, once, as a superuser: `GRANT SET ON PARAMETER session_replication_role TO api;`
+3. Start it while the cloud and the OpenID provider can be reached. It logs its own `server_id` and `public_key`: [register](#registering-a-cache) them at the cloud.
+
+It then loads a snapshot and follows the cloud. While the cloud cannot be reached it gets what it misses from the other enabled caches of the list, at their `api_url`. Files follow the rows: those of missions first, then reports, then messages; until one has arrived, its download fails.
+
+A cache
+
+- answers every change with 403 and the problem type `urn:universam:problem:read-only-instance`. Only sessions can be started, switched and ended: they are its own, so users choose a user function there anew;
+- answers 404 with `urn:universam:problem:not-replicated` for patients, UHS statistics, workflows, the worker inbox and the backup status, rather than showing none. The `patient_count` of an UHS is always 0 there;
+- accepts access tokens and [offline passes](#offline-passes), but no API or MCP tokens, and serves no MCP;
+- knows only the users the cloud knows. Someone who never signed in at the cloud cannot sign in at a cache;
+- announces changes on `/api/v1/events` like the cloud.
+
+`synced_at` of `GET /api/instance` is when it was last complete. **Update the cloud first, then the caches:** they exchange data only at the same database schema, and a cache keeps what it has until then.
+
 ## What leaves the cloud
 
 Caches get every table except:

@@ -186,7 +186,7 @@ func (s *IdentityService) Access(ctx context.Context, p domain.Principal, sessio
 
 	// A read-only principal (OIDC_READONLY_ISSUERS) has its personal
 	// permissions only: a session's function is for full access.
-	if sessionID == "" || p.ReadOnly {
+	if sessionID == "" || p.PersonalOnly() {
 		return Access{Permissions: domain.ResolvePermissions(personal, nil)}, nil
 	}
 
@@ -382,7 +382,7 @@ func (s *IdentityService) scopeName(ctx context.Context, id string) (string, err
 // function: without any to choose, and for a read-only principal, it is
 // domain.ErrForbidden.
 func (s *IdentityService) StartSession(ctx context.Context, p domain.Principal, c SessionChoice, userAgent string) (domain.Session, Access, error) {
-	if p.ReadOnly {
+	if p.PersonalOnly() {
 		return domain.Session{}, Access{}, fmt.Errorf("%w: a read-only principal cannot start a session", domain.ErrForbidden)
 	}
 
@@ -456,7 +456,7 @@ func (s *IdentityService) EndOwnSession(ctx context.Context, p domain.Principal,
 // and fails like Access once it can no longer be used. A read-only principal
 // keeps nothing alive, as Access ignores its session.
 func (s *IdentityService) KeepAlive(ctx context.Context, p domain.Principal, id string) error {
-	if p.ReadOnly {
+	if p.PersonalOnly() {
 		return nil
 	}
 

@@ -17,11 +17,11 @@ The API reads its configuration from environment variables only. The `Config` st
 | `OIDC_TRUSTED_ISSUERS` | – | Comma-separated issuers of other applications whose tokens (for `OIDC_AUDIENCE`) get full access (see [How auth works](authentication.md#how-auth-works)) |
 | `OIDC_READONLY_ISSUERS` | – | Comma-separated issuers whose tokens (any audience) may only make GET requests |
 | `OIDC_DISCOVERY_TIMEOUT` | `15s` | Deadline for fetching the discovery documents of the provider and the extra issuers at startup |
-| `OIDC_CACHE_DIR` | – | Directory that keeps the discovery documents and signing keys, so the API starts and checks tokens while the provider cannot be reached. Whoever can write there can forge tokens. Empty keeps nothing |
+| `OIDC_CACHE_DIR` | – | Directory that keeps the discovery documents and signing keys, so the API starts and checks tokens while the provider cannot be reached. Whoever can write there can forge tokens. Empty keeps nothing, except on a cache, which then uses `KEYS_DIR`/oidc |
 | `CORS_ALLOWED_ORIGINS` | – | Comma-separated SPA origins; empty turns CORS off. Credentials are allowed for them, so a browser can present a client certificate cross-origin |
 | `DATABASE_URL` | required | PostgreSQL connection string; pool settings go into it (see [Database](database.md)) |
 | `PROXY_AUTH_HEADER` | – | Header carrying the client certificate subject DN from the reverse proxy; empty turns it off. Only accepted from `TRUSTED_PROXIES`, which is then required (see [Client certificates](authentication.md#client-certificates-via-a-reverse-proxy)) |
-| `LDAP_URL` | required | `ldap://host:389` or `ldaps://host:636` |
+| `LDAP_URL` | required | `ldap://host:389` or `ldaps://host:636`. A [cache](../operations/caches.md) needs none of the `LDAP_*` variables |
 | `LDAP_STARTTLS` | off | Upgrade an `ldap://` connection with StartTLS |
 | `LDAP_TLS_INSECURE_SKIP_VERIFY` | off | Accept untrusted/self-signed LDAP server certificates (`ldaps://` and StartTLS). Insecure; test setups only |
 | `LDAP_CA_CERT_FILE` | – | PEM file with CA certificate(s) trusted for the LDAP server in addition to the system roots (e.g. a private CA). Mount it into the container |
@@ -35,7 +35,11 @@ The API reads its configuration from environment variables only. The `Config` st
 | `ADMIN_GROUP` | – | Group name whose members manage user functions and grant permissions, hold every personal permission, may work as the All permissions function, see every group and every report. Matched against `Principal.Groups` (token `groups` claim, or LDAP groups for certificate callers). Empty: 403 for everyone |
 | `SESSION_IDLE_TIMEOUT` | `30m` | A session not used for this long ends; an open event stream counts as use |
 | `BLOB_DIR` | `./data/blobs` | Directory for log file contents and report PDFs (`/data/blobs` in the image). Created if missing |
-| `INSTANCE_ROLE` | – | `cloud` records every change for read-only [caches](../operations/caches.md) and issues offline passes. Empty: an instance without caches |
+| `INSTANCE_ROLE` | – | `cloud` records every change for read-only [caches](../operations/caches.md) and issues offline passes. `cache` runs the API as such a cache: read-only, without LDAP and Redis. Empty: an instance without caches |
+| `CLOUD_URL` | – | Origin of the cloud's API, e.g. https://api.example.com. Required for a cache, like the next two |
+| `CLOUD_SERVER_ID` | – | The `server_id` the cloud's API logs at startup |
+| `CLOUD_PUBLIC_KEY_FILE` | – | PEM file with the `public_key` the cloud's API logs at startup. The cache trusts what is signed with it |
+| `REPLICA_ALLOW_HTTP` | `false` | Lets a cache use http:// URLs of the cloud and other caches. For development: the data crosses the network readable |
 | `KEYS_DIR` | `./data/keys` | Directory with the server UUID and key pair the instances know each other by (`/data/keys` in the image). Created if missing, used only with `INSTANCE_ROLE`. Keep it: with a new key every cache must be set up again |
 | `OFFLINE_PASS_TTL` | `24h` | How long an offline pass lets a user work at a cache without the OpenID provider |
 | `MAX_UPLOAD_BYTES` | `52428800` | Maximum request body (50 MiB) when creating a log entry with files or uploading a signed report |
@@ -55,7 +59,7 @@ The API reads its configuration from environment variables only. The `Config` st
 | `AMQP_LOGOUT_EXCHANGE` | `oidc.logout` | Fanout exchange all services publish their logouts to; the same everywhere |
 | `AMQP_LOGOUT_QUEUE` | `oidc.logout.api` | This service's durable queue on the exchange, shared by its instances |
 | `OIDC_LOGOUT_RETENTION` | `24h` | How long a logout is remembered; longer than the access tokens live |
-| `REDIS_URL` | required | `redis://[user:pass@]host:port[/db]` or `rediss://…`. Coordinates the instances, see [High availability](../operations/high-availability.md) |
+| `REDIS_URL` | required | `redis://[user:pass@]host:port[/db]` or `rediss://…`. Coordinates the instances, see [High availability](../operations/high-availability.md). Not used by a [cache](../operations/caches.md) |
 | `REDIS_KEY_PREFIX` | `tmd-api:` | Prefix of every Redis key, so clusters can share one Redis |
 | `INSTANCE_ID` | host name + random suffix | Name of this instance in the cluster (logs, `GET /api/v1/cluster`) |
 | `LEASE_TTL` | `15s` | Time until another instance takes over a cluster job (LDAP sync; the due task scanner on the workers) from an instance that died. At least `3s` |

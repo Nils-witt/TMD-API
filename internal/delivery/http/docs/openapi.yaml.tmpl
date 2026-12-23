@@ -42,6 +42,13 @@ info:
     uploads, PDF exports and downloads and the mission search
     (`RATE_LIMIT_EXPENSIVE_PER_MINUTE`). Over the limit they fail with
     429 Too Many Requests and a `Retry-After` header (seconds).
+
+    A read-only cache (`GET /api/instance` answers the kind `cache`) refuses
+    every change but those of sessions with 403 and the problem type
+    `urn:universam:problem:read-only-instance`, and requests for data it does
+    not get (patients, UHS statistics, workflows, the worker inbox, the
+    backup status) with 404 and `urn:universam:problem:not-replicated`. It
+    also accepts the passes of `POST /auth/offline-pass` as bearer tokens.
 {{- if .ProxyAuthHeader }}
 
     Alternatively a trusted reverse proxy performing mTLS forwards the client

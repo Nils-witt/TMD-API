@@ -64,7 +64,7 @@ func LoadWorker(envFile string) (WorkerConfig, error) {
 		return WorkerConfig{}, err
 	}
 
-	if err := validateCluster(&cfg.Cluster); err != nil {
+	if err := validateCluster(&cfg.Cluster, true); err != nil {
 		return WorkerConfig{}, err
 	}
 

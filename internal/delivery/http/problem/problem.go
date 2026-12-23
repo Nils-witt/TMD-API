@@ -33,6 +33,12 @@ const (
 	// TypeChatDisabled: the chat is off in the session's scope, so no
 	// message can be sent.
 	TypeChatDisabled = "urn:universam:problem:chat-disabled"
+	// TypeReadOnlyInstance: the instance is a read-only cache; the client
+	// changes data at the cloud only.
+	TypeReadOnlyInstance = "urn:universam:problem:read-only-instance"
+	// TypeNotReplicated: the instance is a read-only cache that does not get
+	// the requested kind of data.
+	TypeNotReplicated = "urn:universam:problem:not-replicated"
 )
 
 // WriteTyped aborts the request with a problem details response of type typ.

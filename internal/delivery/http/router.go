@@ -103,6 +103,8 @@ type Deps struct {
 	// leaves the routes out. They are between instances, so not part of
 	// the OpenAPI spec.
 	Replica http.Handler
+	// ReadOnly makes this a read-only cache (middleware.ReadOnlyInstance).
+	ReadOnly bool
 	// Messages, MessageTags and MessageSettings run the in-application
 	// chat; required.
 	Messages        handler.MessageService
@@ -338,6 +340,11 @@ func newEngine(d Deps) (*gin.Engine, error) {
 
 	if len(d.AllowedOrigins) > 0 {
 		r.Use(middleware.CORS(d.AllowedOrigins))
+	}
+
+	// After CORS, so the SPA can read the refusal.
+	if d.ReadOnly {
+		r.Use(middleware.ReadOnlyInstance())
 	}
 
 	return r, nil

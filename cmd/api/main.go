@@ -16,6 +16,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 
 	"nilswitt.dev/tmd-kit/buildinfo"
 	"nilswitt.dev/tmd-kit/health"
@@ -51,7 +52,7 @@ func run() error {
 		return err
 	}
 
-	log, build := startLogging(cfg)
+	log, info := startLogging(cfg)
 
 	if os.Getenv(gin.EnvGinMode) == "" {
 		gin.SetMode(gin.ReleaseMode)
@@ -71,11 +72,20 @@ func run() error {
 	}
 	defer pool.Close()
 
-	redisClient, err := rediscluster.Open(ctx, cfg.Cluster.RedisURL)
-	if err != nil {
-		return err
+	// A cache runs alone and needs no Redis.
+	var redisClient *redis.Client
+
+	build := buildCache
+
+	if cfg.Instance.Role != config.RoleCache {
+		build = buildApp
+
+		if redisClient, err = rediscluster.Open(ctx, cfg.Cluster.RedisURL); err != nil {
+			return err
+		}
+
+		defer func() { _ = redisClient.Close() }()
 	}
-	defer func() { _ = redisClient.Close() }()
 
 	blobs, err := blobfs.New(cfg.Blobs.Dir)
 	if err != nil {
@@ -97,8 +107,8 @@ func run() error {
 
 	start := func(job func(context.Context)) { background.Go(func() { job(bgCtx) }) }
 
-	app, err := buildApp(infra{
-		cfg: cfg, log: log, build: build, verifier: verifier,
+	app, err := build(infra{
+		cfg: cfg, log: log, build: info, verifier: verifier,
 		pool: pool, replica: store, redis: redisClient, blobs: blobs, start: start,
 	})
 	if err != nil {
@@ -172,10 +182,13 @@ func prepareDatabase(ctx context.Context, pool *pgxpool.Pool, role config.Role) 
 		err   error
 	)
 
-	if role == config.RoleNone {
-		err = postgres.DisableReplica(ctx, pool)
-	} else {
+	switch role {
+	case config.RoleCloud:
 		store, err = postgres.SetupReplica(ctx, pool, replica.RoleSource)
+	case config.RoleCache:
+		store, err = postgres.SetupReplica(ctx, pool, replica.RoleCache)
+	case config.RoleNone:
+		err = postgres.DisableReplica(ctx, pool)
 	}
 
 	if err != nil {

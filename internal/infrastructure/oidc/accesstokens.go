@@ -38,6 +38,10 @@ func (a *AccessTokens) Verify(ctx context.Context, rawToken string) (domain.Prin
 		return domain.Principal{}, fmt.Errorf("%w: %w", domain.ErrUnauthenticated, err)
 	}
 
+	return principal(p), nil
+}
+
+func principal(p oidcauth.Principal) domain.Principal {
 	return domain.Principal{
 		Subject:     p.Subject,
 		Username:    p.Username,
@@ -49,5 +53,5 @@ func (a *AccessTokens) Verify(ctx context.Context, rawToken string) (domain.Prin
 		ProviderSID: p.SID,
 		Claims:      p.Claims,
 		ReadOnly:    p.ReadOnly,
-	}, nil
+	}
 }
