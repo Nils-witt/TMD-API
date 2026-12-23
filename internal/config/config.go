@@ -43,6 +43,7 @@ type Config struct {
 	Logout      Logout
 	Discovery   Discovery
 	TaskActions TaskActions
+	Instance    Instance
 	// TrustedProxies are the addresses or CIDRs of the reverse proxies (load
 	// balancers) whose X-Forwarded-For is trusted for the client address.
 	// Empty trusts none.
@@ -269,7 +270,7 @@ func Load(envFile string) (Config, error) {
 
 	for _, load := range []func(*Config) error{
 		loadUnits, loadReports, loadOIDC, validateStorage, validateDurations, validateLimits,
-		loadCluster, func(c *Config) error { return loadLogout(&c.Logout) }, loadDiscovery, loadProxyAuth,
+		loadCluster, func(c *Config) error { return loadLogout(&c.Logout) }, loadDiscovery, loadProxyAuth, loadInstance,
 	} {
 		if err := load(&cfg); err != nil {
 			return Config{}, err

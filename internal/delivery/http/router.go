@@ -21,8 +21,12 @@ import (
 	"nilswitt.dev/tmd-api/internal/delivery/http/handler"
 	"nilswitt.dev/tmd-api/internal/delivery/http/middleware"
 	"nilswitt.dev/tmd-api/internal/delivery/http/problem"
+	"nilswitt.dev/tmd-api/internal/domain"
 	"nilswitt.dev/tmd-api/internal/usecase"
 )
+
+// ReplicaPath is where Deps.Replica is mounted.
+const ReplicaPath = "/api/replica"
 
 // Deps are the dependencies of the HTTP router.
 type Deps struct {
@@ -86,6 +90,19 @@ type Deps struct {
 	// ServiceURLs manages the URLs of address-serv and the tile server,
 	// which the SPA calls itself.
 	ServiceURLs handler.ServiceURLsService
+	// Instances manages the instances of the stack the SPA can connect to.
+	Instances handler.InstanceService
+	// InstanceStatus answers GET /api/instance; nil says that this instance
+	// has no role.
+	InstanceStatus handler.InstanceStatusFunc
+	// OfflinePass issues offline passes at POST /auth/offline-pass; nil
+	// leaves the route out.
+	OfflinePass handler.OfflinePassIssuer
+	// Replica serves the change log to other instances below ReplicaPath
+	// and authenticates them itself (tmd-kit replica.NewHandler); nil
+	// leaves the routes out. They are between instances, so not part of
+	// the OpenAPI spec.
+	Replica http.Handler
 	// Messages, MessageTags and MessageSettings run the in-application
 	// chat; required.
 	Messages        handler.MessageService
@@ -239,6 +256,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	api := r.Group("/api")
 	registerPublic(api, d)
 	registerEvents(api, d, proxyAuth)
+	registerReplica(r, d, mw)
 
 	if d.MCPEnabled {
 		registerMCP(api, d, middleware.AuthenticateMCP(d.Auth, proxyAuth, static), mw)
@@ -350,6 +368,23 @@ func newRouteMiddleware(d Deps) routeMiddleware {
 // /api/status come from tmd-kit's health.Register.
 func registerPublic(api *gin.RouterGroup, d Deps) {
 	api.GET("/version", handler.NewVersion(d.Build))
+
+	status := d.InstanceStatus
+	if status == nil {
+		status = func(context.Context) (domain.InstanceStatus, error) { return domain.InstanceStatus{}, nil }
+	}
+
+	api.GET("/instance", handler.NewInstanceStatus(status))
+}
+
+// registerReplica mounts the change log. Its answers wait for changes, and
+// may be large on a slow link, so they get the deadline of file transfers.
+func registerReplica(r *gin.Engine, d Deps, mw routeMiddleware) {
+	if d.Replica == nil {
+		return
+	}
+
+	r.GET(ReplicaPath+"/*path", mw.transfer, gin.WrapH(http.StripPrefix(ReplicaPath, d.Replica)))
 }
 
 // registerEvents adds the event stream, which authenticates itself: browsers
@@ -395,6 +430,10 @@ func registerAuth(auth *gin.RouterGroup, d Deps, authn gin.HandlerFunc) {
 	authH := handler.NewAuthHandler(d.AuthConfig)
 	auth.GET("/config", authH.Config)
 	auth.GET("/me", authn, authH.Me)
+
+	if d.OfflinePass != nil {
+		auth.POST("/offline-pass", authn, handler.NewOfflinePass(d.OfflinePass))
+	}
 
 	if d.Logouts != nil {
 		// Not rate limited: the provider is its only caller, and a burst of

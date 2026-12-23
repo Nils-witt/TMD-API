@@ -491,6 +491,17 @@ type BackupInstanceRepository interface {
 	Tokens(ctx context.Context) (map[string]string, error)
 }
 
+// InstanceRepository persists the instances of the stack. List returns every
+// active one, the cloud first, then by name.
+type InstanceRepository interface {
+	List(ctx context.Context) ([]domain.Instance, error)
+	Get(ctx context.Context, id string) (domain.Instance, error)
+	GetByServerID(ctx context.Context, serverID string) (domain.Instance, error)
+	Create(ctx context.Context, in domain.Instance) (domain.Instance, error)
+	Update(ctx context.Context, id string, fn func(*domain.Instance) error) (domain.Instance, error)
+	Delete(ctx context.Context, id string) error
+}
+
 // MapSettingsRepository persists the map settings, a single record.
 type MapSettingsRepository interface {
 	// Get returns the settings, the zero value if none are stored.

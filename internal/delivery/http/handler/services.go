@@ -37,6 +37,15 @@ type BackupInstanceService interface {
 	Update(ctx context.Context, id string, p usecase.BackupInstancePatch) (domain.BackupInstance, error)
 }
 
+// InstanceService manages the instances of the stack.
+type InstanceService interface {
+	Create(ctx context.Context, in domain.Instance) (domain.Instance, error)
+	Delete(ctx context.Context, id string) error
+	Get(ctx context.Context, id string) (domain.Instance, error)
+	List(ctx context.Context) ([]domain.Instance, error)
+	Update(ctx context.Context, id string, p usecase.InstancePatch) (domain.Instance, error)
+}
+
 // CatalogService manages one catalog.
 type CatalogService interface {
 	CreateEntry(ctx context.Context, e domain.CatalogEntry) (domain.CatalogEntry, error)

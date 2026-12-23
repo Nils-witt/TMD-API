@@ -45,6 +45,7 @@ func (rt v1Routes) register() {
 	rt.aao()
 	rt.maps()
 	rt.serviceURLs()
+	rt.instances()
 	rt.messages()
 	rt.layouts()
 	rt.exportTemplates()
@@ -345,6 +346,17 @@ func (rt v1Routes) serviceURLs() {
 	rt.v1.GET("/service-urls", h.Get)
 	rt.admin.PUT("/service-urls", h.Replace)
 	rt.admin.PATCH("/service-urls", h.Patch)
+}
+
+// instances: like the service URLs, readable by every caller and changeable
+// by the admin group only.
+func (rt v1Routes) instances() {
+	h, ifMatch := handler.NewInstancesHandler(rt.d.Instances), rt.mw.ifMatch
+	rt.v1.GET("/instances", h.List)
+	rt.v1.GET("/instances/:id", h.Get)
+	rt.admin.POST("/instances", h.Create)
+	rt.admin.PATCH("/instances/:id", ifMatch, h.Patch)
+	rt.admin.DELETE("/instances/:id", ifMatch, h.Delete)
 }
 
 // messages: messages.* of the session's scope (checked by the use cases).

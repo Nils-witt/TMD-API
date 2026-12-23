@@ -18,6 +18,7 @@ import (
 	"nilswitt.dev/tmd-kit/logout"
 	"nilswitt.dev/tmd-kit/logoutbus"
 	"nilswitt.dev/tmd-kit/oidcauth"
+	"nilswitt.dev/tmd-kit/replica"
 	"nilswitt.dev/tmd-kit/tokens"
 	"nilswitt.dev/tmd-kit/tokens/apitoken"
 	"nilswitt.dev/tmd-kit/tokens/mcptoken"
@@ -64,9 +65,11 @@ type infra struct {
 	build    buildinfo.Info
 	verifier *oidcauth.Verifier
 	pool     *pgxpool.Pool
-	redis    *redis.Client
-	blobs    *blobfs.Store
-	start    func(func(context.Context))
+	// replica is the change log, nil without an INSTANCE_ROLE.
+	replica *replica.Store
+	redis   *redis.Client
+	blobs   *blobfs.Store
+	start   func(func(context.Context))
 }
 
 // wiring collects the parts of the application as buildApp creates them, in
@@ -346,6 +349,19 @@ func (w *wiring) newApp() (app, error) {
 	deps.Docs, deps.Ready, deps.Metrics, deps.Shutdown = docsHandler, ready, metrics, streamsCtx
 	deps.Status = health.NewStatus(w.build, w.cfg.Cluster.InstanceID)
 
+	var inst instanceDeps
+	if err := w.addInstance(&inst); err != nil {
+		endStreams()
+		return app{}, err
+	}
+
+	deps.InstanceStatus, deps.Replica = inst.status, inst.replica
+	if inst.offlinePass != nil {
+		// Assigned only when set: a nil *Issuer in the interface would not
+		// be nil.
+		deps.OfflinePass = inst.offlinePass
+	}
+
 	router, err := httpdelivery.NewRouter(deps)
 	if err != nil {
 		endStreams()
@@ -467,6 +483,7 @@ func (w *wiring) serviceDeps() httpdelivery.Deps {
 		MapSettings:       usecase.NewMapSettingsService(r.mapSettings),
 		ScopeMapSettings:  usecase.NewScopeMapSettingsService(r.scopeMapSettings, r.mapSettings),
 		ServiceURLs:       usecase.NewServiceURLsService(r.serviceURLs),
+		Instances:         usecase.NewInstanceService(r.instances),
 		Messages: usecase.NewMessageService(usecase.MessageDeps{
 			Messages: r.messages, Tags: r.messageTags, Settings: r.messageSettings,
 			Scopes: r.catalogs, Functions: r.userFunctions, Blobs: w.blobs,

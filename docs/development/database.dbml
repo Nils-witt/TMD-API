@@ -6,7 +6,7 @@
 
 Project tmd_api {
   database_type: 'PostgreSQL'
-  Note: 'Left out: the version tables of goose. DBML has no partial indexes, so their condition is in the note of the index; a partial unique index is not marked unique. The columns every entity has are in the TablePartial entity_meta. Its foreign keys to users, user_functions and scopes are column notes, not relationships, as they would connect every entity to these three tables.'
+  Note: 'Left out: the version tables of goose, and the tables of tmd-kit replica (replica_*), which an instance with an INSTANCE_ROLE has. DBML has no partial indexes, so their condition is in the note of the index; a partial unique index is not marked unique. The columns every entity has are in the TablePartial entity_meta. Its foreign keys to users, user_functions and scopes are column notes, not relationships, as they would connect every entity to these three tables.'
 }
 
 // Who changed the row, when, and as which function in which scope.
@@ -1197,6 +1197,36 @@ Table mission_settings {
   Note: 'The fields a new mission must have. One active row.'
 }
 
+Table instances {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  name text [not null]
+  kind text [not null]
+  server_id uuid [note: 'server.uuid of its API']
+  public_key text [default: '', not null, note: 'server.pub of its API (PEM)']
+  api_url text [not null]
+  mtls_api_url text [default: '', not null]
+  address_url text [default: '', not null]
+  mtls_address_url text [default: '', not null]
+  tiles_url text [default: '', not null]
+  mtls_tiles_url text [default: '', not null]
+  enabled boolean [default: true, not null]
+  ~entity_meta
+
+  indexes {
+    `lower(name)` [name: 'instances_name_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+    server_id [name: 'instances_server_id_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `(api_url <> ''::text)` [name: 'instances_api_url_check']
+    `((server_id IS NULL) = (public_key = ''::text))` [name: 'instances_identity_check']
+    `(kind = ANY (ARRAY['cloud'::text, 'cache'::text]))` [name: 'instances_kind_check']
+    `(btrim(name) <> ''::text)` [name: 'instances_name_check']
+  }
+
+  Note: 'The instances of the stack the SPA can connect to: the cloud and its read-only caches.'
+}
+
 Table map_settings {
   id uuid [pk, default: `gen_uuid_v7()`]
   default_overlays "text[]" [default: `'{}'::text[]`, not null, note: 'Map UUIDs of the tile server (TMD-Tiles)']
@@ -1698,6 +1728,7 @@ TableGroup spa_settings {
   scope_map_settings
   dashboard_layouts
   service_urls
+  instances
   backup_instances
   backup_instance_tokens
 }
