@@ -13,6 +13,7 @@ import (
 	"nilswitt.dev/tmd-kit/logout"
 	"nilswitt.dev/tmd-kit/offlinepass"
 	"nilswitt.dev/tmd-kit/oidcauth"
+	"nilswitt.dev/tmd-kit/proxyauth"
 	"nilswitt.dev/tmd-kit/replica"
 
 	"nilswitt.dev/tmd-api/internal/config"
@@ -118,7 +119,7 @@ func (w *wiring) newCacheAccess(cloudKey string) (access, error) {
 	auth := usecase.NewAuthService(oidc.NewCacheTokens(passes, w.verifier), w.repos.users, noDirectory{})
 	revocations := usecase.NewTokenRevocations(logouts)
 	auth.SetRevocations(revocations)
-	auth.SetCertificateEmails(w.cfg.ProxyAuth.Match == config.MatchEmail)
+	auth.SetCertificateEmails(w.cfg.ProxyAuth.Match == proxyauth.MatchEmail)
 
 	return access{auth: auth, identity: w.newIdentity(), revocations: revocations}, nil
 }

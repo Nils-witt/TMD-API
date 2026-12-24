@@ -4,7 +4,7 @@
 
 ## Authentication
 
-Browsers cannot set the `Authorization` header on a WebSocket: a bearer client sends `{"type":"auth","token":"<access token>"}` as its first message within 10 seconds, and again after each token renewal. A client authenticated by the reverse proxy's client certificate header sends nothing. Origins are checked against `CORS_ALLOWED_ORIGINS`.
+Browsers cannot set the `Authorization` header on a WebSocket: a bearer client sends `{"type":"auth","token":"<access token>"}` as its first message within 10 seconds, and again after each token renewal. A client authenticated by the reverse proxy's client certificate header sends nothing, unless its handshake carries an `Authorization` header: then the certificate does not count, and it sends its token like any other. Origins are checked against `CORS_ALLOWED_ORIGINS`.
 
 A client working in a [session](../runtime/permissions.md#sessions) names it with the `session` query parameter or a `session` member of its auth message: an open stream keeps the session from idling.
 

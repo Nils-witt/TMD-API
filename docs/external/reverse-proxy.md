@@ -17,7 +17,8 @@ instances.
 - **Never pass `PROXY_AUTH_HEADER` from a client.** Every proxy in front of
   the API must set that header itself (the mTLS proxy) or clear it
   (`proxy_set_header X-SSL-Client-CN "";`), even though the API only accepts
-  it from `TRUSTED_PROXIES`.
+  it from `TRUSTED_PROXIES`. Overwrite it, don't append: a request with the
+  header twice names nobody.
 - **Route all of `/api/` to the API**, not only `/api/v1/`: the token routes
   `/api/tokens`, `/api/mcp-tokens` and `/api/service-accounts/…` (tmd-kit's,
   the same in every TMD service) sit outside `/api/v1`, like `/api/status`
@@ -187,5 +188,6 @@ Set `PROXY_AUTH_HEADER=X-SSL-Client-CN` and include this proxy's address in
 `PROXY_AUTH_MATCH=email` a user's email address. The SPA
 reaches this host as `mtlsApiBaseUrl`; add the SPA's origin to
 `CORS_ALLOWED_ORIGINS`, since the browser sends the certificate with
-credentialed CORS requests. See [Client certificates via a reverse
+credentialed CORS requests. A bearer token in the request wins over the
+certificate. See [Client certificates via a reverse
 proxy](../configuration/authentication.md#client-certificates-via-a-reverse-proxy).

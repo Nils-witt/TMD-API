@@ -56,8 +56,9 @@ info:
     `{{ .ProxyAuthHeader }}` header. It must match an LDAP user's
     username, or their email address with `PROXY_AUTH_MATCH=email`. The header is
     only accepted from the configured trusted proxies; from any other peer it is
-    ignored. When it is accepted it takes precedence and the request fails if the
-    user is unknown (no Bearer fallback).
+    ignored. The request fails if the user is unknown. A request with an
+    Authorization header is authenticated by that header alone: the token wins,
+    and a rejected one does not fall back to the certificate.
 {{- end }}
 servers:
   - url: /

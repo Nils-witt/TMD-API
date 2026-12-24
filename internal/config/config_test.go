@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"nilswitt.dev/tmd-kit/logging"
+	"nilswitt.dev/tmd-kit/proxyauth"
 
 	"nilswitt.dev/tmd-api/internal/config"
 )
@@ -295,8 +296,8 @@ func TestLoad_ClusterDefaults(t *testing.T) {
 		t.Errorf("cluster defaults: %+v", c)
 	}
 
-	if len(cfg.TrustedProxies) != 0 {
-		t.Errorf("trusted proxies: %v", cfg.TrustedProxies)
+	if len(cfg.ProxyAuth.TrustedProxies) != 0 {
+		t.Errorf("trusted proxies: %v", cfg.ProxyAuth.TrustedProxies)
 	}
 }
 
@@ -318,8 +319,8 @@ func TestLoad_Cluster(t *testing.T) {
 		t.Errorf("cluster: %+v", cfg.Cluster)
 	}
 
-	if !slices.Equal(cfg.TrustedProxies, []string{"10.0.0.0/8", "172.16.0.1"}) {
-		t.Errorf("trusted proxies: %v", cfg.TrustedProxies)
+	if !slices.Equal(cfg.ProxyAuth.TrustedProxies.Strings(), []string{"10.0.0.0/8", "172.16.0.1/32"}) {
+		t.Errorf("trusted proxies: %v", cfg.ProxyAuth.TrustedProxies)
 	}
 }
 
@@ -474,8 +475,8 @@ func TestLoad_Discovery(t *testing.T) {
 }
 
 func TestLoad_ProxyAuthMatch(t *testing.T) {
-	for value, want := range map[string]string{
-		"": config.MatchUsername, "username": config.MatchUsername, "Email": config.MatchEmail, "mail": "",
+	for value, want := range map[string]proxyauth.Match{
+		"": proxyauth.MatchUsername, "username": proxyauth.MatchUsername, "Email": proxyauth.MatchEmail, "mail": "",
 	} {
 		t.Run(value, func(t *testing.T) {
 			clearEnv(t)

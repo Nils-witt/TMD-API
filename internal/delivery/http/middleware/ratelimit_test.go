@@ -9,6 +9,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"nilswitt.dev/tmd-kit/proxyauth"
+
 	"nilswitt.dev/tmd-api/internal/delivery/http/middleware"
 	"nilswitt.dev/tmd-api/internal/domain"
 )
@@ -18,11 +20,10 @@ func newLimitedEngine(l middleware.RateLimit) *gin.Engine {
 
 	r := gin.New()
 	auth := &fakeVerifier{principal: domain.Principal{Subject: "alice"}}
-	proxy, _ := middleware.NewProxyAuth("", nil)
 	limited := func(c *gin.Context) { c.Status(http.StatusNoContent) }
 	r.GET("/anon", middleware.OnlyWrites(middleware.RateLimiter(l)), limited)
 	r.POST("/anon", middleware.OnlyWrites(middleware.RateLimiter(l)), limited)
-	r.POST("/authed", middleware.Authenticate(auth, proxy, nil), middleware.RateLimiter(l), limited)
+	r.POST("/authed", middleware.Authenticate(auth, proxyauth.Authenticator{}, nil), middleware.RateLimiter(l), limited)
 
 	return r
 }

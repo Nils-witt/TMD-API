@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	"nilswitt.dev/tmd-kit/health"
 	"nilswitt.dev/tmd-kit/oidcauth"
 	"nilswitt.dev/tmd-kit/oidcauth/oidctest"
+	"nilswitt.dev/tmd-kit/proxyauth"
 
 	httpdelivery "nilswitt.dev/tmd-api/internal/delivery/http"
 	"nilswitt.dev/tmd-api/internal/delivery/http/docs"
@@ -362,16 +364,17 @@ func newEnvWithUsers(t *testing.T, admin string, users *memRepo, opts ...func(*h
 	audit := &memAudit{}
 	authSvc := usecase.NewAuthService(oidc.NewAccessTokens(v), users, memDir{})
 	deps := httpdelivery.Deps{
-		Logger:          slog.New(slog.DiscardHandler),
-		Auth:            authSvc,
-		ProxyAuthHeader: proxyHeader,
+		Logger: slog.New(slog.DiscardHandler),
+		Auth:   authSvc,
 		// httptest requests come from 192.0.2.1, test servers' clients from
 		// the loopback address.
-		TrustedProxies: []string{"192.0.2.0/24", "127.0.0.0/8", "::1"},
-		Groups:         usecase.NewGroupService(memGroups{users: users}),
-		Users:          usecase.NewUserService(users),
-		Audit:          usecase.NewAuditService(audit),
-		AdminGroup:     admin,
+		ProxyAuth: proxyauth.Config{Header: proxyHeader, TrustedProxies: proxyauth.Prefixes{
+			netip.MustParsePrefix("192.0.2.0/24"), netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128"),
+		}},
+		Groups:     usecase.NewGroupService(memGroups{users: users}),
+		Users:      usecase.NewUserService(users),
+		Audit:      usecase.NewAuditService(audit),
+		AdminGroup: admin,
 		AuthConfig: handler.AuthConfig{
 			Issuer: ep.Issuer, ClientID: clientID, Audience: clientID,
 			Scopes:                []string{"openid", "profile", "email"},
@@ -553,11 +556,11 @@ func TestProxyAuth(t *testing.T) {
 	}{
 		{"whoami via cert", userSvcBackup, "", 200, `"username":"svc-backup"`},
 		{"cert groups from LDAP", userSvcBackup, "", 200, `"groups":["services","backup"]`},
-		{"cert wins over bearer", userSvcBackup, token, 200, `"sub":"` + svcID + `"`},
+		{"bearer wins over cert", userSvcBackup, token, 200, `"username":"jdoe"`},
 		{"CN matched lowercase", "SVC-Backup", "", 200, `"username":"svc-backup"`},
 		{"unknown CN", "mallory", "", 401, `unknown client certificate user`},
-		{"unknown CN no bearer fallback", "mallory", token, 401, `unknown client certificate user`},
-		{"a DN is not parsed", "CN=" + userSvcBackup + ",O=Example", token, 401, `unknown client certificate user`},
+		{"rejected bearer does not fall back to cert", userSvcBackup, "invalid", 401, `invalid or expired access token`},
+		{"a DN is not parsed", "CN=" + userSvcBackup + ",O=Example", "", 401, `unknown client certificate user`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

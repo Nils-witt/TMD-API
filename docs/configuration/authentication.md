@@ -62,10 +62,13 @@ When `PROXY_AUTH_HEADER` is set (e.g. `X-SSL-Client-CN`), a reverse proxy that t
 
 - The common name is matched case-insensitively against the LDAP username or, with `PROXY_AUTH_MATCH=email`, against the email address (the first `mail` value in LDAP).
 - With `email`, an address that several enabled users have signs in none of them (401). Every address must be unique, and users should not be able to change their own: whoever holds the address is who the certificate signs in.
-- When the header is present it **takes precedence** over `Authorization`. If the user is unknown or disabled (a DN is an unknown user), the request gets 401, and the Bearer token is **not** tried as a fallback.
+- A request with an `Authorization` header is authenticated by that header alone: the **token wins** over the certificate, and a rejected token gets 401 without falling back to the certificate. The tile server and address-serv do the same (tmd-kit `proxyauth`).
+- A browser sends the certificate by itself, so a write it sends for another site gets 401, unless the site is in the CORS origins.
+- If the certificate's user is unknown or disabled (a DN is an unknown user), the request gets 401.
+- On a WebSocket handshake the certificate counts only at `/api/v1/events`, which checks the `Origin`.
 - The principal's profile and groups come from the stored LDAP user. `expires_at` is absent, and `/auth/me` returns empty `claims`.
 
-> **Security:** the header is only accepted when the request's direct peer is listed in `TRUSTED_PROXIES`, and the server refuses to start when `PROXY_AUTH_HEADER` is set without `TRUSTED_PROXIES`. A header from any other peer is ignored (and logged), so the Bearer token is used instead. The proxy must still **overwrite** the header on every request so that clients cannot pass their own value through it. See [Reverse proxy](../external/reverse-proxy.md).
+> **Security:** the header is only accepted when the request's direct peer is listed in `TRUSTED_PROXIES`, and the server refuses to start when `PROXY_AUTH_HEADER` is set without `TRUSTED_PROXIES`. A header from any other peer is ignored (and logged), and so is one that arrives more than once. The proxy must still **overwrite** the header on every request so that clients cannot pass their own value through it. See [Reverse proxy](../external/reverse-proxy.md).
 
 nginx example (`$ssl_client_cn` comes from the `map` in [Reverse proxy](../external/reverse-proxy.md#client-certificates-mtls)):
 

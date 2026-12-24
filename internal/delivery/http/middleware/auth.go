@@ -14,6 +14,7 @@ import (
 
 	"nilswitt.dev/tmd-kit/auth"
 	"nilswitt.dev/tmd-kit/oidcauth"
+	"nilswitt.dev/tmd-kit/proxyauth"
 	"nilswitt.dev/tmd-kit/tokens"
 	"nilswitt.dev/tmd-kit/tokens/tokenhttp"
 
@@ -49,13 +50,12 @@ var (
 // Authenticate identifies the caller and stores the resulting
 // domain.Principal in the context.
 //
-// If proxy authentication is enabled and a trusted proxy forwarded the
-// client certificate's common name (see ProxyAuth), it names
-// the user, and on any failure the request is rejected without falling back
-// to the Authorization header. Otherwise "Authorization: Bearer <token>" is
-// required: an OIDC access token, or a static API token of static (nil
-// accepts none). MCP tokens are rejected; only AuthenticateMCP accepts them.
-func Authenticate(a Authenticator, proxy ProxyAuth, static TokenAuthenticator) gin.HandlerFunc {
+// "Authorization: Bearer <token>" carries an OIDC access token, or a static
+// API token of static (nil accepts none). On a request without an
+// Authorization header, the client certificate's common name that a trusted
+// proxy forwarded names the user (see proxyauth): the token wins, and a
+// rejected one doesn't fall back to the certificate. MCP tokens are rejected; only AuthenticateMCP accepts them.
+func Authenticate(a Authenticator, proxy proxyauth.Authenticator, static TokenAuthenticator) gin.HandlerFunc {
 	return authenticate(a, proxy, static, false)
 }
 
@@ -63,11 +63,11 @@ func Authenticate(a Authenticator, proxy ProxyAuth, static TokenAuthenticator) g
 // tokens of static instead of its API tokens, as tmd-kit does. The principal
 // of an MCP token carries its grants (domain.Principal.Token), which
 // Permissions applies.
-func AuthenticateMCP(a Authenticator, proxy ProxyAuth, static TokenAuthenticator) gin.HandlerFunc {
+func AuthenticateMCP(a Authenticator, proxy proxyauth.Authenticator, static TokenAuthenticator) gin.HandlerFunc {
 	return authenticate(a, proxy, static, true)
 }
 
-func authenticate(a Authenticator, proxy ProxyAuth, static TokenAuthenticator, mcp bool) gin.HandlerFunc {
+func authenticate(a Authenticator, proxy proxyauth.Authenticator, static TokenAuthenticator, mcp bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if v, ok := proxy.CommonName(c.Request); ok {
 			authenticateProxy(c, a, v)
@@ -90,23 +90,7 @@ func authenticate(a Authenticator, proxy ProxyAuth, static TokenAuthenticator, m
 			return
 		}
 
-		var (
-			p   domain.Principal
-			err error
-		)
-
-		switch method {
-		case auth.MethodAPIToken:
-			p, err = static.AuthenticateAPIToken(c.Request.Context(), raw)
-		case auth.MethodMCPToken:
-			p, err = static.AuthenticateMCPToken(c.Request.Context(), raw)
-		case auth.MethodOIDC:
-			p, err = a.AuthenticateBearer(c.Request.Context(), raw)
-		default:
-			// Fails closed should bearerMethod ever name another method.
-			err = fmt.Errorf("authenticating a bearer token: unknown method %q", method)
-		}
-
+		p, err := authenticateToken(c.Request.Context(), a, static, method, raw)
 		if err != nil {
 			if !errors.Is(err, domain.ErrUnauthenticated) {
 				backendFailure(c, err)
@@ -130,6 +114,30 @@ func authenticate(a Authenticator, proxy ProxyAuth, static TokenAuthenticator, m
 		setPrincipal(c, p)
 		c.Request = c.Request.WithContext(auth.WithPrincipal(c.Request.Context(), kitPrincipal(p, method)))
 		c.Next()
+	}
+}
+
+// authenticateToken authenticates the bearer token raw by method, as
+// bearerMethod named it.
+func authenticateToken(
+	ctx context.Context,
+	a Authenticator,
+	static TokenAuthenticator,
+	method auth.Method,
+	raw string,
+) (domain.Principal, error) {
+	switch method {
+	case auth.MethodAPIToken:
+		return static.AuthenticateAPIToken(ctx, raw)
+	case auth.MethodMCPToken:
+		return static.AuthenticateMCPToken(ctx, raw)
+	case auth.MethodOIDC:
+		return a.AuthenticateBearer(ctx, raw)
+	case auth.MethodCertificate:
+		fallthrough // no bearer token's method
+	default:
+		// Fails closed should bearerMethod ever name another method.
+		return domain.Principal{}, fmt.Errorf("authenticating a bearer token: unknown method %q", method)
 	}
 }
 
@@ -183,6 +191,9 @@ func kitPrincipal(p domain.Principal, method auth.Method) auth.Principal {
 		if p.Token != nil {
 			kp.TokenID = p.Token.ID
 		}
+	case auth.MethodCertificate:
+		// Not passed here: authenticateProxy stores no tmd-kit principal, so
+		// the token routes refuse certificates.
 	}
 
 	return kp

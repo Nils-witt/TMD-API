@@ -17,6 +17,7 @@ import (
 
 	"nilswitt.dev/tmd-kit/logging"
 	"nilswitt.dev/tmd-kit/oidcauth"
+	"nilswitt.dev/tmd-kit/proxyauth"
 )
 
 // Config is the application configuration.
@@ -28,12 +29,15 @@ type Config struct {
 	// /debug/pprof/. Empty disables them. It must not be publicly reachable.
 	MetricsAddr string `env:"METRICS_ADDR"`
 	// Log is LOG_LEVEL and LOG_FORMAT.
-	Log         logging.Config
-	OIDC        OIDC
-	CORS        CORS
-	Database    Database
-	LDAP        LDAP
-	ProxyAuth   ProxyAuth
+	Log      logging.Config
+	OIDC     OIDC
+	CORS     CORS
+	Database Database
+	LDAP     LDAP
+	// ProxyAuth accepts the client certificates an mTLS proxy verified. Its
+	// TrustedProxies are also the reverse proxies (load balancers) whose
+	// X-Forwarded-For is trusted for the client address. Empty trusts none.
+	ProxyAuth   proxyauth.Config
 	Authz       Authz
 	Blobs       Blobs
 	Units       Units
@@ -44,10 +48,6 @@ type Config struct {
 	Discovery   Discovery
 	TaskActions TaskActions
 	Instance    Instance
-	// TrustedProxies are the addresses or CIDRs of the reverse proxies (load
-	// balancers) whose X-Forwarded-For is trusted for the client address.
-	// Empty trusts none.
-	TrustedProxies []string `env:"TRUSTED_PROXIES" envSeparator:","`
 }
 
 // Limits configures the per-caller limits of each instance. Callers are the
@@ -237,24 +237,6 @@ type LDAP struct {
 	SyncInterval time.Duration `env:"LDAP_SYNC_INTERVAL" envDefault:"15m"`
 }
 
-// ProxyAuth configures authentication via a header set by a reverse proxy.
-type ProxyAuth struct {
-	// Header carries the client certificate's common name (the CN alone, not
-	// the subject DN). Empty disables proxy authentication. The header is
-	// only accepted from TRUSTED_PROXIES, which must be set with it; the proxy
-	// must still strip any client-supplied value of this header.
-	Header string `env:"PROXY_AUTH_HEADER"`
-	// Match is the field of a user the common name is compared with:
-	// MatchUsername or MatchEmail.
-	Match string `env:"PROXY_AUTH_MATCH" envDefault:"username"`
-}
-
-// The account field PROXY_AUTH_MATCH compares the common name with.
-const (
-	MatchUsername = "username"
-	MatchEmail    = "email"
-)
-
 // OIDC configures access token validation against the OpenID provider: the
 // variables every TMD service shares (oidcauth.Config, including
 // OIDC_TRUSTED_ISSUERS and OIDC_READONLY_ISSUERS), plus the scopes the SPA
@@ -283,7 +265,8 @@ func Load(envFile string) (Config, error) {
 	for _, load := range []func(*Config) error{
 		// First: the role decides what the others require.
 		loadInstance, loadUnits, loadReports, loadOIDC, validateStorage, validateDurations, validateLimits,
-		validateLDAP, loadCluster, func(c *Config) error { return loadLogout(&c.Logout) }, loadDiscovery, loadProxyAuth,
+		validateLDAP, loadCluster, func(c *Config) error { return loadLogout(&c.Logout) }, loadDiscovery,
+		func(c *Config) error { return c.ProxyAuth.Validate() },
 	} {
 		if err := load(&cfg); err != nil {
 			return Config{}, err
@@ -410,32 +393,11 @@ func validateLimits(cfg *Config) error {
 	return nil
 }
 
-// loadProxyAuth normalizes the proxy authentication settings. The header is
-// only accepted from trusted proxies.
-func loadProxyAuth(cfg *Config) error {
-	cfg.ProxyAuth.Header = strings.TrimSpace(cfg.ProxyAuth.Header)
-	if cfg.ProxyAuth.Header != "" && len(cfg.TrustedProxies) == 0 {
-		return errors.New("PROXY_AUTH_HEADER requires TRUSTED_PROXIES: the header is only accepted from trusted proxies")
-	}
-
-	switch cfg.ProxyAuth.Match = strings.ToLower(strings.TrimSpace(cfg.ProxyAuth.Match)); cfg.ProxyAuth.Match {
-	case MatchUsername, MatchEmail:
-	case "":
-		cfg.ProxyAuth.Match = MatchUsername
-	default:
-		return fmt.Errorf("PROXY_AUTH_MATCH %q must be %s or %s", cfg.ProxyAuth.Match, MatchUsername, MatchEmail)
-	}
-
-	return nil
-}
-
 // loadCluster validates the cluster settings and fills in the instance id.
 func loadCluster(cfg *Config) error {
 	if err := validateCluster(&cfg.Cluster, cfg.Instance.Role != RoleCache); err != nil {
 		return err
 	}
-
-	cfg.TrustedProxies = trimList(cfg.TrustedProxies)
 
 	return nil
 }

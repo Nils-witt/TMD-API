@@ -7,16 +7,22 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+
+	"nilswitt.dev/tmd-kit/proxyauth"
 
 	"nilswitt.dev/tmd-api/internal/delivery/http/middleware"
 	"nilswitt.dev/tmd-api/internal/delivery/http/problem"
 	"nilswitt.dev/tmd-api/internal/domain"
 )
 
-const proxyHeader = "X-SSL-Client-CN"
+const (
+	proxyHeader  = "X-SSL-Client-CN"
+	subjectProxy = "proxy"
+)
 
 type fakeVerifier struct {
 	principal domain.Principal
@@ -38,6 +44,18 @@ func (f *fakeVerifier) AuthenticateCertificate(_ context.Context, username strin
 	return f.userPrincipal, f.userErr
 }
 
+// newProxy accepts header from httptest's requests, which come from 192.0.2.1.
+func newProxy(header string) proxyauth.Authenticator {
+	proxy, err := proxyauth.New(proxyauth.Config{
+		Header: header, TrustedProxies: proxyauth.Prefixes{netip.MustParsePrefix("192.0.2.0/24")},
+	}, nil)
+	if err != nil {
+		panic(err)
+	}
+
+	return proxy
+}
+
 func newEngine(v *fakeVerifier, extra ...gin.HandlerFunc) *gin.Engine {
 	return newEngineWithHeader(v, proxyHeader, extra...)
 }
@@ -46,13 +64,8 @@ func newEngineWithHeader(v *fakeVerifier, header string, extra ...gin.HandlerFun
 	gin.SetMode(gin.TestMode)
 
 	r := gin.New()
-	// httptest requests come from 192.0.2.1.
-	proxy, err := middleware.NewProxyAuth(header, []string{"192.0.2.0/24"})
-	if err != nil {
-		panic(err)
-	}
 
-	handlers := append([]gin.HandlerFunc{middleware.Authenticate(v, proxy, nil)}, extra...)
+	handlers := append([]gin.HandlerFunc{middleware.Authenticate(v, newProxy(header), nil)}, extra...)
 	handlers = append(handlers, func(c *gin.Context) {
 		p, _ := middleware.PrincipalFrom(c)
 		c.String(http.StatusOK, p.Subject)
@@ -140,7 +153,7 @@ func TestAuthenticate_ReadOnly(t *testing.T) {
 		v := &fakeVerifier{principal: p}
 		r := gin.New()
 		ok := func(c *gin.Context) { c.Status(http.StatusOK) }
-		authn := middleware.Authenticate(v, middleware.ProxyAuth{}, nil)
+		authn := middleware.Authenticate(v, proxyauth.Authenticator{}, nil)
 
 		for _, path := range []string{missions, "/api/tokens/:id", "/api/mcp-tokens", "/api/service-accounts/:name/tokens"} {
 			r.Handle(http.MethodGet, path, authn, ok)
@@ -203,11 +216,11 @@ func TestAuthenticate_ProxyHeader(t *testing.T) {
 
 	v := &fakeVerifier{
 		principal:     domain.Principal{Subject: subjectBearer},
-		userPrincipal: domain.Principal{Subject: "proxy"},
+		userPrincipal: domain.Principal{Subject: subjectProxy},
 	}
 
-	rec := doCN(newEngine(v), "Bearer tok", "alice")
-	if rec.Code != http.StatusOK || rec.Body.String() != "proxy" {
+	rec := doCN(newEngine(v), "", "alice")
+	if rec.Code != http.StatusOK || rec.Body.String() != subjectProxy {
 		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
 	}
 
@@ -216,7 +229,7 @@ func TestAuthenticate_ProxyHeader(t *testing.T) {
 	}
 }
 
-func TestAuthenticate_ProxyHeaderNoFallback(t *testing.T) {
+func TestAuthenticate_ProxyHeaderRejected(t *testing.T) {
 	t.Parallel()
 
 	for name, tc := range map[string]struct {
@@ -229,13 +242,30 @@ func TestAuthenticate_ProxyHeaderNoFallback(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			v := &fakeVerifier{principal: domain.Principal{Subject: subjectBearer}, userErr: tc.userErr}
-			assertProblem(t, doCN(newEngine(v), "Bearer valid", tc.cn), http.StatusUnauthorized)
-
-			if v.gotToken != "" {
-				t.Error("bearer token must not be consulted when the proxy header is present")
-			}
+			assertProblem(t, doCN(newEngine(&fakeVerifier{userErr: tc.userErr}), "", tc.cn), http.StatusUnauthorized)
 		})
+	}
+}
+
+func TestAuthenticate_BearerWinsOverProxyHeader(t *testing.T) {
+	t.Parallel()
+
+	v := &fakeVerifier{
+		principal:     domain.Principal{Subject: subjectBearer},
+		userPrincipal: domain.Principal{Subject: subjectProxy},
+	}
+
+	rec := doCN(newEngine(v), "Bearer tok", "alice")
+	if rec.Code != http.StatusOK || rec.Body.String() != subjectBearer {
+		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
+	}
+
+	// A rejected token must not turn into the certificate's user.
+	v.err = fmt.Errorf("%w: expired", domain.ErrUnauthenticated)
+	assertProblem(t, doCN(newEngine(v), "Bearer tok", "alice"), http.StatusUnauthorized)
+
+	if v.gotUsername != "" {
+		t.Errorf("the certificate of %q was consulted despite the bearer token", v.gotUsername)
 	}
 }
 
@@ -257,7 +287,7 @@ func TestAuthenticate_ProxyHeaderFromUntrustedPeer(t *testing.T) {
 
 	v := &fakeVerifier{
 		principal:     domain.Principal{Subject: subjectBearer},
-		userPrincipal: domain.Principal{Subject: "proxy"},
+		userPrincipal: domain.Principal{Subject: subjectProxy},
 	}
 	r := newEngine(v)
 	send := func(authz string) *httptest.ResponseRecorder {
@@ -283,37 +313,6 @@ func TestAuthenticate_ProxyHeaderFromUntrustedPeer(t *testing.T) {
 	// The bearer token is used instead.
 	if rec := send("Bearer tok"); rec.Code != http.StatusOK || rec.Body.String() != subjectBearer {
 		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
-	}
-}
-
-func TestNewProxyAuth(t *testing.T) {
-	t.Parallel()
-
-	if _, err := middleware.NewProxyAuth("X", []string{"10.0.0.0/8", "172.16.0.1", "::1"}); err != nil {
-		t.Fatal(err)
-	}
-
-	for _, bad := range []string{"10.0.0.0/33", "not-an-ip", "300.1.1.1"} {
-		if _, err := middleware.NewProxyAuth("X", []string{bad}); err == nil {
-			t.Errorf("%q: expected error", bad)
-		}
-	}
-}
-
-func TestProxyAuth_IPv4MappedPeer(t *testing.T) {
-	t.Parallel()
-
-	p, err := middleware.NewProxyAuth(proxyHeader, []string{"10.0.0.1"})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
-	req.RemoteAddr = "[::ffff:10.0.0.1]:80"
-	req.Header.Set(proxyHeader, "alice")
-
-	if got, ok := p.CommonName(req); !ok || got != "alice" {
-		t.Fatalf("Subject = %q, %v", got, ok)
 	}
 }
 
