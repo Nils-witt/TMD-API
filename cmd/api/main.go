@@ -19,6 +19,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"nilswitt.dev/tmd-kit/buildinfo"
+	"nilswitt.dev/tmd-kit/configlog"
 	"nilswitt.dev/tmd-kit/health"
 	"nilswitt.dev/tmd-kit/logging"
 	"nilswitt.dev/tmd-kit/oidcauth"
@@ -118,8 +119,19 @@ func run() error {
 	return serve(ctx, cfg, log, app)
 }
 
+// configUnset describes in the startup log what an unset variable without a
+// default stands for.
+var configUnset = map[string]string{
+	"METRICS_ADDR":             "metrics off",
+	"OIDC_AUDIENCE":            "OIDC_CLIENT_ID",
+	"INSTANCE_ID":              "host name and a random suffix",
+	"GOTENBERG_URL":            "printing and reports off",
+	"AMQP_URL":                 "back-channel logouts not shared",
+	"SERVICE_DISCOVERY_SECRET": "service discovery off",
+}
+
 // startLogging sets up the JSON logger as the default one and logs the start
-// of this build.
+// of this build and its configuration.
 func startLogging(cfg config.Config) (*slog.Logger, buildinfo.Info) {
 	log := logging.New(os.Stdout, cfg.Log)
 	slog.SetDefault(log)
@@ -127,6 +139,7 @@ func startLogging(cfg config.Config) (*slog.Logger, buildinfo.Info) {
 	build := buildinfo.Get()
 	log.Info("starting", "version", build.Version, "commit", build.Commit, "build_time", build.BuildTime,
 		"instance", cfg.Cluster.InstanceID)
+	configlog.Log[config.Config](log, configUnset)
 
 	return log, build
 }
