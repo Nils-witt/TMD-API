@@ -35,9 +35,9 @@ type WorkflowMissionUnits interface {
 	ReleaseUnit(ctx context.Context, unitID string) (domain.MissionUnit, error)
 }
 
-// WorkflowUnitAlarms sends alarms to units for workflows (UnitFeed).
-type WorkflowUnitAlarms interface {
-	SendAlarm(ctx context.Context, a domain.UnitAlarm) (domain.UnitAlarm, error)
+// WorkflowUnitNotifications notifies units for workflows (UnitFeed).
+type WorkflowUnitNotifications interface {
+	SendNotification(ctx context.Context, n domain.UnitNotification) (domain.UnitNotification, error)
 }
 
 // WorkflowPatients reads and links patients for workflows (PatientService).
@@ -54,9 +54,9 @@ type WorkflowServices struct {
 	Tasks        WorkflowTasks
 	MissionUnits WorkflowMissionUnits
 	Patients     WorkflowPatients
-	// UnitAlarms is nil without a units server: sending an alarm then
-	// fails.
-	UnitAlarms WorkflowUnitAlarms
+	// UnitNotifications is nil without a units server: alarming or notifying
+	// a unit then fails.
+	UnitNotifications WorkflowUnitNotifications
 }
 
 // workflowEffects implements domain.WorkflowEffects for one run of the
@@ -134,12 +134,12 @@ func (f *workflowEffects) ReleaseUnit(ctx context.Context, unitID string) (domai
 	return f.svc.MissionUnits.ReleaseUnit(workflowContext(ctx, f.name), unitID)
 }
 
-func (f *workflowEffects) SendUnitAlarm(ctx context.Context, a domain.UnitAlarm) (domain.UnitAlarm, error) {
-	if f.svc.UnitAlarms == nil {
-		return domain.UnitAlarm{}, ErrUnitsUnavailable
+func (f *workflowEffects) SendUnitNotification(ctx context.Context, n domain.UnitNotification) (domain.UnitNotification, error) {
+	if f.svc.UnitNotifications == nil {
+		return domain.UnitNotification{}, ErrUnitsUnavailable
 	}
 
-	return f.svc.UnitAlarms.SendAlarm(workflowContext(ctx, f.name), a)
+	return f.svc.UnitNotifications.SendNotification(workflowContext(ctx, f.name), n)
 }
 
 func (f *workflowEffects) MissionPatients(ctx context.Context, missionID string) ([]domain.Patient, error) {

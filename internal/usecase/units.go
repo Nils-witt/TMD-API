@@ -49,9 +49,9 @@ type UnitSource interface {
 	// Acknowledge acknowledges the unit's pending request of code;
 	// domain.ErrNotFound if it has none.
 	Acknowledge(ctx context.Context, id string, code int) error
-	// SendAlarm sends the alarm a to the unit a.UnitID and returns it as
-	// stored; domain.ErrNotFound if there is no such unit.
-	SendAlarm(ctx context.Context, a domain.UnitAlarm) (domain.UnitAlarm, error)
+	// SendNotification sends the notification n to the unit n.UnitID and
+	// returns it as stored; domain.ErrNotFound if there is no such unit.
+	SendNotification(ctx context.Context, n domain.UnitNotification) (domain.UnitNotification, error)
 	// PositionsAt returns where each unit was at the time at; units without
 	// a position by then are left out.
 	PositionsAt(ctx context.Context, at time.Time) ([]domain.UnitPositionAt, error)
@@ -450,20 +450,21 @@ func (f *UnitFeed) Acknowledge(ctx context.Context, id string, code int) error {
 	return f.src.Acknowledge(ctx, id, code)
 }
 
-// SendAlarm sends the alarm a to the unit a.UnitID at the units server.
+// SendNotification sends the notification n to the unit n.UnitID at the
+// units server.
 // domain.ErrNotFound if the feed does not know the unit,
 // ErrUnitsUnavailable while disconnected. As with Acknowledge, only known
 // units are forwarded.
-func (f *UnitFeed) SendAlarm(ctx context.Context, a domain.UnitAlarm) (domain.UnitAlarm, error) {
+func (f *UnitFeed) SendNotification(ctx context.Context, n domain.UnitNotification) (domain.UnitNotification, error) {
 	if !f.Connected() {
-		return domain.UnitAlarm{}, ErrUnitsUnavailable
+		return domain.UnitNotification{}, ErrUnitsUnavailable
 	}
 
-	if _, ok := f.Unit(a.UnitID); !ok {
-		return domain.UnitAlarm{}, fmt.Errorf("%w: no unit %q", domain.ErrNotFound, a.UnitID)
+	if _, ok := f.Unit(n.UnitID); !ok {
+		return domain.UnitNotification{}, fmt.Errorf("%w: no unit %q", domain.ErrNotFound, n.UnitID)
 	}
 
-	return f.src.SendAlarm(ctx, a)
+	return f.src.SendNotification(ctx, n)
 }
 
 // PositionsAt returns where each unit was at the time at, asked of the units

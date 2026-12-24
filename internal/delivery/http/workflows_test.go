@@ -29,7 +29,7 @@ func TestWorkflowEndpoints(t *testing.T) {
 	wantDetail(t, e.json(false, http.MethodGet, "/api/v1/workflows/catalog", "", 403), "needs permission")
 
 	catalog := e.json(true, http.MethodGet, "/api/v1/workflows/catalog", "", 200)
-	if nodes, _ := catalog["nodes"].([]any); len(nodes) != 27 || len(testutil.As[[]any](t, catalog["compare_ops"])) == 0 {
+	if nodes, _ := catalog["nodes"].([]any); len(nodes) != 28 || len(testutil.As[[]any](t, catalog["compare_ops"])) == 0 {
 		t.Fatalf("catalog %v", catalog)
 	}
 

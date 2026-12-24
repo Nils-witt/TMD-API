@@ -82,9 +82,10 @@ type WorkflowEffects interface {
 	// ReleaseUnit releases the unit with the units server's ID unitID from
 	// the mission it is assigned to.
 	ReleaseUnit(ctx context.Context, unitID string) (MissionUnit, error)
-	// SendUnitAlarm sends the alarm a to the unit with the units server's ID
-	// a.UnitID and returns it as the units server stored it.
-	SendUnitAlarm(ctx context.Context, a UnitAlarm) (UnitAlarm, error)
+	// SendUnitNotification sends the notification n to the unit with the
+	// units server's ID n.UnitID and returns it as the units server stored
+	// it.
+	SendUnitNotification(ctx context.Context, n UnitNotification) (UnitNotification, error)
 	// MissionPatients returns every patient linked to the mission, newest
 	// first.
 	MissionPatients(ctx context.Context, missionID string) ([]Patient, error)
@@ -159,6 +160,10 @@ const (
 	ParamMissionStatuses WorkflowParamType = "mission_statuses"
 	// ParamFMSStatuses is a list of FMS status codes, 0 to 9.
 	ParamFMSStatuses WorkflowParamType = "fms_statuses"
+	// ParamMissionNoticeKind is the kind of a MissionNotice,
+	// ParamMissionNoticeFields a list of what an update changed.
+	ParamMissionNoticeKind   WorkflowParamType = "mission_notice_kind"
+	ParamMissionNoticeFields WorkflowParamType = "mission_notice_fields"
 	// ParamLogbookType is the UUID of a logbook type; empty for free text.
 	ParamLogbookType WorkflowParamType = "logbook_type"
 	// ParamCompareOp is a WorkflowCompareOp.

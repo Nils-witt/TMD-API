@@ -31,7 +31,7 @@ func unit(id string, code *int, at time.Time) domain.Unit {
 type fakeUnitSource struct {
 	mu      sync.Mutex
 	acked   []string
-	alarms  []domain.UnitAlarm
+	alarms  []domain.UnitNotification
 	lists   [][]domain.Unit
 	streams []chan domain.UnitEvent
 	conns   int
@@ -86,7 +86,7 @@ func (f *fakeUnitSource) Acknowledge(_ context.Context, id string, code int) err
 	return nil
 }
 
-func (f *fakeUnitSource) SendAlarm(_ context.Context, a domain.UnitAlarm) (domain.UnitAlarm, error) {
+func (f *fakeUnitSource) SendNotification(_ context.Context, a domain.UnitNotification) (domain.UnitNotification, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 
@@ -324,15 +324,17 @@ func TestUnitFeed_Requests(t *testing.T) {
 	}
 }
 
-func TestUnitFeed_SendAlarm(t *testing.T) {
+func TestUnitFeed_SendNotification(t *testing.T) {
 	t.Parallel()
 
 	t0 := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
 	src := newFakeUnitSource([]domain.Unit{unit("a", new(3), t0)})
 	feed := usecase.NewUnitFeed(src, usecase.NewChangeFeed(), slog.New(slog.DiscardHandler))
-	alarm := domain.UnitAlarm{UnitID: "a", Lat: 50.7, Lon: 7.1, Title: "Fire", At: t0}
+	alarm := domain.UnitNotification{
+		Kind: domain.UnitNotificationAlarm, UnitID: "a", Coordinates: &domain.Coordinates{Lat: 50.7, Lon: 7.1}, Title: "Fire", At: t0,
+	}
 
-	if _, err := feed.SendAlarm(t.Context(), alarm); !errors.Is(err, usecase.ErrUnitsUnavailable) {
+	if _, err := feed.SendNotification(t.Context(), alarm); !errors.Is(err, usecase.ErrUnitsUnavailable) {
 		t.Errorf("alarm before connecting: %v", err)
 	}
 
@@ -344,7 +346,7 @@ func TestUnitFeed_SendAlarm(t *testing.T) {
 	<-src.opened
 	waitFor(t, "connected", feed.Connected)
 
-	got, err := feed.SendAlarm(t.Context(), alarm)
+	got, err := feed.SendNotification(t.Context(), alarm)
 	if err != nil || got.ID != "alarm-1" || got.Title != "Fire" {
 		t.Fatalf("alarm = %+v, %v", got, err)
 	}
@@ -353,7 +355,7 @@ func TestUnitFeed_SendAlarm(t *testing.T) {
 		unknown := alarm
 
 		unknown.UnitID = id
-		if _, err := feed.SendAlarm(t.Context(), unknown); !errors.Is(err, domain.ErrNotFound) {
+		if _, err := feed.SendNotification(t.Context(), unknown); !errors.Is(err, domain.ErrNotFound) {
 			t.Errorf("alarm unknown %q: %v, want ErrNotFound", id, err)
 		}
 	}

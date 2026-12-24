@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -178,7 +179,7 @@ type fakeEffects struct {
 	logs     []string
 	tasks    []domain.Task
 	released []string
-	alarms   []domain.UnitAlarm
+	alarms   []domain.UnitNotification
 	// fail, if set, fails every mission change.
 	fail error
 }
@@ -250,7 +251,7 @@ func (f *fakeEffects) ReleaseUnit(_ context.Context, unitID string) (domain.Miss
 	return domain.MissionUnit{ID: "assignment-1", MissionID: missionA, UnitID: unitID, ReleasedAt: &at, ReleasedBy: "workflow:test"}, nil
 }
 
-func (f *fakeEffects) SendUnitAlarm(_ context.Context, a domain.UnitAlarm) (domain.UnitAlarm, error) {
+func (f *fakeEffects) SendUnitNotification(_ context.Context, a domain.UnitNotification) (domain.UnitNotification, error) {
 	f.alarms = append(f.alarms, a)
 	a.ID = "alarm-1"
 
@@ -550,7 +551,7 @@ func TestWorkflowNodeTypes(t *testing.T) {
 	}
 
 	if categories[domain.WorkflowCategoryTrigger] != 12 || categories[domain.WorkflowCategoryFilter] != 3 ||
-		categories[domain.WorkflowCategoryAction] != 12 {
+		categories[domain.WorkflowCategoryAction] != 13 {
 		t.Errorf("categories = %v", categories)
 	}
 }
@@ -582,11 +583,11 @@ func TestSendUnitAlarm(t *testing.T) {
 		t.Fatalf("run %+v, alarms %+v", run, fx.alarms)
 	}
 
-	want := domain.UnitAlarm{
-		UnitID: "u1", Lat: 50.7, Lon: 7.1, Title: eventFire, Address: "Main St 1, Bonn", ReferenceID: missionA,
+	want := domain.UnitNotification{
+		Kind: domain.UnitNotificationAlarm, UnitID: "u1", Coordinates: &domain.Coordinates{Lat: 50.7, Lon: 7.1}, Title: eventFire, Address: "Main St 1, Bonn", ReferenceID: missionA,
 		At: workflowNow.UTC(),
 	}
-	if got := fx.alarms[0]; got != want {
+	if got := fx.alarms[0]; !reflect.DeepEqual(got, want) {
 		t.Errorf("alarm = %+v, want %+v", got, want)
 	}
 
@@ -629,5 +630,80 @@ func TestSendUnitAlarm(t *testing.T) {
 	}})
 	if !errors.Is(err, domain.ErrInvalidWorkflow) {
 		t.Errorf("blank title: %v", err)
+	}
+}
+
+func TestSendUnitNotification(t *testing.T) {
+	t.Parallel()
+
+	graph := func(params map[string]any) *domain.Workflow {
+		return &domain.Workflow{Name: "x", Graph: domain.WorkflowGraph{
+			Nodes: []domain.WorkflowGraphNode{
+				node(t, "trigger", domain.TriggerUnitAssigned, nil),
+				node(t, "notify", domain.ActionSendUnitNotification, params),
+			},
+			Edges: []domain.WorkflowEdge{edge("trigger", "next", "notify")},
+		}}
+	}
+	// No coordinates: neither an update nor an abort needs them.
+	mission := &domain.Mission{
+		ID: missionA, OccurredEvent: eventFire, Status: domain.MissionInProgress, Address: domain.Address{Street: "Side St"},
+	}
+	assignment := domain.MissionUnit{MissionID: missionA, UnitID: "u1", UnitName: unitRTW1}
+	ev := domain.UnitAssignmentEvent(domain.TriggerUnitAssigned, assignment, nil, *mission)
+
+	for _, tt := range []struct {
+		name    string
+		params  map[string]any
+		changed []domain.UnitNotificationField
+		kind    domain.UnitNotificationKind
+		details string
+	}{
+		{
+			name: "update", params: map[string]any{"changed": []string{"position", "address"}}, kind: domain.UnitNotificationMissionUpdate,
+			changed: []domain.UnitNotificationField{domain.UnitNotificationFieldAddress, domain.UnitNotificationFieldPosition},
+		},
+		{
+			name: "abort ignores what changed", kind: domain.UnitNotificationMissionAbort, details: "Not needed: RTW 1",
+			params: map[string]any{"kind": "mission_abort", "changed": []string{"address"}, "details": "Not needed: {{trigger.unit.name}}"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			wf := graph(tt.params)
+			if err := domain.CompileWorkflow(wf); err != nil {
+				t.Fatal(err)
+			}
+
+			fx := newFakeEffects(mission)
+
+			run := wf.Run(t.Context(), ev, fx, workflowNow)
+			if run.Err != nil || len(fx.alarms) != 1 {
+				t.Fatalf("run %+v, sent %+v", run, fx.alarms)
+			}
+
+			want := domain.UnitNotification{
+				Kind: tt.kind, UnitID: "u1", Title: eventFire, Address: mission.Address.Text(), Details: tt.details,
+				ReferenceID: missionA, Changed: tt.changed, At: workflowNow.UTC(),
+			}
+			if got := fx.alarms[0]; !reflect.DeepEqual(got, want) {
+				t.Errorf("sent %+v, want %+v", got, want)
+			}
+
+			if got, _ := run.Context.Get("steps.notify.kind"); got != string(tt.kind) {
+				t.Errorf("steps.notify.kind = %v, want %s", got, tt.kind)
+			}
+		})
+	}
+
+	for name, params := range map[string]map[string]any{
+		"an update of nothing": nil,
+		"an unknown field":     {"changed": []string{"callee"}},
+		"an alarm":             {"kind": "alarm"},
+	} {
+		if err := domain.CompileWorkflow(graph(params)); !errors.Is(err, domain.ErrInvalidWorkflow) {
+			t.Errorf("%s: %v, want ErrInvalidWorkflow", name, err)
+		}
 	}
 }

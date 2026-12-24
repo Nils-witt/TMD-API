@@ -187,7 +187,7 @@ var GrantablePermissions = []PermissionInfo{
 	},
 	{
 		Name: PermissionUnitsAlarm, Area: AreaUnits, Kind: PermissionFunctional, Requires: []string{PermissionUnitsView},
-		Description: "Alarm the units of the scope, as the AAO proposal does when it assigns them.",
+		Description: "Alarm the units of the scope, as the AAO proposal does when it assigns them, and send them updates and aborts of their missions.",
 	},
 	{
 		Name: PermissionMessagesView, Area: AreaMessages, Kind: PermissionFunctional,

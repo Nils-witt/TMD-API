@@ -66,7 +66,7 @@ func buildWorker(in infra) (observability.InboxSources, error) {
 	if units != nil {
 		// Assigned only when set: a nil *UnitFeed in an interface would
 		// not be nil.
-		lookup, services.UnitAlarms = units, units
+		lookup, services.UnitNotifications = units, units
 	}
 
 	missionUnitsSvc := usecase.NewMissionUnitService(missionUnits, missions, lookup)

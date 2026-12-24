@@ -18,7 +18,7 @@ A workflow has a name (unique among the active workflows, ignoring case), an `en
 
 - **Triggers**: `mission_created`, `mission_status_changed`, `task_created`, `task_done`, `task_undone`, `task_due` (the scheduled time of a task comes while it is neither done nor archived), `unit_assigned`, `last_unit_released`, `unit_status_changed`, `patient_created`, `patient_linked`, `patient_unlinked`.
 - **Filters**: `compare`, `mission_status`, `mission_has_tag`.
-- **Actions**: `set_mission_status`, `update_mission`, `add_mission_tag`, `remove_mission_tag`, `load_mission`, `add_log_entry`, `create_task`, `set_variable`, `load_patients`, `link_patient`, `release_unit`, `send_unit_alarm`.
+- **Actions**: `set_mission_status`, `update_mission`, `add_mission_tag`, `remove_mission_tag`, `load_mission`, `add_log_entry`, `create_task`, `set_variable`, `load_patients`, `link_patient`, `release_unit`, `send_unit_alarm`, `send_unit_notification` (an update or the abort of a mission).
 
 An action may store its output in a variable that later nodes refer to.
 

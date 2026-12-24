@@ -9,11 +9,11 @@ import (
 	"nilswitt.dev/tmd-api/internal/testutil"
 )
 
-// alarmingUnits are fakeUnits that accept every alarm.
+// alarmingUnits are fakeUnits that accept every notification.
 type alarmingUnits struct{ fakeUnits }
 
-func (alarmingUnits) SendAlarm(_ context.Context, a domain.UnitAlarm) (domain.UnitAlarm, error) {
-	return a, nil
+func (alarmingUnits) SendNotification(_ context.Context, n domain.UnitNotification) (domain.UnitNotification, error) {
+	return n, nil
 }
 
 func TestAaoEndpoints(t *testing.T) {
@@ -132,6 +132,15 @@ func TestAaoEndpoints(t *testing.T) {
 	wantDetail(t, e.json(false, http.MethodPost, "/api/v1/mission-units/"+assignment+"/alarm", "", 403), "needs permission")
 	e.json(true, http.MethodPost, "/api/v1/mission-units/"+assignment+"/alarm", "", 204)
 	e.json(true, http.MethodPost, "/api/v1/mission-units/00000000-0000-7000-8000-0000000000ff/alarm", "", 404)
+
+	// So are updates and aborts of its mission.
+	notify := "/api/v1/mission-units/" + assignment + "/notify"
+	wantDetail(t, e.json(false, http.MethodPost, notify, `{"kind":"mission_abort"}`, 403), "needs permission")
+	e.json(true, http.MethodPost, notify, `{"kind":"mission_abort","reason":"False alarm"}`, 204)
+	e.json(true, http.MethodPost, notify, `{"kind":"mission_update","changed":["address"]}`, 204)
+	wantDetail(t, e.json(true, http.MethodPost, notify, `{"kind":"mission_update"}`, 400), "must name what changed")
+	wantDetail(t, e.json(true, http.MethodPost, notify, `{"kind":"alarm"}`, 400), "kind must be")
+	wantDetail(t, e.json(true, http.MethodPost, notify, `{}`, 400), "kind is required")
 
 	p = e.json(false, http.MethodGet, "/api/v1/missions/"+mission+"/aao-proposal", "", 200)
 	if item := testutil.As[map[string]any](t, testutil.As[[]any](t, p["items"])[0]); item["assigned"] != float64(2) || item["missing"] != float64(0) {

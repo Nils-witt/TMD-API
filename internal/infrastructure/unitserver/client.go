@@ -472,17 +472,20 @@ func unitPathID(id string) (string, bool) {
 	return u.String(), true
 }
 
-// alarmJSON is an alarm as the units server takes and serves it.
-type alarmJSON struct {
-	ID          string    `json:"id,omitempty"`
-	UnitID      string    `json:"unitId,omitempty"`
-	Lat         float64   `json:"lat"`
-	Lon         float64   `json:"lon"`
-	Title       string    `json:"title"`
-	Address     *string   `json:"address,omitempty"`
-	Details     *string   `json:"details,omitempty"`
-	ReferenceID *string   `json:"referenceId,omitempty"`
-	Timestamp   time.Time `json:"timestamp"`
+// notificationJSON is a notification as the units server takes and serves
+// it.
+type notificationJSON struct {
+	ID          string                         `json:"id,omitempty"`
+	Kind        domain.UnitNotificationKind    `json:"kind"`
+	UnitID      string                         `json:"unitId,omitempty"`
+	Lat         *float64                       `json:"lat,omitempty"`
+	Lon         *float64                       `json:"lon,omitempty"`
+	Title       *string                        `json:"title,omitempty"`
+	Address     *string                        `json:"address,omitempty"`
+	Details     *string                        `json:"details,omitempty"`
+	ReferenceID *string                        `json:"referenceId,omitempty"`
+	Changed     []domain.UnitNotificationField `json:"changed,omitempty"`
+	Timestamp   time.Time                      `json:"timestamp"`
 }
 
 func optional(s string) *string {
@@ -501,33 +504,39 @@ func deref(s *string) string {
 	return *s
 }
 
-// SendAlarm implements usecase.UnitSource: POST /api/units/{id}/alarms,
-// recorded at the units server under the API's own account. The units
-// server answers 201 for a new alarm, 200 when the reference ID updated one.
-func (c *Client) SendAlarm(ctx context.Context, a domain.UnitAlarm) (domain.UnitAlarm, error) {
-	unitID, ok := unitPathID(a.UnitID)
+// SendNotification implements usecase.UnitSource: POST
+// /api/units/{id}/notifications, recorded at the units server under the
+// API's own account. The units server answers 201 for a new notification,
+// 200 when it replaced one.
+func (c *Client) SendNotification(ctx context.Context, n domain.UnitNotification) (domain.UnitNotification, error) {
+	unitID, ok := unitPathID(n.UnitID)
 	if !ok {
-		return domain.UnitAlarm{}, fmt.Errorf("%w: invalid unit id %q", domain.ErrNotFound, a.UnitID)
+		return domain.UnitNotification{}, fmt.Errorf("%w: invalid unit id %q", domain.ErrNotFound, n.UnitID)
 	}
 
 	base, token, err := c.endpoint()
 	if err != nil {
-		return domain.UnitAlarm{}, err
+		return domain.UnitNotification{}, err
 	}
 
-	body, err := json.Marshal(alarmJSON{
-		Lat: a.Lat, Lon: a.Lon, Title: a.Title, Address: optional(a.Address), Details: optional(a.Details),
-		ReferenceID: optional(a.ReferenceID), Timestamp: a.At.UTC(),
-	})
+	in := notificationJSON{
+		Kind: n.Kind, Title: optional(n.Title), Address: optional(n.Address), Details: optional(n.Details),
+		ReferenceID: optional(n.ReferenceID), Changed: n.Changed, Timestamp: n.At.UTC(),
+	}
+	if n.Coordinates != nil {
+		in.Lat, in.Lon = &n.Coordinates.Lat, &n.Coordinates.Lon
+	}
+
+	body, err := json.Marshal(in)
 	if err != nil {
-		return domain.UnitAlarm{}, fmt.Errorf("encode alarm: %w", err)
+		return domain.UnitNotification{}, fmt.Errorf("encode notification: %w", err)
 	}
 
-	u := base.JoinPath("api", "units", url.PathEscape(unitID), "alarms")
+	u := base.JoinPath("api", "units", url.PathEscape(unitID), "notifications")
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
 	if err != nil {
-		return domain.UnitAlarm{}, fmt.Errorf("build request: %w", err)
+		return domain.UnitNotification{}, fmt.Errorf("build request: %w", err)
 	}
 
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -536,7 +545,7 @@ func (c *Client) SendAlarm(ctx context.Context, a domain.UnitAlarm) (domain.Unit
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return domain.UnitAlarm{}, fmt.Errorf("send alarm: %w", err)
+		return domain.UnitNotification{}, fmt.Errorf("send notification: %w", err)
 	}
 
 	defer func() { _ = resp.Body.Close() }()
@@ -544,21 +553,26 @@ func (c *Client) SendAlarm(ctx context.Context, a domain.UnitAlarm) (domain.Unit
 	if !httpx.IsSuccess(resp.StatusCode) {
 		statusErr := c.statusError(token, resp.StatusCode, resp.Body)
 		if resp.StatusCode == http.StatusNotFound {
-			return domain.UnitAlarm{}, fmt.Errorf("%w: %w", domain.ErrNotFound, statusErr)
+			return domain.UnitNotification{}, fmt.Errorf("%w: %w", domain.ErrNotFound, statusErr)
 		}
 
-		return domain.UnitAlarm{}, statusErr
+		return domain.UnitNotification{}, statusErr
 	}
 
-	var got alarmJSON
+	var got notificationJSON
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxEventBytes)).Decode(&got); err != nil {
-		return domain.UnitAlarm{}, fmt.Errorf("decode alarm: %w", err)
+		return domain.UnitNotification{}, fmt.Errorf("decode notification: %w", err)
 	}
 
-	return domain.UnitAlarm{
-		ID: got.ID, UnitID: got.UnitID, Lat: got.Lat, Lon: got.Lon, Title: got.Title, Address: deref(got.Address),
-		Details: deref(got.Details), ReferenceID: deref(got.ReferenceID), At: got.Timestamp,
-	}, nil
+	sent := domain.UnitNotification{
+		ID: got.ID, Kind: got.Kind, UnitID: got.UnitID, Title: deref(got.Title), Address: deref(got.Address),
+		Details: deref(got.Details), ReferenceID: deref(got.ReferenceID), Changed: got.Changed, At: got.Timestamp,
+	}
+	if got.Lat != nil && got.Lon != nil {
+		sent.Coordinates = &domain.Coordinates{Lat: *got.Lat, Lon: *got.Lon}
+	}
+
+	return sent, nil
 }
 
 // Subscribe implements usecase.UnitSource: it opens the units server's event
