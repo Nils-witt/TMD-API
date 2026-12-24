@@ -9,10 +9,11 @@ import (
 	"strings"
 )
 
-// ProxyAuth reads the client certificate subject DN that a reverse proxy
-// forwards in a header. The header is honoured only on requests whose direct
-// peer is one of the trusted proxies, so a client reaching an instance
-// directly cannot impersonate a user by sending the header itself.
+// ProxyAuth reads the client certificate's common name that a reverse proxy
+// forwards in a header: the CN alone, not the subject DN. The header is
+// honoured only on requests whose direct peer is one of the trusted proxies,
+// so a client reaching an instance directly cannot impersonate a user by
+// sending the header itself.
 type ProxyAuth struct {
 	header  string
 	trusted []netip.Prefix
@@ -39,18 +40,18 @@ func NewProxyAuth(header string, trusted []string) (ProxyAuth, error) {
 // Enabled reports whether proxy authentication is configured.
 func (p ProxyAuth) Enabled() bool { return p.header != "" }
 
-// Header is the name of the header carrying the subject DN.
+// Header is the name of the header carrying the common name.
 func (p ProxyAuth) Header() string { return p.header }
 
-// Subject returns the subject DN forwarded on r, and false if proxy
-// authentication is disabled, the header is absent or r does not come from a
+// CommonName returns the common name forwarded on r, and false if proxy
+// authentication is disabled, the header is absent or blank, or r does not come from a
 // trusted proxy. A header from an untrusted peer is ignored and logged.
-func (p ProxyAuth) Subject(r *http.Request) (string, bool) {
+func (p ProxyAuth) CommonName(r *http.Request) (string, bool) {
 	if p.header == "" {
 		return "", false
 	}
 
-	v := r.Header.Get(p.header)
+	v := strings.TrimSpace(r.Header.Get(p.header))
 	if v == "" {
 		return "", false
 	}

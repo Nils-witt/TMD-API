@@ -364,7 +364,7 @@ func (memUnitScopes) Scopes(context.Context) (map[string]string, error) {
 // the operator function in the Global scope and returns its ID.
 func svcSession(env testEnv) string {
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/sessions", strings.NewReader(`{"function":"`+operatorFunctionID+`"}`))
-	req.Header.Set(proxyHeader, "CN=svc-backup,O=Example")
+	req.Header.Set(proxyHeader, userSvcBackup)
 	req.Header.Set("Content-Type", "application/json")
 
 	rec := httptest.NewRecorder()

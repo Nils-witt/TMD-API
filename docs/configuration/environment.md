@@ -20,7 +20,7 @@ The API reads its configuration from environment variables only. The `Config` st
 | `OIDC_CACHE_DIR` | – | Directory that keeps the discovery documents and signing keys, so the API starts and checks tokens while the provider cannot be reached. Whoever can write there can forge tokens. Empty keeps nothing, except on a cache, which then uses `KEYS_DIR`/oidc |
 | `CORS_ALLOWED_ORIGINS` | – | Comma-separated SPA origins; empty turns CORS off. Credentials are allowed for them, so a browser can present a client certificate cross-origin |
 | `DATABASE_URL` | required | PostgreSQL connection string; pool settings go into it (see [Database](database.md)) |
-| `PROXY_AUTH_HEADER` | – | Header carrying the client certificate subject DN from the reverse proxy; empty turns it off. Only accepted from `TRUSTED_PROXIES`, which is then required (see [Client certificates](authentication.md#client-certificates-via-a-reverse-proxy)) |
+| `PROXY_AUTH_HEADER` | – | Header carrying the client certificate's common name (the CN alone, not the subject DN) from the reverse proxy; empty turns it off. Only accepted from `TRUSTED_PROXIES`, which is then required (see [Client certificates](authentication.md#client-certificates-via-a-reverse-proxy)) |
 | `LDAP_URL` | required | `ldap://host:389` or `ldaps://host:636`. A [cache](../operations/caches.md) needs none of the `LDAP_*` variables |
 | `LDAP_STARTTLS` | off | Upgrade an `ldap://` connection with StartTLS |
 | `LDAP_TLS_INSECURE_SKIP_VERIFY` | off | Accept untrusted/self-signed LDAP server certificates (`ldaps://` and StartTLS). Insecure; test setups only |

@@ -16,7 +16,7 @@ instances.
   use.
 - **Never pass `PROXY_AUTH_HEADER` from a client.** Every proxy in front of
   the API must set that header itself (the mTLS proxy) or clear it
-  (`proxy_set_header X-SSL-Client-DN "";`), even though the API only accepts
+  (`proxy_set_header X-SSL-Client-CN "";`), even though the API only accepts
   it from `TRUSTED_PROXIES`.
 - **Route all of `/api/` to the API**, not only `/api/v1/`: the token routes
   `/api/tokens`, `/api/mcp-tokens` and `/api/service-accounts/…` (tmd-kit's,
@@ -117,7 +117,7 @@ server {
     proxy_set_header X-Request-ID      $request_id;
     proxy_set_header Upgrade           $http_upgrade;
     proxy_set_header Connection        $connection_upgrade;
-    proxy_set_header X-SSL-Client-DN   "";
+    proxy_set_header X-SSL-Client-CN   "";
     proxy_next_upstream error timeout http_502 http_503;
     proxy_read_timeout 150s;
     proxy_send_timeout 150s;
@@ -147,7 +147,7 @@ server {
 
 With Traefik (as in the TMD compose stack), Traefik sets the forwarded
 headers and passes WebSockets itself; add a `rateLimit` middleware, a
-`headers` middleware that clears `X-SSL-Client-DN` and sends HSTS, and raise
+`headers` middleware that clears `X-SSL-Client-CN` and sends HSTS, and raise
 the entrypoint's `respondingTimeouts.readTimeout` above the upload time.
 
 ## Client certificates (mTLS)
@@ -156,6 +156,13 @@ A proxy that verifies client certificates names the client to the API in
 `PROXY_AUTH_HEADER`:
 
 ```nginx
+# The CN alone. $ssl_client_s_dn starts with the most specific attribute; a
+# subject that doesn't start with a plain CN names nobody.
+map $ssl_client_s_dn $ssl_client_cn {
+    default "";
+    "~^CN=(?<cn>[^,+\x5c]+)(?:[,+]|$)" $cn;
+}
+
 server {
     listen 443 ssl;
     server_name mtls.api.example.com;
@@ -163,15 +170,20 @@ server {
     ssl_client_certificate /etc/nginx/client-ca.pem;
 
     location / {
-        proxy_set_header X-SSL-Client-DN $ssl_client_s_dn;  # always overwritten
+        proxy_set_header X-SSL-Client-CN $ssl_client_cn;  # always overwritten
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_pass http://api:8080;
     }
 }
 ```
 
-Set `PROXY_AUTH_HEADER=X-SSL-Client-DN` and include this proxy's address in
-`TRUSTED_PROXIES`. The first `CN` of the DN must be an LDAP username. The SPA
+The header carries the bare common name (`alice`), not the subject DN
+(`CN=alice,O=Example`), which is not parsed. nginx has no variable for
+the CN, hence the `map` (in the `http` block). Don't match `CN=` anywhere in
+the subject: another attribute's value may contain it.
+
+Set `PROXY_AUTH_HEADER=X-SSL-Client-CN` and include this proxy's address in
+`TRUSTED_PROXIES`. The common name must be an LDAP username. The SPA
 reaches this host as `mtlsApiBaseUrl`; add the SPA's origin to
 `CORS_ALLOWED_ORIGINS`, since the browser sends the certificate with
 credentialed CORS requests. See [Client certificates via a reverse

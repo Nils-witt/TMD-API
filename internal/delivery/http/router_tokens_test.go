@@ -47,7 +47,7 @@ func tokenCall(t *testing.T, env testEnv, method, path, authz, body string) (*ht
 
 	switch {
 	case authz == "proxy":
-		req.Header.Set(proxyHeader, "CN=svc-backup,O=Example")
+		req.Header.Set(proxyHeader, userSvcBackup)
 	case strings.HasPrefix(authz, "bearer:"):
 		req.Header.Set("Authorization", "Bearer "+strings.TrimPrefix(authz, "bearer:"))
 	}

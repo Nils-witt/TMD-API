@@ -239,8 +239,8 @@ type LDAP struct {
 
 // ProxyAuth configures authentication via a header set by a reverse proxy.
 type ProxyAuth struct {
-	// Header carries the client certificate subject DN (e.g. nginx
-	// $ssl_client_s_dn). Empty disables proxy authentication. The header is
+	// Header carries the client certificate's common name (the CN alone, not
+	// the subject DN). Empty disables proxy authentication. The header is
 	// only accepted from TRUSTED_PROXIES, which must be set with it; the proxy
 	// must still strip any client-supplied value of this header.
 	Header string `env:"PROXY_AUTH_HEADER"`

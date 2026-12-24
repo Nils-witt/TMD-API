@@ -32,7 +32,7 @@ const ReplicaPath = "/api/replica"
 type Deps struct {
 	Logger *slog.Logger
 	Auth   middleware.Authenticator
-	// ProxyAuthHeader is the header carrying the client certificate subject DN
+	// ProxyAuthHeader is the header carrying the client certificate's common name
 	// set by the reverse proxy. Empty disables proxy authentication. It is
 	// honoured only on requests coming from TrustedProxies.
 	ProxyAuthHeader string

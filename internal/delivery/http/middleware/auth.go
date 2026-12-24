@@ -18,13 +18,10 @@ import (
 	"nilswitt.dev/tmd-kit/tokens/tokenhttp"
 
 	"nilswitt.dev/tmd-api/internal/delivery/http/problem"
-	"nilswitt.dev/tmd-api/internal/dn"
 	"nilswitt.dev/tmd-api/internal/domain"
 )
 
 const principalKey = "auth.principal"
-
-var errInvalidSubject = errors.New("invalid client certificate subject")
 
 // Authenticator authenticates callers. Implementations must return an error
 // wrapping domain.ErrUnauthenticated when the caller is not allowed in; any
@@ -53,7 +50,7 @@ var (
 // domain.Principal in the context.
 //
 // If proxy authentication is enabled and a trusted proxy forwarded the
-// client certificate subject DN (see ProxyAuth), the first CN is used as
+// client certificate's common name (see ProxyAuth), it is used as
 // username, and on any failure the request is rejected without falling back
 // to the Authorization header. Otherwise "Authorization: Bearer <token>" is
 // required: an OIDC access token, or a static API token of static (nil
@@ -72,7 +69,7 @@ func AuthenticateMCP(a Authenticator, proxy ProxyAuth, static TokenAuthenticator
 
 func authenticate(a Authenticator, proxy ProxyAuth, static TokenAuthenticator, mcp bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if v, ok := proxy.Subject(c.Request); ok {
+		if v, ok := proxy.CommonName(c.Request); ok {
 			authenticateProxy(c, a, v)
 			return
 		}
@@ -252,8 +249,8 @@ func readOnlyAllowed(c *gin.Context) bool {
 	return !under(c.FullPath(), fullAccessRoutes)
 }
 
-func authenticateProxy(c *gin.Context, a Authenticator, subjectDN string) {
-	p, err := ProxyPrincipal(c.Request.Context(), a, subjectDN)
+func authenticateProxy(c *gin.Context, a Authenticator, commonName string) {
+	p, err := ProxyPrincipal(c.Request.Context(), a, commonName)
 	if err != nil {
 		WriteProxyError(c, err)
 		return
@@ -263,18 +260,13 @@ func authenticateProxy(c *gin.Context, a Authenticator, subjectDN string) {
 	c.Next()
 }
 
-// ProxyPrincipal authenticates the user named by the first CN of subjectDN,
-// the client certificate subject forwarded by the reverse proxy. Errors wrap
+// ProxyPrincipal authenticates the user named by commonName, the
+// client certificate's CN forwarded by the reverse proxy. Errors wrap
 // domain.ErrUnauthenticated unless the identity backend failed.
-func ProxyPrincipal(ctx context.Context, a Authenticator, subjectDN string) (domain.Principal, error) {
-	cn, err := dn.FirstCN(subjectDN)
-	if err != nil {
-		return domain.Principal{}, fmt.Errorf("%w: %w: %w", domain.ErrUnauthenticated, errInvalidSubject, err)
-	}
-
-	p, err := a.AuthenticateUsername(ctx, cn)
+func ProxyPrincipal(ctx context.Context, a Authenticator, commonName string) (domain.Principal, error) {
+	p, err := a.AuthenticateUsername(ctx, commonName)
 	if err != nil && errors.Is(err, domain.ErrUnauthenticated) {
-		return domain.Principal{}, fmt.Errorf("%w: unknown client certificate user %q: %w", domain.ErrUnauthenticated, cn, err)
+		return domain.Principal{}, fmt.Errorf("%w: unknown client certificate user %q: %w", domain.ErrUnauthenticated, commonName, err)
 	}
 
 	return p, err
@@ -289,12 +281,7 @@ func WriteProxyError(c *gin.Context, err error) {
 
 	slog.DebugContext(c.Request.Context(), "client certificate rejected", "error", err)
 
-	detail := "unknown client certificate user"
-	if errors.Is(err, errInvalidSubject) {
-		detail = "invalid client certificate subject"
-	}
-
-	problem.Write(c, http.StatusUnauthorized, detail)
+	problem.Write(c, http.StatusUnauthorized, "unknown client certificate user")
 }
 
 // setPrincipal stores p for PrincipalFrom and makes its username the actor of

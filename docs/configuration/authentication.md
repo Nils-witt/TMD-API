@@ -58,22 +58,22 @@ In the API, a disabled user's tokens stop working at once anyway, as every reque
 
 ### Client certificates via a reverse proxy
 
-When `PROXY_AUTH_HEADER` is set (e.g. `X-SSL-Client-DN`), a reverse proxy that terminates mTLS can forward the verified client certificate's subject DN in that header, in RFC 4514 form such as `CN=alice,O=Example,C=DE`.
+When `PROXY_AUTH_HEADER` is set (e.g. `X-SSL-Client-CN`), a reverse proxy that terminates mTLS can forward the verified client certificate's common name in that header: the CN alone, such as `alice`, not the subject DN (`CN=alice,O=Example,C=DE`).
 
-- The first `CN` of the DN is the username. It is matched case-insensitively against the LDAP username.
-- When the header is present it **takes precedence** over `Authorization`. If the DN is invalid or the user is unknown or disabled, the request gets 401, and the Bearer token is **not** tried as a fallback.
+- The common name is the username. It is matched case-insensitively against the LDAP username.
+- When the header is present it **takes precedence** over `Authorization`. If the user is unknown or disabled (a DN is an unknown user), the request gets 401, and the Bearer token is **not** tried as a fallback.
 - The principal's profile and groups come from the stored LDAP user. `expires_at` is absent, and `/auth/me` returns empty `claims`.
 
 > **Security:** the header is only accepted when the request's direct peer is listed in `TRUSTED_PROXIES`, and the server refuses to start when `PROXY_AUTH_HEADER` is set without `TRUSTED_PROXIES`. A header from any other peer is ignored (and logged), so the Bearer token is used instead. The proxy must still **overwrite** the header on every request so that clients cannot pass their own value through it. See [Reverse proxy](../external/reverse-proxy.md).
 
-nginx example:
+nginx example (`$ssl_client_cn` comes from the `map` in [Reverse proxy](../external/reverse-proxy.md#client-certificates-mtls)):
 
 ```nginx
 ssl_verify_client on;
 ssl_client_certificate /etc/nginx/client-ca.pem;
 
 location / {
-    proxy_set_header X-SSL-Client-DN $ssl_client_s_dn;  # always overwritten
+    proxy_set_header X-SSL-Client-CN $ssl_client_cn;  # always overwritten
     proxy_pass http://api:8080;
 }
 ```

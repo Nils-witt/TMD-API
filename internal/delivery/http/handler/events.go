@@ -210,12 +210,12 @@ func (h *EventsHandler) Serve(c *gin.Context) {
 // reverse proxy's client certificate header, nil for any other. ok is false
 // if the header names no usable principal; the error is written then.
 func (h *EventsHandler) proxyPrincipal(c *gin.Context) (p *domain.Principal, ok bool) {
-	subject, isProxied := h.proxy.Subject(c.Request)
+	commonName, isProxied := h.proxy.CommonName(c.Request)
 	if !isProxied {
 		return nil, true
 	}
 
-	principal, err := middleware.ProxyPrincipal(c.Request.Context(), h.auth, subject)
+	principal, err := middleware.ProxyPrincipal(c.Request.Context(), h.auth, commonName)
 	if err != nil {
 		middleware.WriteProxyError(c, err)
 		return nil, false

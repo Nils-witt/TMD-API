@@ -342,7 +342,7 @@ func (e entityEnv) do(asAdmin bool, method, path, contentType string, body io.Re
 	if asAdmin {
 		req.Header.Set("Authorization", "Bearer "+e.admin)
 	} else {
-		req.Header.Set(proxyHeader, "CN=svc-backup,O=Example")
+		req.Header.Set(proxyHeader, userSvcBackup)
 	}
 
 	if contentType != "" {
