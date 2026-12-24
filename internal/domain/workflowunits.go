@@ -27,6 +27,9 @@ const (
 	ActionReleaseUnit = "release_unit"
 	// ActionSendUnitAlarm alarms a unit to a mission over the units server.
 	ActionSendUnitAlarm = "send_unit_alarm"
+	// ActionSendUnitNotification sends a unit an update or the abort of a
+	// mission over the units server.
+	ActionSendUnitNotification = "send_unit_notification"
 )
 
 // The keys of units and assignments in a workflow context.
@@ -34,6 +37,7 @@ const (
 	ctxKeyUnit       = "unit"
 	ctxKeyAssignment = "assignment"
 	ctxKeyUnitID     = "unit_id"
+	ctxKeyTitle      = "title"
 )
 
 // UnitAssignmentEvent returns the event of kind (TriggerUnitAssigned or
@@ -261,19 +265,106 @@ func (*SendUnitAlarmAction) Kind() string { return ActionSendUnitAlarm }
 
 // Validate implements WorkflowNode.
 func (a *SendUnitAlarmAction) Validate() error {
-	if err := validateEntityValue(ctxKeyUnit, a.Unit); err != nil {
+	return validateUnitMessage(a.Unit, a.Mission, a.Title, a.Address, a.Details, a.validateOutput)
+}
+
+// Run implements WorkflowAction: it outputs the alarm.
+func (a *SendUnitAlarmAction) Run(ctx context.Context, fx WorkflowEffects, wc *WorkflowContext, now time.Time) (any, error) {
+	n, err := unitMessage(ctx, fx, wc, a.Unit, a.Mission, a.Title, a.Address, a.Details)
+	if err != nil {
+		return nil, err
+	}
+
+	if n.Coordinates == nil {
+		return nil, fmt.Errorf("%w: mission %s has no coordinates to alarm the unit to", ErrWorkflowValue, n.ReferenceID)
+	}
+
+	n.Kind, n.At = UnitNotificationAlarm, now.UTC()
+
+	sent, err := fx.SendUnitNotification(ctx, n)
+	if err != nil {
+		return nil, err
+	}
+
+	return UnitNotificationContext(sent), nil
+}
+
+// SendUnitNotificationAction tells the unit Unit news of the mission Mission
+// over the units server: an update, with the mission as it is now and what
+// of it Changed, or its abort. Title, Address and Details are templates;
+// Address defaults to the mission's. The mission's ID is the reference ID,
+// so the units server relates it to the mission's alarm. Unlike an alarm it
+// needs no coordinates.
+type SendUnitNotificationAction struct {
+	actionOutput
+
+	Unit             WorkflowValue           `json:"unit,omitzero"`
+	Mission          WorkflowValue           `json:"mission,omitzero"`
+	NotificationKind UnitNotificationKind    `json:"kind"`
+	Changed          []UnitNotificationField `json:"changed,omitempty"`
+	Title            string                  `json:"title"`
+	Address          string                  `json:"address,omitempty"`
+	Details          string                  `json:"details,omitempty"`
+}
+
+// Kind implements WorkflowNode.
+func (*SendUnitNotificationAction) Kind() string { return ActionSendUnitNotification }
+
+// Validate implements WorkflowNode.
+func (a *SendUnitNotificationAction) Validate() error {
+	switch a.NotificationKind {
+	case UnitNotificationMissionUpdate:
+		changed, err := normalizeUnitNotificationFields(a.Changed)
+		if err != nil {
+			return errWorkflowParam("changed", err)
+		}
+
+		a.Changed = changed
+	case UnitNotificationMissionAbort:
+		// The editor keeps what was picked before the kind was changed.
+		a.Changed = nil
+	case UnitNotificationAlarm:
+		fallthrough
+	default:
+		return errMissionNoticeKind
+	}
+
+	return validateUnitMessage(a.Unit, a.Mission, a.Title, a.Address, a.Details, a.validateOutput)
+}
+
+// Run implements WorkflowAction: it outputs the notification.
+func (a *SendUnitNotificationAction) Run(ctx context.Context, fx WorkflowEffects, wc *WorkflowContext, now time.Time) (any, error) {
+	n, err := unitMessage(ctx, fx, wc, a.Unit, a.Mission, a.Title, a.Address, a.Details)
+	if err != nil {
+		return nil, err
+	}
+
+	n.Kind, n.Changed, n.At = a.NotificationKind, a.Changed, now.UTC()
+
+	sent, err := fx.SendUnitNotification(ctx, n)
+	if err != nil {
+		return nil, err
+	}
+
+	return UnitNotificationContext(sent), nil
+}
+
+// validateUnitMessage validates the parameters the actions sending something
+// to a unit share.
+func validateUnitMessage(unit, mission WorkflowValue, title, address, details string, validateOutput func() error) error {
+	if err := validateEntityValue(ctxKeyUnit, unit); err != nil {
 		return err
 	}
 
-	if err := validateEntityValue(ctxKeyMission, a.Mission); err != nil {
+	if err := validateEntityValue(ctxKeyMission, mission); err != nil {
 		return err
 	}
 
-	if err := validateRequiredTemplate("title", a.Title); err != nil {
+	if err := validateRequiredTemplate(ctxKeyTitle, title); err != nil {
 		return err
 	}
 
-	for name, s := range map[string]string{ctxKeyAddress: a.Address, ctxKeyDetails: a.Details} {
+	for name, s := range map[string]string{ctxKeyAddress: address, ctxKeyDetails: details} {
 		if s == "" {
 			continue
 		}
@@ -283,63 +374,68 @@ func (a *SendUnitAlarmAction) Validate() error {
 		}
 	}
 
-	return a.validateOutput()
+	return validateOutput()
 }
 
-// Run implements WorkflowAction: it outputs the alarm.
-func (a *SendUnitAlarmAction) Run(ctx context.Context, fx WorkflowEffects, wc *WorkflowContext, now time.Time) (any, error) {
-	unitID, err := resolveUnitID(a.Unit, wc)
+// unitMessage resolves what the actions sending something to a unit share:
+// a notification about the mission, without its kind and time.
+func unitMessage(
+	ctx context.Context, fx WorkflowEffects, wc *WorkflowContext, unit, mission WorkflowValue, title, address, details string,
+) (UnitNotification, error) {
+	unitID, err := resolveUnitID(unit, wc)
 	if err != nil {
-		return nil, err
+		return UnitNotification{}, err
 	}
 
-	missionID, err := a.Mission.ResolveID(wc)
+	missionID, err := mission.ResolveID(wc)
 	if err != nil {
-		return nil, err
+		return UnitNotification{}, err
 	}
 
 	m, err := fx.Mission(ctx, missionID)
 	if err != nil {
-		return nil, err
+		return UnitNotification{}, err
 	}
 
-	c := m.Address.Coordinates
-	if c == nil {
-		return nil, fmt.Errorf("%w: mission %s has no coordinates to alarm the unit to", ErrWorkflowValue, m.ID)
-	}
-
-	title := strings.TrimSpace(RenderWorkflowTemplate(a.Title, wc))
-	if title == "" {
-		return nil, fmt.Errorf("%w: title %q is empty", ErrWorkflowValue, a.Title)
+	text := strings.TrimSpace(RenderWorkflowTemplate(title, wc))
+	if text == "" {
+		return UnitNotification{}, fmt.Errorf("%w: title %q is empty", ErrWorkflowValue, title)
 	}
 
 	addr := m.Address.Text()
-	if a.Address != "" {
-		addr = RenderWorkflowTemplate(a.Address, wc)
+	if address != "" {
+		addr = RenderWorkflowTemplate(address, wc)
 	}
 
-	sent, err := fx.SendUnitAlarm(ctx, UnitAlarm{
-		UnitID: unitID, Lat: c.Lat, Lon: c.Lon, Title: title, Address: strings.TrimSpace(addr),
-		Details: strings.TrimSpace(RenderWorkflowTemplate(a.Details, wc)), ReferenceID: m.ID, At: now.UTC(),
-	})
-	if err != nil {
-		return nil, err
+	return UnitNotification{
+		UnitID: unitID, Coordinates: m.Address.Coordinates, Title: text, Address: strings.TrimSpace(addr),
+		Details: strings.TrimSpace(RenderWorkflowTemplate(details, wc)), ReferenceID: m.ID,
+	}, nil
+}
+
+// unitNotificationContextPaths are the paths of the values in a
+// notification as put into a workflow context.
+var unitNotificationContextPaths = []string{
+	ctxKeyID, "kind", ctxKeyUnitID, "lat", "lon", ctxKeyTitle, ctxKeyAddress, ctxKeyDetails, "reference_id", "changed", "at",
+}
+
+// UnitNotificationContext returns n as a value of a workflow context; lat
+// and lon are nil without coordinates.
+func UnitNotificationContext(n UnitNotification) map[string]any {
+	var lat, lon any
+	if c := n.Coordinates; c != nil {
+		lat, lon = c.Lat, c.Lon
 	}
 
-	return UnitAlarmContext(sent), nil
-}
+	changed := make([]any, len(n.Changed))
+	for i, f := range n.Changed {
+		changed[i] = string(f)
+	}
 
-// unitAlarmContextPaths are the paths of the values in an alarm as put into
-// a workflow context.
-var unitAlarmContextPaths = []string{
-	ctxKeyID, ctxKeyUnitID, "lat", "lon", "title", ctxKeyAddress, ctxKeyDetails, "reference_id", "at",
-}
-
-// UnitAlarmContext returns a as a value of a workflow context.
-func UnitAlarmContext(a UnitAlarm) map[string]any {
 	return map[string]any{
-		ctxKeyID: a.ID, ctxKeyUnitID: a.UnitID, "lat": a.Lat, "lon": a.Lon, "title": a.Title,
-		ctxKeyAddress: a.Address, ctxKeyDetails: a.Details, "reference_id": a.ReferenceID, "at": formatContextTime(a.At),
+		ctxKeyID: n.ID, "kind": string(n.Kind), ctxKeyUnitID: n.UnitID, "lat": lat, "lon": lon, ctxKeyTitle: n.Title,
+		ctxKeyAddress: n.Address, ctxKeyDetails: n.Details, "reference_id": n.ReferenceID, "changed": changed,
+		"at": formatContextTime(n.At),
 	}
 }
 
@@ -374,7 +470,8 @@ var (
 	assignmentSeeds = prefixPaths("trigger.assignment", assignmentContextPaths)
 )
 
-// defaultAlarmTitle is the title of a unit alarm unless one is given.
+// defaultAlarmTitle is the title of a unit alarm or notification unless one
+// is given.
 const defaultAlarmTitle = "{{trigger.mission.occurred_event}}"
 
 // anyFMSStatusHelp tells that no FMS status given is any status.
@@ -438,15 +535,45 @@ var workflowUnitActionTypes = withPorts(WorkflowCategoryAction,
 				Help: "The unit: a unit or assignment in the context, or the units server's ID of one.",
 			},
 			missionParam,
-			{Name: "title", Label: "Title", Type: ParamTemplate, Required: true, Default: defaultAlarmTitle},
+			{Name: ctxKeyTitle, Label: "Title", Type: ParamTemplate, Required: true, Default: defaultAlarmTitle},
 			{Name: ctxKeyAddress, Label: "Address", Type: ParamTemplate, Help: "None: the mission's address."},
 			{Name: ctxKeyDetails, Label: "Details", Type: ParamMultiline, Help: "A template, like the title; line breaks are kept."},
 			outputVarParam,
 		},
-		Output: unitAlarmContextPaths,
+		Output: unitNotificationContextPaths,
 		decode: decodeNode(func() *SendUnitAlarmAction {
 			return &SendUnitAlarmAction{
 				Unit: RefValue("trigger.unit"), Mission: RefValue("trigger.mission"), Title: defaultAlarmTitle,
+			}
+		}),
+	}, WorkflowNodeType{
+		Kind: ActionSendUnitNotification, Label: "Send unit notification",
+		Description: "Tells the unit over the units server that its mission changed or is aborted. An update carries the " +
+			"mission as it is now, so every update has the title, address and position, not only what changed.",
+		Params: []WorkflowParamSpec{
+			{
+				Name: ctxKeyUnit, Label: "Unit", Type: ParamValue, Required: true, Default: RefValue("trigger.unit"),
+				Help: "The unit: a unit or assignment in the context, or the units server's ID of one.",
+			},
+			missionParam,
+			{
+				Name: "kind", Label: "Kind", Type: ParamMissionNoticeKind, Required: true,
+				Default: UnitNotificationMissionUpdate,
+			},
+			{
+				Name: "changed", Label: "Changed", Type: ParamMissionNoticeFields,
+				Help: "What an update changed, at least one. An abort ignores it.",
+			},
+			{Name: ctxKeyTitle, Label: "Title", Type: ParamTemplate, Required: true, Default: defaultAlarmTitle},
+			{Name: ctxKeyAddress, Label: "Address", Type: ParamTemplate, Help: "None: the mission's address."},
+			{Name: ctxKeyDetails, Label: "Details", Type: ParamMultiline, Help: "A template, like the title, such as the reason of an abort."},
+			outputVarParam,
+		},
+		Output: unitNotificationContextPaths,
+		decode: decodeNode(func() *SendUnitNotificationAction {
+			return &SendUnitNotificationAction{
+				Unit: RefValue("trigger.unit"), Mission: RefValue("trigger.mission"),
+				NotificationKind: UnitNotificationMissionUpdate, Title: defaultAlarmTitle,
 			}
 		}),
 	},

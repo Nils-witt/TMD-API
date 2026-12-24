@@ -2787,6 +2787,39 @@ paths:
         "500": { $ref: "#/components/responses/InternalError" }
         "502": { $ref: "#/components/responses/BadGateway" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/mission-units/{id}/notify:
+    post:
+      tags: [aao]
+      operationId: notifyMissionUnit
+      summary: Tell an assigned unit that its mission changed or is aborted
+      description: |
+        Sends the assignment's unit an update or the abort of its mission
+        over the units server. An update carries the mission as it is now:
+        its type, address, position and occurred event. Neither changes the
+        mission or releases the unit, and the API never sends one by itself.
+        Needs `units.alarm` and access to the mission. A released assignment
+        and a closed mission answer 409; 503 while the API is not connected
+        to the units server, 502 when the units server refuses it.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MissionUnitNotice" }
+            examples:
+              update: { value: { kind: mission_update, changed: [address, position] } }
+              abort: { value: { kind: mission_abort, reason: Handled by the fire department } }
+      responses:
+        "204": { description: The units server took it. }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "502": { $ref: "#/components/responses/BadGateway" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/missions:
     get:
       tags: [missions]
@@ -7668,7 +7701,7 @@ components:
                     label: { type: string }
                     type:
                       type: string
-                      enum: [text, multiline, template, bool, value, mission_status, mission_statuses, fms_statuses, logbook_type, compare_op, name, number]
+                      enum: [text, multiline, template, bool, value, mission_status, mission_statuses, mission_notice_kind, mission_notice_fields, fms_statuses, logbook_type, compare_op, name, number]
                     required: { type: boolean }
                     default: {}
                     help: { type: string }
@@ -8736,6 +8769,19 @@ components:
                   - $ref: "#/components/schemas/MissionUnit"
                   - type: "null"
               error: { type: [string, "null"], description: Why the assignment or the alarm failed. }
+    MissionUnitNotice:
+      type: object
+      required: [kind]
+      properties:
+        kind: { type: string, enum: [mission_update, mission_abort] }
+        changed:
+          type: array
+          description: What an update changed, at least one; not for an abort.
+          items: { type: string, enum: [type, address, position, details] }
+        reason:
+          type: string
+          maxLength: 10000
+          description: Why the mission is aborted, optional; not for an update.
     MissionStatus:
       type: string
       enum: [draft, open, in-progress, done, closed]

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -54,7 +55,7 @@ type aaoFixture struct {
 	noUnits   bool
 	offline   bool
 
-	alarms   []domain.UnitAlarm
+	alarms   []domain.UnitNotification
 	alarmErr error
 	assigned []domain.AaoAssignment
 	// assignErr fails assigning the units it names.
@@ -248,9 +249,9 @@ type aaoUnits struct {
 func (u aaoUnits) Units() []domain.Unit { return u.f.units }
 func (u aaoUnits) Connected() bool      { return !u.f.offline }
 
-func (u aaoUnits) SendAlarm(_ context.Context, a domain.UnitAlarm) (domain.UnitAlarm, error) {
+func (u aaoUnits) SendNotification(_ context.Context, a domain.UnitNotification) (domain.UnitNotification, error) {
 	if u.f.alarmErr != nil {
-		return domain.UnitAlarm{}, u.f.alarmErr
+		return domain.UnitNotification{}, u.f.alarmErr
 	}
 
 	u.f.alarms = append(u.f.alarms, a)
@@ -718,9 +719,9 @@ func TestAaoAssign(t *testing.T) {
 }
 
 // wantAlarm is the test mission's alarm for the unit, titled title.
-func wantAlarm(unitID, title string) domain.UnitAlarm {
-	return domain.UnitAlarm{
-		UnitID: unitID, Lat: aaoAt.Lat, Lon: aaoAt.Lon, Title: title,
+func wantAlarm(unitID, title string) domain.UnitNotification {
+	return domain.UnitNotification{
+		Kind: domain.UnitNotificationAlarm, UnitID: unitID, Coordinates: &domain.Coordinates{Lat: aaoAt.Lat, Lon: aaoAt.Lon}, Title: title,
 		Address: "Main St 1, Bonn", Details: "Fall on stairs", ReferenceID: aaoMission,
 	}
 }
@@ -747,7 +748,7 @@ func TestAaoAssignAlarmContent(t *testing.T) {
 			}
 
 			want := wantAlarm("r1", tt.title)
-			if len(f.alarms) != 1 || f.alarms[0] != want {
+			if len(f.alarms) != 1 || !reflect.DeepEqual(f.alarms[0], want) {
 				t.Errorf("alarms = %+v, want %+v", f.alarms, want)
 			}
 		})
@@ -851,8 +852,86 @@ func TestAaoAlarm(t *testing.T) {
 			}
 
 			want := wantAlarm("r1", "Medical emergency")
-			if len(f.alarms) != 1 || f.alarms[0] != want {
+			if len(f.alarms) != 1 || !reflect.DeepEqual(f.alarms[0], want) {
 				t.Errorf("alarms = %+v, want %+v", f.alarms, want)
+			}
+		})
+	}
+}
+
+func TestAaoNotify(t *testing.T) {
+	t.Parallel()
+
+	released := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	update := domain.MissionNotice{
+		Kind: domain.UnitNotificationMissionUpdate,
+		Changed: []domain.UnitNotificationField{
+			domain.UnitNotificationFieldType, domain.UnitNotificationFieldAddress, domain.UnitNotificationFieldType,
+		},
+	}
+	abort := domain.MissionNotice{Kind: domain.UnitNotificationMissionAbort, Reason: " False alarm "}
+
+	wantUpdate := wantAlarm("r1", "Medical emergency")
+	wantUpdate.Kind = domain.UnitNotificationMissionUpdate
+	wantUpdate.Changed = []domain.UnitNotificationField{domain.UnitNotificationFieldAddress, domain.UnitNotificationFieldType}
+
+	wantAbort := wantAlarm("r1", "Medical emergency")
+	wantAbort.Kind, wantAbort.Details = domain.UnitNotificationMissionAbort, "False alarm"
+
+	noPlace := wantAbort
+	noPlace.Coordinates = nil
+
+	tests := []struct {
+		name    string
+		notice  domain.MissionNotice
+		setup   func(f *aaoFixture)
+		session func() context.Context
+		want    domain.UnitNotification
+		wantErr error
+	}{
+		{name: "an update carries the mission as it is", notice: update, want: wantUpdate},
+		{name: "an abort carries its reason", notice: abort, want: wantAbort},
+		{name: "needs no coordinates", notice: abort, setup: func(f *aaoFixture) { f.mission.Address.Coordinates = nil }, want: noPlace},
+		{name: "an update of nothing", notice: domain.MissionNotice{Kind: domain.UnitNotificationMissionUpdate}, wantErr: domain.ErrInvalid},
+		{name: "an alarm", notice: domain.MissionNotice{Kind: domain.UnitNotificationAlarm}, wantErr: domain.ErrInvalid},
+		{name: "an update with a reason", notice: domain.MissionNotice{Kind: update.Kind, Changed: update.Changed, Reason: "x"}, wantErr: domain.ErrInvalid},
+		{name: "needs units.alarm", notice: abort, session: as("", domain.PermissionMissionsView, domain.PermissionMissionsEdit), wantErr: domain.ErrForbidden},
+		{name: "a mission out of scope", notice: abort, session: as("other", domain.PermissionUnitsAlarm), wantErr: domain.ErrNotFound},
+		{
+			name: "a closed mission", notice: abort, wantErr: domain.ErrMissionClosed,
+			setup: func(f *aaoFixture) { f.mission.Status, f.mission.UpdatedAt = domain.MissionClosed, time.Now() },
+		},
+		{name: "a released unit", notice: abort, setup: func(f *aaoFixture) { f.onMission[0].ReleasedAt = &released }, wantErr: domain.ErrConflict},
+		{name: "no units server", notice: abort, setup: func(f *aaoFixture) { f.noUnits = true }, wantErr: usecase.ErrUnitsUnavailable},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newAaoFixture()
+			f.onMission = []domain.MissionUnit{{ID: aaoAssignment, MissionID: aaoMission, UnitID: "r1"}}
+
+			if tt.setup != nil {
+				tt.setup(f)
+			}
+
+			ctx := dispatcher()
+			if tt.session != nil {
+				ctx = tt.session()
+			}
+
+			err := f.service().Notify(ctx, aaoAssignment, tt.notice)
+			if tt.wantErr != nil {
+				if !errors.Is(err, tt.wantErr) || len(f.alarms) != 0 {
+					t.Fatalf("Notify: %v, sent %+v; want %v and nothing sent", err, f.alarms, tt.wantErr)
+				}
+
+				return
+			}
+
+			if err != nil || len(f.alarms) != 1 || !reflect.DeepEqual(f.alarms[0], tt.want) {
+				t.Errorf("Notify: %v, sent %+v; want %+v", err, f.alarms, tt.want)
 			}
 		})
 	}

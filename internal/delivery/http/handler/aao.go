@@ -671,7 +671,37 @@ func (h *AaoHandler) Assign(c *gin.Context) {
 // its mission again. The units server takes it from there, so the answer is
 // 204.
 func (h *AaoHandler) Alarm(c *gin.Context) {
-	err := h.aao.Alarm(c.Request.Context(), c.Param("id"))
+	writeUnitSent(c, h.aao.Alarm(c.Request.Context(), c.Param("id")), "the units server could not alarm the unit")
+}
+
+// Notify sends the unit of the mission unit with the id path parameter an
+// update or the abort of its mission; 204, as Alarm.
+func (h *AaoHandler) Notify(c *gin.Context) {
+	d := readBody(c, modeCreate)
+	if d == nil {
+		return
+	}
+
+	kind := requiredField[string](d, "kind")
+	changed := field[[]string](d, "changed")
+	reason := field[string](d, "reason")
+
+	if !d.finish(c) {
+		return
+	}
+
+	notice := domain.MissionNotice{Kind: domain.UnitNotificationKind(kind.Value), Reason: reason.Value}
+	for _, f := range changed.Value {
+		notice.Changed = append(notice.Changed, domain.UnitNotificationField(f))
+	}
+
+	writeUnitSent(c, h.aao.Notify(c.Request.Context(), c.Param("id"), notice), "the units server could not notify the unit")
+}
+
+// writeUnitSent answers a request that sent something to a mission unit's
+// unit: 204, or the error err. refused is the detail when the units server
+// refused it.
+func writeUnitSent(c *gin.Context, err error, refused string) {
 	if err == nil {
 		c.Status(http.StatusNoContent)
 		return
@@ -688,8 +718,8 @@ func (h *AaoHandler) Alarm(c *gin.Context) {
 			return
 		}
 
-		slog.WarnContext(c.Request.Context(), "alarming a mission unit failed", "mission_unit", c.Param("id"), "error", err)
-		problem.Write(c, http.StatusBadGateway, "the units server could not alarm the unit")
+		slog.WarnContext(c.Request.Context(), "notifying a mission unit failed", "mission_unit", c.Param("id"), "error", err)
+		problem.Write(c, http.StatusBadGateway, refused)
 	}
 }
 

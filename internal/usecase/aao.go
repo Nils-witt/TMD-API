@@ -27,7 +27,7 @@ var ErrNoAlarmLocation = errors.New("the mission has no coordinates to alarm the
 // AaoUnits is what the AAO needs of the units server's mirror (UnitFeed).
 type AaoUnits interface {
 	UnitSnapshot
-	SendAlarm(ctx context.Context, a domain.UnitAlarm) (domain.UnitAlarm, error)
+	SendNotification(ctx context.Context, n domain.UnitNotification) (domain.UnitNotification, error)
 }
 
 // AaoAssigner assigns units through the AAO (MissionUnitService).
@@ -144,9 +144,9 @@ func (s *AaoService) Assign(ctx context.Context, missionID string, units []domai
 
 	permitted := alarm && requirePermission(ctx, domain.PermissionUnitsAlarm) == nil
 
-	var template domain.UnitAlarm
+	var template domain.UnitNotification
 	if permitted {
-		template = s.alarmOf(ctx, m)
+		template = s.notificationOf(ctx, m, domain.UnitNotificationAlarm)
 	}
 
 	out := make([]domain.AaoAssignResult, 0, len(units))
@@ -183,33 +183,72 @@ func (s *AaoService) Assign(ctx context.Context, missionID string, units []domai
 // failure is returned as is, ErrUnitsUnavailable and ErrNoAlarmLocation
 // among them.
 func (s *AaoService) Alarm(ctx context.Context, missionUnitID string) error {
-	if err := requireID(missionUnitID); err != nil {
+	mu, m, err := s.notifiable(ctx, missionUnitID)
+	if err != nil {
 		return err
 	}
 
-	if err := requirePermission(ctx, domain.PermissionUnitsAlarm); err != nil {
+	return s.sendAlarm(ctx, m, s.notificationOf(ctx, m, domain.UnitNotificationAlarm), mu.UnitID)
+}
+
+// Notify tells the unit of the current assignment missionUnitID that its
+// mission changed or is aborted. An update carries the mission as it is now.
+// It changes neither the mission nor the assignment. It needs what Alarm
+// needs, except coordinates.
+func (s *AaoService) Notify(ctx context.Context, missionUnitID string, notice domain.MissionNotice) error {
+	if err := notice.Normalize(); err != nil {
 		return err
+	}
+
+	mu, m, err := s.notifiable(ctx, missionUnitID)
+	if err != nil {
+		return err
+	}
+
+	n := s.notificationOf(ctx, m, notice.Kind)
+
+	n.Changed = notice.Changed
+	if notice.Kind == domain.UnitNotificationMissionAbort {
+		n.Details = notice.Reason
+	}
+
+	return s.send(ctx, n, mu.UnitID)
+}
+
+// notifiable returns the assignment missionUnitID and its mission if the
+// caller may notify its unit: the assignment is current and the mission open.
+func (s *AaoService) notifiable(ctx context.Context, missionUnitID string) (domain.MissionUnit, domain.Mission, error) {
+	fail := func(err error) (domain.MissionUnit, domain.Mission, error) {
+		return domain.MissionUnit{}, domain.Mission{}, err
+	}
+
+	if err := requireID(missionUnitID); err != nil {
+		return fail(err)
+	}
+
+	if err := requirePermission(ctx, domain.PermissionUnitsAlarm); err != nil {
+		return fail(err)
 	}
 
 	mu, err := s.d.MissionUnits.Get(ctx, missionUnitID)
 	if err != nil {
-		return fmt.Errorf("loading mission unit %q: %w", missionUnitID, err)
+		return fail(fmt.Errorf("loading mission unit %q: %w", missionUnitID, err))
 	}
 
 	m, err := loadReadableMission(ctx, s.d.Missions, mu.MissionID)
 	if err != nil {
-		return err
+		return fail(err)
 	}
 
 	if err := requireOpen(m); err != nil {
-		return err
+		return fail(err)
 	}
 
 	if mu.ReleasedAt != nil {
-		return fmt.Errorf("%w: the unit is released from the mission", domain.ErrConflict)
+		return fail(fmt.Errorf("%w: the unit is released from the mission", domain.ErrConflict))
 	}
 
-	return s.sendAlarm(ctx, m, s.alarmOf(ctx, m), mu.UnitID)
+	return mu, m, nil
 }
 
 func checkAaoAssignments(units []domain.AaoAssignment) error {
@@ -234,32 +273,33 @@ func checkAaoAssignments(units []domain.AaoAssignment) error {
 	return nil
 }
 
-// alarmOf returns the alarm for the mission m, without a unit.
-func (s *AaoService) alarmOf(ctx context.Context, m domain.Mission) domain.UnitAlarm {
-	a := domain.UnitAlarm{
-		Title: m.OccurredEvent, Address: m.Address.Text(), Details: m.OccurredEvent, ReferenceID: m.ID,
+// notificationOf returns the notification of kind for the mission m as it is
+// now, without a unit.
+func (s *AaoService) notificationOf(ctx context.Context, m domain.Mission, kind domain.UnitNotificationKind) domain.UnitNotification {
+	n := domain.UnitNotification{
+		Kind: kind, Title: m.OccurredEvent, Address: m.Address.Text(), Details: m.OccurredEvent, ReferenceID: m.ID,
 	}
 
-	if c := m.Address.Coordinates; c != nil {
-		a.Lat, a.Lon = c.Lat, c.Lon
+	if c := m.Address.Coordinates; c != nil && c.Valid() {
+		n.Coordinates = c
 	}
 
-	// The title falls back to the event, so a missing type costs the alarm
-	// nothing but its heading.
+	// The title falls back to the event, so a missing type costs the unit
+	// nothing but the heading.
 	if m.TypeID != "" {
 		t, err := s.d.MissionTypes.Get(ctx, m.TypeID)
 		switch {
 		case err == nil:
-			a.Title = t.Name
+			n.Title = t.Name
 		case !errors.Is(err, domain.ErrNotFound):
-			slog.WarnContext(ctx, "loading the mission type for an AAO alarm failed", "mission", m.ID, "error", err)
+			slog.WarnContext(ctx, "loading the mission type for a unit notification failed", "mission", m.ID, "error", err)
 		}
 	}
 
-	return a
+	return n
 }
 
-func (s *AaoService) sendAlarm(ctx context.Context, m domain.Mission, template domain.UnitAlarm, unitID string) error {
+func (s *AaoService) sendAlarm(ctx context.Context, m domain.Mission, alarm domain.UnitNotification, unitID string) error {
 	if s.d.Units == nil {
 		return ErrUnitsUnavailable
 	}
@@ -268,11 +308,18 @@ func (s *AaoService) sendAlarm(ctx context.Context, m domain.Mission, template d
 		return ErrNoAlarmLocation
 	}
 
-	a := template
-	a.UnitID = unitID
+	return s.send(ctx, alarm, unitID)
+}
 
-	if _, err := s.d.Units.SendAlarm(ctx, a); err != nil {
-		return fmt.Errorf("alarming unit %q: %w", unitID, err)
+func (s *AaoService) send(ctx context.Context, n domain.UnitNotification, unitID string) error {
+	if s.d.Units == nil {
+		return ErrUnitsUnavailable
+	}
+
+	n.UnitID = unitID
+
+	if _, err := s.d.Units.SendNotification(ctx, n); err != nil {
+		return fmt.Errorf("sending unit %q the %s: %w", unitID, n.Kind, err)
 	}
 
 	return nil
