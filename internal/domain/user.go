@@ -10,6 +10,10 @@ import (
 // directory.
 var ErrUserNotFound = errors.New("user not found")
 
+// ErrUserAmbiguous is returned when a lookup that must name one user matches
+// several.
+var ErrUserAmbiguous = errors.New("several users match")
+
 // User is a locally known user, synchronised from the LDAP directory.
 type User struct {
 	// ID is the UUIDv7 primary key.

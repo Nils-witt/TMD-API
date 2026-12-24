@@ -44,7 +44,7 @@ func (fakeUnits) Acknowledge(_ context.Context, id string, code int) error {
 
 func postAs(env testEnv, target string) *httptest.ResponseRecorder {
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, target, nil)
-	req.Header.Set(proxyHeader, "CN=svc-backup,O=Example")
+	req.Header.Set(proxyHeader, userSvcBackup)
 	req.Header.Set(sessionHeader, svcSession(env))
 
 	rec := httptest.NewRecorder()

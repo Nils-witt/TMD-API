@@ -52,11 +52,12 @@ info:
 {{- if .ProxyAuthHeader }}
 
     Alternatively a trusted reverse proxy performing mTLS forwards the client
-    certificate subject DN in the `{{ .ProxyAuthHeader }}` header. The first CN
-    must match an LDAP username. The header is only accepted from the
-    configured trusted proxies; from any other peer it is ignored. When it is
-    accepted it takes precedence and the request fails if it is invalid (no
-    Bearer fallback).
+    certificate's common name (the CN alone, not the subject DN) in the
+    `{{ .ProxyAuthHeader }}` header. It must match an LDAP user's
+    username, or their email address with `PROXY_AUTH_MATCH=email`. The header is
+    only accepted from the configured trusted proxies; from any other peer it is
+    ignored. When it is accepted it takes precedence and the request fails if the
+    user is unknown (no Bearer fallback).
 {{- end }}
 servers:
   - url: /
@@ -320,7 +321,7 @@ paths:
         - oauth2: []
         - mcpToken: []
 {{- if .ProxyAuthHeader }}
-        - proxyClientDN: []
+        - proxyClientCN: []
 {{- end }}
       requestBody:
         required: true
@@ -6626,7 +6627,7 @@ security:
   - oauth2: []
   - apiToken: []
 {{- if .ProxyAuthHeader }}
-  - proxyClientDN: []
+  - proxyClientCN: []
 {{- end }}
 components:
   securitySchemes:
@@ -6650,12 +6651,13 @@ components:
       scheme: bearer
       description: A static API token (`tmd_api_api_…`), acting as its owner everywhere but POST /api/v1/mcp and the token routes.
 {{- if .ProxyAuthHeader }}
-    proxyClientDN:
+    proxyClientCN:
       type: apiKey
       in: header
       name: {{ json .ProxyAuthHeader }}
       description: |
-        Client certificate subject DN (RFC 4514, e.g. `CN=alice,O=Example`)
+        Common name of the client certificate (the CN alone, e.g. `alice`, or
+        `alice@example.com` with `PROXY_AUTH_MATCH=email`),
         set by the mTLS-terminating reverse proxy. Not settable by clients.
 {{- end }}
   parameters:

@@ -205,7 +205,7 @@ func TestOfflinePass(t *testing.T) {
 		"no sign-in":         {nil, http.StatusUnauthorized},
 		"a pass":             {[]string{"Authorization", "Bearer " + got.Pass}, http.StatusUnauthorized},
 		"read-only issuer":   {[]string{"Authorization", "Bearer " + env.readOnly.Token(t, env.readOnly.Claims())}, http.StatusForbidden},
-		"client certificate": {[]string{proxyHeader, "CN=" + userJDoe}, http.StatusForbidden},
+		"client certificate": {[]string{proxyHeader, userJDoe}, http.StatusForbidden},
 	} {
 		if rec := post(tt.headers...); rec.Code != tt.want {
 			t.Errorf("%s: got %d, want %d", name, rec.Code, tt.want)

@@ -289,6 +289,7 @@ func (w *wiring) newAccess() (access, error) {
 
 	revocations := usecase.NewTokenRevocations(logouts)
 	auth.SetRevocations(revocations)
+	auth.SetCertificateEmails(w.cfg.ProxyAuth.Match == config.MatchEmail)
 
 	identity := w.newIdentity()
 	a := access{auth: auth, identity: identity, logouts: logouts, revocations: revocations}

@@ -135,7 +135,7 @@ func TestEventsProxy(t *testing.T) {
 	t.Parallel()
 	_, feed, url := newEventsEnv(t)
 
-	conn := dialEvents(t, url, http.Header{proxyHeader: {"CN=jdoe,OU=people"}})
+	conn := dialEvents(t, url, http.Header{proxyHeader: {"jdoe"}})
 	if e := readEvent(t, conn); e.Type != "ready" {
 		t.Fatalf("first event = %+v, want ready", e)
 	}
@@ -151,7 +151,7 @@ func TestEventsProxyUnknownUser(t *testing.T) {
 	t.Parallel()
 	env, _, _ := newEventsEnv(t)
 
-	rec := env.get("/api/v1/events", "", proxyHeader, "CN=nobody")
+	rec := env.get("/api/v1/events", "", proxyHeader, "nobody")
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", rec.Code)
 	}
@@ -190,7 +190,7 @@ func TestEventsStreamLimit(t *testing.T) {
 	srv := httptest.NewServer(env.router)
 	t.Cleanup(srv.Close)
 	url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/v1/events"
-	header := http.Header{proxyHeader: {"CN=jdoe,OU=people"}}
+	header := http.Header{proxyHeader: {"jdoe"}}
 
 	first := dialEvents(t, url, header)
 	if e := readEvent(t, first); e.Type != "ready" {

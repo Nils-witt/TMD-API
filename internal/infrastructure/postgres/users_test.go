@@ -280,3 +280,46 @@ func softDelete(ctx context.Context, t *testing.T, pool *pgxpool.Pool, table, id
 func isUUIDv7(id string) bool {
 	return len(id) == 36 && id[14] == '7' && strings.ContainsRune("89ab", rune(id[19]))
 }
+
+func TestUserRepository_GetByEmail(t *testing.T) {
+	t.Parallel()
+
+	repo := postgres.NewUserRepository(newPool(t))
+	ctx := asActor(t, userAdmin)
+	ids := map[string]string{}
+
+	for name, email := range map[string]string{
+		"single": "Single@example.com", "twin1": "twin@example.com", "twin2": "TWIN@example.com",
+		"left": "reused@example.com", "joined": "reused@example.com", "vanished": "gone@example.com", "none": "",
+	} {
+		id, err := repo.Upsert(ctx, domain.User{DirectoryID: name, Username: name, Email: email})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		ids[name] = id
+	}
+
+	for _, name := range []string{"left", "vanished"} {
+		if err := repo.Disable(ctx, ids[name]); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, tc := range []struct {
+		email, want string
+		wantErr     error
+	}{
+		{"single@EXAMPLE.com", "single", nil},
+		{"twin@example.com", "", domain.ErrUserAmbiguous},
+		{"reused@example.com", "joined", nil},
+		{"gone@example.com", "vanished", nil},
+		{"nobody@example.com", "", domain.ErrUserNotFound},
+		{"", "", domain.ErrUserNotFound},
+	} {
+		u, err := repo.GetByEmail(ctx, tc.email)
+		if !errors.Is(err, tc.wantErr) || u.Username != tc.want {
+			t.Errorf("GetByEmail(%q) = %q, %v; want %q, %v", tc.email, u.Username, err, tc.want, tc.wantErr)
+		}
+	}
+}

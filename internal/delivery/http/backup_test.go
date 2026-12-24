@@ -184,7 +184,7 @@ func mustJSON(t *testing.T, v any) string {
 // with the header name/value pairs headers.
 func getAs(env testEnv, target string, headers ...string) *httptest.ResponseRecorder {
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, target, nil)
-	req.Header.Set(proxyHeader, "CN=svc-backup,O=Example")
+	req.Header.Set(proxyHeader, userSvcBackup)
 	req.Header.Set(sessionHeader, svcSession(env))
 
 	for i := 0; i+1 < len(headers); i += 2 {

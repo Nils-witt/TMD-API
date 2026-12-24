@@ -73,6 +73,10 @@ func (noDirectory) FindByUsername(context.Context, string) (domain.User, error) 
 	return domain.User{}, domain.ErrUserNotFound
 }
 
+func (noDirectory) FindByEmail(context.Context, string) (domain.User, error) {
+	return domain.User{}, domain.ErrUserNotFound
+}
+
 func (noDirectory) FindByID(context.Context, string) (domain.User, error) {
 	return domain.User{}, domain.ErrUserNotFound
 }
@@ -114,6 +118,7 @@ func (w *wiring) newCacheAccess(cloudKey string) (access, error) {
 	auth := usecase.NewAuthService(oidc.NewCacheTokens(passes, w.verifier), w.repos.users, noDirectory{})
 	revocations := usecase.NewTokenRevocations(logouts)
 	auth.SetRevocations(revocations)
+	auth.SetCertificateEmails(w.cfg.ProxyAuth.Match == config.MatchEmail)
 
 	return access{auth: auth, identity: w.newIdentity(), revocations: revocations}, nil
 }

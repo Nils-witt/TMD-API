@@ -31,7 +31,7 @@ import (
 
 const (
 	clientID    = "spa-client"
-	proxyHeader = "X-SSL-Client-DN"
+	proxyHeader = "X-SSL-Client-CN"
 )
 
 // directoryUsers are the users known to the fake LDAP directory.
@@ -72,6 +72,16 @@ func (memDir) FindByUsername(_ context.Context, name string) (domain.User, error
 	return domain.User{}, domain.ErrUserNotFound
 }
 
+func (memDir) FindByEmail(_ context.Context, email string) (domain.User, error) {
+	for _, u := range directoryUsers {
+		if strings.EqualFold(u.Email, email) {
+			return u, nil
+		}
+	}
+
+	return domain.User{}, domain.ErrUserNotFound
+}
+
 func (memDir) FindByID(_ context.Context, id string) (domain.User, error) {
 	for _, u := range directoryUsers {
 		if u.DirectoryID == id {
@@ -98,6 +108,19 @@ func (r *memRepo) GetByUsername(_ context.Context, name string) (domain.User, er
 
 	for _, u := range r.users {
 		if u.Username == name {
+			return u, nil
+		}
+	}
+
+	return domain.User{}, domain.ErrUserNotFound
+}
+
+func (r *memRepo) GetByEmail(_ context.Context, email string) (domain.User, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	for _, u := range r.users {
+		if strings.EqualFold(u.Email, email) {
 			return u, nil
 		}
 	}
@@ -421,7 +444,7 @@ func TestRoutes(t *testing.T) {
 		{"docs hidden file", "/docs/VERSION", "", 404, ""},
 		{"docs traversal", "/docs/../../go.mod", "", 404, ""},
 		{"not found", "/nope", "", 404, `"status":404`},
-		{"docs proxy scheme", "/docs/openapi.yaml", "", 200, `name: "X-SSL-Client-DN"`},
+		{"docs proxy scheme", "/docs/openapi.yaml", "", 200, `name: "X-SSL-Client-CN"`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -501,7 +524,7 @@ func TestWhoAmIPermissions(t *testing.T) {
 		t.Errorf("admin = %+v", admin)
 	}
 	// svc-backup (groups services, backup) is no admin.
-	if got := read(t, env.get(pathWhoami, "", proxyHeader, "CN=svc-backup")); got.Admin || len(got.Permissions.Personal) != 0 {
+	if got := read(t, env.get(pathWhoami, "", proxyHeader, userSvcBackup)); got.Admin || len(got.Permissions.Personal) != 0 {
 		t.Errorf("non-admin = %+v", got)
 	}
 	// Without ADMIN_GROUP no one is an admin.
@@ -511,7 +534,7 @@ func TestWhoAmIPermissions(t *testing.T) {
 	}
 	// In a session the admin holds every functional permission too.
 	sess := svcSession(env)
-	if got := read(t, env.get(pathWhoami, "", proxyHeader, "CN=svc-backup", sessionHeader, sess)); !slices.Contains(got.Permissions.Functional, domain.PermissionMissionsManage) || got.Session == nil {
+	if got := read(t, env.get(pathWhoami, "", proxyHeader, userSvcBackup, sessionHeader, sess)); !slices.Contains(got.Permissions.Functional, domain.PermissionMissionsManage) || got.Session == nil {
 		t.Errorf("svc-backup in a session = %+v", got)
 	}
 }
@@ -523,24 +546,24 @@ func TestProxyAuth(t *testing.T) {
 
 	tests := []struct {
 		name     string
-		dn       string
+		cn       string
 		token    string
 		status   int
 		contains string
 	}{
-		{"whoami via cert", "CN=svc-backup,OU=Services,O=Example", "", 200, `"username":"svc-backup"`},
-		{"cert groups from LDAP", "CN=svc-backup,O=Example", "", 200, `"groups":["services","backup"]`},
-		{"cert wins over bearer", "CN=svc-backup,O=Example", token, 200, `"sub":"` + svcID + `"`},
-		{"CN matched lowercase", "CN=SVC-Backup,O=Example", "", 200, `"username":"svc-backup"`},
-		{"unknown CN", "CN=mallory,O=Example", "", 401, `unknown client certificate user`},
-		{"unknown CN no bearer fallback", "CN=mallory,O=Example", token, 401, `unknown client certificate user`},
-		{"malformed DN", "garbage", token, 401, `invalid client certificate subject`},
+		{"whoami via cert", userSvcBackup, "", 200, `"username":"svc-backup"`},
+		{"cert groups from LDAP", userSvcBackup, "", 200, `"groups":["services","backup"]`},
+		{"cert wins over bearer", userSvcBackup, token, 200, `"sub":"` + svcID + `"`},
+		{"CN matched lowercase", "SVC-Backup", "", 200, `"username":"svc-backup"`},
+		{"unknown CN", "mallory", "", 401, `unknown client certificate user`},
+		{"unknown CN no bearer fallback", "mallory", token, 401, `unknown client certificate user`},
+		{"a DN is not parsed", "CN=" + userSvcBackup + ",O=Example", token, 401, `unknown client certificate user`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			rec := env.get(pathWhoami, tc.token, proxyHeader, tc.dn)
+			rec := env.get(pathWhoami, tc.token, proxyHeader, tc.cn)
 			if rec.Code != tc.status {
 				t.Fatalf("status = %d, want %d; body: %s", rec.Code, tc.status, rec.Body)
 			}
@@ -551,7 +574,7 @@ func TestProxyAuth(t *testing.T) {
 		})
 	}
 
-	rec := env.get("/auth/me", "", proxyHeader, "CN=svc-backup")
+	rec := env.get("/auth/me", "", proxyHeader, userSvcBackup)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"claims":{}`) || strings.Contains(rec.Body.String(), "expires_at") {
 		t.Errorf("auth/me via cert: %d %s", rec.Code, rec.Body)
 	}
@@ -619,7 +642,7 @@ func TestGroups(t *testing.T) {
 	env := newEnv(t)
 	token := env.provider.Token(t, env.provider.Claims())
 	// Import svc-backup (groups services and backup) via its certificate.
-	if rec := env.get(pathWhoami, "", proxyHeader, "CN=svc-backup"); rec.Code != http.StatusOK {
+	if rec := env.get(pathWhoami, "", proxyHeader, userSvcBackup); rec.Code != http.StatusOK {
 		t.Fatalf("import svc-backup: %d %s", rec.Code, rec.Body)
 	}
 
@@ -670,7 +693,7 @@ func TestUsers(t *testing.T) {
 	env := newEnv(t)
 
 	token := env.provider.Token(t, env.provider.Claims())
-	if rec := env.get(pathWhoami, "", proxyHeader, "CN=svc-backup"); rec.Code != http.StatusOK {
+	if rec := env.get(pathWhoami, "", proxyHeader, userSvcBackup); rec.Code != http.StatusOK {
 		t.Fatalf("import svc-backup: %d %s", rec.Code, rec.Body)
 	}
 
@@ -721,7 +744,7 @@ func TestGroupVisibility(t *testing.T) {
 		t.Fatalf("import jdoe: %d %s", rec.Code, rec.Body)
 	}
 
-	cert := []string{proxyHeader, "CN=svc-backup"}
+	cert := []string{proxyHeader, userSvcBackup}
 
 	// svc-backup is no admin: it sees only its own groups.
 	rec := env.get("/api/v1/groups", "", cert...)
@@ -778,13 +801,13 @@ func TestDirectoryAccessControl(t *testing.T) {
 	env := newEnv(t)
 	// Users are readable by every caller, so report creators can name the
 	// users signing a report.
-	if rec := env.get("/api/v1/users", "", proxyHeader, "CN=svc-backup"); rec.Code != http.StatusOK {
+	if rec := env.get("/api/v1/users", "", proxyHeader, userSvcBackup); rec.Code != http.StatusOK {
 		t.Errorf("non-admin /api/v1/users: %d %s", rec.Code, rec.Body)
 	}
 
 	for _, path := range paths {
 		// svc-backup (groups services, backup) is authenticated but no admin.
-		rec := env.get(path, "", proxyHeader, "CN=svc-backup")
+		rec := env.get(path, "", proxyHeader, userSvcBackup)
 		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "missing required group") {
 			t.Errorf("non-admin %s: %d %s", path, rec.Code, rec.Body)
 		}
@@ -801,7 +824,7 @@ func TestDirectoryAccessControl(t *testing.T) {
 		}
 	}
 	// The audit log needs audit.view, which only the admin group holds.
-	if rec := env.get("/api/v1/audit-log", "", proxyHeader, "CN=svc-backup"); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "audit.view") {
+	if rec := env.get("/api/v1/audit-log", "", proxyHeader, userSvcBackup); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "audit.view") {
 		t.Errorf("non-admin audit log: %d %s", rec.Code, rec.Body)
 	}
 

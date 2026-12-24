@@ -59,6 +59,31 @@ func (r *UserRepository) GetByUsername(ctx context.Context, username string) (do
 	return u, nil
 }
 
+// GetByEmail returns the user with email, ignoring case. An enabled user wins
+// over disabled ones, whose address may have passed on to them; of several
+// enabled ones none is returned, but domain.ErrUserAmbiguous.
+func (r *UserRepository) GetByEmail(ctx context.Context, email string) (domain.User, error) {
+	rows, err := r.pool.Query(ctx, selectUsers+` AND u.email <> '' AND lower(u.email) = lower($1) ORDER BY u.disabled LIMIT 2`, email)
+	if err != nil {
+		return domain.User{}, fmt.Errorf("selecting user by email: %w", err)
+	}
+
+	users, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (domain.User, error) { return scanUser(row) })
+	if err != nil {
+		return domain.User{}, fmt.Errorf("selecting user by email: %w", err)
+	}
+
+	if len(users) == 0 {
+		return domain.User{}, fmt.Errorf("%w: email %q", domain.ErrUserNotFound, email)
+	}
+
+	if len(users) > 1 && !users[1].Disabled {
+		return domain.User{}, fmt.Errorf("%w: email %q", domain.ErrUserAmbiguous, email)
+	}
+
+	return users[0], nil
+}
+
 // GetByID returns the user with the UUID id.
 func (r *UserRepository) GetByID(ctx context.Context, id string) (domain.User, error) {
 	row := r.pool.QueryRow(ctx, selectUsers+` AND u.id = $1::uuid`, id)

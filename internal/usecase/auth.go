@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"nilswitt.dev/tmd-api/internal/domain"
@@ -17,6 +18,8 @@ type AuthService struct {
 	users    UserRepository
 	dir      UserDirectory
 	revoked  TokenRevocations
+	// certificateEmails: see SetCertificateEmails.
+	certificateEmails bool
 }
 
 // TokenRevocations tells which access tokens a sign-out at the provider
@@ -57,6 +60,12 @@ func (s *AuthService) SetRevocations(r TokenRevocations) {
 	s.revoked = r
 }
 
+// SetCertificateEmails makes AuthenticateCertificate take a certificate's
+// common name for the user's email address rather than their username.
+func (s *AuthService) SetCertificateEmails(on bool) {
+	s.certificateEmails = on
+}
+
 // NewAuthService creates an AuthService.
 func NewAuthService(verifier TokenVerifier, users UserRepository, dir UserDirectory) *AuthService {
 	return &AuthService{verifier: verifier, users: users, dir: dir}
@@ -86,15 +95,21 @@ func (s *AuthService) AuthenticateBearer(ctx context.Context, rawToken string) (
 	return p, nil
 }
 
-// AuthenticateUsername authenticates a caller identified by a trusted proxy
-// (client certificate CN). The returned principal is built from the stored
-// user.
-func (s *AuthService) AuthenticateUsername(ctx context.Context, username string) (domain.Principal, error) {
-	if username == "" {
-		return domain.Principal{}, fmt.Errorf("%w: empty username", domain.ErrUnauthenticated)
+// AuthenticateCertificate authenticates a caller by the common name of the
+// client certificate a trusted proxy verified: their username, or their email
+// address (SetCertificateEmails). The returned principal is built from the
+// stored user.
+func (s *AuthService) AuthenticateCertificate(ctx context.Context, commonName string) (domain.Principal, error) {
+	if commonName == "" {
+		return domain.Principal{}, fmt.Errorf("%w: empty common name", domain.ErrUnauthenticated)
 	}
 
-	u, err := s.ensureUser(ctx, username)
+	ensure := s.ensureUser
+	if s.certificateEmails {
+		ensure = s.ensureUserByEmail
+	}
+
+	u, err := ensure(ctx, commonName)
 	if err != nil {
 		return domain.Principal{}, err
 	}
@@ -168,15 +183,55 @@ func (s *AuthService) ensureUser(ctx context.Context, username string) (domain.U
 		return domain.User{}, fmt.Errorf("directory lookup of %q: %w", username, err)
 	}
 
+	return s.importUser(ctx, u)
+}
+
+// ensureUserByEmail is ensureUser for the user with email. An address several
+// users have names none of them.
+func (s *AuthService) ensureUserByEmail(ctx context.Context, email string) (domain.User, error) {
+	u, err := s.users.GetByEmail(ctx, email)
+	switch {
+	case err == nil:
+		if u.Disabled {
+			return domain.User{}, fmt.Errorf("%w: user %q is disabled", domain.ErrUnauthenticated, u.Username)
+		}
+
+		return u, nil
+	case errors.Is(err, domain.ErrUserAmbiguous):
+		return domain.User{}, fmt.Errorf("%w: %w", domain.ErrUnauthenticated, err)
+	case !errors.Is(err, domain.ErrUserNotFound):
+		return domain.User{}, fmt.Errorf("loading user with email %q: %w", email, err)
+	}
+
+	u, err = s.dir.FindByEmail(ctx, email)
+	if errors.Is(err, domain.ErrUserNotFound) || errors.Is(err, domain.ErrUserAmbiguous) {
+		return domain.User{}, fmt.Errorf("%w: email %q in directory: %w", domain.ErrUnauthenticated, email, err)
+	}
+
+	if err != nil {
+		return domain.User{}, fmt.Errorf("directory lookup of email %q: %w", email, err)
+	}
+
+	// The directory also finds an entry by its further addresses, which are
+	// not stored: the user would be imported again on every request.
+	if !strings.EqualFold(u.Email, email) {
+		return domain.User{}, fmt.Errorf("%w: %q is not the first email of user %q", domain.ErrUnauthenticated, email, u.Username)
+	}
+
+	return s.importUser(ctx, u)
+}
+
+// importUser stores the directory's user u on their first login.
+func (s *AuthService) importUser(ctx context.Context, u domain.User) (domain.User, error) {
 	u.Username = domain.NormalizeUsername(u.Username)
 	// The import is attributed to the user logging in.
 	id, err := s.users.Upsert(domain.WithActor(ctx, u.Username), u)
 	if errors.Is(err, domain.ErrUserNotFound) {
-		return domain.User{}, fmt.Errorf("%w: user %q is deleted", domain.ErrUnauthenticated, username)
+		return domain.User{}, fmt.Errorf("%w: user %q is deleted", domain.ErrUnauthenticated, u.Username)
 	}
 
 	if err != nil {
-		return domain.User{}, fmt.Errorf("storing user %q: %w", username, err)
+		return domain.User{}, fmt.Errorf("storing user %q: %w", u.Username, err)
 	}
 
 	u.ID = id

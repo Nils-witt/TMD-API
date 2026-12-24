@@ -16,7 +16,7 @@ import (
 	"nilswitt.dev/tmd-api/internal/domain"
 )
 
-const proxyHeader = "X-SSL-Client-DN"
+const proxyHeader = "X-SSL-Client-CN"
 
 type fakeVerifier struct {
 	principal domain.Principal
@@ -33,7 +33,7 @@ func (f *fakeVerifier) AuthenticateBearer(_ context.Context, raw string) (domain
 	return f.principal, f.err
 }
 
-func (f *fakeVerifier) AuthenticateUsername(_ context.Context, username string) (domain.Principal, error) {
+func (f *fakeVerifier) AuthenticateCertificate(_ context.Context, username string) (domain.Principal, error) {
 	f.gotUsername = username
 	return f.userPrincipal, f.userErr
 }
@@ -63,17 +63,17 @@ func newEngineWithHeader(v *fakeVerifier, header string, extra ...gin.HandlerFun
 }
 
 func do(r http.Handler, authz string) *httptest.ResponseRecorder {
-	return doDN(r, authz, "")
+	return doCN(r, authz, "")
 }
 
-func doDN(r http.Handler, authz, subjectDN string) *httptest.ResponseRecorder {
+func doCN(r http.Handler, authz, commonName string) *httptest.ResponseRecorder {
 	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 	if authz != "" {
 		req.Header.Set("Authorization", authz)
 	}
 
-	if subjectDN != "" {
-		req.Header.Set(proxyHeader, subjectDN)
+	if commonName != "" {
+		req.Header.Set(proxyHeader, commonName)
 	}
 
 	rec := httptest.NewRecorder()
@@ -195,7 +195,7 @@ func TestAuthenticate_BackendFailure(t *testing.T) {
 	assertProblem(t, do(newEngine(v), "Bearer abc"), http.StatusServiceUnavailable)
 
 	v = &fakeVerifier{userErr: errors.New("ldap down")}
-	assertProblem(t, doDN(newEngine(v), "", "CN=alice"), http.StatusServiceUnavailable)
+	assertProblem(t, doCN(newEngine(v), "", "alice"), http.StatusServiceUnavailable)
 }
 
 func TestAuthenticate_ProxyHeader(t *testing.T) {
@@ -206,7 +206,7 @@ func TestAuthenticate_ProxyHeader(t *testing.T) {
 		userPrincipal: domain.Principal{Subject: "proxy"},
 	}
 
-	rec := doDN(newEngine(v), "Bearer tok", "CN=alice,O=Example,C=DE")
+	rec := doCN(newEngine(v), "Bearer tok", "alice")
 	if rec.Code != http.StatusOK || rec.Body.String() != "proxy" {
 		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
 	}
@@ -220,18 +220,17 @@ func TestAuthenticate_ProxyHeaderNoFallback(t *testing.T) {
 	t.Parallel()
 
 	for name, tc := range map[string]struct {
-		dn      string
+		cn      string
 		userErr error
 	}{
-		"unknown user": {"CN=mallory", fmt.Errorf("%w: unknown", domain.ErrUnauthenticated)},
-		"malformed DN": {"not a dn", nil},
-		"no CN":        {"O=Example,C=DE", nil},
+		"unknown user":  {"mallory", fmt.Errorf("%w: unknown", domain.ErrUnauthenticated)},
+		"disabled user": {"bob", fmt.Errorf("%w: disabled", domain.ErrUnauthenticated)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			v := &fakeVerifier{principal: domain.Principal{Subject: subjectBearer}, userErr: tc.userErr}
-			assertProblem(t, doDN(newEngine(v), "Bearer valid", tc.dn), http.StatusUnauthorized)
+			assertProblem(t, doCN(newEngine(v), "Bearer valid", tc.cn), http.StatusUnauthorized)
 
 			if v.gotToken != "" {
 				t.Error("bearer token must not be consulted when the proxy header is present")
@@ -245,12 +244,12 @@ func TestAuthenticate_ProxyHeaderDisabled(t *testing.T) {
 
 	v := &fakeVerifier{principal: domain.Principal{Subject: subjectBearer}}
 
-	rec := doDN(newEngineWithHeader(v, ""), "Bearer tok", "CN=alice")
+	rec := doCN(newEngineWithHeader(v, ""), "Bearer tok", "alice")
 	if rec.Code != http.StatusOK || rec.Body.String() != subjectBearer || v.gotUsername != "" {
 		t.Fatalf("got %d %q (username %q)", rec.Code, rec.Body.String(), v.gotUsername)
 	}
 	// Without a bearer token the header alone must not authenticate.
-	assertProblem(t, doDN(newEngineWithHeader(v, ""), "", "CN=alice"), http.StatusUnauthorized)
+	assertProblem(t, doCN(newEngineWithHeader(v, ""), "", "alice"), http.StatusUnauthorized)
 }
 
 func TestAuthenticate_ProxyHeaderFromUntrustedPeer(t *testing.T) {
@@ -264,7 +263,7 @@ func TestAuthenticate_ProxyHeaderFromUntrustedPeer(t *testing.T) {
 	send := func(authz string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		req.RemoteAddr = "203.0.113.7:4711"
-		req.Header.Set(proxyHeader, "CN=admin")
+		req.Header.Set(proxyHeader, "admin")
 
 		if authz != "" {
 			req.Header.Set("Authorization", authz)
@@ -311,9 +310,9 @@ func TestProxyAuth_IPv4MappedPeer(t *testing.T) {
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	req.RemoteAddr = "[::ffff:10.0.0.1]:80"
-	req.Header.Set(proxyHeader, "CN=alice")
+	req.Header.Set(proxyHeader, "alice")
 
-	if got, ok := p.Subject(req); !ok || got != "CN=alice" {
+	if got, ok := p.CommonName(req); !ok || got != "alice" {
 		t.Fatalf("Subject = %q, %v", got, ok)
 	}
 }
@@ -369,7 +368,7 @@ func TestAuthenticate_SetsActor(t *testing.T) {
 		t.Errorf("bearer actor = %q, want normalised username", rec.Header().Get("X-Actor"))
 	}
 
-	if rec := doDN(r, "", "CN=svc-backup"); rec.Header().Get("X-Actor") != "svc-backup" {
+	if rec := doCN(r, "", "svc-backup"); rec.Header().Get("X-Actor") != "svc-backup" {
 		t.Errorf("proxy actor = %q", rec.Header().Get("X-Actor"))
 	}
 }
