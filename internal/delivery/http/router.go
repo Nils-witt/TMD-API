@@ -14,6 +14,7 @@ import (
 
 	"nilswitt.dev/tmd-kit/buildinfo"
 	"nilswitt.dev/tmd-kit/health"
+	"nilswitt.dev/tmd-kit/proxyauth"
 	"nilswitt.dev/tmd-kit/tokens"
 	"nilswitt.dev/tmd-kit/tokens/tokenhttp"
 
@@ -32,12 +33,12 @@ const ReplicaPath = "/api/replica"
 type Deps struct {
 	Logger *slog.Logger
 	Auth   middleware.Authenticator
-	// ProxyAuthHeader is the header carrying the client certificate's common name
-	// set by the reverse proxy. Empty disables proxy authentication. It is
-	// honoured only on requests coming from TrustedProxies.
-	ProxyAuthHeader string
-	Identity        *usecase.IdentityService
-	Groups          handler.GroupService
+	// ProxyAuth accepts the client certificates a trusted proxy verified. Its
+	// TrustedProxies are also the reverse proxies whose X-Forwarded-For is
+	// trusted. Empty trusts none.
+	ProxyAuth proxyauth.Config
+	Identity  *usecase.IdentityService
+	Groups    handler.GroupService
 	// Permissions manages the permissions granted to groups and users
 	// (admin only).
 	Permissions handler.PermissionService
@@ -175,9 +176,6 @@ type Deps struct {
 	// Cluster reports the instances of the cluster on GET /api/v1/cluster
 	// (admin only). Nil leaves the route out.
 	Cluster handler.ClusterStatus
-	// TrustedProxies are the reverse proxies whose X-Forwarded-For and
-	// ProxyAuthHeader are trusted. Empty trusts none.
-	TrustedProxies []string
 	// RateLimits limit the requests of each caller. Zero values disable them.
 	RateLimits RateLimits
 	// MaxEventStreams caps the event streams each principal may have open on
@@ -240,7 +238,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 		return nil, err
 	}
 
-	proxyAuth, err := middleware.NewProxyAuth(d.ProxyAuthHeader, d.TrustedProxies)
+	proxyAuth, err := proxyauth.New(d.ProxyAuth, d.AllowedOrigins)
 	if err != nil {
 		return nil, fmt.Errorf("configuring proxy authentication: %w", err)
 	}
@@ -311,8 +309,8 @@ func newEngine(d Deps) (*gin.Engine, error) {
 	r := gin.New()
 	// Do not trust X-Forwarded-For unless proxies are configured explicitly.
 	var proxies []string
-	if len(d.TrustedProxies) > 0 {
-		proxies = d.TrustedProxies
+	if len(d.ProxyAuth.TrustedProxies) > 0 {
+		proxies = d.ProxyAuth.TrustedProxies.Strings()
 	}
 
 	if err := r.SetTrustedProxies(proxies); err != nil {
@@ -396,7 +394,7 @@ func registerReplica(r *gin.Engine, d Deps, mw routeMiddleware) {
 
 // registerEvents adds the event stream, which authenticates itself: browsers
 // cannot send the Authorization header on a WebSocket.
-func registerEvents(api *gin.RouterGroup, d Deps, proxyAuth middleware.ProxyAuth) {
+func registerEvents(api *gin.RouterGroup, d Deps, proxyAuth proxyauth.Authenticator) {
 	events := handler.NewEventsHandler(d.Shutdown, handler.EventsDeps{
 		Auth: d.Auth, Proxy: proxyAuth, Sessions: d.Identity, Feed: d.Changes, Origins: d.AllowedOrigins, Log: d.Logger,
 	})

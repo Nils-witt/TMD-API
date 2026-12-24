@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"nilswitt.dev/tmd-kit/auth"
+	"nilswitt.dev/tmd-kit/proxyauth"
 
 	"nilswitt.dev/tmd-api/internal/delivery/http/middleware"
 	"nilswitt.dev/tmd-api/internal/domain"
@@ -67,10 +68,7 @@ func newTokenEngine(v *fakeVerifier, tokens middleware.TokenAuthenticator, mcp b
 
 	r := gin.New()
 
-	proxy, err := middleware.NewProxyAuth(proxyHeader, []string{"192.0.2.0/24"})
-	if err != nil {
-		panic(err)
-	}
+	proxy := newProxy(proxyHeader)
 
 	authn := middleware.Authenticate(v, proxy, tokens)
 	if mcp {
@@ -284,7 +282,7 @@ func TestRequireLinkedSubject(t *testing.T) {
 
 			v := &fakeVerifier{principal: tc.principal}
 			r := gin.New()
-			r.GET("/", middleware.Authenticate(v, middleware.ProxyAuth{}, &fakeTokens{principal: tc.principal}),
+			r.GET("/", middleware.Authenticate(v, proxyauth.Authenticator{}, &fakeTokens{principal: tc.principal}),
 				middleware.RequireLinkedSubject(tc.users), func(c *gin.Context) { c.Status(http.StatusOK) })
 
 			if rec := do(r, tc.authz); rec.Code != tc.wantStatus {

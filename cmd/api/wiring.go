@@ -18,6 +18,7 @@ import (
 	"nilswitt.dev/tmd-kit/logout"
 	"nilswitt.dev/tmd-kit/logoutbus"
 	"nilswitt.dev/tmd-kit/oidcauth"
+	"nilswitt.dev/tmd-kit/proxyauth"
 	"nilswitt.dev/tmd-kit/replica"
 	"nilswitt.dev/tmd-kit/tokens"
 	"nilswitt.dev/tmd-kit/tokens/apitoken"
@@ -289,7 +290,7 @@ func (w *wiring) newAccess() (access, error) {
 
 	revocations := usecase.NewTokenRevocations(logouts)
 	auth.SetRevocations(revocations)
-	auth.SetCertificateEmails(w.cfg.ProxyAuth.Match == config.MatchEmail)
+	auth.SetCertificateEmails(w.cfg.ProxyAuth.Match == proxyauth.MatchEmail)
 
 	identity := w.newIdentity()
 	a := access{auth: auth, identity: identity, logouts: logouts, revocations: revocations}
@@ -412,7 +413,7 @@ func (w *wiring) routerDeps() httpdelivery.Deps {
 	d := w.serviceDeps()
 	d.Logger = w.log
 	d.Auth, d.Identity = a.auth, a.identity
-	d.ProxyAuthHeader, d.TrustedProxies = cfg.ProxyAuth.Header, cfg.TrustedProxies
+	d.ProxyAuth = cfg.ProxyAuth
 	d.MaxUploadBytes = cfg.Blobs.MaxUploadBytes
 	d.AdminGroup = cfg.Authz.AdminGroup
 	d.AuthConfig = handler.AuthConfig{

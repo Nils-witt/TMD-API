@@ -13,6 +13,8 @@ import (
 	"github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 
+	"nilswitt.dev/tmd-kit/proxyauth"
+
 	"nilswitt.dev/tmd-api/internal/delivery/http/middleware"
 	"nilswitt.dev/tmd-api/internal/domain"
 	"nilswitt.dev/tmd-api/internal/usecase"
@@ -68,7 +70,7 @@ type clientMessage struct {
 // EventsHandler serves GET /api/v1/events.
 type EventsHandler struct {
 	auth     middleware.Authenticator
-	proxy    middleware.ProxyAuth
+	proxy    proxyauth.Authenticator
 	sessions SessionKeeper
 	feed     *usecase.ChangeFeed
 	origins  []string
@@ -89,7 +91,7 @@ type TokenRevocations interface {
 type EventsDeps struct {
 	// Auth and Proxy authenticate the clients.
 	Auth  middleware.Authenticator
-	Proxy middleware.ProxyAuth
+	Proxy proxyauth.Authenticator
 	// Sessions keeps the sessions of the streams alive.
 	Sessions SessionKeeper
 	// Feed announces the changes the streams send.
@@ -210,7 +212,8 @@ func (h *EventsHandler) Serve(c *gin.Context) {
 // reverse proxy's client certificate header, nil for any other. ok is false
 // if the header names no usable principal; the error is written then.
 func (h *EventsHandler) proxyPrincipal(c *gin.Context) (p *domain.Principal, ok bool) {
-	commonName, isProxied := h.proxy.CommonName(c.Request)
+	// websocket.Accept checks the Origin.
+	commonName, isProxied := h.proxy.CommonNameForWebSocket(c.Request)
 	if !isProxied {
 		return nil, true
 	}
