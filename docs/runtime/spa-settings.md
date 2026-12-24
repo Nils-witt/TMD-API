@@ -4,7 +4,7 @@ Settings the API stores for the SPA ([TMD-SPA](https://github.com/Nils-witt/TMD-
 
 ## Service URLs
 
-The SPA calls TMD-Address (address suggestions) and TMD-Tiles (map overlays) itself. Their origins are set here, each for OIDC sessions and, behind the mTLS proxy, for client certificate sessions: `address_url`, `mtls_address_url`, `tiles_url`, `mtls_tiles_url`. Empty is not configured, and an empty mTLS URL falls back to the OIDC one in the SPA; with nothing set here, the SPA's `config.json` applies.
+The SPA calls TMD-Address (address suggestions) and TMD-Tiles (map overlays) itself. Their origins are set here, each for OIDC sessions and, behind the mTLS proxy, for client certificate sessions: `address_url`, `mtls_address_url`, `tiles_url`, `mtls_tiles_url`. Empty is not configured, and an empty mTLS URL falls back in the SPA to its `config.json`'s for the same OIDC URL, else to the OIDC one; with nothing set here, the SPA's `config.json` applies.
 
 `GET /api/v1/service-urls` is open to every caller; `PUT`/`PATCH` need the admin group (Admin → Service URLs).
 
