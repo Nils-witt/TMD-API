@@ -472,3 +472,26 @@ func TestLoad_Discovery(t *testing.T) {
 		})
 	}
 }
+
+func TestLoad_ProxyAuthMatch(t *testing.T) {
+	for value, want := range map[string]string{
+		"": config.MatchUsername, "username": config.MatchUsername, "Email": config.MatchEmail, "mail": "",
+	} {
+		t.Run(value, func(t *testing.T) {
+			clearEnv(t)
+			setBackends(t)
+			t.Setenv("OIDC_ISSUER", "https://idp.example.com/")
+			t.Setenv("OIDC_CLIENT_ID", "spa")
+			t.Setenv("PROXY_AUTH_MATCH", value)
+
+			cfg, err := config.Load("")
+			if (err != nil) != (want == "") {
+				t.Fatalf("Load: %v", err)
+			}
+
+			if cfg.ProxyAuth.Match != want {
+				t.Errorf("Match = %q, want %q", cfg.ProxyAuth.Match, want)
+			}
+		})
+	}
+}

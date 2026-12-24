@@ -28,7 +28,7 @@ const principalKey = "auth.principal"
 // other error is treated as a backend failure.
 type Authenticator interface {
 	AuthenticateBearer(ctx context.Context, rawToken string) (domain.Principal, error)
-	AuthenticateUsername(ctx context.Context, username string) (domain.Principal, error)
+	AuthenticateCertificate(ctx context.Context, commonName string) (domain.Principal, error)
 }
 
 // TokenAuthenticator authenticates the API's static tokens, tmd-kit's
@@ -50,8 +50,8 @@ var (
 // domain.Principal in the context.
 //
 // If proxy authentication is enabled and a trusted proxy forwarded the
-// client certificate's common name (see ProxyAuth), it is used as
-// username, and on any failure the request is rejected without falling back
+// client certificate's common name (see ProxyAuth), it names
+// the user, and on any failure the request is rejected without falling back
 // to the Authorization header. Otherwise "Authorization: Bearer <token>" is
 // required: an OIDC access token, or a static API token of static (nil
 // accepts none). MCP tokens are rejected; only AuthenticateMCP accepts them.
@@ -264,7 +264,7 @@ func authenticateProxy(c *gin.Context, a Authenticator, commonName string) {
 // client certificate's CN forwarded by the reverse proxy. Errors wrap
 // domain.ErrUnauthenticated unless the identity backend failed.
 func ProxyPrincipal(ctx context.Context, a Authenticator, commonName string) (domain.Principal, error) {
-	p, err := a.AuthenticateUsername(ctx, commonName)
+	p, err := a.AuthenticateCertificate(ctx, commonName)
 	if err != nil && errors.Is(err, domain.ErrUnauthenticated) {
 		return domain.Principal{}, fmt.Errorf("%w: unknown client certificate user %q: %w", domain.ErrUnauthenticated, commonName, err)
 	}

@@ -244,7 +244,16 @@ type ProxyAuth struct {
 	// only accepted from TRUSTED_PROXIES, which must be set with it; the proxy
 	// must still strip any client-supplied value of this header.
 	Header string `env:"PROXY_AUTH_HEADER"`
+	// Match is the field of a user the common name is compared with:
+	// MatchUsername or MatchEmail.
+	Match string `env:"PROXY_AUTH_MATCH" envDefault:"username"`
 }
+
+// The account field PROXY_AUTH_MATCH compares the common name with.
+const (
+	MatchUsername = "username"
+	MatchEmail    = "email"
+)
 
 // OIDC configures access token validation against the OpenID provider: the
 // variables every TMD service shares (oidcauth.Config, including
@@ -401,12 +410,20 @@ func validateLimits(cfg *Config) error {
 	return nil
 }
 
-// loadProxyAuth trims the proxy authentication header, which is only
-// accepted from trusted proxies.
+// loadProxyAuth normalizes the proxy authentication settings. The header is
+// only accepted from trusted proxies.
 func loadProxyAuth(cfg *Config) error {
 	cfg.ProxyAuth.Header = strings.TrimSpace(cfg.ProxyAuth.Header)
 	if cfg.ProxyAuth.Header != "" && len(cfg.TrustedProxies) == 0 {
 		return errors.New("PROXY_AUTH_HEADER requires TRUSTED_PROXIES: the header is only accepted from trusted proxies")
+	}
+
+	switch cfg.ProxyAuth.Match = strings.ToLower(strings.TrimSpace(cfg.ProxyAuth.Match)); cfg.ProxyAuth.Match {
+	case MatchUsername, MatchEmail:
+	case "":
+		cfg.ProxyAuth.Match = MatchUsername
+	default:
+		return fmt.Errorf("PROXY_AUTH_MATCH %q must be %s or %s", cfg.ProxyAuth.Match, MatchUsername, MatchEmail)
 	}
 
 	return nil

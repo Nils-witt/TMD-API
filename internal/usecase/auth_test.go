@@ -1,6 +1,7 @@
 package usecase_test
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"slices"
@@ -16,7 +17,7 @@ var errDown = errors.New("down")
 
 var alice = domain.User{ID: "uuid-a", DirectoryID: "a", Username: userAlice, Email: "a@example.com", Name: "Alice", Groups: []domain.Group{{DN: "cn=admins", Name: groupAdmins}}}
 
-func TestAuthenticateUsername(t *testing.T) {
+func TestAuthenticateCertificate(t *testing.T) {
 	t.Parallel()
 
 	disabled := alice
@@ -42,7 +43,7 @@ func TestAuthenticateUsername(t *testing.T) {
 			t.Parallel()
 
 			s := usecase.NewAuthService(fakeVerifier{}, tc.repo, tc.dir)
-			p, err := s.AuthenticateUsername(t.Context(), userAlice)
+			p, err := s.AuthenticateCertificate(t.Context(), userAlice)
 
 			switch {
 			case tc.wantUnauth:
@@ -138,7 +139,7 @@ func TestUsernamesAreLowercase(t *testing.T) {
 		repo := newFakeRepo()
 		s := usecase.NewAuthService(fakeVerifier{}, repo, &fakeDir{users: []domain.User{mixed}})
 
-		p, err := s.AuthenticateUsername(t.Context(), "ALICE.mixed")
+		p, err := s.AuthenticateCertificate(t.Context(), "ALICE.mixed")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -147,7 +148,7 @@ func TestUsernamesAreLowercase(t *testing.T) {
 			t.Errorf("principal %q, stored %q", p.Username, repo.get("uuid-m").Username)
 		}
 		// Second login with different case hits the DB without a new import.
-		if _, err := s.AuthenticateUsername(t.Context(), "Alice.Mixed"); err != nil {
+		if _, err := s.AuthenticateCertificate(t.Context(), "Alice.Mixed"); err != nil {
 			t.Fatal(err)
 		}
 
@@ -273,3 +274,71 @@ func TestNewTokenRevocations(t *testing.T) {
 		})
 	}
 }
+
+func TestAuthenticateCertificate_Email(t *testing.T) {
+	t.Parallel()
+
+	disabled := alice
+	disabled.Disabled = true
+
+	imports := &fakeDir{users: []domain.User{alice}}
+
+	tests := []struct {
+		name, commonName string
+		repo             *fakeRepo
+		dir              *fakeDir
+		wantErr          error
+		wantInsert       bool
+	}{
+		{name: "known user, any case", commonName: "A@Example.com", repo: newFakeRepo(alice), dir: &fakeDir{}},
+		{name: "first login imports from LDAP", commonName: alice.Email, repo: newFakeRepo(), dir: imports, wantInsert: true},
+		{name: "the username does not count", commonName: userAlice, repo: newFakeRepo(alice), dir: imports, wantErr: domain.ErrUnauthenticated},
+		{name: "disabled", commonName: alice.Email, repo: newFakeRepo(disabled), dir: imports, wantErr: domain.ErrUnauthenticated},
+		{name: "several users in the DB", commonName: alice.Email, repo: &fakeRepo{err: domain.ErrUserAmbiguous}, dir: imports, wantErr: domain.ErrUnauthenticated},
+		{name: "several users in LDAP", commonName: alice.Email, repo: newFakeRepo(), dir: &fakeDir{err: domain.ErrUserAmbiguous}, wantErr: domain.ErrUnauthenticated},
+		{name: "DB down", commonName: alice.Email, repo: &fakeRepo{err: errDown}, dir: imports, wantErr: errDown},
+		{name: "LDAP down", commonName: alice.Email, repo: newFakeRepo(), dir: &fakeDir{err: errDown}, wantErr: errDown},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			s := usecase.NewAuthService(fakeVerifier{}, tc.repo, tc.dir)
+			s.SetCertificateEmails(true)
+
+			p, err := s.AuthenticateCertificate(t.Context(), tc.commonName)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tc.wantErr)
+			}
+
+			if errors.Is(tc.wantErr, errDown) && errors.Is(err, domain.ErrUnauthenticated) {
+				t.Errorf("a backend failure counts as unauthenticated: %v", err)
+			}
+
+			if tc.wantErr == nil && p.Username != userAlice {
+				t.Errorf("principal %+v", p)
+			}
+
+			if got := tc.repo.upserts > 0; got != tc.wantInsert {
+				t.Errorf("inserted = %v, want %v", got, tc.wantInsert)
+			}
+		})
+	}
+
+	t.Run("a further address of the LDAP entry", func(t *testing.T) {
+		t.Parallel()
+
+		repo := newFakeRepo()
+		s := usecase.NewAuthService(fakeVerifier{}, repo, furtherAddress{})
+		s.SetCertificateEmails(true)
+
+		if _, err := s.AuthenticateCertificate(t.Context(), "alias@example.com"); !errors.Is(err, domain.ErrUnauthenticated) || repo.upserts != 0 {
+			t.Errorf("err = %v with %d imports, want ErrUnauthenticated and none", err, repo.upserts)
+		}
+	})
+}
+
+// furtherAddress finds alice by any address, like an LDAP entry with several.
+type furtherAddress struct{ *fakeDir }
+
+func (furtherAddress) FindByEmail(context.Context, string) (domain.User, error) { return alice, nil }

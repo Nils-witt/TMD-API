@@ -33,7 +33,7 @@ func (f *fakeVerifier) AuthenticateBearer(_ context.Context, raw string) (domain
 	return f.principal, f.err
 }
 
-func (f *fakeVerifier) AuthenticateUsername(_ context.Context, username string) (domain.Principal, error) {
+func (f *fakeVerifier) AuthenticateCertificate(_ context.Context, username string) (domain.Principal, error) {
 	f.gotUsername = username
 	return f.userPrincipal, f.userErr
 }

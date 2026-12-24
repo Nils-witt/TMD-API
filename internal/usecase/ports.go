@@ -33,6 +33,10 @@ type TokenVerifier interface {
 // (domain.WithActor) and fail with domain.ErrNoActor without one.
 type UserRepository interface {
 	GetByUsername(ctx context.Context, username string) (domain.User, error)
+	// GetByEmail returns the user with email, ignoring case. An enabled user
+	// wins over disabled ones; several enabled ones fail with
+	// domain.ErrUserAmbiguous.
+	GetByEmail(ctx context.Context, email string) (domain.User, error)
 	// GetByID returns the user with the UUID id.
 	GetByID(ctx context.Context, id string) (domain.User, error)
 	// GetByDirectoryID returns the user with the directory ID id, the
@@ -82,6 +86,9 @@ type UserEventPublisher interface {
 // Lookups of unknown users must return an error wrapping domain.ErrUserNotFound.
 type UserDirectory interface {
 	FindByUsername(ctx context.Context, username string) (domain.User, error)
+	// FindByEmail returns the user with email, or an error wrapping
+	// domain.ErrUserAmbiguous if several have it.
+	FindByEmail(ctx context.Context, email string) (domain.User, error)
 	// FindByID returns the user with the directory identifier id.
 	FindByID(ctx context.Context, id string) (domain.User, error)
 }

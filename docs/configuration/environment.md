@@ -21,6 +21,7 @@ The API reads its configuration from environment variables only. The `Config` st
 | `CORS_ALLOWED_ORIGINS` | – | Comma-separated SPA origins; empty turns CORS off. Credentials are allowed for them, so a browser can present a client certificate cross-origin |
 | `DATABASE_URL` | required | PostgreSQL connection string; pool settings go into it (see [Database](database.md)) |
 | `PROXY_AUTH_HEADER` | – | Header carrying the client certificate's common name (the CN alone, not the subject DN) from the reverse proxy; empty turns it off. Only accepted from `TRUSTED_PROXIES`, which is then required (see [Client certificates](authentication.md#client-certificates-via-a-reverse-proxy)) |
+| `PROXY_AUTH_MATCH` | `username` | What that common name is compared with, ignoring case: the LDAP `username` or the `email` address |
 | `LDAP_URL` | required | `ldap://host:389` or `ldaps://host:636`. A [cache](../operations/caches.md) needs none of the `LDAP_*` variables |
 | `LDAP_STARTTLS` | off | Upgrade an `ldap://` connection with StartTLS |
 | `LDAP_TLS_INSECURE_SKIP_VERIFY` | off | Accept untrusted/self-signed LDAP server certificates (`ldaps://` and StartTLS). Insecure; test setups only |
@@ -30,7 +31,7 @@ The API reads its configuration from environment variables only. The `Config` st
 | `LDAP_BASE_DN` | required | Search base |
 | `LDAP_USER_FILTER` | `(objectClass=user)` | Filter that selects user entries |
 | `LDAP_ID_ATTR` | `entryUUID` | Stable unique user ID attribute |
-| `LDAP_USERNAME_ATTR` | `cn` | Username attribute (matched against `preferred_username` and the certificate CN) |
+| `LDAP_USERNAME_ATTR` | `cn` | Username attribute (matched against `preferred_username` and, unless `PROXY_AUTH_MATCH=email`, the certificate CN) |
 | `LDAP_SYNC_INTERVAL` | `15m` | How often stored users are refreshed from LDAP |
 | `ADMIN_GROUP` | – | Group name whose members manage user functions and grant permissions, hold every personal permission, may work as the All permissions function, see every group and every report. Matched against `Principal.Groups` (token `groups` claim, or LDAP groups for certificate callers). Empty: 403 for everyone |
 | `SESSION_IDLE_TIMEOUT` | `30m` | A session not used for this long ends; an open event stream counts as use |

@@ -53,10 +53,11 @@ info:
 
     Alternatively a trusted reverse proxy performing mTLS forwards the client
     certificate's common name (the CN alone, not the subject DN) in the
-    `{{ .ProxyAuthHeader }}` header. It must match an LDAP username. The header is only accepted from the
-    configured trusted proxies; from any other peer it is ignored. When it is
-    accepted it takes precedence and the request fails if the user is unknown (no
-    Bearer fallback).
+    `{{ .ProxyAuthHeader }}` header. It must match an LDAP user's
+    username, or their email address with `PROXY_AUTH_MATCH=email`. The header is
+    only accepted from the configured trusted proxies; from any other peer it is
+    ignored. When it is accepted it takes precedence and the request fails if the
+    user is unknown (no Bearer fallback).
 {{- end }}
 servers:
   - url: /
@@ -6655,7 +6656,8 @@ components:
       in: header
       name: {{ json .ProxyAuthHeader }}
       description: |
-        Common name of the client certificate (the CN alone, e.g. `alice`),
+        Common name of the client certificate (the CN alone, e.g. `alice`, or
+        `alice@example.com` with `PROXY_AUTH_MATCH=email`),
         set by the mTLS-terminating reverse proxy. Not settable by clients.
 {{- end }}
   parameters:

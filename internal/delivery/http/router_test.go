@@ -72,6 +72,16 @@ func (memDir) FindByUsername(_ context.Context, name string) (domain.User, error
 	return domain.User{}, domain.ErrUserNotFound
 }
 
+func (memDir) FindByEmail(_ context.Context, email string) (domain.User, error) {
+	for _, u := range directoryUsers {
+		if strings.EqualFold(u.Email, email) {
+			return u, nil
+		}
+	}
+
+	return domain.User{}, domain.ErrUserNotFound
+}
+
 func (memDir) FindByID(_ context.Context, id string) (domain.User, error) {
 	for _, u := range directoryUsers {
 		if u.DirectoryID == id {
@@ -98,6 +108,19 @@ func (r *memRepo) GetByUsername(_ context.Context, name string) (domain.User, er
 
 	for _, u := range r.users {
 		if u.Username == name {
+			return u, nil
+		}
+	}
+
+	return domain.User{}, domain.ErrUserNotFound
+}
+
+func (r *memRepo) GetByEmail(_ context.Context, email string) (domain.User, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	for _, u := range r.users {
+		if strings.EqualFold(u.Email, email) {
 			return u, nil
 		}
 	}

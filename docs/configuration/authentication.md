@@ -60,7 +60,8 @@ In the API, a disabled user's tokens stop working at once anyway, as every reque
 
 When `PROXY_AUTH_HEADER` is set (e.g. `X-SSL-Client-CN`), a reverse proxy that terminates mTLS can forward the verified client certificate's common name in that header: the CN alone, such as `alice`, not the subject DN (`CN=alice,O=Example,C=DE`).
 
-- The common name is the username. It is matched case-insensitively against the LDAP username.
+- The common name is matched case-insensitively against the LDAP username or, with `PROXY_AUTH_MATCH=email`, against the email address (the first `mail` value in LDAP).
+- With `email`, an address that several enabled users have signs in none of them (401). Every address must be unique, and users should not be able to change their own: whoever holds the address is who the certificate signs in.
 - When the header is present it **takes precedence** over `Authorization`. If the user is unknown or disabled (a DN is an unknown user), the request gets 401, and the Bearer token is **not** tried as a fallback.
 - The principal's profile and groups come from the stored LDAP user. `expires_at` is absent, and `/auth/me` returns empty `claims`.
 
@@ -82,7 +83,7 @@ location / {
 
 Users live in the PostgreSQL table `users`. Migrations run automatically at startup. The table is filled **only from LDAP**, never from token claims:
 
-1. **First login.** If the username (Bearer: `preferred_username`; proxy: certificate CN) is not in the DB yet, the API searches LDAP for `(&LDAP_USER_FILTER(LDAP_USERNAME_ATTR=<name>))` below `LDAP_BASE_DN`. A match is stored. No match → 401.
+1. **First login.** If the username (Bearer: `preferred_username`; proxy: certificate CN) is not in the DB yet, the API searches LDAP for `(&LDAP_USER_FILTER(LDAP_USERNAME_ATTR=<name>))` below `LDAP_BASE_DN` (by `mail` for a certificate with `PROXY_AUTH_MATCH=email`). A match is stored. No match → 401.
 2. **Right after startup, then every `LDAP_SYNC_INTERVAL`.** Each stored user is looked up again by `LDAP_ID_ATTR` (default `entryUUID`), and its username, `mail`, `displayName` and groups are updated. A user that no longer exists in LDAP is marked **disabled** and gets 401 until it shows up in LDAP again. Their [static tokens](../user/tokens.md) are revoked for good, in the API and, over RabbitMQ, in the other services (see [Disabled users](#disabled-users)).
 
 Usernames are always stored and compared **lowercase**: the certificate CN, `preferred_username` and the LDAP value are all lowercased first, and a DB constraint enforces this. Groups are stored as their own entity (`groups` table, linked through `user_groups`): each `memberOf` DN becomes a group whose ID is the canonical lowercase DN and whose name is its `CN`. A user's memberships are replaced on every login import and sync. Group names (not IDs) are what appears in `Principal.Groups` and what `RequireGroup` matches. Users are matched to LDAP entries by their LDAP ID (`directory_id`), and groups by their DN, so renames are picked up by the sync. If a username moves to a different LDAP entry, the newer entry takes it over.

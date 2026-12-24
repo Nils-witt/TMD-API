@@ -202,3 +202,34 @@ func (d *fakeDir) FindByID(_ context.Context, id string) (domain.User, error) {
 
 	return domain.User{}, domain.ErrUserNotFound
 }
+
+func (d *fakeDir) FindByEmail(_ context.Context, email string) (domain.User, error) {
+	if d.err != nil {
+		return domain.User{}, d.err
+	}
+
+	for _, u := range d.users {
+		if strings.EqualFold(u.Email, email) {
+			return u, nil
+		}
+	}
+
+	return domain.User{}, domain.ErrUserNotFound
+}
+
+func (r *fakeRepo) GetByEmail(_ context.Context, email string) (domain.User, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.err != nil {
+		return domain.User{}, r.err
+	}
+
+	for _, u := range r.byID {
+		if strings.EqualFold(u.Email, email) {
+			return u, nil
+		}
+	}
+
+	return domain.User{}, domain.ErrUserNotFound
+}

@@ -183,7 +183,8 @@ the CN, hence the `map` (in the `http` block). Don't match `CN=` anywhere in
 the subject: another attribute's value may contain it.
 
 Set `PROXY_AUTH_HEADER=X-SSL-Client-CN` and include this proxy's address in
-`TRUSTED_PROXIES`. The common name must be an LDAP username. The SPA
+`TRUSTED_PROXIES`. The common name must be an LDAP username, or with
+`PROXY_AUTH_MATCH=email` a user's email address. The SPA
 reaches this host as `mtlsApiBaseUrl`; add the SPA's origin to
 `CORS_ALLOWED_ORIGINS`, since the browser sends the certificate with
 credentialed CORS requests. See [Client certificates via a reverse

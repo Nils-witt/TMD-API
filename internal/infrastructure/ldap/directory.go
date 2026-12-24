@@ -114,6 +114,11 @@ func (d *Directory) FindByUsername(ctx context.Context, username string) (domain
 	return d.findOne(ctx, d.opts.UsernameAttr, username)
 }
 
+// FindByEmail returns the directory user with the given email address.
+func (d *Directory) FindByEmail(ctx context.Context, email string) (domain.User, error) {
+	return d.findOne(ctx, d.opts.EmailAttr, email)
+}
+
 // FindByID returns the directory user with the given directory ID.
 func (d *Directory) FindByID(ctx context.Context, id string) (domain.User, error) {
 	return d.findOne(ctx, d.opts.IDAttr, id)
@@ -150,7 +155,7 @@ func (d *Directory) findOne(ctx context.Context, attr, value string) (domain.Use
 	}
 
 	if len(res.Entries) > 1 {
-		return domain.User{}, fmt.Errorf("ldap: %s=%q matches multiple entries", attr, value)
+		return domain.User{}, fmt.Errorf("ldap: %w: %s=%q", domain.ErrUserAmbiguous, attr, value)
 	}
 
 	return d.toUser(res.Entries[0])
