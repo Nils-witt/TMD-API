@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"nilswitt.dev/tmd-kit/buildinfo"
+	"nilswitt.dev/tmd-kit/configlog"
 	"nilswitt.dev/tmd-kit/health"
 	"nilswitt.dev/tmd-kit/logging"
 
@@ -31,6 +32,13 @@ import (
 
 // shutdownTimeout bounds stopping the health listener.
 const shutdownTimeout = 5 * time.Second
+
+// configUnset describes in the startup log what an unset variable without a
+// default stands for.
+var configUnset = map[string]string{
+	"METRICS_ADDR": "metrics off",
+	"INSTANCE_ID":  "host name and a random suffix",
+}
 
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == health.CommandName {
@@ -57,6 +65,7 @@ func run() error {
 	build := buildinfo.Get()
 	log.Info("starting worker", "version", build.Version, "commit", build.Commit, "build_time", build.BuildTime,
 		"instance", cfg.Cluster.InstanceID)
+	configlog.Log[config.WorkerConfig](log, configUnset)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

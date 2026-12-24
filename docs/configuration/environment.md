@@ -4,6 +4,8 @@ This page is the reference of every variable; `internal/config` tests fail when 
 
 The API reads its configuration from environment variables only. The `Config` struct in [`internal/config`](https://github.com/Nils-witt/TMD-API/tree/main/internal/config) defines them (`WorkerConfig` for the worker), and the API refuses to start when a value is missing or invalid, naming the variable. A `.env` file in the working directory is loaded if it exists, and real environment variables take precedence over it. [`.env.example`](https://github.com/Nils-witt/TMD-API/blob/main/.env.example) lists every variable. The settings a reverse proxy has to match (`TRUSTED_PROXIES`, `PROXY_AUTH_HEADER`, `MAX_UPLOAD_BYTES`, the `HTTP_*_TIMEOUT`s and the rate limits) are explained in [Reverse proxy](../external/reverse-proxy.md).
 
+At startup the API (and the worker) logs every variable it reads, one `config` record each at level `info`, with its value or the default that applies. Secrets are masked: passwords in URLs, and variables named `*_SECRET`, `*_TOKEN`, `*_PASSWORD` or `*_KEY`, show at most their last five characters.
+
 | Variable | Default | Description |
 |---|---|---|
 | `HTTP_ADDR` | `:8080` | Listen address |
