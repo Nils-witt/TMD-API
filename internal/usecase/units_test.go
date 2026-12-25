@@ -159,6 +159,13 @@ func TestUnitFeed(t *testing.T) {
 		t.Fatalf("seed = %v, want [nil 2]", got)
 	}
 
+	// The feed is connected a moment before it announces the units.
+	select {
+	case <-sub.Ready():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the units were not announced")
+	}
+
 	if types, _ := sub.Take(); len(types) != 1 || types[0] != usecase.UnitsChangeType {
 		t.Errorf("announced %v, want units", types)
 	}
