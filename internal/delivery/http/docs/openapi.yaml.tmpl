@@ -7817,7 +7817,7 @@ components:
             url:
               type: string
               format: uri
-              description: The MapLibre style JSON, an absolute https URL the browser loads.
+              description: A MapLibre style JSON or a raster tile URL template ({z}/{x}/{y}, {quadkey} or {bbox-epsg-3857}), an absolute https URL the browser loads.
               example: https://sgx.geodatenzentrum.de/gdz_basemapde_vektor/styles/bm_web_col.json
             is_default: { type: boolean }
     MapStyleInput:
