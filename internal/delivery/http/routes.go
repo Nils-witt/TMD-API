@@ -334,7 +334,7 @@ func (rt v1Routes) catalog(path string, svc handler.CatalogService, manage gin.H
 	rt.v1.DELETE(path+"/:id", manage, ifMatch, h.Delete)
 }
 
-// maps: map styles and settings are readable by every caller, changeable
+// maps: map styles, WMTS layers and settings are readable by every caller, changeable
 // with maps.manage; each scope's overlays and view with maps.scope_overlays.
 func (rt v1Routes) maps() {
 	manage, ifMatch := need(domain.PermissionMapsManage), rt.mw.ifMatch
@@ -345,6 +345,13 @@ func (rt v1Routes) maps() {
 	rt.v1.PUT("/map-styles/:id", manage, ifMatch, stylesH.Replace)
 	rt.v1.PATCH("/map-styles/:id", manage, ifMatch, stylesH.Patch)
 	rt.v1.DELETE("/map-styles/:id", manage, ifMatch, stylesH.Delete)
+	layersH := handler.NewWMTSLayersHandler(rt.d.WMTSLayers)
+	rt.v1.GET("/wmts-layers", layersH.List)
+	rt.v1.GET("/wmts-layers/:id", layersH.Get)
+	rt.v1.POST("/wmts-layers", manage, layersH.Create)
+	rt.v1.PUT("/wmts-layers/:id", manage, ifMatch, layersH.Replace)
+	rt.v1.PATCH("/wmts-layers/:id", manage, ifMatch, layersH.Patch)
+	rt.v1.DELETE("/wmts-layers/:id", manage, ifMatch, layersH.Delete)
 	settingsH := handler.NewMapSettingsHandler(rt.d.MapSettings)
 	rt.v1.GET("/map-settings", settingsH.Get)
 	rt.v1.PUT("/map-settings", manage, settingsH.Replace)

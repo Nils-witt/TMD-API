@@ -19,7 +19,7 @@ The admin group (`ADMIN_GROUP`) holds every personal permission and grants them 
 | Workflows and the worker inbox | [Workflows](workflows.md) | `workflows.view`, `.edit`, `.manage` |
 | Export templates | [Export templates](export-templates.md) | `export-templates.manage` |
 | Service URLs | [SPA settings](spa-settings.md#service-urls) | admin group |
-| Map styles and map settings | [SPA settings](spa-settings.md#maps) | `maps.manage` |
+| Map styles, WMTS layers and map settings | [SPA settings](spa-settings.md#maps) | `maps.manage` |
 | Dashboard layouts | [SPA settings](spa-settings.md#dashboard-layouts) | `layouts.manage` for global and group layouts |
 | Backup instances | [SPA settings](spa-settings.md#backup-instances) | `backups.view`, `backups.manage` |
 | Sessions of other users | [Permissions and user functions](permissions.md#sessions) | `sessions.view`, `sessions.manage` |

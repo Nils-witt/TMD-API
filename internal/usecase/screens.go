@@ -174,7 +174,8 @@ func (s *ScreenService) Authenticate(ctx context.Context, raw string) (domain.Pr
 
 // OverlayToken returns a token for the tile server that loads the overlays of
 // the map view last sent to sc, as far as who sent it may see them. raw is
-// empty while there is nothing to load.
+// empty while there is nothing to load. The IDs of WMTS layers among the
+// overlays name no map of the tile server, which grants nothing for them.
 func (s *ScreenService) OverlayToken(_ context.Context, sc domain.Screen) (raw string, expires time.Time, err error) {
 	if s.d.Tokens == nil || sc.Link == nil || sc.Link.MapSenderSubject == "" {
 		return "", time.Time{}, nil

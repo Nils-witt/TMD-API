@@ -122,8 +122,9 @@ tags:
       assignment.
   - name: maps
     description: |
-      Map styles (MapLibre basemaps) and map settings for the SPA's map
-      widgets. The SPA loads the overlays from the tile server itself.
+      Map styles (MapLibre basemaps), WMTS layers and map settings for the
+      SPA's map widgets. The SPA loads the overlays from the tile server and
+      the WMTS servers itself.
       Changes require `maps.manage`.
   - name: instances
     description: The instances of the stack the SPA can connect to, the cloud and its read-only caches.
@@ -5003,6 +5004,139 @@ paths:
         "412": { $ref: "#/components/responses/PreconditionFailed" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/wmts-layers:
+    get:
+      tags: [maps]
+      operationId: listWMTSLayers
+      summary: List WMTS layers
+      description: Active WMTS layers, newest first. Names are unique (case-insensitive) among active layers.
+      parameters:
+        - { $ref: "#/components/parameters/Before" }
+        - { $ref: "#/components/parameters/Limit" }
+      responses:
+        "200":
+          description: A page of WMTS layers.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WMTSLayerList" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    post:
+      tags: [maps]
+      operationId: createWMTSLayer
+      summary: Create a WMTS layer
+      description: Requires `maps.manage`. The API stores the layer as given and never calls the WMTS server.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WMTSLayerInput" }
+      responses:
+        "201":
+          description: The new WMTS layer.
+          headers:
+            Location:
+              description: URL of the new entity.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WMTSLayer" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/wmts-layers/{id}:
+    get:
+      tags: [maps]
+      operationId: getWMTSLayer
+      summary: Get a WMTS layer
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The WMTS layer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WMTSLayer" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    put:
+      tags: [maps]
+      operationId: replaceWMTSLayer
+      summary: Replace a WMTS layer
+      description: Requires `maps.manage`.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WMTSLayerReplace" }
+      responses:
+        "200":
+          description: The updated WMTS layer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WMTSLayer" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [maps]
+      operationId: patchWMTSLayer
+      summary: Update a WMTS layer (JSON merge patch)
+      description: Requires `maps.manage`.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema: { $ref: "#/components/schemas/WMTSLayerPatch" }
+      responses:
+        "200":
+          description: The updated WMTS layer.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WMTSLayer" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [maps]
+      operationId: deleteWMTSLayer
+      summary: Delete a WMTS layer
+      description: Soft-deletes the WMTS layer (requires `maps.manage`). Map defaults and screens naming it skip it.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+        - { $ref: "#/components/parameters/IfMatch" }
+      responses:
+        "204":
+          description: Deleted.
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "412": { $ref: "#/components/responses/PreconditionFailed" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/workflows:
     get:
       tags: [workflows]
@@ -7840,6 +7974,76 @@ components:
         name: { type: string, minLength: 1 }
         url: { type: string, format: uri, maxLength: 2048 }
         is_default: { type: boolean }
+    GeoBounds:
+      type: object
+      description: An area in degrees that does not cross the antimeridian.
+      required: [west, south, east, north]
+      properties:
+        west: { type: number, minimum: -180, maximum: 180 }
+        south: { type: number, minimum: -90, maximum: 90 }
+        east: { type: number, minimum: -180, maximum: 180 }
+        north: { type: number, minimum: -90, maximum: 90 }
+    WMTSLayer:
+      allOf:
+        - $ref: "#/components/schemas/EntityMeta"
+        - type: object
+          required: [id, name, description, capabilities_url, layer, tile_url, tile_size, min_zoom, max_zoom, bounds, attribution]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string, example: Hiking trails }
+            description: { type: string }
+            capabilities_url: { type: string, format: uri, description: The capabilities document the layer was taken from. }
+            layer: { type: string, description: The identifier of the layer in the capabilities. }
+            tile_url:
+              type: string
+              description: The raster tiles in Web Mercator, an absolute https URL template with {z} (or {zz}, the zoom level in two digits), {x} and {y} the browser loads.
+              example: "https://maps.example.org/wmts/trails/default/EPSG:3857:{z}/{y}/{x}.png"
+            tile_size: { type: integer, enum: [256, 512], description: The edge length of a tile in pixels. }
+            min_zoom: { type: integer }
+            max_zoom: { type: integer }
+            bounds: { $ref: "#/components/schemas/GeoBounds" }
+            attribution: { type: string, description: Plain text the maps show with the layer. }
+    WMTSLayerInput:
+      type: object
+      required: [name, capabilities_url, layer, tile_url, tile_size, min_zoom, max_zoom, bounds]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 1024 }
+        description: { type: string, maxLength: 1024, default: "" }
+        capabilities_url: { type: string, format: uri, maxLength: 2048 }
+        layer: { type: string, minLength: 1, maxLength: 1024 }
+        tile_url: { type: string, maxLength: 2048 }
+        tile_size: { type: integer, enum: [256, 512] }
+        min_zoom: { type: integer, minimum: 0, maximum: 24 }
+        max_zoom: { type: integer, minimum: 0, maximum: 24 }
+        bounds: { $ref: "#/components/schemas/GeoBounds" }
+        attribution: { type: string, maxLength: 1024, default: "" }
+    WMTSLayerReplace:
+      type: object
+      required: [name, description, capabilities_url, layer, tile_url, tile_size, min_zoom, max_zoom, bounds, attribution]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 1024 }
+        description: { type: string, maxLength: 1024 }
+        capabilities_url: { type: string, format: uri, maxLength: 2048 }
+        layer: { type: string, minLength: 1, maxLength: 1024 }
+        tile_url: { type: string, maxLength: 2048 }
+        tile_size: { type: integer, enum: [256, 512] }
+        min_zoom: { type: integer, minimum: 0, maximum: 24 }
+        max_zoom: { type: integer, minimum: 0, maximum: 24 }
+        bounds: { $ref: "#/components/schemas/GeoBounds" }
+        attribution: { type: string, maxLength: 1024 }
+    WMTSLayerPatch:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 1024 }
+        description: { type: string, maxLength: 1024 }
+        capabilities_url: { type: string, format: uri, maxLength: 2048 }
+        layer: { type: string, minLength: 1, maxLength: 1024 }
+        tile_url: { type: string, maxLength: 2048 }
+        tile_size: { type: integer, enum: [256, 512] }
+        min_zoom: { type: integer, minimum: 0, maximum: 24 }
+        max_zoom: { type: integer, minimum: 0, maximum: 24 }
+        bounds: { $ref: "#/components/schemas/GeoBounds" }
+        attribution: { type: string, maxLength: 1024 }
     WorkflowGraph:
       type: object
       description: >-
@@ -8026,6 +8230,17 @@ components:
           type: string
           format: uuid
           description: Cursor for the next page (`before`); absent on the last page.
+    WMTSLayerList:
+      type: object
+      required: [wmts_layers]
+      properties:
+        wmts_layers:
+          type: array
+          items: { $ref: "#/components/schemas/WMTSLayer" }
+        next_before:
+          type: string
+          format: uuid
+          description: Cursor for the next page (`before`); absent on the last page.
     MessageFunction:
       type: object
       required: [id, name]
@@ -8181,7 +8396,7 @@ components:
       properties:
         default_overlays:
           type: array
-          description: IDs of the overlays (the tile server's map UUIDs) switched on by default. IDs the tile server no longer has are kept; the SPA skips them.
+          description: IDs of the overlays (the tile server's map UUIDs, or WMTS layers) switched on by default. IDs that no longer exist are kept; the SPA skips them.
           items: { type: string }
         proposed_downloads:
           type: array
@@ -8248,7 +8463,7 @@ components:
           description: The session's scope; null for Global.
         default_overlays:
           type: [array, "null"]
-          description: The scope's own default overlays (tile server map UUIDs); null while it inherits them.
+          description: The scope's own default overlays (UUIDs of tile server maps or WMTS layers); null while it inherits them.
           items: { type: string }
         effective_default_overlays:
           type: array

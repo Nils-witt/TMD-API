@@ -40,7 +40,7 @@ var linkedScreenRoutes = []string{
 	"/api/v1/messages", "/api/v1/messages/:id", "/api/v1/messages/:id/files/:fid", "/api/v1/message-tags", "/api/v1/message-settings",
 	"/api/v1/mission-types", "/api/v1/mission-type-groups", "/api/v1/logbook-types", "/api/v1/file-types",
 	"/api/v1/medical-categories", "/api/v1/transmission-ways", "/api/v1/unit-types", "/api/v1/scopes",
-	"/api/v1/map-styles", "/api/v1/map-settings", "/api/v1/scope-map-settings",
+	"/api/v1/map-styles", "/api/v1/wmts-layers", "/api/v1/map-settings", "/api/v1/scope-map-settings",
 	"/api/v1/service-urls", "/api/v1/instances", "/api/v1/connections",
 }
 

@@ -233,6 +233,7 @@ type repositories struct {
 	backupInstances  *postgres.BackupInstanceRepository
 	instances        *postgres.InstanceRepository
 	mapStyles        *postgres.MapStyleRepository
+	wmtsLayers       *postgres.WMTSLayerRepository
 	mapSettings      *postgres.MapSettingsRepository
 	scopeMapSettings *postgres.ScopeMapSettingsRepository
 	serviceURLs      *postgres.ServiceURLsRepository
@@ -275,6 +276,7 @@ func newRepositories(pool *pgxpool.Pool) repositories {
 		backupInstances:  postgres.NewBackupInstanceRepository(pool),
 		instances:        postgres.NewInstanceRepository(pool),
 		mapStyles:        postgres.NewMapStyleRepository(pool),
+		wmtsLayers:       postgres.NewWMTSLayerRepository(pool),
 		mapSettings:      postgres.NewMapSettingsRepository(pool),
 		scopeMapSettings: postgres.NewScopeMapSettingsRepository(pool),
 		serviceURLs:      postgres.NewServiceURLsRepository(pool),

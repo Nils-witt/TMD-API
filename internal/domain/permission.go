@@ -232,7 +232,7 @@ var GrantablePermissions = []PermissionInfo{
 	},
 	{
 		Name: PermissionMapsManage, Area: AreaMaps, Kind: PermissionPersonal,
-		Description: "Create, change and delete map styles, change the map settings.",
+		Description: "Create, change and delete map styles and WMTS layers, change the map settings.",
 	},
 	{
 		Name: PermissionMapsScopeOverlays, Area: AreaMaps, Kind: PermissionFunctional,
