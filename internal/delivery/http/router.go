@@ -86,6 +86,8 @@ type Deps struct {
 	TransmissionWays handler.CatalogService
 	// MapStyles manages the basemaps of the SPA's map widgets.
 	MapStyles handler.MapStyleService
+	// WMTSLayers manages the WMTS layers the SPA's maps offer as overlays.
+	WMTSLayers handler.WMTSLayerService
 	// MapSettings manages the defaults of the SPA's maps.
 	MapSettings handler.MapSettingsService
 	// ScopeMapSettings manages the map defaults of the session's scope.

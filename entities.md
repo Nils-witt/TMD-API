@@ -351,7 +351,24 @@ seeds the basemap.de Color (default), Gray and Black and white styles.
 | URL | `url` | string | Absolute `https://` URL without credentials, ≤ 2048 characters; loaded by the browser. |
 | IsDefault | `is_default` | bool | At most one; making a style the default clears the others. |
 
-Overlays are not stored: they are the maps of the tile server, which the SPA
+### WMTSLayer (`wmts_layers`, `wmtslayer.go`)
+A layer of a public WMTS server the SPA's maps offer as an overlay. The browser
+loads the tiles itself; the API never calls the server.
+
+| Field | Stored as | Type | Notes |
+|---|---|---|---|
+| ID | entity ID | UUIDv7 | Default overlays and screens name the layer by it. |
+| Name | `name` | string | Unique (case-insensitive) among active layers. |
+| Description | `description` | string | |
+| CapabilitiesURL | `capabilities_url` | string | Absolute `https://` URL without credentials, ≤ 2048 characters. |
+| Layer | `layer` | string | Its identifier in the capabilities. |
+| TileURL | `tile_url` | string | As CapabilitiesURL, with `{z}` (or `{zz}`, in two digits), `{x}` and `{y}` in Web Mercator. |
+| TileSize | `tile_size` | int | 256 or 512 pixels. |
+| MinZoom, MaxZoom | `min_zoom`, `max_zoom` | int | 0-24, in order. |
+| Bounds | `west`, `south`, `east`, `north` | double precision | Degrees, not across the antimeridian. |
+| Attribution | `attribution` | string | Plain text. |
+
+The other overlays are not stored: they are the maps of the tile server, which the SPA
 loads itself (at the TilesURL of ServiceURLs, else `tilesBaseUrl` in its `config.json`). The tile server decides who
 sees which map.
 

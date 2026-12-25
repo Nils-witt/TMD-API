@@ -182,7 +182,7 @@ func TestScreenReadsOnly(t *testing.T) {
 
 	for _, path := range []string{
 		pathMissions, "/api/v1/log-entries?mission=" + mission, "/api/v1/tasks?mission=" + mission, "/api/v1/mission-units?mission=" + mission, "/api/v1/units",
-		"/api/v1/sketch-shapes", "/api/v1/patients", "/api/v1/messages", "/api/v1/scopes", "/api/v1/map-styles",
+		"/api/v1/sketch-shapes", "/api/v1/patients", "/api/v1/messages", "/api/v1/scopes", "/api/v1/map-styles", pathWMTSLayers,
 		"/api/v1/scope-map-settings", "/api/v1/service-urls", "/api/v1/uhs", "/api/v1/message-tags", "/api/v1/message-settings",
 	} {
 		s.request(http.MethodGet, path, 200)

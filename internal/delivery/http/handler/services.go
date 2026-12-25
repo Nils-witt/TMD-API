@@ -212,6 +212,16 @@ type MapStyleService interface {
 	EntityService[domain.MapStyle, usecase.MapStylePatch]
 }
 
+// WMTSLayerService manages the WMTS layers. Its Create takes the fields of the
+// new layer as a patch of an empty one.
+type WMTSLayerService interface {
+	List(ctx context.Context, p domain.Page) ([]domain.WMTSLayer, string, error)
+	Get(ctx context.Context, id string) (domain.WMTSLayer, error)
+	Create(ctx context.Context, p usecase.WMTSLayerPatch) (domain.WMTSLayer, error)
+	Update(ctx context.Context, id string, p usecase.WMTSLayerPatch) (domain.WMTSLayer, error)
+	Delete(ctx context.Context, id string) error
+}
+
 // MissionExportService renders missions with export templates.
 type MissionExportService interface {
 	IntermediateReport(ctx context.Context, missionID, templateID string) (usecase.ExportPDF, error)
@@ -391,6 +401,7 @@ var (
 	_ MessageSettingsService  = (*usecase.MessageSettingsService)(nil)
 	_ MissionSettingsService  = (*usecase.MissionSettingsService)(nil)
 	_ MapStyleService         = (*usecase.MapStyleService)(nil)
+	_ WMTSLayerService        = (*usecase.WMTSLayerService)(nil)
 	_ MissionExportService    = (*usecase.MissionExportService)(nil)
 	_ MissionService          = (*usecase.MissionService)(nil)
 	_ MissionTypeService      = (*usecase.MissionTypeService)(nil)

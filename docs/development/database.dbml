@@ -1215,6 +1215,40 @@ Table map_styles {
   Note: 'Basemaps of the SPA (MapLibre styles).'
 }
 
+Table wmts_layers {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  name text [not null]
+  description text [default: '', not null]
+  capabilities_url text [not null]
+  layer text [not null, note: 'Identifier in the capabilities']
+  tile_url text [not null, note: 'Template with {z} or {zz}, {x} and {y}']
+  tile_size integer [not null]
+  min_zoom integer [not null]
+  max_zoom integer [not null]
+  west "double precision" [not null]
+  south "double precision" [not null]
+  east "double precision" [not null]
+  north "double precision" [not null]
+  attribution text [default: '', not null]
+  ~entity_meta
+
+  indexes {
+    `lower(name)` [name: 'wmts_layers_name_key', note: 'UNIQUE WHERE (deleted_at IS NULL)']
+  }
+
+  checks {
+    `((west >= ('-180'::integer)::double precision) AND (west < east) AND (east <= (180)::double precision) AND (south >= ('-90'::integer)::double precision) AND (south < north) AND (north <= (90)::double precision))` [name: 'wmts_layers_bounds_check']
+    `(capabilities_url ~ '^https://[^/?#]+'::text)` [name: 'wmts_layers_capabilities_url_check']
+    `(btrim(layer) <> ''::text)` [name: 'wmts_layers_layer_check']
+    `(btrim(name) <> ''::text)` [name: 'wmts_layers_name_check']
+    `(tile_size = ANY (ARRAY[256, 512]))` [name: 'wmts_layers_tile_size_check']
+    `(tile_url ~ '^https://[^/?#]+'::text)` [name: 'wmts_layers_tile_url_check']
+    `((min_zoom >= 0) AND (min_zoom <= max_zoom) AND (max_zoom <= 24))` [name: 'wmts_layers_zoom_check']
+  }
+
+  Note: 'Layers of public WMTS servers the maps of the SPA offer as overlays.'
+}
+
 Table mission_settings {
   id uuid [pk, default: `gen_uuid_v7()`]
   required_fields "text[]" [default: `'{}'::text[]`, not null, note: 'JSON names of the mission fields']
@@ -1764,6 +1798,7 @@ TableGroup sketches {
 
 TableGroup spa_settings {
   map_styles
+  wmts_layers
   map_settings
   scope_map_settings
   dashboard_layouts

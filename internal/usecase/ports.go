@@ -485,6 +485,11 @@ type MapStyleRepository interface {
 	EntityRepository[domain.MapStyle]
 }
 
+// WMTSLayerRepository persists the WMTS layers.
+type WMTSLayerRepository interface {
+	EntityRepository[domain.WMTSLayer]
+}
+
 // BackupInstanceRepository persists the go-backup-tool instances with their
 // API tokens. List returns every active instance by name; Create stores token,
 // Update replaces it unless token is nil. Tokens returns the token of each

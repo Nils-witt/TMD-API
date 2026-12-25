@@ -504,6 +504,7 @@ func (w *wiring) serviceDeps() httpdelivery.Deps {
 		Scopes:            usecase.NewCatalogService(r.catalogs, domain.CatalogScopes),
 		TransmissionWays:  usecase.NewCatalogService(r.catalogs, domain.CatalogTransmissionWays),
 		MapStyles:         usecase.NewMapStyleService(r.mapStyles),
+		WMTSLayers:        usecase.NewWMTSLayerService(r.wmtsLayers),
 		MapSettings:       usecase.NewMapSettingsService(r.mapSettings),
 		ScopeMapSettings:  usecase.NewScopeMapSettingsService(r.scopeMapSettings, r.mapSettings),
 		ServiceURLs:       usecase.NewServiceURLsService(r.serviceURLs),
