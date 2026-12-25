@@ -61,6 +61,8 @@ type entityEnv struct {
 	sessions map[bool]string
 	// hooks receives the webhooks of action tasks.
 	hooks *hookServer
+	// changes feeds the event streams; nothing listens to the database.
+	changes *usecase.ChangeFeed
 }
 
 // hookServer records the webhooks it receives. A path ending in /fail
@@ -169,6 +171,7 @@ func newEntityEnv(t *testing.T) entityEnv {
 	)
 
 	hooks := newHookServer(t)
+	changes := usecase.NewChangeFeed()
 	functions := newMemFunctions(memGroups{users: users})
 	functions.created = func(fn domain.UserFunction) { storeFunction(t, pool, fn) }
 	storeFunction(t, pool, functions.byID[operatorFunctionID])
@@ -261,10 +264,12 @@ func newEntityEnv(t *testing.T) entityEnv {
 		unitStatus = usecase.NewUnitStatusInbox(nil, inbox, slog.New(slog.DiscardHandler))
 		d.MaxUploadBytes = testMaxUpload
 		d.MCPEnabled = true
+		d.Changes = changes
+		withScreens(t, d, postgres.NewScreenRepository(pool, true), missionsSvc)
 	})
 	e := entityEnv{
 		testEnv: env, admin: env.provider.Token(t, env.provider.Claims()), pdf: pdf, audit: audit, worker: worker, due: due, unitStatus: unitStatus, t: t,
-		sessions: map[bool]string{}, hooks: hooks,
+		sessions: map[bool]string{}, hooks: hooks, changes: changes,
 	}
 	e.sessions[true] = e.startSession(true, domain.AllPermissionsFunctionID, "")
 	e.sessions[false] = e.startSession(false, operatorFunctionID, "")

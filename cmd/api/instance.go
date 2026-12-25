@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -18,23 +19,54 @@ import (
 
 	"nilswitt.dev/tmd-api/internal/config"
 	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/infrastructure/postgres"
 	"nilswitt.dev/tmd-api/internal/usecase"
 )
 
+// identityLoadTimeout covers waiting for another instance that creates the
+// identity.
+const identityLoadTimeout = 30 * time.Second
+
 // identity is how the other instances of the stack know this one.
 type identity struct {
-	id  string
+	// id is empty without a role.
+	id string
+	// key also signs the overlay tokens of screens.
 	key *rsa.PrivateKey
 }
 
 // loadIdentity reads the identity in KEYS_DIR, creating it on the first
-// start, and logs what an admin registers it with.
+// start, and with a role logs what an admin registers it with.
+//
+// It holds a database lock: instances that share KEYS_DIR and start for the
+// first time together would each go on with a key of their own.
 func (w *wiring) loadIdentity() (identity, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), identityLoadTimeout)
+	defer cancel()
+
+	var self identity
+
+	err := postgres.WithKeysLock(ctx, w.pool, func() error {
+		var err error
+
+		self, err = w.readIdentity()
+
+		return err
+	})
+
+	return self, err
+}
+
+func (w *wiring) readIdentity() (identity, error) {
 	dir := w.cfg.Instance.KeysDir
 
 	key, err := serverkey.EnsureLoadPrivateKey(dir)
 	if err != nil {
 		return identity{}, fmt.Errorf("KEYS_DIR: %w", err)
+	}
+
+	if w.cfg.Instance.Role == config.RoleNone {
+		return identity{key: key}, nil
 	}
 
 	id, replaced, err := serverid.EnsureServerUUID(dir)
@@ -70,7 +102,8 @@ func (w *wiring) addInstance(self identity, d *instanceDeps) error {
 		return err
 	}
 
-	// A cache serves what it has to the other caches, and signs nothing.
+	// A cache serves what it has to the other caches. It issues no passes and
+	// signs no change log.
 	if w.cfg.Instance.Role != config.RoleCloud {
 		return nil
 	}

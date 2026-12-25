@@ -175,6 +175,10 @@ func (s *IdentityService) function(ctx context.Context, p domain.Principal, id s
 // scope instead. A session that ended (or idled, or whose function p may no
 // longer choose) yields a domain.SessionEndedError.
 func (s *IdentityService) Access(ctx context.Context, p domain.Principal, sessionID string) (Access, error) {
+	if p.Screen != nil {
+		return s.screenAccess(ctx, *p.Screen)
+	}
+
 	personal, err := s.personal(ctx, p)
 	if err != nil {
 		return Access{}, err
@@ -308,6 +312,24 @@ func (s *IdentityService) tokenAccess(ctx context.Context, p domain.Principal, p
 	}
 
 	return Access{Permissions: domain.ResolvePermissions(personal, fn.Permissions).Intersect(t.Scopes), Session: &sess}, nil
+}
+
+// screenAccess is Access for a screen: what its link allows, in the link's
+// scope.
+func (s *IdentityService) screenAccess(ctx context.Context, sc domain.Screen) (Access, error) {
+	if sc.Link == nil {
+		return Access{}, nil
+	}
+
+	subScopes, err := s.subScopes(ctx, sc.Link.ScopeID)
+	if err != nil {
+		return Access{}, err
+	}
+
+	return Access{Permissions: sc.Permissions(), Session: &domain.Session{
+		FunctionName: domain.ScreenFunctionName, ScopeID: sc.Link.ScopeID, ScopeName: sc.Link.ScopeName,
+		SubScopeIDs: subScopes, UHSID: sc.Link.UHSID, Views: []string{domain.ViewDesktop},
+	}}, nil
 }
 
 // SessionChoice is a user function and mission scope chosen by a user.

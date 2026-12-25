@@ -36,6 +36,7 @@ const (
 	AreaMessages        = "messages"
 	AreaAao             = "aao"
 	AreaSketches        = "sketches"
+	AreaScreens         = "screens"
 )
 
 // Functional permissions. The missions ones cover their logbook, tasks,
@@ -70,6 +71,10 @@ const (
 	// personal maps area: maps.manage sets the global defaults. The name
 	// predates the view and stays, as functions hold it.
 	PermissionMapsScopeOverlays = "maps.scope_overlays"
+	// PermissionScreensControl links screens to the session's scope and
+	// sends them what to show. It requires what every linked screen shows, so
+	// nobody sees more on a screen than in their own session.
+	PermissionScreensControl = "screens.control"
 )
 
 // Personal permissions. The historic ones (data of missions closed longer
@@ -276,6 +281,11 @@ var GrantablePermissions = []PermissionInfo{
 	{
 		Name: PermissionSketchesEdit, Area: AreaSketches, Kind: PermissionFunctional, Implies: []string{PermissionSketchesView},
 		Description: "Draw on the tactical sketch: add, change, group and delete shapes and signs, commit change groups, clear the history.",
+	},
+	{
+		Name: PermissionScreensControl, Area: AreaScreens, Kind: PermissionFunctional,
+		Requires:    []string{PermissionMissionsView, PermissionUnitsView, PermissionSketchesView},
+		Description: "Link screens to the scope, end their links and send them a layout, a mission or a map view.",
 	},
 }
 

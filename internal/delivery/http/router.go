@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -15,6 +16,7 @@ import (
 	"nilswitt.dev/tmd-kit/buildinfo"
 	"nilswitt.dev/tmd-kit/health"
 	"nilswitt.dev/tmd-kit/proxyauth"
+	"nilswitt.dev/tmd-kit/screentoken"
 	"nilswitt.dev/tmd-kit/tokens"
 	"nilswitt.dev/tmd-kit/tokens/tokenhttp"
 
@@ -99,6 +101,12 @@ type Deps struct {
 	// OfflinePass issues offline passes at POST /auth/offline-pass; nil
 	// leaves the route out.
 	OfflinePass handler.OfflinePassIssuer
+	// Screens manages the screens and authenticates them; nil leaves their
+	// routes out and accepts no screen.
+	Screens handler.ScreenService
+	// ScreenKey serves the public key of the overlay tokens of screens, for
+	// the tile server; nil leaves the route out.
+	ScreenKey http.Handler
 	// Replica serves the change log to other instances below ReplicaPath
 	// and authenticates them itself (tmd-kit replica.NewHandler); nil
 	// leaves the routes out. They are between instances, so not part of
@@ -248,14 +256,20 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 		static = d.Tokens.Authenticator
 	}
 
-	authn := middleware.Authenticate(d.Auth, proxyAuth, static)
+	var screens middleware.ScreenAuthenticator
+	if d.Screens != nil {
+		screens = d.Screens
+	}
+
+	authn := middleware.Authenticate(d.Auth, proxyAuth, static, screens)
 	mw := newRouteMiddleware(d)
 
 	health.Register(r, d.Ready, d.Status)
 
 	api := r.Group("/api")
 	registerPublic(api, d)
-	registerEvents(api, d, proxyAuth)
+	registerEvents(api, d, proxyAuth, screens)
+	registerScreens(api, d)
 	registerReplica(r, d, mw)
 
 	if d.MCPEnabled {
@@ -394,11 +408,24 @@ func registerReplica(r *gin.Engine, d Deps, mw routeMiddleware) {
 
 // registerEvents adds the event stream, which authenticates itself: browsers
 // cannot send the Authorization header on a WebSocket.
-func registerEvents(api *gin.RouterGroup, d Deps, proxyAuth proxyauth.Authenticator) {
+func registerEvents(api *gin.RouterGroup, d Deps, proxyAuth proxyauth.Authenticator, screens middleware.ScreenAuthenticator) {
 	events := handler.NewEventsHandler(d.Shutdown, handler.EventsDeps{
-		Auth: d.Auth, Proxy: proxyAuth, Sessions: d.Identity, Feed: d.Changes, Origins: d.AllowedOrigins, Log: d.Logger,
+		Auth: d.Auth, Proxy: proxyAuth, Screens: screens, Sessions: d.Identity, Feed: d.Changes,
+		Origins: d.AllowedOrigins, Log: d.Logger,
 	})
 	api.GET("/v1/events", events.LimitStreams(d.MaxEventStreams).CloseRevoked(d.Revocations).Serve)
+}
+
+// screenRegistrations limits what anyone can store without a sign-in, per
+// client address. A wall of screens starting behind one address fits.
+var screenRegistrations = middleware.RateLimit{PerMinute: 10, Burst: 20}
+
+// registerScreens adds the route a screen registers itself at. The others
+// are in v1Routes.
+func registerScreens(api *gin.RouterGroup, d Deps) {
+	if d.Screens != nil {
+		api.POST("/v1/screens/register", middleware.RateLimiter(screenRegistrations), handler.NewScreensHandler(d.Screens).Register)
+	}
 }
 
 // registerTokens adds tmd-kit's token routes: /api/tokens,
@@ -435,6 +462,10 @@ func registerAuth(auth *gin.RouterGroup, d Deps, authn gin.HandlerFunc) {
 	authH := handler.NewAuthHandler(d.AuthConfig)
 	auth.GET("/config", authH.Config)
 	auth.GET("/me", authn, authH.Me)
+
+	if d.ScreenKey != nil {
+		auth.GET(strings.TrimPrefix(screentoken.KeyPath, "/auth"), gin.WrapH(d.ScreenKey))
+	}
 
 	if d.OfflinePass != nil {
 		auth.POST("/offline-pass", authn, handler.NewOfflinePass(d.OfflinePass))

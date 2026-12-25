@@ -90,7 +90,7 @@ func TestEventsBearer(t *testing.T) {
 	feed.Publish(entityMissions)
 	sendAuth(t, conn, env.provider.Token(t, env.provider.Claims()))
 
-	if e := readEvent(t, conn); e.Type != "ready" {
+	if e := readEvent(t, conn); e.Type != eventReady {
 		t.Fatalf("first event = %+v, want ready", e)
 	}
 
@@ -136,7 +136,7 @@ func TestEventsProxy(t *testing.T) {
 	_, feed, url := newEventsEnv(t)
 
 	conn := dialEvents(t, url, http.Header{proxyHeader: {"jdoe"}})
-	if e := readEvent(t, conn); e.Type != "ready" {
+	if e := readEvent(t, conn); e.Type != eventReady {
 		t.Fatalf("first event = %+v, want ready", e)
 	}
 
@@ -193,7 +193,7 @@ func TestEventsStreamLimit(t *testing.T) {
 	header := http.Header{proxyHeader: {"jdoe"}}
 
 	first := dialEvents(t, url, header)
-	if e := readEvent(t, first); e.Type != "ready" {
+	if e := readEvent(t, first); e.Type != eventReady {
 		t.Fatalf("first stream: %+v", e)
 	}
 

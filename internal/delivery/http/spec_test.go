@@ -32,6 +32,8 @@ func TestSpecMatchesRouter(t *testing.T) {
 		withTokenPool(t, nil)(d)
 		d.Logouts = logout.New(logout.Deps{})
 		d.OfflinePass = newPassIssuer(t)
+		d.Screens = usecase.NewScreenService(usecase.ScreenDeps{})
+		d.ScreenKey = http.NotFoundHandler()
 		spec = d.Docs.Spec()
 	})
 

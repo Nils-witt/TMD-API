@@ -121,12 +121,9 @@ func buildApp(in infra) (app, error) {
 		return app{}, err
 	}
 
-	var self identity
-
-	if in.cfg.Instance.Role != config.RoleNone {
-		if self, err = w.loadIdentity(); err != nil {
-			return app{}, err
-		}
+	self, err := w.loadIdentity()
+	if err != nil {
+		return app{}, err
 	}
 
 	return w.newApp(self)
@@ -377,6 +374,11 @@ func (w *wiring) newApp(self identity) (app, error) {
 		// Assigned only when set: a nil *Issuer in the interface would not
 		// be nil.
 		deps.OfflinePass = inst.offlinePass
+	}
+
+	if err := w.addScreens(self, &deps); err != nil {
+		endStreams()
+		return app{}, err
 	}
 
 	router, err := httpdelivery.NewRouter(deps)

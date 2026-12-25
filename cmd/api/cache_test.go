@@ -169,7 +169,7 @@ func startCache(t *testing.T, cloud cloudInstance, pool *pgxpool.Pool) http.Hand
 		},
 	}
 
-	w := &wiring{cfg: cfg, log: slog.New(slog.DiscardHandler)}
+	w := &wiring{cfg: cfg, log: slog.New(slog.DiscardHandler), pool: pool}
 
 	self, err := w.loadIdentity()
 	if err != nil {
@@ -303,6 +303,8 @@ SELECT $1::uuid, e.mission, e.id, 'photo.jpg', f.id, 'image/jpeg', $2, $3 FROM e
 		return code == http.StatusOK
 	})
 
+	testCacheScreen(t, do, router)
+
 	// A disabled user is locked out as soon as the cache knows.
 	cloud.exec(t, `UPDATE users SET disabled = true WHERE username = $1`, username)
 	cloud.publish(t)
@@ -310,6 +312,38 @@ SELECT $1::uuid, e.mission, e.id, 'photo.jpg', f.id, 'image/jpeg', $2, $3 FROM e
 		code, _ := do(http.MethodGet, "/api/v1/missions", "")
 		return code == http.StatusUnauthorized
 	})
+}
+
+// testCacheScreen links a screen at the cache: screens are its own, their
+// patients are not there.
+func testCacheScreen(t *testing.T, do func(method, path, body string) (int, map[string]any), router http.Handler) {
+	t.Helper()
+
+	code, screen := do(http.MethodPost, "/api/v1/screens/register", "")
+	if code != http.StatusCreated {
+		t.Fatalf("registering a screen: got %d %v", code, screen)
+	}
+
+	link := "/api/v1/screens/" + testutil.As[string](t, screen["id"]) + "/link"
+	until := `{"expires_at":"` + time.Now().Add(time.Hour).UTC().Format(time.RFC3339) + `"`
+
+	if code, v := do(http.MethodPost, link, until+`,"patients":true}`); code != http.StatusBadRequest {
+		t.Errorf("a screen with patients at a cache: got %d %v", code, v)
+	}
+
+	if code, v := do(http.MethodPost, link, until+`}`); code != http.StatusOK {
+		t.Fatalf("linking a screen: got %d %v", code, v)
+	}
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/missions", http.NoBody)
+	req.Header.Set("Authorization", "Bearer "+testutil.As[string](t, screen["credential"]))
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Fire") {
+		t.Errorf("the screen's missions: got %d %s", rec.Code, rec.Body)
+	}
 }
 
 func eventually(t *testing.T, what string, ok func() bool) {

@@ -48,6 +48,9 @@ type Config struct {
 	Discovery   Discovery
 	TaskActions TaskActions
 	Instance    Instance
+	// ScreenLinkMaxDuration is the longest an operator may link a screen to
+	// a scope without renewing the link.
+	ScreenLinkMaxDuration time.Duration `env:"SCREEN_LINK_MAX_DURATION" envDefault:"720h"`
 }
 
 // Limits configures the per-caller limits of each instance. Callers are the
@@ -374,7 +377,7 @@ func validateDurations(cfg *Config) error {
 		"HTTP_REQUEST_TIMEOUT": cfg.HTTP.RequestTimeout, "HTTP_TRANSFER_TIMEOUT": cfg.HTTP.TransferTimeout,
 		"HTTP_EXPORT_TIMEOUT": cfg.HTTP.ExportTimeout, "HTTP_SHUTDOWN_TIMEOUT": cfg.HTTP.ShutdownTimeout,
 		"OIDC_DISCOVERY_TIMEOUT": cfg.OIDC.DiscoveryTimeout, "OIDC_LOGOUT_RETENTION": cfg.Logout.Retention,
-		"TASK_WEBHOOK_TIMEOUT": cfg.TaskActions.WebhookTimeout,
+		"TASK_WEBHOOK_TIMEOUT": cfg.TaskActions.WebhookTimeout, "SCREEN_LINK_MAX_DURATION": cfg.ScreenLinkMaxDuration,
 	} {
 		if d <= 0 {
 			return fmt.Errorf("%s must be positive", name)

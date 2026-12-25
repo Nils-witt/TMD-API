@@ -29,7 +29,7 @@ import (
 const logoutReloadInterval = 5 * time.Second
 
 // buildCache wires a read-only cache. It runs alone and changes nothing but
-// its sessions, so it has no cluster, user directory, worker inbox, static
+// its sessions and screens, so it has no cluster, user directory, worker inbox, static
 // tokens or logouts of its own.
 func buildCache(in infra) (app, error) {
 	w := &wiring{infra: in, repos: newRepositories(in.pool), changes: usecase.NewChangeFeed()}

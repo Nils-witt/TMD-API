@@ -55,8 +55,11 @@ var (
 // Authorization header, the client certificate's common name that a trusted
 // proxy forwarded names the user (see proxyauth): the token wins, and a
 // rejected one doesn't fall back to the certificate. MCP tokens are rejected; only AuthenticateMCP accepts them.
-func Authenticate(a Authenticator, proxy proxyauth.Authenticator, static TokenAuthenticator) gin.HandlerFunc {
-	return authenticate(a, proxy, static, false)
+//
+// The credential of a screen of screens (nil accepts none) is accepted for
+// the few routes a screen may read.
+func Authenticate(a Authenticator, proxy proxyauth.Authenticator, static TokenAuthenticator, screens ScreenAuthenticator) gin.HandlerFunc {
+	return authenticate(a, proxy, static, screens, false)
 }
 
 // AuthenticateMCP is Authenticate for the MCP endpoint: it accepts the MCP
@@ -64,10 +67,16 @@ func Authenticate(a Authenticator, proxy proxyauth.Authenticator, static TokenAu
 // of an MCP token carries its grants (domain.Principal.Token), which
 // Permissions applies.
 func AuthenticateMCP(a Authenticator, proxy proxyauth.Authenticator, static TokenAuthenticator) gin.HandlerFunc {
-	return authenticate(a, proxy, static, true)
+	return authenticate(a, proxy, static, nil, true)
 }
 
-func authenticate(a Authenticator, proxy proxyauth.Authenticator, static TokenAuthenticator, mcp bool) gin.HandlerFunc {
+func authenticate(
+	a Authenticator,
+	proxy proxyauth.Authenticator,
+	static TokenAuthenticator,
+	screens ScreenAuthenticator,
+	mcp bool,
+) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if v, ok := proxy.CommonName(c.Request); ok {
 			authenticateProxy(c, a, v)
@@ -82,6 +91,11 @@ func authenticate(a Authenticator, proxy proxyauth.Authenticator, static TokenAu
 			return
 		}
 
+		if domain.IsScreenCredential(raw) {
+			authenticateScreen(c, screens, raw, mcp)
+			return
+		}
+
 		method, refused := bearerMethod(raw, static, mcp)
 		if refused != "" {
 			c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
@@ -92,19 +106,11 @@ func authenticate(a Authenticator, proxy proxyauth.Authenticator, static TokenAu
 
 		p, err := authenticateToken(c.Request.Context(), a, static, method, raw)
 		if err != nil {
-			if !errors.Is(err, domain.ErrUnauthenticated) {
-				backendFailure(c, err)
-				return
-			}
-
-			slog.DebugContext(c.Request.Context(), "bearer authentication rejected", "error", err)
-			c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
-			problem.Write(c, http.StatusUnauthorized, "invalid or expired access token")
-
+			writeTokenError(c, err)
 			return
 		}
 
-		if p.ReadOnly && !readOnlyAllowed(c) && (!p.OfflinePass || !isSessionWrite(c)) {
+		if p.ReadOnly && !readOnlyAllowed(c) && (!p.OfflinePass || !isLocalWrite(c)) {
 			c.Header("WWW-Authenticate", `Bearer error="insufficient_scope"`)
 			problem.Write(c, http.StatusForbidden, "a read-only token may only read")
 
@@ -115,6 +121,18 @@ func authenticate(a Authenticator, proxy proxyauth.Authenticator, static TokenAu
 		c.Request = c.Request.WithContext(auth.WithPrincipal(c.Request.Context(), kitPrincipal(p, method)))
 		c.Next()
 	}
+}
+
+// writeTokenError answers a request whose bearer token failed with err.
+func writeTokenError(c *gin.Context, err error) {
+	if !errors.Is(err, domain.ErrUnauthenticated) {
+		backendFailure(c, err)
+		return
+	}
+
+	slog.DebugContext(c.Request.Context(), "bearer authentication rejected", "error", err)
+	c.Header("WWW-Authenticate", `Bearer error="invalid_token"`)
+	problem.Write(c, http.StatusUnauthorized, "invalid or expired access token")
 }
 
 // authenticateToken authenticates the bearer token raw by method, as

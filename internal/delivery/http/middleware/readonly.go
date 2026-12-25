@@ -10,18 +10,23 @@ import (
 	"nilswitt.dev/tmd-api/internal/delivery/http/problem"
 )
 
-// sessionWrites are the requests that change something and are still made on
-// a read-only cache: every instance has its own sessions.
-var sessionWrites = []string{
+// localWrites are the requests that change something and are still made on a
+// read-only cache: every instance has its own sessions and screens.
+var localWrites = []string{
 	http.MethodPost + " /api/v1/sessions",
 	http.MethodPatch + " /api/v1/sessions/current",
 	http.MethodDelete + " /api/v1/sessions/:id",
+	http.MethodPost + " /api/v1/screens/register",
+	http.MethodPost + " /api/v1/screens/:id/link",
+	http.MethodPatch + " /api/v1/screens/:id/link",
+	http.MethodDelete + " /api/v1/screens/:id/link",
+	http.MethodPatch + " /api/v1/screens/:id/state",
 }
 
-// isSessionWrite matches the route template rather than the path, so no
+// isLocalWrite matches the route template rather than the path, so no
 // spelling of a path reaches another route.
-func isSessionWrite(c *gin.Context) bool {
-	return slices.Contains(sessionWrites, c.Request.Method+" "+c.FullPath())
+func isLocalWrite(c *gin.Context) bool {
+	return slices.Contains(localWrites, c.Request.Method+" "+c.FullPath())
 }
 
 // notReplicated are the route prefixes of data the caches do not get. Their
@@ -31,11 +36,12 @@ var notReplicated = []string{
 }
 
 // ReadOnlyInstance is for a read-only cache: it refuses every request that
-// would change something but sessions, and those for data only the cloud has.
+// would change something but sessions and screens, and those for data only
+// the cloud has.
 func ReadOnlyInstance() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		switch m := c.Request.Method; {
-		case m == http.MethodOptions, isSessionWrite(c):
+		case m == http.MethodOptions, isLocalWrite(c):
 		case m != http.MethodGet && m != http.MethodHead:
 			problem.WriteTyped(c, http.StatusForbidden, problem.TypeReadOnlyInstance,
 				"this instance is a read-only copy; changes are made at the cloud", "")

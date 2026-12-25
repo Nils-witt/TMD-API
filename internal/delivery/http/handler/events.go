@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -40,9 +41,12 @@ const (
 	// client should not reconnect at once.
 	statusTooManyStreams websocket.StatusCode = 4429
 	// statusSessionEnded: the stream's session ended (the reason says why).
-	// The client lets the user choose a user function again.
+	// The client lets the user choose a user function again. A screen gets it
+	// with reasonScreenUnlinked and forgets what it shows.
 	statusSessionEnded websocket.StatusCode = 4403
 )
+
+const reasonScreenUnlinked = "screen_unlinked"
 
 // SessionKeeper keeps a principal's session alive while its event stream is
 // open (usecase.IdentityService.KeepAlive), failing with a
@@ -71,6 +75,7 @@ type clientMessage struct {
 type EventsHandler struct {
 	auth     middleware.Authenticator
 	proxy    proxyauth.Authenticator
+	screens  middleware.ScreenAuthenticator
 	sessions SessionKeeper
 	feed     *usecase.ChangeFeed
 	origins  []string
@@ -92,6 +97,8 @@ type EventsDeps struct {
 	// Auth and Proxy authenticate the clients.
 	Auth  middleware.Authenticator
 	Proxy proxyauth.Authenticator
+	// Screens authenticates screens; nil accepts none.
+	Screens middleware.ScreenAuthenticator
 	// Sessions keeps the sessions of the streams alive.
 	Sessions SessionKeeper
 	// Feed announces the changes the streams send.
@@ -106,7 +113,8 @@ type EventsDeps struct {
 // is done.
 func NewEventsHandler(shutdown context.Context, d EventsDeps) *EventsHandler {
 	return &EventsHandler{
-		auth: d.Auth, proxy: d.Proxy, sessions: d.Sessions, feed: d.Feed, origins: d.Origins, shutdown: shutdown, log: d.Log,
+		auth: d.Auth, proxy: d.Proxy, screens: d.Screens, sessions: d.Sessions, feed: d.Feed,
+		origins: d.Origins, shutdown: shutdown, log: d.Log,
 		streams: &streamCounter{open: map[string]int{}},
 	}
 }
@@ -248,7 +256,9 @@ func (h *EventsHandler) closeStream(ctx context.Context, conn *websocket.Conn, e
 type authResult struct {
 	principal domain.Principal
 	session   string
-	err       error
+	// screen is the credential of a screen, empty for a user.
+	screen string
+	err    error
 }
 
 // closeError ends a stream with a close frame.
@@ -273,6 +283,9 @@ type eventStream struct {
 	auths   chan authResult
 	// session is the session the stream keeps alive, empty for none.
 	session string
+	// screen is the credential of the screen the stream is of, empty for a
+	// user's.
+	screen string
 }
 
 // read handles the client's messages until the connection fails, then
@@ -291,13 +304,23 @@ func (s *eventStream) read(ctx context.Context, cancel context.CancelFunc) {
 			continue // unknown messages are ignored, for compatibility
 		}
 
-		p, err := s.h.auth.AuthenticateBearer(ctx, msg.Token)
 		select {
-		case s.auths <- authResult{principal: p, session: msg.Session, err: err}:
+		case s.auths <- s.authenticate(ctx, msg):
 		case <-ctx.Done():
 			return
 		}
 	}
+}
+
+func (s *eventStream) authenticate(ctx context.Context, msg clientMessage) authResult {
+	if s.h.screens != nil && domain.IsScreenCredential(msg.Token) {
+		p, err := s.h.screens.Authenticate(ctx, msg.Token)
+		return authResult{principal: p, screen: msg.Token, err: err}
+	}
+
+	p, err := s.h.auth.AuthenticateBearer(ctx, msg.Token)
+
+	return authResult{principal: p, session: msg.Session, err: err}
 }
 
 // run sends events until ctx is done, a write fails or the client must be
@@ -322,7 +345,7 @@ func (s *eventStream) run(ctx context.Context) error {
 		case <-ctx.Done():
 			return fmt.Errorf("event stream: %w", ctx.Err())
 		case <-expiry.C:
-			return closeError{code: statusUnauthenticated, reason: "authentication required"}
+			return s.expired()
 		case r := <-s.auths:
 			if err := s.reauthenticated(ctx, r, expiry); err != nil {
 				return err
@@ -332,15 +355,24 @@ func (s *eventStream) run(ctx context.Context) error {
 				continue // pending until the client authenticated
 			}
 
-			if err := s.sendChanges(ctx); err != nil {
+			if err := s.sendChanges(ctx, expiry); err != nil {
 				return err
 			}
 		case <-ping.C:
-			if err := s.ping(ctx); err != nil {
+			if err := s.ping(ctx, expiry); err != nil {
 				return err
 			}
 		}
 	}
+}
+
+// expired ends a stream whose sign-in, or whose screen's link, ran out.
+func (s *eventStream) expired() error {
+	if s.screen != "" {
+		return closeError{code: statusSessionEnded, reason: reasonScreenUnlinked}
+	}
+
+	return closeError{code: statusUnauthenticated, reason: "authentication required"}
 }
 
 // reauthenticated handles the outcome r of a client's auth message.
@@ -357,12 +389,65 @@ func (s *eventStream) reauthenticated(ctx context.Context, r authResult, expiry 
 		s.session = r.session
 	}
 
+	s.screen = r.screen
+
 	return s.authenticated(ctx, r.principal, expiry)
+}
+
+// recheckScreen loads the stream's screen again, whose link operators change
+// while the stream is open, and ends the stream once it is unlinked. The
+// screen then connects again, to wait for its next link.
+func (s *eventStream) recheckScreen(ctx context.Context, expiry *time.Timer) error {
+	p, err := s.h.screens.Authenticate(ctx, s.screen)
+	if errors.Is(err, domain.ErrUnauthenticated) {
+		return closeError{code: statusUnauthenticated, reason: "unknown screen"}
+	}
+
+	if err != nil {
+		// Fails closed: whether the link still holds is not known.
+		return closeError{code: websocket.StatusTryAgainLater, reason: "identity backend unavailable"}
+	}
+
+	if was := linkOf(s.principal); was != nil {
+		// Linked anew at another time, it may be another scope's.
+		if now := linkOf(&p); now == nil || !now.LinkedAt.Equal(was.LinkedAt) {
+			return closeError{code: statusSessionEnded, reason: reasonScreenUnlinked}
+		}
+	}
+
+	s.principal = &p
+	resetExpiry(expiry, p)
+
+	return nil
+}
+
+func linkOf(p *domain.Principal) *domain.ScreenLink {
+	if p == nil || p.Screen == nil {
+		return nil
+	}
+
+	return p.Screen.Link
+}
+
+// resetExpiry makes expiry fire when p must authenticate again.
+func resetExpiry(expiry *time.Timer, p domain.Principal) {
+	if p.ExpiresAt.IsZero() {
+		expiry.Stop()
+		return
+	}
+
+	expiry.Reset(time.Until(p.ExpiresAt))
 }
 
 // ping ends a stream whose sign-in was revoked, keeps the session alive and
 // pings the client.
-func (s *eventStream) ping(ctx context.Context) error {
+func (s *eventStream) ping(ctx context.Context, expiry *time.Timer) error {
+	if s.screen != "" {
+		if err := s.recheckScreen(ctx, expiry); err != nil {
+			return err
+		}
+	}
+
 	if s.principal != nil && s.h.revoked != nil && s.h.revoked.Revoked(*s.principal) {
 		return closeError{code: statusUnauthenticated, reason: "signed out"}
 	}
@@ -390,11 +475,7 @@ func (s *eventStream) authenticated(ctx context.Context, p domain.Principal, exp
 		return err
 	}
 
-	if p.ExpiresAt.IsZero() {
-		expiry.Stop()
-	} else {
-		expiry.Reset(time.Until(p.ExpiresAt))
-	}
+	resetExpiry(expiry, p)
 
 	if s.ready {
 		return nil
@@ -411,7 +492,7 @@ func (s *eventStream) authenticated(ctx context.Context, p domain.Principal, exp
 		return err
 	}
 
-	return s.sendChanges(ctx)
+	return s.sendChanges(ctx, expiry)
 }
 
 // keepAlive records that the stream's session is in use, so an open stream
@@ -434,8 +515,24 @@ func (s *eventStream) keepAlive(ctx context.Context) error {
 	return nil
 }
 
-func (s *eventStream) sendChanges(ctx context.Context) error {
+func (s *eventStream) sendChanges(ctx context.Context, expiry *time.Timer) error {
 	types, resync := s.sub.Take()
+
+	if s.screen != "" {
+		// Also on a resync: the unlinking may be what was missed.
+		if resync || slices.Contains(types, string(domain.EntityScreens)) {
+			if err := s.recheckScreen(ctx, expiry); err != nil {
+				return err
+			}
+		}
+
+		// Anyone can register a screen, so an unlinked one learns only that
+		// screens changed.
+		if linkOf(s.principal) == nil {
+			types = slices.DeleteFunc(types, func(t string) bool { return t != string(domain.EntityScreens) })
+		}
+	}
+
 	switch {
 	case resync:
 		return s.send(ctx, event{Type: "resync"})

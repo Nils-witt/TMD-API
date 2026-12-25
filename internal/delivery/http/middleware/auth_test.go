@@ -65,7 +65,7 @@ func newEngineWithHeader(v *fakeVerifier, header string, extra ...gin.HandlerFun
 
 	r := gin.New()
 
-	handlers := append([]gin.HandlerFunc{middleware.Authenticate(v, newProxy(header), nil)}, extra...)
+	handlers := append([]gin.HandlerFunc{middleware.Authenticate(v, newProxy(header), nil, nil)}, extra...)
 	handlers = append(handlers, func(c *gin.Context) {
 		p, _ := middleware.PrincipalFrom(c)
 		c.String(http.StatusOK, p.Subject)
@@ -153,7 +153,7 @@ func TestAuthenticate_ReadOnly(t *testing.T) {
 		v := &fakeVerifier{principal: p}
 		r := gin.New()
 		ok := func(c *gin.Context) { c.Status(http.StatusOK) }
-		authn := middleware.Authenticate(v, proxyauth.Authenticator{}, nil)
+		authn := middleware.Authenticate(v, proxyauth.Authenticator{}, nil, nil)
 
 		for _, path := range []string{missions, "/api/tokens/:id", "/api/mcp-tokens", "/api/service-accounts/:name/tokens"} {
 			r.Handle(http.MethodGet, path, authn, ok)

@@ -62,7 +62,7 @@ var (
 		"audit_log", "backup_instance_tokens", "goose_db_version", "message_files",
 		tableMsgReceivers, "message_tag_links", "provider_logouts",
 		"report_shared_users", "report_signatures", "report_signature_fields",
-		"export_template_file_types", "export_template_signature_fields", "disabled_user_events", "sessions", "task_action_secrets", "user_groups",
+		"export_template_file_types", "export_template_signature_fields", "disabled_user_events", "sessions", "screens", "task_action_secrets", "user_groups",
 		"sketch_history", "sketch_timeline",
 		"worker_inbox", "worker_inbox_runs",
 		"api_tokens", "mcp_tokens", "mcp_token_scopes", tokens.VersionTable,

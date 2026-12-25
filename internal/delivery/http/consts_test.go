@@ -8,6 +8,8 @@ const (
 	fieldName      = "name"
 	groupUsers     = "users"
 	pathWhoami     = "/api/v1/whoami"
+	pathUsers      = "/api/v1/users"
+	eventReady     = "ready"
 	scopeGlobal    = "global"
 	scopeProd      = "production"
 	stateFailed    = "failed"

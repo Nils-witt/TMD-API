@@ -707,9 +707,9 @@ func TestUsers(t *testing.T) {
 		status   int
 		contains string
 	}{
-		{"list unauthenticated", "/api/v1/users", "", 401, ""},
-		{"list", "/api/v1/users", token, 200, `{"users":[{"id":"` + jdoeID + `","directory_id":"dir-jdoe","username":"jdoe",`},
-		{"list second", "/api/v1/users", token, 200, `{"id":"` + svcID + `","directory_id":"dir-svc","username":"svc-backup",`},
+		{"list unauthenticated", pathUsers, "", 401, ""},
+		{"list", pathUsers, token, 200, `{"users":[{"id":"` + jdoeID + `","directory_id":"dir-jdoe","username":"jdoe",`},
+		{"list second", pathUsers, token, 200, `{"id":"` + svcID + `","directory_id":"dir-svc","username":"svc-backup",`},
 		{
 			"get", "/api/v1/users/" + svcID, token, 200,
 			`{"id":"` + svcID + `","directory_id":"dir-svc","username":"svc-backup","name":"Backup service","disabled":false,` +
@@ -804,7 +804,7 @@ func TestDirectoryAccessControl(t *testing.T) {
 	env := newEnv(t)
 	// Users are readable by every caller, so report creators can name the
 	// users signing a report.
-	if rec := env.get("/api/v1/users", "", proxyHeader, userSvcBackup); rec.Code != http.StatusOK {
+	if rec := env.get(pathUsers, "", proxyHeader, userSvcBackup); rec.Code != http.StatusOK {
 		t.Errorf("non-admin /api/v1/users: %d %s", rec.Code, rec.Body)
 	}
 
@@ -875,7 +875,7 @@ func TestAuditLog(t *testing.T) {
 func TestTimestampFormat(t *testing.T) {
 	t.Parallel()
 	env := newEnv(t)
-	rec := env.get("/api/v1/users", env.provider.Token(t, env.provider.Claims()))
+	rec := env.get(pathUsers, env.provider.Token(t, env.provider.Claims()))
 
 	var body struct {
 		Users []map[string]any `json:"users"`

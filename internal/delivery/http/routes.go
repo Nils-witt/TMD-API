@@ -30,6 +30,7 @@ func need(name string) gin.HandlerFunc { return middleware.RequirePermission(nam
 func (rt v1Routes) register() {
 	rt.v1.GET("/whoami", handler.NewWhoAmIHandler(rt.d.Identity).Get)
 	rt.sessions()
+	rt.screens()
 	rt.userFunctions()
 
 	rt.directory()
@@ -65,6 +66,24 @@ func (rt v1Routes) sessions() {
 	rt.v1.GET("/sessions/current/scope", h.ScopeSessions)
 	rt.v1.DELETE("/sessions/:id", h.End)
 	rt.v1.GET("/sessions", need(domain.PermissionSessionsView), h.List)
+}
+
+// screens: a screen reads itself, and callers with screens.control link and
+// control those of their session's scope (checked by the use case). A screen
+// registers itself without a sign-in, see registerScreens.
+func (rt v1Routes) screens() {
+	if rt.d.Screens == nil {
+		return
+	}
+
+	h, screen := handler.NewScreensHandler(rt.d.Screens), middleware.RequireScreen()
+	rt.v1.GET("/screen", screen, h.Self)
+	rt.v1.GET("/screen/overlay-token", screen, h.OverlayToken)
+	rt.v1.GET("/screens", h.List)
+	rt.v1.POST("/screens/:id/link", h.Link)
+	rt.v1.PATCH("/screens/:id/link", h.PatchLink)
+	rt.v1.DELETE("/screens/:id/link", h.Unlink)
+	rt.v1.PATCH("/screens/:id/state", h.Send)
 }
 
 func (rt v1Routes) userFunctions() {

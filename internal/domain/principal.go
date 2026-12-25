@@ -39,6 +39,10 @@ type Principal struct {
 	// OfflinePass is set with ReadOnly for an offline pass, which only a
 	// read-only cache accepts.
 	OfflinePass bool `json:"-"`
+	// Screen is set, with ReadOnly, for a screen: no user, but a browser that
+	// may read what its link allows. It has no username, so nothing can be
+	// changed on its behalf.
+	Screen *Screen `json:"-"`
 }
 
 // PersonalOnly reports whether the principal has its personal permissions

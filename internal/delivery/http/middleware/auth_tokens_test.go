@@ -70,7 +70,7 @@ func newTokenEngine(v *fakeVerifier, tokens middleware.TokenAuthenticator, mcp b
 
 	proxy := newProxy(proxyHeader)
 
-	authn := middleware.Authenticate(v, proxy, tokens)
+	authn := middleware.Authenticate(v, proxy, tokens, nil)
 	if mcp {
 		authn = middleware.AuthenticateMCP(v, proxy, tokens)
 	}
@@ -282,7 +282,7 @@ func TestRequireLinkedSubject(t *testing.T) {
 
 			v := &fakeVerifier{principal: tc.principal}
 			r := gin.New()
-			r.GET("/", middleware.Authenticate(v, proxyauth.Authenticator{}, &fakeTokens{principal: tc.principal}),
+			r.GET("/", middleware.Authenticate(v, proxyauth.Authenticator{}, &fakeTokens{principal: tc.principal}, nil),
 				middleware.RequireLinkedSubject(tc.users), func(c *gin.Context) { c.Status(http.StatusOK) })
 
 			if rec := do(r, tc.authz); rec.Code != tc.wantStatus {

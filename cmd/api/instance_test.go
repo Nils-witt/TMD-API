@@ -55,11 +55,9 @@ func newInstance(t *testing.T, pool *pgxpool.Pool, role config.Role) (*wiring, i
 		repos:   newRepositories(pool),
 	}
 
-	var self identity
-	if role != config.RoleNone {
-		if self, err = w.loadIdentity(); err != nil {
-			t.Fatal(err)
-		}
+	self, err := w.loadIdentity()
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	var d instanceDeps
@@ -178,7 +176,9 @@ func TestInstanceWithoutRole(t *testing.T) {
 		t.Errorf("an instance without a role serves %+v", d)
 	}
 
-	if _, err := os.Stat(w.cfg.Instance.KeysDir); !os.IsNotExist(err) {
-		t.Errorf("it made keys (%v)", err)
+	// The key signs the overlay tokens of screens; the server UUID is for the
+	// instances of a cloud only.
+	if _, err := serverkey.LoadPrivateKey(w.cfg.Instance.KeysDir); err != nil {
+		t.Errorf("it has no key: %v", err)
 	}
 }

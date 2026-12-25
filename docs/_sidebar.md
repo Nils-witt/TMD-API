@@ -27,6 +27,7 @@
   - [Reports](/user/reports.md)
   - [Tactical sketch](/user/sketches.md)
   - [Live events](/user/events.md)
+  - [Screens](/user/screens.md)
 
 - Operations
   - [Docker](/operations/docker.md)

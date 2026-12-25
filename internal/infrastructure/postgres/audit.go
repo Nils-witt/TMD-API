@@ -74,21 +74,25 @@ func placeholderID(idCol, nameCol, session string) string {
 
 // Record adds e, attributed to the actor of ctx.
 func (r *AuditLogRepository) Record(ctx context.Context, e domain.AuditEntry) error {
+	return writeTx(ctx, r.pool, func(tx pgx.Tx) error { return insertAuditEntry(ctx, tx, e) })
+}
+
+// insertAuditEntry adds e in tx, a transaction of writeTx, whose actor and
+// attribution it gets.
+func insertAuditEntry(ctx context.Context, tx pgx.Tx, e domain.AuditEntry) error {
 	changes, err := json.Marshal(e.Changes)
 	if err != nil {
 		return fmt.Errorf("encoding audit changes: %w", err)
 	}
 
-	return writeTx(ctx, r.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `
+	if _, err := tx.Exec(ctx, `
 INSERT INTO audit_log (actor, actor_id, entity_type, entity_id, action, changes, function_id, function, scope_id, scope)
 VALUES (audit_actor(), user_id_of(audit_actor()), $1, $2, $3, $4, audit_attribution_id('function_id'), audit_attribution('function'),
         audit_attribution_id('scope_id'), audit_attribution('scope'))`, string(e.EntityType), e.EntityID, e.Action, changes); err != nil {
-			return fmt.Errorf("recording audit entry: %w", err)
-		}
+		return fmt.Errorf("recording audit entry: %w", err)
+	}
 
-		return nil
-	})
+	return nil
 }
 
 // nullIfEmpty maps "" to SQL NULL, meaning "no filter".
