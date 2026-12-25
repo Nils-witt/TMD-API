@@ -16,7 +16,7 @@ The instances of the stack the SPA can connect to: the cloud and its read-only [
 
 ## Maps
 
-- **Map styles** (`/api/v1/map-styles`): basemaps the SPA's map widgets can show, each a MapLibre style JSON at an absolute `https` URL the browser loads. Names are unique (ignoring case); at most one style is the default, which a map widget shows unless it names another.
+- **Map styles** (`/api/v1/map-styles`): basemaps the SPA's map widgets can show, each an absolute `https` URL the browser loads: a MapLibre style JSON, or a raster tile template with `{z}/{x}/{y}`, `{quadkey}` or `{bbox-epsg-3857}`. Names are unique (ignoring case); at most one style is the default, which a map widget shows unless it names another.
 - **Map settings** (`/api/v1/map-settings`): the defaults every map starts with: `default_overlays`, the overlays (tile server map IDs) switched on by default, in order; and `proposed_downloads`, the overlays every client is asked to download for offline use. After sign-in and choosing a user function, the SPA proposes those whose current version the browser has not downloaded whole. IDs the tile server no longer has stay until changed; the SPA skips them, and the overlays the tile server does not show the user. `PUT` needs both lists; `PATCH` changes the ones it names.
 
 Both are readable by every caller and changed with `maps.manage`.
