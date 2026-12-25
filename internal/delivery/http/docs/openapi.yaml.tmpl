@@ -7181,6 +7181,7 @@ components:
       properties:
         mission_id: { type: string, format: uuid }
         unit_id: { type: string, maxLength: 200, description: The units server's ID of the selected unit; left out for none. }
+        sent_at: { type: string, format: date-time, readOnly: true, description: When it was sent; set by the API. }
     ScreenMap:
       type: [object, "null"]
       required: [latitude, longitude, zoom, overlays]
@@ -7198,6 +7199,7 @@ components:
             properties:
               id: { type: string, format: uuid, description: The tile server's map ID. }
               opacity: { type: number, minimum: 0, maximum: 1 }
+        sent_at: { type: string, format: date-time, readOnly: true, description: When it was sent; set by the API. }
     ScreenLink:
       type: object
       required: [scope, linked_at, expires_at, patients, messages, state]

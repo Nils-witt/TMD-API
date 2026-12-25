@@ -33,6 +33,8 @@ Anyone may turn a switch off. `GET /api/v1/screen` tells the screen its name, it
 - `selection`: `{"mission_id", "unit_id"}`, the mission (which the screen must be able to read, else 422) and optionally the unit its widgets show.
 - `map`: `{"latitude", "longitude", "zoom", "overlays": [{"id", "opacity"}]}`, the view of its maps and up to 50 overlays switched on, by the tile server's map ID.
 
+The API adds `sent_at` to `selection` and `map`, so a screen notices what is sent again and which of the two came last.
+
 The screen finds these in `link.state` of `GET /api/v1/screen`. It hears of changes as the type `screens` of the [live events](events.md).
 
 ## Map overlays

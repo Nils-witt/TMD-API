@@ -344,11 +344,26 @@ type ScreenStatePatch struct {
 	Map       Field[*domain.ScreenMap]
 }
 
+// stamp sets when the parts were sent, whatever the operator claims.
+func (p *ScreenStatePatch) stamp(now time.Time) {
+	now = now.UTC().Truncate(time.Millisecond)
+
+	if p.Selection.Value != nil {
+		p.Selection.Value.SentAt = now
+	}
+
+	if p.Map.Value != nil {
+		p.Map.Value.SentAt = now
+	}
+}
+
 // Send changes what the screen id shows.
 func (s *ScreenService) Send(ctx context.Context, id string, p ScreenStatePatch) (domain.Screen, error) {
 	if err := validateScreenState(&p); err != nil {
 		return domain.Screen{}, err
 	}
+
+	p.stamp(s.now())
 
 	return s.change(ctx, "sent to", id, func(_ domain.Session, l *domain.ScreenLink) (*domain.ScreenLink, error) {
 		if l == nil {

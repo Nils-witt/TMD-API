@@ -183,7 +183,7 @@ func TestScreenReadsOnly(t *testing.T) {
 	for _, path := range []string{
 		pathMissions, "/api/v1/log-entries?mission=" + mission, "/api/v1/tasks?mission=" + mission, "/api/v1/mission-units?mission=" + mission, "/api/v1/units",
 		"/api/v1/sketch-shapes", "/api/v1/patients", "/api/v1/messages", "/api/v1/scopes", "/api/v1/map-styles",
-		"/api/v1/scope-map-settings", "/api/v1/service-urls", "/api/v1/uhs", "/api/v1/message-tags",
+		"/api/v1/scope-map-settings", "/api/v1/service-urls", "/api/v1/uhs", "/api/v1/message-tags", "/api/v1/message-settings",
 	} {
 		s.request(http.MethodGet, path, 200)
 	}
@@ -300,10 +300,19 @@ func TestScreenState(t *testing.T) {
 
 	e.json(true, http.MethodPatch, s.statePath(), `{"layout":{"widgets":[{"type":"missions"}]}}`, 200)
 	e.json(true, http.MethodPatch, s.statePath(),
-		`{"map":{"latitude":51.5,"longitude":7.4,"zoom":12.5,"overlays":[{"id":"`+overlayID+`","opacity":0.5}]}}`, 200)
+		`{"map":{"latitude":51.5,"longitude":7.4,"zoom":12.5,"overlays":[{"id":"`+overlayID+`","opacity":0.5}],"sent_at":"2001-01-01T00:00:00Z"}}`, 200)
 
 	// Each send changes its own part only.
 	state := testutil.As[map[string]any](t, testutil.As[map[string]any](t, s.request(http.MethodGet, pathScreen, 200)["link"])["state"])
+
+	// The API says when, not the operator.
+	view := testutil.As[map[string]any](t, state["map"])
+	if at, err := time.Parse(time.RFC3339, testutil.As[string](t, view["sent_at"])); err != nil || time.Since(at) > time.Minute {
+		t.Errorf("map sent at %v (%v)", view["sent_at"], err)
+	}
+
+	delete(view, "sent_at")
+
 	if got, _ := json.Marshal(state); string(got) != `{"layout":{"widgets":[{"type":"missions"}]},"map":{"latitude":51.5,"longitude":7.4,`+
 		`"overlays":[{"id":"`+overlayID+`","opacity":0.5}],"zoom":12.5},"selection":null}` {
 		t.Errorf("state %s", got)

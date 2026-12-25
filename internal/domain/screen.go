@@ -73,6 +73,9 @@ type ScreenSelection struct {
 	MissionID string `json:"mission_id"`
 	// UnitID is the units server's.
 	UnitID string `json:"unit_id,omitempty"`
+	// SentAt tells the screen a selection sent again from an old one, and
+	// whether it or the map view was sent last.
+	SentAt time.Time `json:"sent_at"`
 }
 
 // ScreenMap is the view of the screen's maps and the overlays switched on.
@@ -81,6 +84,8 @@ type ScreenMap struct {
 	Longitude float64         `json:"longitude"`
 	Zoom      float64         `json:"zoom"`
 	Overlays  []ScreenOverlay `json:"overlays"`
+	// SentAt is as in ScreenSelection.
+	SentAt time.Time `json:"sent_at"`
 }
 
 // ScreenOverlay is an overlay switched on.
