@@ -77,7 +77,7 @@ allow N times as much). Limit by client IP:
 
 | Routes | Limit |
 | --- | --- |
-| `/auth/backchannel-logout`, `/auth/config` (no token needed) | Strict, e.g. 30 per minute, burst 10 |
+| `/auth/backchannel-logout`, `/auth/config`, `/auth/screen-key`, `/api/v1/screens/register` (no token needed; the API limits the last to 10 per minute and address itself) | Strict, e.g. 30 per minute, burst 10 |
 | `/api/v1/mcp` | Moderate, e.g. 10 per second |
 | Everything else | Generous, e.g. 50 per second, burst 200 (the SPA loads many lists at once) |
 

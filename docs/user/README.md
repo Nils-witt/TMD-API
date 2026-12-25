@@ -4,13 +4,13 @@ For clients of the API and their authors. Every route, with its parameters, resp
 
 ## Signing in
 
-A caller authenticates in one of three ways (details in [Authentication and users](../configuration/authentication.md)):
+A user authenticates in one of three ways (details in [Authentication and users](../configuration/authentication.md)):
 
 - **Access token** of the Authentik provider: `Authorization: Bearer <access_token>`. The SPA runs the authorization code + PKCE flow itself and reads the settings it needs from `GET /auth/config`.
 - **Client certificate**, through the mTLS reverse proxy, which names the user in a header.
 - **Static API or MCP token**: `Authorization: Bearer tmd_api_api_…` or `tmd_api_mcp_…`, see [Static API and MCP tokens](tokens.md).
 
-Every caller must be a known, enabled LDAP user. `GET /api/v1/whoami` shows who the API takes the caller for.
+Every caller must be a known, enabled LDAP user. The one exception is a [screen](screens.md), which has a credential of its own and may read little. `GET /api/v1/whoami` shows who the API takes the caller for.
 
 ## Sessions
 
@@ -37,4 +37,5 @@ Every change is recorded with the actor, the user function and scope of their se
 - [Missions, patients and messages](missions.md): the rules of the data handled during a mission.
 - [Reports](reports.md): intermediate and final reports, sharing and signing.
 - [Live events](events.md): the WebSocket that announces changes.
+- [Screens](screens.md): browsers without a user that show a dashboard an operator controls.
 - [Static API and MCP tokens](tokens.md): tokens for scripts and AI agents, and the MCP server.

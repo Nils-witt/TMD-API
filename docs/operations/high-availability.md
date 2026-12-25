@@ -12,6 +12,7 @@ Two or more instances can run side by side on the same PostgreSQL cluster. All o
 Requirements:
 
 - `BLOB_DIR` must be **shared storage** mounted by every instance (NFS, CephFS, …). Otherwise a file uploaded through one instance is missing on the others. Blobs are written to a temp file and renamed, so concurrent writes are safe.
+- `KEYS_DIR` must be shared as well: the tile server checks the tokens of [screens](../user/screens.md) against the key of whichever instance it asks.
 - `DATABASE_URL` must reach the **primary** directly, or through a session-mode pooler. `LISTEN` does not work through PgBouncer transaction mode or on replicas.
 - The load balancer must pass WebSocket upgrades for `/api/v1/events` and allow long idle times. Set `TRUSTED_PROXIES` to its address.
 

@@ -17,6 +17,7 @@ func TestLoad_InstanceRole(t *testing.T) { //nolint:paralleltest // uses t.Seten
 		{role: " cloud "},
 		{role: "boat", wantErr: true},
 		{role: "cloud", keysDir: " ", wantErr: true},
+		{role: "", keysDir: " ", wantErr: true},
 		{role: "cloud", ttl: "0s", wantErr: true},
 	} {
 		clearEnv(t)

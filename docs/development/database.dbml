@@ -194,6 +194,40 @@ Table sessions {
   Note: 'A user working as one function in one scope. Not audited.'
 }
 
+Table screens {
+  id uuid [pk, default: `gen_uuid_v7()`]
+  name text [not null, unique]
+  credential_hash bytea [not null, unique]
+  user_agent text [default: '', not null]
+  created_at timestamptz [default: `now()`, not null]
+  last_seen timestamptz [default: `now()`, not null]
+  linked_at timestamptz
+  expires_at timestamptz
+  linked_by uuid
+  scope uuid
+  uhs uuid
+  patients boolean [default: false, not null]
+  messages boolean [default: false, not null]
+  state jsonb [default: '{}', not null]
+  map_by uuid
+
+  indexes {
+    last_seen [name: 'screens_unlinked', note: 'WHERE (linked_at IS NULL)']
+    expires_at [name: 'screens_expiry', note: 'WHERE (linked_at IS NOT NULL)']
+  }
+
+  checks {
+    `(btrim(name) <> '')` [name: 'screens_name_check']
+    `(octet_length(credential_hash) = 32)` [name: 'screens_credential_hash_check']
+    `(char_length(user_agent) <= 500)` [name: 'screens_user_agent_check']
+    `(jsonb_typeof(state) = 'object')` [name: 'screens_state_check']
+    `((linked_at IS NULL) = (expires_at IS NULL))` [name: 'screens_check']
+    `((linked_at IS NOT NULL) OR ((linked_by IS NULL) AND (scope IS NULL) AND (uhs IS NULL) AND (NOT patients) AND (NOT messages) AND (state = '{}'::jsonb) AND (map_by IS NULL)))` [name: 'screens_check1']
+  }
+
+  Note: 'Browsers without a user that show the dashboard an operator sends, linked to one scope until expires_at. The application audits what operators change.'
+}
+
 Table user_preferences {
   id uuid [pk, default: `gen_uuid_v7()`]
   default_layout_id uuid
@@ -1557,6 +1591,10 @@ Ref: user_functions.uhs > uhs.id
 Ref: user_function_permissions.function > user_functions.id
 Ref: user_function_groups.function > user_functions.id
 Ref: user_function_groups.group_id > groups.id
+Ref: screens.linked_by > users.id
+Ref: screens.map_by > users.id
+Ref: screens.scope > scopes.id
+Ref: screens.uhs > uhs.id
 Ref: sessions.function > user_functions.id
 Ref: sessions.scope > scopes.id
 Ref: sessions.uhs > uhs.id
@@ -1652,6 +1690,7 @@ TableGroup users_and_permissions {
   user_function_permissions
   user_function_groups
   sessions
+  screens
   user_preferences
   disabled_user_events
 }

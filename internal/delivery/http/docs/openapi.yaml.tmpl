@@ -44,7 +44,7 @@ info:
     429 Too Many Requests and a `Retry-After` header (seconds).
 
     A read-only cache (`GET /api/instance` answers the kind `cache`) refuses
-    every change but those of sessions with 403 and the problem type
+    every change but those of sessions and screens with 403 and the problem type
     `urn:universam:problem:read-only-instance`, and requests for data it does
     not get (patients, UHS statistics, workflows, the worker inbox, the
     backup status) with 404 and `urn:universam:problem:not-replicated`. It
@@ -74,6 +74,14 @@ tags:
       function and apply only to data in its scope; personal permissions
       (granted to users and groups) always apply. User functions and grants
       are managed by the admin group.
+  - name: screens
+    description: |
+      Browsers that show a dashboard without a user signed in. A screen
+      registers itself; an operator with `screens.control` links it to the
+      scope of their session until a time they choose and sends it a layout,
+      a mission and a map view. Its credential (`tmd_api_screen_…`, a bearer
+      token) reads what the dashboard needs, only with GET, and only while it
+      is linked. The event stream announces `screens`.
   - name: audit
     description: Change history of all entities, with the user, user function and scope of each change. Requires `audit.view`.
   - name: missions
@@ -1115,6 +1123,170 @@ paths:
         "404": { $ref: "#/components/responses/NotFound" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/screens/register:
+    post:
+      tags: [screens]
+      operationId: registerScreen
+      summary: Register a screen
+      description: Needs no sign-in. The screen can do nothing until an operator links it. Limited to 10 per minute and client address; 429 also while 200 screens wait to be linked. The credential is shown this once.
+      security: []
+      responses:
+        "201":
+          description: The new screen.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ScreenRegistered" }
+        "429":
+          description: Too many registrations, or too many screens waiting to be linked.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "500": { $ref: "#/components/responses/InternalError" }
+  /api/v1/screen:
+    get:
+      tags: [screens]
+      operationId: getOwnScreen
+      summary: The calling screen
+      description: Only for the credential of a screen. `link` is null while no operator linked it.
+      responses:
+        "200":
+          description: The screen, its link and what it was sent.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ScreenSelf" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/screen/overlay-token:
+    get:
+      tags: [screens]
+      operationId: getScreenOverlayToken
+      summary: A tile server token for the overlays sent
+      description: Only for the credential of a screen. The token loads the overlays of the map view last sent, as far as the operator who sent it may see them. Both fields are null while there is none to load.
+      responses:
+        "200":
+          description: The token.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ScreenOverlayToken" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/screens:
+    get:
+      tags: [screens]
+      operationId: listScreens
+      summary: Screens to link and to control
+      description: Needs `screens.control`. The screens waiting to be linked, and those linked to exactly the scope of the caller's session, by name. Compare the name with the one the screen shows before linking it, as anyone can register one.
+      responses:
+        "200":
+          description: The screens.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ScreenList" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/screens/{id}/link:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The screen's ID.
+        schema: { type: string, format: uuid }
+    post:
+      tags: [screens]
+      operationId: linkScreen
+      summary: Link a screen to your scope
+      description: Needs `screens.control`, `patients` also `patients.view` and `messages` also `messages.view_all`. 409 if the screen is linked already.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ScreenLinkCreate" }
+      responses:
+        "200":
+          description: The linked screen.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Screen" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    patch:
+      tags: [screens]
+      operationId: updateScreenLink
+      summary: Renew a link or change its switches
+      description: Needs `screens.control`. Switching patients or messages on needs the permissions of linking with them. 409 if the screen is not linked.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ScreenLinkPatch" }
+      responses:
+        "200":
+          description: The screen.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Screen" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+    delete:
+      tags: [screens]
+      operationId: unlinkScreen
+      summary: End a link
+      description: Needs `screens.control`. The screen forgets what it was sent. 409 if it is not linked.
+      responses:
+        "204": { description: Unlinked. }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/screens/{id}/state:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The screen's ID.
+        schema: { type: string, format: uuid }
+    patch:
+      tags: [screens]
+      operationId: sendToScreen
+      summary: Send a layout, a mission or a map view
+      description: Needs `screens.control`. A field left out stays as it is, null clears it. 409 if the screen is not linked, 422 for a mission the screen cannot read.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ScreenStatePatch" }
+      responses:
+        "200":
+          description: The screen.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Screen" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+        "422": { $ref: "#/components/responses/InvalidReference" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/audit-log:
     get:
       tags: [audit]
@@ -1130,7 +1302,7 @@ paths:
         - name: entity_type
           in: query
           description: Only entries for this entity type (table name).
-          schema: { type: string, enum: [users, groups, user_groups, missions, mission_type_groups, mission_types, logbook_types, file_types, scopes, log_entries, log_files, tasks, mission_units, unit_types, aao_rules, aao_rule_items, aao_substitutions, aao_settings] }
+          schema: { type: string, enum: [users, groups, user_groups, missions, mission_type_groups, mission_types, logbook_types, file_types, scopes, log_entries, log_files, tasks, mission_units, unit_types, aao_rules, aao_rule_items, aao_substitutions, aao_settings, screens] }
         - name: entity_id
           in: query
           description: Only entries for this entity.
@@ -6147,6 +6319,19 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/InstanceStatus" }
         "500": { $ref: "#/components/responses/InternalError" }
+  /auth/screen-key:
+    get:
+      tags: [auth]
+      operationId: getScreenKey
+      summary: The key of the overlay tokens of screens
+      description: The public key the tile server checks the tokens of `GET /api/v1/screen/overlay-token` with.
+      security: []
+      responses:
+        "200":
+          description: The PEM-encoded RSA public key.
+          content:
+            application/x-pem-file:
+              schema: { type: string }
   /auth/offline-pass:
     post:
       tags: [auth]
@@ -6963,6 +7148,125 @@ components:
       required: [sessions]
       properties:
         sessions: { type: array, items: { $ref: "#/components/schemas/ScopePeer" } }
+    ScreenRegistered:
+      type: object
+      required: [id, name, credential]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, description: Shown on the screen so operators recognise it., examples: [KXR-472] }
+        credential: { type: string, description: The bearer token of the screen. }
+    ScreenState:
+      type: object
+      required: [layout, selection, map]
+      properties:
+        layout: { $ref: "#/components/schemas/ScreenLayout" }
+        selection: { $ref: "#/components/schemas/ScreenSelection" }
+        map: { $ref: "#/components/schemas/ScreenMap" }
+    ScreenStatePatch:
+      type: object
+      properties:
+        layout: { $ref: "#/components/schemas/ScreenLayout" }
+        selection: { $ref: "#/components/schemas/ScreenSelection" }
+        map: { $ref: "#/components/schemas/ScreenMap" }
+    ScreenLayout:
+      type: [object, "null"]
+      description: One monitor of a dashboard layout, up to 256 KiB. The API checks only that it has a widgets array.
+      required: [widgets]
+      properties:
+        widgets: { type: array, items: {} }
+      additionalProperties: true
+    ScreenSelection:
+      type: [object, "null"]
+      required: [mission_id]
+      properties:
+        mission_id: { type: string, format: uuid }
+        unit_id: { type: string, maxLength: 200, description: The units server's ID of the selected unit; left out for none. }
+        sent_at: { type: string, format: date-time, readOnly: true, description: When it was sent; set by the API. }
+    ScreenMap:
+      type: [object, "null"]
+      required: [latitude, longitude, zoom, overlays]
+      properties:
+        latitude: { type: number }
+        longitude: { type: number }
+        zoom: { type: number, minimum: 0 }
+        overlays:
+          type: array
+          maxItems: 50
+          description: The overlays switched on; all others are off.
+          items:
+            type: object
+            required: [id, opacity]
+            properties:
+              id: { type: string, format: uuid, description: The tile server's map ID. }
+              opacity: { type: number, minimum: 0, maximum: 1 }
+        sent_at: { type: string, format: date-time, readOnly: true, description: When it was sent; set by the API. }
+    ScreenLink:
+      type: object
+      required: [scope, linked_at, expires_at, patients, messages, state]
+      properties:
+        scope: { $ref: "#/components/schemas/Attribution" }
+        linked_at: { $ref: "#/components/schemas/Timestamp" }
+        expires_at: { $ref: "#/components/schemas/Timestamp" }
+        patients: { type: boolean, description: The screen may read patients. }
+        messages: { type: boolean, description: The screen may read every message of the scope. }
+        state: { $ref: "#/components/schemas/ScreenState" }
+    ScreenLinkCreate:
+      type: object
+      required: [expires_at]
+      properties:
+        expires_at: { $ref: "#/components/schemas/Timestamp" }
+        patients: { type: boolean, default: false }
+        messages: { type: boolean, default: false }
+    ScreenLinkPatch:
+      type: object
+      properties:
+        expires_at: { $ref: "#/components/schemas/Timestamp" }
+        patients: { type: boolean }
+        messages: { type: boolean }
+    ScreenSelf:
+      type: object
+      required: [id, name, link, permissions]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        link:
+          oneOf:
+            - $ref: "#/components/schemas/ScreenLink"
+            - type: "null"
+        permissions: { type: array, items: { type: string }, description: The functional permissions of the link. }
+    ScreenOverlayToken:
+      type: object
+      required: [token, expires_at]
+      properties:
+        token: { type: [string, "null"] }
+        expires_at:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+    Screen:
+      type: object
+      required: [id, name, user_agent, created_at, last_seen, link]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        user_agent: { type: string }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        last_seen: { $ref: "#/components/schemas/Timestamp" }
+        link:
+          oneOf:
+            - allOf:
+                - $ref: "#/components/schemas/ScreenLink"
+                - type: object
+                  required: [linked_by]
+                  properties:
+                    linked_by: { type: string, description: The operator's username. }
+            - type: "null"
+    ScreenList:
+      type: object
+      required: [screens, link_max_seconds]
+      properties:
+        screens: { type: array, items: { $ref: "#/components/schemas/Screen" } }
+        link_max_seconds: { type: integer, description: How far ahead a link may end. }
     SessionChoice:
       type: object
       required: [function]

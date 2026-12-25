@@ -30,7 +30,7 @@ var localTables = []string{
 	"workflows", "backup_instance_tokens", "task_action_secrets",
 	"api_tokens", "mcp_tokens", "mcp_token_scopes",
 	// Every instance has its own.
-	"sessions", "worker_inbox", "worker_inbox_runs", "disabled_user_events",
+	"sessions", "screens", "worker_inbox", "worker_inbox_runs", "disabled_user_events",
 	"goose_db_version", tokens.VersionTable,
 }
 

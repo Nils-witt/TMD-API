@@ -29,8 +29,9 @@ type Instance struct {
 	// Role is empty, cloud, which records every change for the caches, or
 	// cache.
 	Role Role `env:"INSTANCE_ROLE"`
-	// KeysDir holds the server UUID and key pair the instances know each
-	// other by. It is created if missing, and used only with a Role.
+	// KeysDir holds the key pair that signs the overlay tokens of screens,
+	// and with a Role also the server UUID: the instances know each other by
+	// both. It is created if missing.
 	KeysDir string `env:"KEYS_DIR" envDefault:"./data/keys"`
 	// OfflinePassTTL is how long a user can work at a cache without the
 	// OpenID provider.
@@ -62,8 +63,8 @@ func loadInstance(cfg *Config) error {
 		return fmt.Errorf("INSTANCE_ROLE must be empty, %s or %s", RoleCloud, RoleCache)
 	}
 
-	if in.Role != RoleNone && strings.TrimSpace(in.KeysDir) == "" {
-		return errors.New("KEYS_DIR must not be empty with INSTANCE_ROLE")
+	if strings.TrimSpace(in.KeysDir) == "" {
+		return errors.New("KEYS_DIR must not be empty")
 	}
 
 	if in.OfflinePassTTL <= 0 {

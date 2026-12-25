@@ -64,3 +64,10 @@ The API's responses don't change. Direct SQL readers of `messages.tags`, `report
 4. Issue new static tokens and remove the old `ugmcp_` tokens from clients.
 5. Remove the leftover `ADDRESS_*` and `TILESERVER_*` settings and switch health checks to `/health` and `/ready`.
 6. Switch dashboards and alerts to the `tmd_api_*` metrics, and keep or drop `REDIS_KEY_PREFIX=universalgoapi:` as described under [Configuration](#configuration).
+
+## Screens (after v1.2.0)
+
+- `KEYS_DIR` is used without `INSTANCE_ROLE` too: its key signs the tokens [screens](../user/screens.md) load map overlays with. The directory must be writable and, with several instances on one database, shared. The API does not start without it. The image sets `/data/keys`; keep it on a volume.
+- Set `SCREEN_KEYS_URL` of the tile server to the API's URL, so it accepts these tokens.
+- New: `SCREEN_LINK_MAX_DURATION` (default `720h`).
+- Grant the functional permission `screens.control` to the user functions that may link and control screens. It takes effect only together with `missions.view`, `units.view` and `sketches.view`, which every linked screen has.

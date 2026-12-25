@@ -298,6 +298,7 @@ func WorkflowInboxEvents(entries []AuditEntry, facts WorkflowChangeFacts) []Inbo
 			case TriggerLastUnitReleased:
 				released.add(mission, e.EntityID)
 			}
+		case EntityScreens: // starts no workflow
 		case EntityPatientMissions:
 			if kind := PatientLinkTriggerOf(e); kind != "" {
 				mission := facts.Missions[e.EntityID]
@@ -308,14 +309,7 @@ func WorkflowInboxEvents(entries []AuditEntry, facts WorkflowChangeFacts) []Inbo
 		}
 	}
 
-	for _, mission := range released.missions {
-		if !facts.Staffed[mission] {
-			out = append(out, workflowInboxEvent(TriggerLastUnitReleased,
-				WorkflowPayload{AssignmentID: released.last[mission], MissionID: mission}, mission))
-		}
-	}
-
-	return out
+	return append(out, released.events(facts)...)
 }
 
 // unitReleases collects the assignments released in one transaction: the
@@ -324,6 +318,20 @@ func WorkflowInboxEvents(entries []AuditEntry, facts WorkflowChangeFacts) []Inbo
 type unitReleases struct {
 	last     map[string]string
 	missions []string
+}
+
+// events returns an event for each mission left without units.
+func (r *unitReleases) events(facts WorkflowChangeFacts) []InboxEvent {
+	var out []InboxEvent
+
+	for _, mission := range r.missions {
+		if !facts.Staffed[mission] {
+			out = append(out, workflowInboxEvent(TriggerLastUnitReleased,
+				WorkflowPayload{AssignmentID: r.last[mission], MissionID: mission}, mission))
+		}
+	}
+
+	return out
 }
 
 func (r *unitReleases) add(mission, assignmentID string) {

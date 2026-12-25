@@ -23,7 +23,7 @@ func newLimitedEngine(l middleware.RateLimit) *gin.Engine {
 	limited := func(c *gin.Context) { c.Status(http.StatusNoContent) }
 	r.GET("/anon", middleware.OnlyWrites(middleware.RateLimiter(l)), limited)
 	r.POST("/anon", middleware.OnlyWrites(middleware.RateLimiter(l)), limited)
-	r.POST("/authed", middleware.Authenticate(auth, proxyauth.Authenticator{}, nil), middleware.RateLimiter(l), limited)
+	r.POST("/authed", middleware.Authenticate(auth, proxyauth.Authenticator{}, nil, nil), middleware.RateLimiter(l), limited)
 
 	return r
 }

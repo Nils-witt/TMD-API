@@ -42,7 +42,7 @@ It then loads a snapshot and follows the cloud. While the cloud cannot be reache
 
 A cache
 
-- answers every change with 403 and the problem type `urn:universam:problem:read-only-instance`. Only sessions can be started, switched and ended: they are its own, so users choose a user function there anew;
+- answers every change with 403 and the problem type `urn:universam:problem:read-only-instance`. Only sessions can be started, switched and ended, and [screens](../user/screens.md) linked and controlled: they are its own, so users choose a user function there anew, and a screen opened at the cache is controlled there. Its screens show no patients, and what operators do with them is in the cache's server log only, as the audit log is the cloud's;
 - answers 404 with `urn:universam:problem:not-replicated` for patients, UHS statistics, workflows, the worker inbox and the backup status, rather than showing none. The `patient_count` of an UHS is always 0 there;
 - accepts access tokens and [offline passes](#offline-passes), but no API or MCP tokens, and serves no MCP;
 - knows only the users the cloud knows. Someone who never signed in at the cloud cannot sign in at a cache;
@@ -68,7 +68,7 @@ Caches get every table except:
 | `patients`, `patient_missions`, `patient_uhs`, `transport_requests` | Patient data |
 | `workflows` | Their graph holds secret webhook headers, and a cache runs none |
 | `backup_instance_tokens`, `task_action_secrets`, `api_tokens`, `mcp_tokens`, `mcp_token_scopes` | Secrets |
-| `sessions`, `worker_inbox`, `worker_inbox_runs`, `disabled_user_events` | Every instance has its own |
+| `sessions`, `screens`, `worker_inbox`, `worker_inbox_runs`, `disabled_user_events` | Every instance has its own |
 
 The audit log is replicated without the entries of these tables. The mission created for a transport request is replicated; whose transport it is, is not.
 
