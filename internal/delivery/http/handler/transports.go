@@ -17,7 +17,17 @@ type TransportRequestResponse struct {
 	UHS     string                   `json:"uhs"`
 	UHSName string                   `json:"uhs_name"`
 	Mission TransportMissionResponse `json:"mission"`
+	// Units are the units on the mission now.
+	Units []TransportUnitResponse `json:"units"`
 	MetaResponse
+}
+
+// TransportUnitResponse is a unit on a transport request's mission, with the
+// field names of a MissionUnitResponse.
+type TransportUnitResponse struct {
+	UnitID       string `json:"unit_id"`
+	UnitName     string `json:"unit_name"`
+	UnitCallSign string `json:"unit_call_sign"`
 }
 
 // TransportMissionResponse is the part of a transport request's mission its
@@ -83,6 +93,23 @@ func (h *TransportsHandler) Latest(c *gin.Context) {
 	h.write(c, r, err)
 }
 
+// List (GET /patients/:id/transports) returns the patient's transport
+// requests, newest first.
+func (h *TransportsHandler) List(c *gin.Context) {
+	requests, err := h.transports.List(c.Request.Context(), c.Param("id"))
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+
+	resp := make([]TransportRequestResponse, 0, len(requests))
+	for _, r := range requests {
+		resp = append(resp, toTransportResponse(r))
+	}
+
+	writeList(c, "transports", resp, "")
+}
+
 // PatchDestination (PATCH /missions/:id/destination) applies a JSON merge
 // patch to the destination_* fields of a transport request's mission;
 // If-Match names the mission's version.
@@ -113,8 +140,13 @@ func (h *TransportsHandler) write(c *gin.Context, r domain.TransportRequest, err
 func toTransportResponse(r domain.TransportRequest) TransportRequestResponse {
 	m := r.Mission
 
+	units := make([]TransportUnitResponse, 0, len(r.Units))
+	for _, u := range r.Units {
+		units = append(units, TransportUnitResponse{UnitID: u.UnitID, UnitName: u.Name, UnitCallSign: u.CallSign})
+	}
+
 	return TransportRequestResponse{
-		ID: r.ID, Patient: r.PatientID, UHS: r.UHSID, UHSName: r.UHSName, MetaResponse: toMetaResponse(r.Meta),
+		ID: r.ID, Patient: r.PatientID, UHS: r.UHSID, UHSName: r.UHSName, Units: units, MetaResponse: toMetaResponse(r.Meta),
 		Mission: TransportMissionResponse{
 			ID: m.ID, OccurredEvent: m.OccurredEvent, Status: string(m.Status),
 			MissionType: optionalID(m.TypeID), MissionTypeGroup: optionalID(m.TypeGroupID),

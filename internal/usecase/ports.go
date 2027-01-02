@@ -440,6 +440,9 @@ type TransportRepository interface {
 	// set; domain.ErrNotFound without one. Requests whose mission was
 	// deleted are left out.
 	Latest(ctx context.Context, patientID, uhsID string) (domain.TransportRequest, error)
+	// List returns the patient's requests, newest first, chosen as for
+	// Latest; none is no error.
+	List(ctx context.Context, patientID, uhsID string) ([]domain.TransportRequest, error)
 	// UpdateDestination locks the mission missionID, has fn approve the
 	// change with its request and patient, and writes the destination fn
 	// leaves; domain.ErrNotFound if the mission is no request's.

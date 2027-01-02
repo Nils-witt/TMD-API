@@ -203,6 +203,7 @@ func (rt v1Routes) patients() {
 	transportsH := handler.NewTransportsHandler(rt.d.Transports)
 	rt.v1.POST("/patients/:id/transport", transportsH.Request)
 	rt.v1.GET("/patients/:id/transport", transportsH.Latest)
+	rt.v1.GET("/patients/:id/transports", transportsH.List)
 	rt.v1.PATCH("/missions/:id/destination", ifMatch, transportsH.PatchDestination)
 }
 

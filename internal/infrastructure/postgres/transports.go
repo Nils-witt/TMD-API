@@ -25,14 +25,22 @@ func NewTransportRepository(pool *pgxpool.Pool) *TransportRepository {
 }
 
 // selectTransports selects the active requests r whose mission m is active,
-// with their UHS u (deleted ones too).
+// with their UHS u (deleted ones too) and the units assigned now (a).
 const selectTransports = `
 SELECT r.id::text, r.patient::text, r.uhs::text, u.name, r.created_at, r.created_by, r.updated_at, r.updated_by,
+       coalesce(a.unit_ids, '{}'), coalesce(a.unit_names, '{}'), coalesce(a.call_signs, '{}'),
        ` + missionColumns + `
 FROM transport_requests r
 JOIN uhs u ON u.id = r.uhs
 JOIN missions m ON m.id = r.mission AND m.deleted_at IS NULL
 LEFT JOIN mission_types mt ON mt.id = m.mission_type
+LEFT JOIN LATERAL (
+    SELECT array_agg(mu.unit_id ORDER BY mu.id) AS unit_ids,
+           array_agg(mu.unit_name ORDER BY mu.id) AS unit_names,
+           array_agg(mu.unit_call_sign ORDER BY mu.id) AS call_signs
+    FROM mission_units mu
+    WHERE mu.mission = m.id AND mu.released_at IS NULL AND mu.deleted_at IS NULL
+) a ON true
 WHERE r.deleted_at IS NULL`
 
 // prefixedRow scans the columns before scanMission's into pre.
@@ -50,16 +58,29 @@ func (p prefixedRow) Scan(dest ...any) error {
 }
 
 func scanTransport(row pgx.Row) (domain.TransportRequest, error) {
-	var r domain.TransportRequest
+	var (
+		r                         domain.TransportRequest
+		unitIDs, names, callSigns []string
+	)
 
 	pre := append([]any{&r.ID, &r.PatientID, &r.UHSID, &r.UHSName}, metaDest(&r.Meta)...)
+	pre = append(pre, &unitIDs, &names, &callSigns)
 
 	m, err := scanMission(prefixedRow{row: row, pre: pre})
 	if err != nil {
 		return domain.TransportRequest{}, fmt.Errorf("scanning transport request: %w", err)
 	}
 
+	if len(unitIDs) != len(names) || len(unitIDs) != len(callSigns) {
+		return domain.TransportRequest{}, fmt.Errorf("scanning transport request %q: mismatched units", r.ID)
+	}
+
 	r.Mission = m
+
+	r.Units = make([]domain.TransportUnit, len(unitIDs))
+	for i := range unitIDs {
+		r.Units[i] = domain.TransportUnit{UnitID: unitIDs[i], Name: names[i], CallSign: callSigns[i]}
+	}
 
 	return r, nil
 }
@@ -173,11 +194,23 @@ INSERT INTO transport_requests (patient, mission, uhs) VALUES ($1::uuid, $2::uui
 	return id, nil
 }
 
+// byPatient narrows selectTransports to the patient $1 and, if set, the UHS
+// $2, newest first.
+const byPatient = `
+  AND r.patient = $1::uuid AND ($2::uuid IS NULL OR r.uhs = $2)
+ORDER BY r.id DESC`
+
 // Latest returns the patient's newest request, of the UHS uhsID if set.
 func (r *TransportRepository) Latest(ctx context.Context, patientID, uhsID string) (domain.TransportRequest, error) {
-	return scanOne(r.pool.QueryRow(ctx, selectTransports+`
-  AND r.patient = $1::uuid AND ($2::uuid IS NULL OR r.uhs = $2)
-ORDER BY r.id DESC LIMIT 1`, patientID, nullIfEmpty(uhsID)), scanTransport, "transport request of patient", patientID)
+	return scanOne(r.pool.QueryRow(ctx, selectTransports+byPatient+` LIMIT 1`, patientID, nullIfEmpty(uhsID)),
+		scanTransport, "transport request of patient", patientID)
+}
+
+// List returns the patient's requests, of the UHS uhsID if set, newest first.
+func (r *TransportRepository) List(ctx context.Context, patientID, uhsID string) ([]domain.TransportRequest, error) {
+	rows, err := r.pool.Query(ctx, selectTransports+byPatient, patientID, nullIfEmpty(uhsID))
+
+	return collect(rows, err, scanTransport, "transport requests")
 }
 
 // UpdateDestination writes the destination fn leaves to the request's

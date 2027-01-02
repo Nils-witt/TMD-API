@@ -131,6 +131,12 @@ func TestTransportEndpoints(t *testing.T) {
 	e.json(true, http.MethodPost, path, `{"mission_type":"`+typeID+`"}`, 403)
 	e.json(true, http.MethodGet, "/api/v1/patients/"+missingID+"/transport", "", 404)
 
+	if got := testutil.As[[]any](t, e.json(true, http.MethodGet, path+"s", "", 200)["transports"]); len(got) != 0 {
+		t.Errorf("transports %v", got)
+	}
+
+	e.json(true, http.MethodGet, "/api/v1/patients/"+missingID+"/transports", "", 404)
+
 	mission := testutil.As[string](t, e.json(true, http.MethodPost, "/api/v1/missions", `{"occurred_event":"Run"}`, 201)["id"])
 	dst := "/api/v1/missions/" + mission + "/destination"
 	e.json(true, http.MethodPatch, dst, `{"address_city":"X"}`, 400)

@@ -13,7 +13,18 @@ type TransportRequest struct {
 	// UHSName names the UHS (also a deleted one).
 	UHSName string
 	Mission Mission
+	// Units are the units on the mission now, in the order they were
+	// assigned. Closing the mission releases them.
+	Units []TransportUnit
 	Meta
+}
+
+// TransportUnit is a unit assigned to a transport request's mission, named
+// as it was when assigned.
+type TransportUnit struct {
+	UnitID   string
+	Name     string
+	CallSign string
 }
 
 // Open reports whether the request's mission still needs handling: it is
