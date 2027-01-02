@@ -81,7 +81,7 @@ allow N times as much). Limit by client IP:
 | `/api/v1/mcp` | Moderate, e.g. 10 per second |
 | Everything else | Generous, e.g. 50 per second, burst 200 (the SPA loads many lists at once) |
 
-Failed sign-ins happen at Authentik; configure lockout there.
+The API itself answers 429 to an address that sends more than `RATE_LIMIT_AUTH_FAILURES_PER_MINUTE` different rejected credentials. It sees the addresses only with the proxy in `TRUSTED_PROXIES`; without that, it does not limit requests that carry a forwarded address. Failed sign-ins happen at Authentik; configure lockout there.
 
 ## Example (nginx)
 

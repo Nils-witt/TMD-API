@@ -13,6 +13,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/redis/go-redis/v9"
 
+	"nilswitt.dev/tmd-kit/auth"
 	"nilswitt.dev/tmd-kit/buildinfo"
 	"nilswitt.dev/tmd-kit/health"
 	"nilswitt.dev/tmd-kit/logout"
@@ -331,10 +332,42 @@ func (w *wiring) newTokens(auth *usecase.AuthService, identity *usecase.Identity
 	}
 
 	return &httpdelivery.Tokens{
-		Routes:        tokenhttp.Options{APITokens: apiTokens, MCPTokens: mcpTokens},
+		Routes: tokenhttp.Options{
+			Config: w.cfg.Tokens, APITokens: apiTokens, MCPTokens: mcpTokens, OnChange: recordTokenChanges(w.repos.audit, w.log),
+		},
 		Authenticator: kittokens.NewAuthenticator(apiTokens, mcpTokens, auth),
 		Owners:        auth,
 	}, nil
+}
+
+// recordTokenChanges records static tokens issued and revoked in the audit
+// log: their tables are tmd-kit's and have no audit trigger.
+func recordTokenChanges(audit usecase.AuditRecorder, log *slog.Logger) func(context.Context, tokenhttp.Change) {
+	return func(ctx context.Context, change tokenhttp.Change) {
+		e := domain.AuditEntry{EntityType: domain.EntityAPITokens, EntityID: change.TokenID}
+		if change.Kind == tokens.KindMCP {
+			e.EntityType = domain.EntityMCPTokens
+		}
+
+		switch change.Action {
+		case tokenhttp.ActionIssue:
+			e.Action = domain.AuditCreate
+			e.Changes = map[string]domain.FieldChange{
+				"owner": {New: change.Owner}, "name": {New: change.Name}, "expires_at": {New: change.ExpiresAt},
+			}
+
+			if change.Kind == tokens.KindMCP {
+				e.Changes["scopes"] = domain.FieldChange{New: change.Scopes}
+			}
+		case tokenhttp.ActionRevoke:
+			e.Action = domain.AuditDelete
+			e.Changes = map[string]domain.FieldChange{"owner": {Old: change.Owner}}
+		}
+
+		if err := audit.Record(ctx, e); err != nil {
+			log.ErrorContext(ctx, "recording a token change in the audit log", "token", change.TokenID, "error", err)
+		}
+	}
 }
 
 // newApp builds the router and what serve needs besides it.
@@ -439,6 +472,7 @@ func (w *wiring) routerDeps() httpdelivery.Deps {
 		d.Cluster = usecase.NewClusterService(cfg.Cluster.InstanceID, w.cluster.registry, w.cluster.leases)
 	}
 
+	d.AuthFailures = auth.NewFailureLimiter(cfg.Limits.AuthFailures, cfg.ProxyAuth.TrustedProxies.ClientAddr)
 	d.RateLimits = httpdelivery.RateLimits{
 		Writes: middleware.RateLimit{
 			PerMinute: cfg.Limits.WritesPerMinute, Burst: cfg.Limits.WritesPerMinute / writesBurstDivisor,

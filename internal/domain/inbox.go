@@ -298,7 +298,7 @@ func WorkflowInboxEvents(entries []AuditEntry, facts WorkflowChangeFacts) []Inbo
 			case TriggerLastUnitReleased:
 				released.add(mission, e.EntityID)
 			}
-		case EntityScreens: // starts no workflow
+		case EntityScreens, EntityAPITokens, EntityMCPTokens: // start no workflow
 		case EntityPatientMissions:
 			if kind := PatientLinkTriggerOf(e); kind != "" {
 				mission := facts.Missions[e.EntityID]

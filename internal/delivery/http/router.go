@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"nilswitt.dev/tmd-kit/auth"
 	"nilswitt.dev/tmd-kit/buildinfo"
 	"nilswitt.dev/tmd-kit/health"
 	"nilswitt.dev/tmd-kit/proxyauth"
@@ -186,6 +187,9 @@ type Deps struct {
 	// Cluster reports the instances of the cluster on GET /api/v1/cluster
 	// (admin only). Nil leaves the route out.
 	Cluster handler.ClusterStatus
+	// AuthFailures limits the credentials each client address can try; nil
+	// does not.
+	AuthFailures *auth.FailureLimiter
 	// RateLimits limit the requests of each caller. Zero values disable them.
 	RateLimits RateLimits
 	// MaxEventStreams caps the event streams each principal may have open on
@@ -263,7 +267,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 		screens = d.Screens
 	}
 
-	authn := middleware.Authenticate(d.Auth, proxyAuth, static, screens)
+	authn := d.AuthFailures.Wrap(middleware.Authenticate(d.Auth, proxyAuth, static, screens))
 	mw := newRouteMiddleware(d)
 
 	health.Register(r, d.Ready, d.Status)
@@ -275,7 +279,7 @@ func NewRouter(d Deps) (*gin.Engine, error) {
 	registerReplica(r, d, mw)
 
 	if d.MCPEnabled {
-		registerMCP(api, d, middleware.AuthenticateMCP(d.Auth, proxyAuth, static), mw)
+		registerMCP(api, d, d.AuthFailures.Wrap(middleware.AuthenticateMCP(d.Auth, proxyAuth, static)), mw)
 	}
 
 	if d.Tokens != nil {
@@ -413,7 +417,7 @@ func registerReplica(r *gin.Engine, d Deps, mw routeMiddleware) {
 func registerEvents(api *gin.RouterGroup, d Deps, proxyAuth proxyauth.Authenticator, screens middleware.ScreenAuthenticator) {
 	events := handler.NewEventsHandler(d.Shutdown, handler.EventsDeps{
 		Auth: d.Auth, Proxy: proxyAuth, Screens: screens, Sessions: d.Identity, Feed: d.Changes,
-		Origins: d.AllowedOrigins, Log: d.Logger,
+		Origins: d.AllowedOrigins, Failures: d.AuthFailures, Log: d.Logger,
 	})
 	api.GET("/v1/events", events.LimitStreams(d.MaxEventStreams).CloseRevoked(d.Revocations).Serve)
 }
@@ -460,23 +464,23 @@ func registerMCP(api *gin.RouterGroup, d Deps, authn gin.HandlerFunc, mw routeMi
 }
 
 // registerAuth adds the /auth helpers of the SPA.
-func registerAuth(auth *gin.RouterGroup, d Deps, authn gin.HandlerFunc) {
+func registerAuth(g *gin.RouterGroup, d Deps, authn gin.HandlerFunc) {
 	authH := handler.NewAuthHandler(d.AuthConfig)
-	auth.GET("/config", authH.Config)
-	auth.GET("/me", authn, authH.Me)
+	g.GET("/config", authH.Config)
+	g.GET("/me", authn, authH.Me)
 
 	if d.ScreenKey != nil {
-		auth.GET(strings.TrimPrefix(screentoken.KeyPath, "/auth"), gin.WrapH(d.ScreenKey))
+		g.GET(strings.TrimPrefix(screentoken.KeyPath, "/auth"), gin.WrapH(d.ScreenKey))
 	}
 
 	if d.OfflinePass != nil {
-		auth.POST("/offline-pass", authn, handler.NewOfflinePass(d.OfflinePass))
+		g.POST("/offline-pass", authn, handler.NewOfflinePass(d.OfflinePass))
 	}
 
 	if d.Logouts != nil {
 		// Not rate limited: the provider is its only caller, and a burst of
 		// sign-outs must not be dropped.
-		auth.POST("/backchannel-logout", handler.NewBackchannelLogoutHandler(d.Logouts).Logout)
+		g.POST("/backchannel-logout", handler.NewBackchannelLogoutHandler(d.Logouts).Logout)
 	}
 }
 

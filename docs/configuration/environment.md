@@ -19,6 +19,7 @@ At startup the API (and the worker) logs every variable it reads, one `config` r
 | `OIDC_TRUSTED_ISSUERS` | – | Comma-separated issuers of other applications whose tokens (for `OIDC_AUDIENCE`) get full access (see [How auth works](authentication.md#how-auth-works)) |
 | `OIDC_READONLY_ISSUERS` | – | Comma-separated issuers whose tokens (any audience) may only make GET requests |
 | `OIDC_DISCOVERY_TIMEOUT` | `15s` | Deadline for fetching the discovery documents of the provider and the extra issuers at startup |
+| `OIDC_MAX_TOKEN_LIFETIME` | `24h` | Access tokens valid for longer are refused, as a logout that revokes them would be forgotten too early |
 | `OIDC_CACHE_DIR` | – | Directory that keeps the discovery documents and signing keys, so the API starts and checks tokens while the provider cannot be reached. Whoever can write there can forge tokens. Empty keeps nothing, except on a cache, which then uses `KEYS_DIR`/oidc |
 | `CORS_ALLOWED_ORIGINS` | – | Comma-separated SPA origins; empty turns CORS off. Credentials are allowed for them, so a browser can present a client certificate cross-origin |
 | `DATABASE_URL` | required | PostgreSQL connection string; pool settings go into it (see [Database](database.md)) |
@@ -36,6 +37,8 @@ At startup the API (and the worker) logs every variable it reads, one `config` r
 | `LDAP_USERNAME_ATTR` | `cn` | Username attribute (matched against `preferred_username` and, unless `PROXY_AUTH_MATCH=email`, the certificate CN) |
 | `LDAP_SYNC_INTERVAL` | `15m` | How often stored users are refreshed from LDAP |
 | `ADMIN_GROUP` | – | Group name whose members manage user functions and grant permissions, hold every personal permission, may work as the All permissions function, see every group and every report. Matched against `Principal.Groups` (token `groups` claim, or LDAP groups for certificate callers). Empty: 403 for everyone |
+| `TOKEN_MAX_LIFETIME` | `8760h` | How long an API or MCP token may be valid (a year), and is without an expiry. `0` allows tokens that never expire |
+| `TOKEN_LOGIN_MAX_AGE` | `15m` | How recently a user must have signed in at the provider (`auth_time`) to issue an API or MCP token. `0` does not ask, for a provider that does not say |
 | `SESSION_IDLE_TIMEOUT` | `30m` | A session not used for this long ends; an open event stream counts as use |
 | `BLOB_DIR` | `./data/blobs` | Directory for log file contents and report PDFs (`/data/blobs` in the image). Created if missing |
 | `INSTANCE_ROLE` | – | `cloud` records every change for read-only [caches](../operations/caches.md) and issues offline passes. `cache` runs the API as such a cache: read-only, without LDAP and Redis. Empty: an instance without caches |
@@ -62,7 +65,7 @@ At startup the API (and the worker) logs every variable it reads, one `config` r
 | `AMQP_URL` | – | RabbitMQ `amqp://user:pass@host:5672/vhost` (or `amqps://`) sharing [back-channel logouts](authentication.md#back-channel-logout) and [disabled users](authentication.md#disabled-users) with the other services, and carrying service discovery. Empty: logouts this service receives apply here only, and the other services keep the tokens of disabled users |
 | `AMQP_LOGOUT_EXCHANGE` | `oidc.logout` | Fanout exchange all services publish their logouts to; the same everywhere |
 | `AMQP_LOGOUT_QUEUE` | `oidc.logout.api` | This service's durable queue on the exchange, shared by its instances |
-| `OIDC_LOGOUT_RETENTION` | `24h` | How long a logout is remembered; longer than the access tokens live |
+| `OIDC_LOGOUT_RETENTION` | `48h` | How long a logout is remembered; at least 5 minutes longer than `OIDC_MAX_TOKEN_LIFETIME` and the API's `OFFLINE_PASS_TTL`, which the server checks |
 | `REDIS_URL` | required | `redis://[user:pass@]host:port[/db]` or `rediss://…`. Coordinates the instances, see [High availability](../operations/high-availability.md). Not used by a [cache](../operations/caches.md) |
 | `REDIS_KEY_PREFIX` | `tmd-api:` | Prefix of every Redis key, so clusters can share one Redis |
 | `INSTANCE_ID` | host name + random suffix | Name of this instance in the cluster (logs, `GET /api/v1/cluster`) |
@@ -72,6 +75,7 @@ At startup the API (and the worker) logs every variable it reads, one `config` r
 | `METRICS_ADDR` | – | Internal address (e.g. `:9090`) serving Prometheus `/metrics` and `/debug/pprof/`; empty turns it off. Never expose it publicly |
 | `RATE_LIMIT_WRITES_PER_MINUTE` | `300` | Requests changing state per caller (principal, or client address) and instance, bursts of a fifth. `0` disables |
 | `RATE_LIMIT_EXPENSIVE_PER_MINUTE` | `30` | Additional limit for uploads, PDF exports and downloads and the mission search, bursts of a third. `0` disables |
+| `RATE_LIMIT_AUTH_FAILURES_PER_MINUTE` | `60` | Different credentials of one client address (an IPv6 /64) that may be rejected in a minute, per instance, before it gets 429. Credentials accepted within the last hour still work. Behind a reverse proxy it needs `TRUSTED_PROXIES`. `0` disables |
 | `MAX_EVENT_STREAMS_PER_USER` | `10` | Open `/api/v1/events` streams per principal and instance; more are closed with code 4429. `0` disables |
 | `HTTP_REQUEST_TIMEOUT` | `30s` | Deadline for reading the body and writing the response of the JSON routes |
 | `HTTP_TRANSFER_TIMEOUT` | `10m` | Deadline for routes uploading or downloading files (log entries with files, log file contents, signed reports, report PDFs) |

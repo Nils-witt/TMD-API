@@ -25,6 +25,10 @@ type Principal struct {
 	// and MCP tokens.
 	IssuedAt    time.Time `json:"-"`
 	ProviderSID string    `json:"-"`
+	// AuthTime is when the user last entered their credentials at the
+	// provider (auth_time), which issuing static tokens asks for; zero if
+	// unknown.
+	AuthTime time.Time `json:"-"`
 	// Claims holds all raw claims of the validated token (nil for proxy auth).
 	Claims map[string]any `json:"-"`
 	// Token is set when the caller authenticated with a static MCP token,

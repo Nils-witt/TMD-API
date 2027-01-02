@@ -50,6 +50,7 @@ func principal(p oidcauth.Principal) domain.Principal {
 		Groups:      p.Groups,
 		ExpiresAt:   p.ExpiresAt,
 		IssuedAt:    p.IssuedAt,
+		AuthTime:    p.AuthTime,
 		ProviderSID: p.SID,
 		Claims:      p.Claims,
 		ReadOnly:    p.ReadOnly,
