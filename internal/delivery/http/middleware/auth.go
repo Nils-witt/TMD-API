@@ -200,8 +200,8 @@ func kitPrincipal(p domain.Principal, method auth.Method) auth.Principal {
 		issuer, _ := p.Claims["iss"].(string)
 		kp.OIDC = &oidcauth.Principal{
 			Issuer: issuer, Subject: p.Subject, Username: p.Username, Email: p.Email, Name: p.Name,
-			Groups: slices.Clone(p.Groups), IssuedAt: p.IssuedAt, ExpiresAt: p.ExpiresAt, SID: p.ProviderSID,
-			ReadOnly: p.ReadOnly, Claims: p.Claims,
+			Groups: slices.Clone(p.Groups), IssuedAt: p.IssuedAt, ExpiresAt: p.ExpiresAt, AuthTime: p.AuthTime,
+			SID: p.ProviderSID, ReadOnly: p.ReadOnly, Claims: p.Claims,
 		}
 	case auth.MethodAPIToken:
 		kp.TokenID = p.APITokenID

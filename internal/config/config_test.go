@@ -403,7 +403,7 @@ func TestLoad_Logout(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if l := cfg.Logout; l.AMQPURL != "" || l.Exchange != "oidc.logout" || l.Queue != "oidc.logout.api" || l.Retention != 24*time.Hour {
+	if l := cfg.Logout; l.AMQPURL != "" || l.Exchange != "oidc.logout" || l.Queue != "oidc.logout.api" || l.Retention != 48*time.Hour {
 		t.Errorf("logout defaults: %+v", l)
 	}
 

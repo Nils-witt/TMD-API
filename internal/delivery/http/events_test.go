@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+
+	"nilswitt.dev/tmd-kit/auth"
 
 	httpdelivery "nilswitt.dev/tmd-api/internal/delivery/http"
 	"nilswitt.dev/tmd-api/internal/testutil"
@@ -247,6 +250,60 @@ func TestRateLimitedWrites(t *testing.T) {
 	for range 3 {
 		if rec := env.get(pathWhoami, token); rec.Code != http.StatusOK {
 			t.Fatalf("read: %d", rec.Code)
+		}
+	}
+}
+
+// limitFailures allows two rejected credentials a minute, all from one
+// address.
+func limitFailures(d *httpdelivery.Deps) {
+	d.AuthFailures = auth.NewFailureLimiter(auth.FailureConfig{PerMinute: 2}, func(*http.Request) (netip.Addr, bool) {
+		return netip.MustParseAddr("203.0.113.7"), true
+	})
+}
+
+func TestAuthFailuresLimited(t *testing.T) {
+	t.Parallel()
+
+	env := newEnvWithAdminGroup(t, adminGroup, limitFailures)
+	token := env.provider.Token(t, env.provider.Claims())
+
+	if rec := env.get(pathWhoami, token); rec.Code != http.StatusOK {
+		t.Fatalf("valid token: %d", rec.Code)
+	}
+
+	for _, tt := range []struct {
+		token string
+		want  int
+	}{
+		{"guess-1", http.StatusUnauthorized},
+		{"guess-2", http.StatusUnauthorized},
+		{"guess-3", http.StatusTooManyRequests},
+		{token, http.StatusOK},
+	} {
+		if rec := env.get(pathWhoami, tt.token); rec.Code != tt.want {
+			t.Errorf("%.10s: %d, want %d", tt.token, rec.Code, tt.want)
+		}
+	}
+}
+
+// TestEventsAuthFailuresLimited tries tokens in the messages of event
+// streams, which no middleware sees.
+func TestEventsAuthFailuresLimited(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(newEnvWithAdminGroup(t, adminGroup, limitFailures).router)
+	t.Cleanup(srv.Close)
+
+	for _, tt := range []struct {
+		token string
+		want  websocket.StatusCode
+	}{{"guess-1", 4401}, {"guess-2", 4401}, {"guess-3", 4429}} {
+		conn := dialEvents(t, "ws"+strings.TrimPrefix(srv.URL, "http")+"/api/v1/events", nil)
+		sendAuth(t, conn, tt.token)
+
+		if _, _, err := conn.Read(t.Context()); websocket.CloseStatus(err) != tt.want {
+			t.Errorf("%s: %v, want close status %d", tt.token, err, tt.want)
 		}
 	}
 }

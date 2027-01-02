@@ -32,7 +32,7 @@ When a user signs out at Authentik, Authentik calls `POST /auth/backchannel-logo
 - ends the user's sessions started before it (`session-ended`, reason `logout`),
 - closes their open event streams with 4401 at the next ping (within 30 s).
 
-Logouts are stored in `provider_logouts` for `OIDC_LOGOUT_RETENTION`, so they survive restarts, and every instance loads the ones the others stored within 5 s.
+Logouts are stored in `provider_logouts` for `OIDC_LOGOUT_RETENTION` (longer than the access tokens and offline passes they revoke live, which the API checks at the start), so they survive restarts, and every instance loads the ones the others stored within 5 s.
 
 With `AMQP_URL` set, the API also shares logouts with the other TMD services over RabbitMQ. It publishes each logout it receives to the fanout exchange `AMQP_LOGOUT_EXCHANGE` (`oidc.logout`) and applies the ones the other services publish from its own durable queue `AMQP_LOGOUT_QUEUE` (`oidc.logout.api`), which its instances share. A user who signs out of any one application is then signed out of all of them. `provider_logouts` is also the outbox: a logout received while RabbitMQ is down is published once it is back, and the queue keeps the logouts published while the API is down. The message is JSON:
 

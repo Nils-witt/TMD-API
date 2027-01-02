@@ -300,7 +300,7 @@ paths:
 
         A client working in a session (POST /api/v1/sessions) names it with the `session` query parameter or a `session` member of its auth message: an open stream keeps the session from idling. Once the session ended the stream closes with 4403 and the reason (`idle`, `function_revoked`, `switched`, `admin`, `logout`, `invalid`).
 
-        Close codes: 4401 when no valid token arrived in time, the token was rejected or it expired without renewal (connect again with a fresh token); 4429 when the caller has too many streams open (`MAX_EVENT_STREAMS_PER_USER`; do not reconnect at once); 1013 when the identity backend is unavailable; 1001 when the server shuts down.
+        Close codes: 4401 when no valid token arrived in time, the token was rejected or it expired without renewal (connect again with a fresh token); 4429 when too many tokens from the client's address were rejected, or the caller has too many streams open (`MAX_EVENT_STREAMS_PER_USER`; do not reconnect at once); 1013 when the identity backend is unavailable; 1001 when the server shuts down.
       responses:
         "101":
           description: Switched to the WebSocket protocol.
@@ -1303,7 +1303,7 @@ paths:
         - name: entity_type
           in: query
           description: Only entries for this entity type (table name).
-          schema: { type: string, enum: [users, groups, user_groups, missions, mission_type_groups, mission_types, logbook_types, file_types, scopes, log_entries, log_files, tasks, mission_units, unit_types, aao_rules, aao_rule_items, aao_substitutions, aao_settings, screens] }
+          schema: { type: string, enum: [users, groups, user_groups, missions, mission_type_groups, mission_types, logbook_types, file_types, scopes, log_entries, log_files, tasks, mission_units, unit_types, aao_rules, aao_rule_items, aao_substitutions, aao_settings, screens, api_tokens, mcp_tokens] }
         - name: entity_id
           in: query
           description: Only entries for this entity.
@@ -7076,6 +7076,9 @@ components:
         access (a token, a read-only sign-in or a client certificate), the
         sign-in's `sub` is not the caller's directory ID, or a service
         account's tokens were asked for by someone outside the admin group.
+        Issuing a token also needs a sign-in at the identity provider within
+        `TOKEN_LOGIN_MAX_AGE`; otherwise the problem's type is
+        `urn:universam:problem:login-required`.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
@@ -8965,11 +8968,13 @@ components:
       additionalProperties: false
       properties:
         name: { type: string, minLength: 1, maxLength: 200 }
-        expires_at: { type: [string, "null"], format: date-time, description: Must be in the future. Omitted or null never expires. }
+        expires_at: { type: [string, "null"], format: date-time, description: "Must be in the future, and at most `max_lifetime_seconds` (see the list) from now. Omitted or null is the latest possible; without a maximum, the token never expires." }
     APITokenList:
       type: object
-      required: [tokens]
+      required: [tokens, max_lifetime_seconds, login_required]
       properties:
+        max_lifetime_seconds: { type: [integer, "null"], description: "How long a new token may be valid (`TOKEN_MAX_LIFETIME`); null without a limit." }
+        login_required: { type: boolean, description: "The caller must sign in at the provider again to issue a token (`TOKEN_LOGIN_MAX_AGE`)." }
         tokens:
           type: array
           items: { $ref: "#/components/schemas/APIToken" }
@@ -9001,11 +9006,13 @@ components:
           minItems: 1
           items: { type: string, example: "function:0196f3a0-0000-7000-8000-0000000000f1@global" }
           description: Scopes of /api/mcp-tokens/scopes; at most one `function:{id}@{scope}`.
-        expires_at: { type: [string, "null"], format: date-time, description: Must be in the future. Omitted or null never expires. }
+        expires_at: { type: [string, "null"], format: date-time, description: "Must be in the future, and at most `max_lifetime_seconds` (see the list) from now. Omitted or null is the latest possible; without a maximum, the token never expires." }
     MCPTokenList:
       type: object
-      required: [tokens]
+      required: [tokens, max_lifetime_seconds, login_required]
       properties:
+        max_lifetime_seconds: { type: [integer, "null"], description: "How long a new token may be valid (`TOKEN_MAX_LIFETIME`); null without a limit." }
+        login_required: { type: boolean, description: "The caller must sign in at the provider again to issue a token (`TOKEN_LOGIN_MAX_AGE`)." }
         tokens:
           type: array
           items: { $ref: "#/components/schemas/MCPToken" }

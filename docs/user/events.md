@@ -27,7 +27,7 @@ The server pings every 30 seconds, which keeps proxies from closing an idle conn
 | 4401 | No valid token arrived in time, the token was rejected, it expired without renewal, or a back-channel logout revoked it | Connect again with a fresh token |
 | 4403 | The session ended; the reason is `idle`, `function_revoked`, `switched`, `admin`, `logout` or `invalid` | Let the user choose a user function again |
 | 4403 with the reason `screen_unlinked` | The link of the screen ended | Forget what it shows, connect again and wait for the next link |
-| 4429 | Too many streams open (`MAX_EVENT_STREAMS_PER_USER`) | Don't reconnect at once |
+| 4429 | Too many streams open (`MAX_EVENT_STREAMS_PER_USER`), or too many rejected tokens from this address (`RATE_LIMIT_AUTH_FAILURES_PER_MINUTE`) | Don't reconnect at once |
 | 1013 | The identity backend is unavailable | Reconnect later |
 | 1001 | The server shuts down | Reconnect, to another instance |
 

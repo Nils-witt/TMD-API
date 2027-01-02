@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -261,5 +262,33 @@ func setDisabled(users *memRepo, username string, disabled bool) {
 			u.Disabled = disabled
 			users.users[id] = u
 		}
+	}
+}
+
+// TestTokens_Limits checks that only a recent sign-in issues a token, and
+// that none outlives the configured lifetime.
+func TestTokens_Limits(t *testing.T) {
+	t.Parallel()
+
+	env := newEnvWithUsers(t, adminGroup, newMemRepo(), withTokens(t), func(d *httpdelivery.Deps) {
+		d.Tokens.Routes.Config = tokenhttp.Config{MaxLifetime: 24 * time.Hour, LoginMaxAge: 15 * time.Minute}
+	})
+
+	old := linkedClaims(env)
+	old["auth_time"] = time.Now().Add(-time.Hour).Unix()
+
+	rec, problem := tokenCall(t, env, http.MethodPost, pathAPITokens, "bearer:"+env.provider.Token(t, old), `{"name":"x"}`)
+	if rec.Code != http.StatusForbidden || problem["type"] != tokenhttp.ProblemLoginRequired {
+		t.Errorf("old sign-in: %d %s", rec.Code, rec.Body)
+	}
+
+	rec, created := tokenCall(t, env, http.MethodPost, pathAPITokens, "bearer:"+env.provider.Token(t, linkedClaims(env)), `{"name":"x"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("recent sign-in: %d %s", rec.Code, rec.Body)
+	}
+
+	expires, err := time.Parse(time.RFC3339, testutil.As[string](t, created["expires_at"]))
+	if err != nil || time.Until(expires) > 24*time.Hour {
+		t.Errorf("expires %v (%v), want within a day", expires, err)
 	}
 }

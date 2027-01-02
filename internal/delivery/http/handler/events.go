@@ -14,6 +14,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/gin-gonic/gin"
 
+	"nilswitt.dev/tmd-kit/auth"
 	"nilswitt.dev/tmd-kit/proxyauth"
 
 	"nilswitt.dev/tmd-api/internal/delivery/http/middleware"
@@ -38,7 +39,8 @@ const (
 	// expired. The client connects again with a fresh one.
 	statusUnauthenticated websocket.StatusCode = 4401
 	// statusTooManyStreams: the principal has too many streams open. The
-	// client should not reconnect at once.
+	// client should not reconnect at once. Also: its address tried too many
+	// tokens.
 	statusTooManyStreams websocket.StatusCode = 4429
 	// statusSessionEnded: the stream's session ended (the reason says why).
 	// The client lets the user choose a user function again. A screen gets it
@@ -79,6 +81,7 @@ type EventsHandler struct {
 	sessions SessionKeeper
 	feed     *usecase.ChangeFeed
 	origins  []string
+	failures *auth.FailureLimiter
 	shutdown context.Context //nolint:containedctx // ends open streams on shutdown
 	log      *slog.Logger
 	streams  *streamCounter
@@ -106,7 +109,9 @@ type EventsDeps struct {
 	// Origins are the browser origins allowed to connect besides the API's
 	// own.
 	Origins []string
-	Log     *slog.Logger
+	// Failures limits the tokens each client address can try; nil does not.
+	Failures *auth.FailureLimiter
+	Log      *slog.Logger
 }
 
 // NewEventsHandler creates an EventsHandler whose streams end when shutdown
@@ -114,7 +119,7 @@ type EventsDeps struct {
 func NewEventsHandler(shutdown context.Context, d EventsDeps) *EventsHandler {
 	return &EventsHandler{
 		auth: d.Auth, proxy: d.Proxy, screens: d.Screens, sessions: d.Sessions, feed: d.Feed,
-		origins: d.Origins, shutdown: shutdown, log: d.Log,
+		origins: d.Origins, failures: d.Failures, shutdown: shutdown, log: d.Log,
 		streams: &streamCounter{open: map[string]int{}},
 	}
 }
@@ -204,7 +209,7 @@ func (h *EventsHandler) Serve(c *gin.Context) {
 
 	s := &eventStream{
 		h: h, conn: conn, sub: sub, principal: principal, auths: make(chan authResult),
-		session: c.Query("session"),
+		session: c.Query("session"), request: c.Request,
 	}
 	go s.read(ctx, cancel)
 
@@ -273,7 +278,9 @@ func (e closeError) Error() string { return e.reason }
 type eventStream struct {
 	h    *EventsHandler
 	conn *websocket.Conn
-	sub  *usecase.ChangeSubscription
+	// request is the handshake.
+	request *http.Request
+	sub     *usecase.ChangeSubscription
 	// principal is nil until the client authenticated.
 	principal *domain.Principal
 	// ready: the client was told it is authenticated.
@@ -313,6 +320,21 @@ func (s *eventStream) read(ctx context.Context, cancel context.CancelFunc) {
 }
 
 func (s *eventStream) authenticate(ctx context.Context, msg clientMessage) authResult {
+	if _, ok := s.h.failures.Allow(s.request, msg.Token); !ok {
+		return authResult{err: closeError{code: statusTooManyStreams, reason: "too many tokens were rejected, retry later"}}
+	}
+
+	r := s.verify(ctx, msg)
+	// Any other error says nothing about the token.
+	if r.err == nil || errors.Is(r.err, domain.ErrUnauthenticated) {
+		s.h.failures.Record(s.request, msg.Token, r.err == nil)
+	}
+
+	return r
+}
+
+// verify authenticates the token of msg.
+func (s *eventStream) verify(ctx context.Context, msg clientMessage) authResult {
 	if s.h.screens != nil && domain.IsScreenCredential(msg.Token) {
 		p, err := s.h.screens.Authenticate(ctx, msg.Token)
 		return authResult{principal: p, screen: msg.Token, err: err}
@@ -378,6 +400,10 @@ func (s *eventStream) expired() error {
 // reauthenticated handles the outcome r of a client's auth message.
 func (s *eventStream) reauthenticated(ctx context.Context, r authResult, expiry *time.Timer) error {
 	if r.err != nil {
+		if closeErr, ok := errors.AsType[closeError](r.err); ok {
+			return closeErr
+		}
+
 		if errors.Is(r.err, domain.ErrUnauthenticated) {
 			return closeError{code: statusUnauthenticated, reason: "invalid or expired access token"}
 		}

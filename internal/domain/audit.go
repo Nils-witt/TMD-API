@@ -23,6 +23,10 @@ const (
 	EntityTasks           EntityType = "tasks"
 	EntityMissionUnits    EntityType = "mission_units"
 	EntityPatientMissions EntityType = "patient_missions"
+	// EntityAPITokens and EntityMCPTokens are tmd-kit's static tokens, whose
+	// tables have no audit trigger.
+	EntityAPITokens EntityType = "api_tokens"
+	EntityMCPTokens EntityType = "mcp_tokens"
 )
 
 // AuditEntry is one recorded change of an entity.

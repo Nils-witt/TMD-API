@@ -15,9 +15,12 @@ import (
 	"github.com/caarlos0/env/v11"
 	"github.com/joho/godotenv"
 
+	"nilswitt.dev/tmd-kit/auth"
 	"nilswitt.dev/tmd-kit/logging"
+	"nilswitt.dev/tmd-kit/logout"
 	"nilswitt.dev/tmd-kit/oidcauth"
 	"nilswitt.dev/tmd-kit/proxyauth"
+	"nilswitt.dev/tmd-kit/tokens/tokenhttp"
 )
 
 // Config is the application configuration.
@@ -39,6 +42,7 @@ type Config struct {
 	// X-Forwarded-For is trusted for the client address. Empty trusts none.
 	ProxyAuth   proxyauth.Config
 	Authz       Authz
+	Tokens      tokenhttp.Config
 	Blobs       Blobs
 	Units       Units
 	Reports     Reports
@@ -63,6 +67,8 @@ type Limits struct {
 	ExpensivePerMinute int `env:"RATE_LIMIT_EXPENSIVE_PER_MINUTE" envDefault:"30"`
 	// EventStreamsPerUser caps the open /api/v1/events streams per principal.
 	EventStreamsPerUser int `env:"MAX_EVENT_STREAMS_PER_USER" envDefault:"10"`
+	// AuthFailures limits how many credentials a client address can try.
+	AuthFailures auth.FailureConfig
 }
 
 // HTTP configures the deadlines of the HTTP routes, counted from when a
@@ -184,8 +190,8 @@ type Logout struct {
 	// Queue is this service's queue on Exchange, shared by its instances.
 	Queue string `env:"AMQP_LOGOUT_QUEUE" envDefault:"oidc.logout.api"`
 	// Retention is how long a logout is remembered: it must outlast the
-	// access tokens it revokes.
-	Retention time.Duration `env:"OIDC_LOGOUT_RETENTION" envDefault:"24h"`
+	// access tokens and offline passes it revokes.
+	Retention time.Duration `env:"OIDC_LOGOUT_RETENTION" envDefault:"48h"`
 }
 
 // Blobs configures the storage of log file contents.
@@ -384,16 +390,34 @@ func validateDurations(cfg *Config) error {
 		}
 	}
 
-	return nil
+	return validateLogoutRetention(cfg)
 }
 
-// validateLimits checks that the rate and stream limits are not negative.
+// validateLogoutRetention checks that logouts outlast what they revoke.
+func validateLogoutRetention(cfg *Config) error {
+	if err := cfg.OIDC.Validate(); err != nil {
+		return err //nolint:wrapcheck // names the variable
+	}
+
+	lifetimes := []time.Duration{cfg.OIDC.MaxTokenLifetime}
+	if cfg.Instance.Role != RoleNone {
+		lifetimes = append(lifetimes, cfg.Instance.OfflinePassTTL)
+	}
+
+	return logout.CheckRetention(cfg.Logout.Retention, lifetimes...) //nolint:wrapcheck // names the variable
+}
+
+// validateLimits checks that the limits are not negative.
 func validateLimits(cfg *Config) error {
 	if l := cfg.Limits; l.WritesPerMinute < 0 || l.ExpensivePerMinute < 0 || l.EventStreamsPerUser < 0 {
 		return errors.New("RATE_LIMIT_* and MAX_EVENT_STREAMS_PER_USER must not be negative")
 	}
 
-	return nil
+	if err := cfg.Limits.AuthFailures.Validate(); err != nil {
+		return err //nolint:wrapcheck // names the variable
+	}
+
+	return cfg.Tokens.Validate() //nolint:wrapcheck // names the variables
 }
 
 // loadCluster validates the cluster settings and fills in the instance id.

@@ -77,3 +77,31 @@ func TestLoad_Cache(t *testing.T) { //nolint:paralleltest // uses t.Setenv
 		}
 	}
 }
+
+func TestLoad_LogoutRetention(t *testing.T) {
+	for _, tt := range []struct {
+		name, retention, role, passTTL string
+		wantErr                        bool
+	}{
+		{"default", "", "", "", false},
+		{"forgets before tokens expire", "24h", "", "", true},
+		{"passes unused", "48h", "", "72h", false},
+		{"forgets before passes expire", "48h", string(config.RoleCloud), "72h", true},
+		{"outlasts passes", "73h", string(config.RoleCloud), "72h", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			clearEnv(t)
+			setBackends(t)
+			t.Setenv("OIDC_ISSUER", "https://auth.example.com/")
+			t.Setenv("OIDC_CLIENT_ID", "client")
+			t.Setenv("KEYS_DIR", "/data/keys")
+			t.Setenv("OIDC_LOGOUT_RETENTION", tt.retention)
+			t.Setenv("INSTANCE_ROLE", tt.role)
+			t.Setenv("OFFLINE_PASS_TTL", tt.passTTL)
+
+			if _, err := config.Load(""); (err != nil) != tt.wantErr {
+				t.Errorf("Load() = %v, want error %t", err, tt.wantErr)
+			}
+		})
+	}
+}
