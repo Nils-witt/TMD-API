@@ -4325,6 +4325,32 @@ paths:
         "422": { $ref: "#/components/responses/InvalidReference" }
         "500": { $ref: "#/components/responses/InternalError" }
         "503": { $ref: "#/components/responses/Unavailable" }
+  /api/v1/patients/{id}/transports:
+    get:
+      tags: [patients]
+      operationId: listPatientTransports
+      summary: List a patient's transport requests
+      description: |
+        Needs `patients.view`. Every transport request of the patient (an UHS
+        session sees only its UHS's), newest first, whatever the state of
+        their missions.
+      parameters:
+        - { $ref: "#/components/parameters/ID" }
+      responses:
+        "200":
+          description: The transport requests.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [transports]
+                properties:
+                  transports: { type: array, items: { $ref: "#/components/schemas/TransportRequest" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/PatientsForbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/InternalError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
   /api/v1/missions/{id}/destination:
     patch:
       tags: [patients]
@@ -9828,13 +9854,24 @@ components:
       allOf:
         - $ref: "#/components/schemas/EntityMeta"
         - type: object
-          required: [id, patient, uhs, uhs_name, mission]
+          required: [id, patient, uhs, uhs_name, mission, units]
           properties:
             id: { type: string, format: uuid }
             patient: { type: string, format: uuid }
             uhs: { type: string, format: uuid, description: The UHS that requested it. }
             uhs_name: { type: string }
             mission: { $ref: "#/components/schemas/TransportMission" }
+            units:
+              type: array
+              description: The units on the mission now, in the order they were assigned; closing the mission releases them.
+              items: { $ref: "#/components/schemas/TransportUnit" }
+    TransportUnit:
+      type: object
+      required: [unit_id, unit_name, unit_call_sign]
+      properties:
+        unit_id: { type: string, description: The unit's ID on the units server. }
+        unit_name: { type: string, description: The unit's name when it was assigned. }
+        unit_call_sign: { type: string, description: The unit's call sign when it was assigned; empty if it had none. }
     TransportMission:
       description: |
         The part of a transport request's mission its UHS sees, with the

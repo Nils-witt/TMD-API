@@ -49,6 +49,8 @@ func TestTransportRequests(t *testing.T) {
 	wantErr(t, err, domain.ErrInvalid)
 	fn := must[domain.UHS](t)(uhsSvc.Get(admin, tent.ID)).FunctionID
 
+	const unknownID = "0190a5e0-0000-7000-8000-000000000000"
+
 	staff := withPerms(t.Context(), userMedic, domain.PermissionPatientsEdit)
 	inTent := inSession(staff, fn, "", tent.ID)
 	jane := must[domain.Patient](t)(patients.Create(inTent, domain.Patient{LastName: lastNameDoe}, nil, tent.ID))
@@ -58,7 +60,7 @@ func TestTransportRequests(t *testing.T) {
 	wantErr(t, err, domain.ErrForbidden)
 	_, err = transports.Request(inTent, jane.ID, fire.ID)
 	wantErr(t, err, domain.ErrInvalidReference)
-	_, err = transports.Request(inTent, jane.ID, "0190a5e0-0000-7000-8000-000000000000")
+	_, err = transports.Request(inTent, jane.ID, unknownID)
 	wantErr(t, err, domain.ErrInvalidReference)
 	_, err = transports.Latest(inTent, jane.ID)
 	wantErr(t, err, domain.ErrNotFound)
@@ -118,12 +120,51 @@ func TestTransportRequests(t *testing.T) {
 	_, err = transports.UpdateDestination(inTent, other.ID, usecase.AddressPatch{City: usecase.Set("X")})
 	wantErr(t, err, domain.ErrNotFound)
 
+	// The UHS sees the units on its request's mission while they are on it.
+	units := postgres.NewMissionUnitRepository(s.pool)
+	open := func(domain.Mission) error { return nil }
+	ktw1 := domain.TransportUnit{UnitID: "u1", Name: "KTW 1", CallSign: "Rotkreuz 85-1"}
+	ktw2 := domain.TransportUnit{UnitID: "u2", Name: "KTW 2"}
+	first := must[domain.MissionUnit](t)(units.Create(global, domain.MissionUnit{
+		MissionID: m.ID, UnitID: ktw1.UnitID, UnitName: ktw1.Name, UnitCallSign: ktw1.CallSign,
+	}, open))
+	must[domain.MissionUnit](t)(units.Create(global, domain.MissionUnit{MissionID: m.ID, UnitID: ktw2.UnitID, UnitName: ktw2.Name}, open))
+	must[domain.MissionUnit](t)(units.Create(global, domain.MissionUnit{MissionID: other.ID, UnitID: "u3"}, open))
+
+	if got := must[domain.TransportRequest](t)(transports.Latest(inTent, jane.ID)).Units; !slices.Equal(got, []domain.TransportUnit{ktw1, ktw2}) {
+		t.Errorf("units %+v", got)
+	}
+
+	must[domain.MissionUnit](t)(units.Release(global, first.ID, userAdmin, open))
+
+	// Changing the destination answers with them too.
+	r = must[domain.TransportRequest](t)(transports.UpdateDestination(inTent, m.ID, usecase.AddressPatch{Street: usecase.Set("Side St")}))
+	if !slices.Equal(r.Units, []domain.TransportUnit{ktw2}) {
+		t.Errorf("units after a release %+v", r.Units)
+	}
+
 	// Done, the patient may get another request.
 	must[domain.Mission](t)(s.missions.Update(global, m.ID, usecase.MissionPatch{Status: usecase.Set(domain.MissionDone)}))
 
 	second := must[domain.TransportRequest](t)(transports.Request(inTent, jane.ID, ambulance.ID))
 	if second.Mission.ID == m.ID {
 		t.Fatal("no new mission")
+	}
+
+	// Every request is listed, the done one too; another UHS's are left out
+	// for an UHS session only.
+	list := must[[]domain.TransportRequest](t)(transports.List(inTent, jane.ID))
+	if len(list) != 2 || list[0].ID != second.ID || list[1].ID != r.ID || list[1].Mission.Status != domain.MissionDone {
+		t.Errorf("list %+v", list)
+	}
+
+	repo := postgres.NewTransportRepository(s.pool)
+	if got := must[[]domain.TransportRequest](t)(repo.List(t.Context(), jane.ID, unknownID)); len(got) != 0 {
+		t.Errorf("other UHS's list %+v", got)
+	}
+
+	if got := must[[]domain.TransportRequest](t)(transports.List(global, jane.ID)); len(got) != 2 {
+		t.Errorf("dispatch list %+v", got)
 	}
 
 	// An inbound patient waits for its arrival.
@@ -137,6 +178,8 @@ func TestTransportRequests(t *testing.T) {
 	// Once the patient left the UHS, its requests are out of its sight.
 	must[domain.Patient](t)(patients.CheckoutUHS(inTent, jane.ID))
 	_, err = transports.Latest(inTent, jane.ID)
+	wantErr(t, err, domain.ErrNotFound)
+	_, err = transports.List(inTent, jane.ID)
 	wantErr(t, err, domain.ErrNotFound)
 	_, err = transports.UpdateDestination(inTent, second.Mission.ID, usecase.AddressPatch{City: usecase.Set("X")})
 	wantErr(t, err, domain.ErrNotFound)

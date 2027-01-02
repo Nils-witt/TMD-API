@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"nilswitt.dev/tmd-api/internal/domain"
+	"nilswitt.dev/tmd-api/internal/slicesx"
 )
 
 // TransportService handles transport requests: an UHS function asks for a
@@ -86,6 +87,21 @@ func (s *TransportService) Latest(ctx context.Context, id string) (domain.Transp
 	}
 
 	return r, nil
+}
+
+// List returns the transport requests of the patient with the UUID id (in an
+// UHS session: of its UHS), newest first.
+func (s *TransportService) List(ctx context.Context, id string) ([]domain.TransportRequest, error) {
+	if _, err := s.patients.Get(ctx, id); err != nil {
+		return nil, err
+	}
+
+	requests, err := s.repo.List(ctx, id, domain.SessionUHS(ctx))
+	if err != nil {
+		return nil, fmt.Errorf("loading the transport requests of patient %q: %w", id, err)
+	}
+
+	return slicesx.NonNil(requests), nil
 }
 
 // UpdateDestination changes the destination of the transport request's

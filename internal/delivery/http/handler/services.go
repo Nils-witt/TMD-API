@@ -333,6 +333,7 @@ type PatientService interface {
 type TransportService interface {
 	Request(ctx context.Context, patientID, typeID string) (domain.TransportRequest, error)
 	Latest(ctx context.Context, patientID string) (domain.TransportRequest, error)
+	List(ctx context.Context, patientID string) ([]domain.TransportRequest, error)
 	UpdateDestination(ctx context.Context, missionID string, p usecase.AddressPatch) (domain.TransportRequest, error)
 }
 
